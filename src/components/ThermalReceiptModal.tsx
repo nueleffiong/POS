@@ -1,6 +1,6 @@
 import React from 'react';
 import { Order } from '../types/pos';
-import { formatNaira } from '../utils/reconciliation';
+import { formatCurrency } from '../utils/paymentAdapters';
 import { Printer, CheckCircle, ShieldCheck, X, Share2 } from 'lucide-react';
 
 interface ThermalReceiptModalProps {
@@ -15,7 +15,10 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     window.print();
   };
 
-  const formattedDate = new Date(order.createdAt).toLocaleString('en-NG', {
+  const currency = (order.currency as any) || 'NGN';
+  const formatAmt = (val: number) => formatCurrency(val, currency);
+
+  const formattedDate = new Date(order.createdAt).toLocaleString(order.countryCode === 'KE' ? 'en-KE' : order.countryCode === 'GH' ? 'en-GH' : 'en-NG', {
     dateStyle: 'medium',
     timeStyle: 'short',
   });
@@ -53,8 +56,12 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
               <p className="text-[11px] text-slate-600 mt-0.5">
                 Plot 14B Adeola Odeku St, Victoria Island
               </p>
-              <p className="text-[11px] text-slate-600">Lagos State, Nigeria</p>
-              <p className="text-[10px] text-slate-500 mt-1">TIN: 10482910-0001 · TEL: 0802-900-3344</p>
+              <p className="text-[11px] text-slate-600">
+                {order.countryCode === 'KE' ? 'Nairobi, Kenya' : order.countryCode === 'GH' ? 'Accra, Ghana' : 'Lagos State, Nigeria'}
+              </p>
+              <p className="text-[10px] text-slate-500 mt-1">
+                {order.countryCode === 'KE' ? 'PIN: P051239841K · TEL: +254 700 123456' : order.countryCode === 'GH' ? 'TIN: GHA-7890123-01 · TEL: +233 24 000 1122' : 'TIN: 10482910-0001 · TEL: 0802-900-3344'}
+              </p>
             </div>
 
             {/* Receipt Meta */}
@@ -91,9 +98,9 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                       <div className="font-semibold text-slate-900">{item.product.name}</div>
                       <div className="flex justify-between text-slate-600 tabular-nums text-[10px]">
                         <span>
-                          {item.quantity} x {formatNaira(item.product.price)}
+                          {item.quantity} x {formatAmt(item.product.price)}
                         </span>
-                        <span className="font-bold text-slate-900">{formatNaira(lineTotal)}</span>
+                        <span className="font-bold text-slate-900">{formatAmt(lineTotal)}</span>
                       </div>
                     </div>
                   );
@@ -105,15 +112,15 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
             <div className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px] tabular-nums">
               <div className="flex justify-between text-slate-600">
                 <span>Subtotal:</span>
-                <span>{formatNaira(order.subtotal)}</span>
+                <span>{formatAmt(order.subtotal)}</span>
               </div>
               <div className="flex justify-between text-slate-600">
-                <span>VAT (7.5%):</span>
-                <span>{formatNaira(order.vatAmount)}</span>
+                <span>VAT ({order.taxRatePercent ?? 7.5}%):</span>
+                <span>{formatAmt(order.vatAmount)}</span>
               </div>
               <div className="flex justify-between text-sm font-black text-slate-900 pt-1 border-t border-slate-200">
                 <span>TOTAL PAID:</span>
-                <span>{formatNaira(order.totalAmount)}</span>
+                <span>{formatAmt(order.totalAmount)}</span>
               </div>
             </div>
 
@@ -127,7 +134,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                       Leg {i + 1} ({leg.method.replace('_', ' ')}):
                     </span>
                     <span className="font-semibold text-emerald-800">
-                      {formatNaira(leg.amount)} [VERIFIED]
+                      {formatAmt(leg.amount)} [VERIFIED]
                     </span>
                   </div>
                 ))
@@ -171,8 +178,15 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
               </div>
 
               <div className="text-[9px] text-slate-400 leading-tight">
-                This transaction was cryptographically confirmed by Moniepoint / OPay NIBSS switch.
-                No manual cashier override.
+                This transaction was cryptographically confirmed by{' '}
+                {order.countryCode === 'KE'
+                  ? 'Safaricom Daraja / PesaLink switch'
+                  : order.countryCode === 'GH'
+                  ? 'GhIPSS / MTN MoMo switch'
+                  : order.countryCode === 'GLOBAL'
+                  ? 'Stripe Card Gateway'
+                  : 'Moniepoint / OPay NIBSS switch'}
+                . No manual cashier override.
               </div>
 
               <div className="text-[10px] font-semibold text-slate-700 pt-1">

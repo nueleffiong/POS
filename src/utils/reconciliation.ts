@@ -1,9 +1,27 @@
-import { CartItem, PaymentMethod, SplitLeg } from '../types/pos';
-
 export const VAT_RATE = 0.075; // 7.5% Nigerian VAT rate
 
-export function calculateCartTotals(items: CartItem[], applyVat: boolean = true) {
-  const subtotal = items.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+export interface GenericProduct {
+  price?: number;
+  sellingPrice?: number;
+  costPrice?: number;
+}
+
+export interface GenericCartItem {
+  product: GenericProduct;
+  quantity: number;
+}
+
+export function calculateCartTotals(items: any[], applyVat: boolean = true) {
+  const subtotal = items.reduce((sum, item) => {
+    const unitPrice =
+      typeof item.product.price === 'number'
+        ? item.product.price
+        : typeof item.product.sellingPrice === 'number'
+        ? item.product.sellingPrice
+        : 0;
+    return sum + unitPrice * item.quantity;
+  }, 0);
+
   const vatAmount = applyVat ? Math.round(subtotal * VAT_RATE) : 0;
   const totalAmount = subtotal + vatAmount;
 
@@ -27,7 +45,7 @@ export function formatNaira(amount: number): string {
  * - Bank Transfer: Nigerian NIP statutory stamp duty of ₦50 for transfers >= ₦10,000
  * - Cash: ₦0 fee
  */
-export function calculatePOSFee(method: PaymentMethod, amount: number): number {
+export function calculatePOSFee(method: string, amount: number): number {
   if (amount <= 0) return 0;
 
   switch (method) {
@@ -50,7 +68,7 @@ export function calculateNetSettlement(grossAmount: number, fee: number): number
   return Math.max(0, grossAmount - fee);
 }
 
-export function calculateSplitPaymentProgress(legs: SplitLeg[], totalRequired: number) {
+export function calculateSplitPaymentProgress(legs: any[], totalRequired: number) {
   const paidAmount = legs
     .filter((leg) => leg.status === 'paid' || leg.status === 'verified')
     .reduce((sum, leg) => sum + leg.amount, 0);
@@ -67,21 +85,29 @@ export function calculateSplitPaymentProgress(legs: SplitLeg[], totalRequired: n
   };
 }
 
+/**
+ * Generates a realistic Nigerian NIBSS 30-digit Instant Payment Session ID
+ * Standard format: 999001 (NIBSS Switch Code) + YYYYMMDD + 16 random digits
+ */
 export function generateSessionId(): string {
-  // NIBSS 30-digit session ID format: 999001 + 6 digits date + 18 digits random/counter
-  const dateStr = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-  const randomSuffix = Math.floor(Math.random() * 1e16).toString().padStart(16, '0');
-  return `999001${dateStr}${randomSuffix}`;
+  const now = new Date();
+  const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
+  const randomDigits = Math.floor(1000000000000000 + Math.random() * 9000000000000000).toString();
+  return `999001${dateStr}${randomDigits}`.slice(0, 30);
 }
 
+/**
+ * Generates a standard 12-digit Retrieval Reference Number (RRN)
+ */
 export function generateRRN(): string {
-  // 12-digit Retrieval Reference Number
   return Math.floor(100000000000 + Math.random() * 900000000000).toString();
 }
 
-export function generateVirtualAccountNumber(counterNumber: string = '04'): string {
-  // Moniepoint MFB 10-digit virtual account
-  const prefix = '8093';
-  const middle = Math.floor(1000 + Math.random() * 9000).toString();
-  return `${prefix}${middle}${counterNumber.slice(-2)}`;
+/**
+ * Generates dynamic reserved virtual account number
+ * Format: 80 + counterId + 7 random digits (Moniepoint MFB 9-digit / 10-digit NUBAN)
+ */
+export function generateVirtualAccountNumber(counterId: string = '01'): string {
+  const digits = Math.floor(1000000 + Math.random() * 9000000).toString();
+  return `80${counterId}${digits}`;
 }

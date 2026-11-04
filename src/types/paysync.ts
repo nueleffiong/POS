@@ -1,0 +1,544 @@
+export type AppRoute =
+  | '/'
+  | '/app/login'
+  | '/app/signup'
+  | '/app/forgot-password'
+  | '/app/dashboard'
+  | '/app/dashboard/settings/hardware-payments';
+
+export type ActiveModule =
+  | 'landing'
+  | 'cashier'
+  | 'inventory'
+  | 'bookkeeping'
+  | 'owner'
+  | 'hardware_hub'
+  | 'billing'
+  | 'copilot'
+  | 'admin'
+  | 'superadmin';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: StaffRole;
+  storeName: string;
+  branchId: string;
+  branchName: string;
+  avatarUrl?: string;
+}
+
+export type SecurityActionType =
+  | 'cart_void'
+  | 'item_deletion'
+  | 'price_override'
+  | 'custom_discount'
+  | 'pin_reset'
+  | 'stock_adjustment';
+
+export interface SecurityAuditLog {
+  id: string;
+  timestamp: number;
+  actionType: SecurityActionType;
+  authorizedBy: string;
+  supervisorPinMasked: string;
+  cashierName: string;
+  branchName: string;
+  details: string;
+  amount?: number;
+}
+
+export type SubscriptionTier = 'Starter' | 'Growth' | 'Enterprise';
+
+export interface SaaSInvoice {
+  id: string;
+  invoiceNumber: string;
+  billingPeriod: string;
+  planName: SubscriptionTier;
+  amount: number;
+  paymentChannel: 'Monnify Virtual Transfer' | 'OPay Card Gateway' | 'Bank Wire';
+  status: 'paid' | 'pending' | 'failed';
+  paidAt: number;
+  reference: string;
+  receiptUrl?: string;
+  merchantName: string;
+  merchantEmail: string;
+}
+
+export interface SubscriptionDetails {
+  tier: SubscriptionTier;
+  status: 'active' | 'expiring' | 'past_due';
+  expiresAt: number;
+  monthlyPrice: number;
+  terminalsIncluded: number;
+  branchesIncluded: number;
+  autoRenew: boolean;
+}
+
+export type ProductCategory =
+  | 'All'
+  | 'Provisions'
+  | 'Beverages'
+  | 'Household'
+  | 'Pharmacy'
+  | 'Bulk Cartons'
+  | 'Groceries'
+  | 'Snacks & Bakery'
+  | 'Food & Grains'
+  | 'Dairy & Beverages'
+  | 'Toiletries & Household'
+  | 'Drinks & Alcohol'
+  | 'Snacks & Confectionery'
+  | 'Baby & Mothercare';
+
+export type BranchId = 'ikeja' | 'alaba' | 'uyo' | 'all';
+
+export interface Branch {
+  id: string;
+  name: string;
+  code: string;
+  type: 'supermarket' | 'wholesale_depot' | 'retail_branch';
+  address: string;
+  phone: string;
+  managerName: string;
+  activeCashiers: number;
+  terminalsCount: number;
+  dailyTarget: number;
+  accentColor: string;
+}
+
+export type StaffRole = 'cashier' | 'supervisor' | 'stock_manager' | 'owner';
+
+export interface StaffRoleDefinition {
+  role: StaffRole;
+  title: string;
+  description: string;
+  badgeBg: string;
+  badgeText: string;
+  permissions: string[];
+  requiresPin: boolean;
+  canOverrideSupervisor: boolean;
+}
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: StaffRole;
+  branchId: string;
+  phone: string;
+  email: string;
+  pin: string; // 4-digit PIN for supervisor overrides or checkout
+  status: 'active' | 'suspended';
+  lastActive: string;
+  shiftSchedule?: string;
+  salesCountToday?: number;
+}
+
+export interface StockTransfer {
+  id: string;
+  transferNumber: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  fromBranchId: string;
+  toBranchId: string;
+  quantity: number;
+  requestedBy: string;
+  approvedBy?: string;
+  status: 'completed' | 'in_transit' | 'pending';
+  timestamp: number;
+  notes?: string;
+}
+
+export type ShiftRiskLevel = 'Low Risk' | 'Medium Risk' | 'High Priority Audit Required';
+
+export interface ShiftReport {
+  id: string;
+  cashierName: string;
+  cashierId: string;
+  branchId: string;
+  branchName: string;
+  counterName: string;
+  startTime: number;
+  endTime: number;
+  ticketsCount: number;
+  grossSales: number;
+  expectedCash: number;
+  declaredCash: number;
+  cashVariance: number;
+  posSales: number;
+  transferSales: number;
+  status: 'closed' | 'active' | 'flagged';
+  notes?: string;
+  voidsAfterCashCount?: number;
+  unassociatedDrawerOpenings?: number;
+  fourteenDayAvgShortage?: number;
+  riskLevel?: ShiftRiskLevel;
+}
+
+export interface Product {
+  id: string;
+  sku: string;
+  barcode: string;
+  name: string;
+  category: ProductCategory;
+  costPrice: number;
+  previousCostPrice?: number;
+  sellingPrice: number;
+  price: number; // Aliased for POS compatibility
+  stock: number;
+  branchStock?: {
+    ikeja: number;
+    alaba: number;
+    uyo: number;
+  };
+  reorderLevel: number;
+  unit: string;
+  cartonRatio?: number;
+  wholesaleCartonPrice?: number;
+  expiryDate: string;
+  brand?: string;
+  supplierName?: string;
+  supplier?: string;
+}
+
+export interface CartItem {
+  product: Product;
+  quantity: number;
+  unitType?: 'single' | 'carton';
+}
+
+export type CountryCode = 'NG' | 'KE' | 'GH' | 'GLOBAL';
+export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'USD';
+
+export type PaymentMethod =
+  | 'moniepoint_pos'
+  | 'opay_pos'
+  | 'bank_transfer'
+  | 'nibss_transfer'
+  | 'mpesa_stk'
+  | 'airtel_money'
+  | 'pesalink'
+  | 'mtn_momo'
+  | 'telecel_cash'
+  | 'ghipss_instant'
+  | 'stripe_card'
+  | 'wire_ach'
+  | 'cash';
+
+export interface SplitLeg {
+  id: string;
+  method: PaymentMethod;
+  amount: number;
+  status: 'pending' | 'verified' | 'paid';
+  reference?: string;
+  senderName?: string;
+  senderBank?: string;
+  timestamp?: number;
+}
+
+export interface Order {
+  id: string;
+  receiptNumber: string;
+  items: CartItem[];
+  subtotal: number;
+  vatAmount: number;
+  totalAmount: number;
+  isVatApplied: boolean;
+  paymentMethod: PaymentMethod | 'split';
+  splitLegs?: SplitLeg[];
+  status: 'paid' | 'partially_paid' | 'pending' | 'voided';
+  createdAt: number;
+  cashierName: string;
+  terminalId: string;
+  webhookReference?: string;
+  sessionId?: string;
+  rrn?: string;
+  senderName?: string;
+  senderBank?: string;
+  posFee: number;
+  netSettlement: number;
+  cogsAmount: number;
+  grossProfit: number;
+  customerTag?: 'Walk-in' | 'Wholesale Credit' | 'VIP Customer';
+  isOffline?: boolean;
+  offlineReference?: string;
+  auditFlag?: 'normal' | 'unmatched_transfer' | 'cash_override' | 'delayed_reversal';
+  currency?: CurrencyCode;
+  countryCode?: CountryCode;
+  paymentAdapterId?: string;
+  taxRatePercent?: number;
+}
+
+export interface IncomingTransfer {
+  id: string;
+  sessionId: string;
+  rrn: string;
+  amount: number;
+  senderName: string;
+  senderBank: string;
+  senderAccountMasked: string;
+  destinationAccount: string;
+  channel: 'moniepoint_pos' | 'opay_pos' | 'nip_transfer';
+  timestamp: number;
+  status: 'unclaimed' | 'linked';
+  linkedReceiptId?: string;
+  fee: number;
+}
+
+export interface Supplier {
+  id: string;
+  name: string;
+  contactPerson: string;
+  phone: string;
+  email: string;
+  category: string;
+  outstandingBalance: number;
+  leadTimeDays?: number;
+}
+
+export interface PurchaseOrderGRN {
+  id: string;
+  grnNumber: string;
+  supplierId: string;
+  supplierName: string;
+  invoiceRef?: string;
+  invoiceNumber?: string;
+  date?: number;
+  dateReceived?: number;
+  totalCost: number;
+  amountPaid: number;
+  paymentStatus: 'paid' | 'partial' | 'unpaid';
+  receivedBy?: string;
+  notes?: string;
+  items: {
+    productId: string;
+    productName: string;
+    quantityReceived: number;
+    costPerUnit: number;
+    totalCost?: number;
+  }[];
+}
+
+export interface StockAdjustment {
+  id: string;
+  productId: string;
+  productName: string;
+  quantityAdjusted: number; // negative for shrinkage/damaged
+  reason: 'Damaged Goods' | 'Expired Stock' | 'Staff Shortage' | 'Audit Correction' | 'Inventory Count Correction' | 'Supplier Return' | 'Customer Return';
+  costImpact?: number;
+  timestamp: number;
+  loggedBy?: string;
+  adjustedBy?: string;
+  previousStock?: number;
+  newStock?: number;
+  notes?: string;
+}
+
+export interface LedgerEntry {
+  id: string;
+  date: number;
+  refId: string;
+  description: string;
+  account: 'Moniepoint MFB' | 'OPay Merchant' | 'Cash Drawer' | 'General Safe';
+  type: 'sale' | 'cogs' | 'pos_fee' | 'expense' | 'restock' | 'debt_repayment';
+  debit: number; // money out
+  credit: number; // money in
+  netBalance: number;
+}
+
+export interface OperatingExpense {
+  id: string;
+  category:
+    | 'Fuel / Diesel'
+    | 'Staff Salaries'
+    | 'Power / NEPA'
+    | 'Store Rent'
+    | 'Security / LAWMA'
+    | 'Logistics'
+    | 'Packaging'
+    | 'Diesel / Generator Fuel'
+    | 'NEPA / Power Utility'
+    | 'Cashier & Staff Wages'
+    | 'Store Rent & Plaza Levies'
+    | 'Shop Maintenance & Repairs'
+    | 'Packaging & Nylon Bags';
+  description: string;
+  amount: number;
+  accountPaidFrom: 'Moniepoint MFB' | 'OPay Merchant' | 'Cash Drawer' | 'General Safe';
+  date: number;
+  recordedBy: string;
+  beneficiary?: string;
+  receiptNumber?: string;
+}
+
+export interface CustomerDebt {
+  id: string;
+  customerName: string;
+  phone: string;
+  phoneNumber?: string;
+  totalCredit: number;
+  amountPaid: number;
+  balanceDue: number;
+  invoiceRef: string;
+  dueDate: string;
+  dateIssued?: string;
+  status: 'active' | 'cleared' | 'overdue';
+}
+
+export interface TerminalDevice {
+  id: string;
+  name: string;
+  serialNumber: string;
+  provider: 'Moniepoint' | 'OPay';
+  merchantId?: string;
+  model: string;
+  status: 'online' | 'busy' | 'offline';
+  assignedCashier: string;
+  assignedCounter: string;
+  batteryLevel: number;
+  firmwareVersion: string;
+  lastPing: number;
+}
+
+export interface BankRailHealth {
+  id: string;
+  rail: string;
+  bankName?: string;
+  uptime: number;
+  successRate?: number;
+  status: 'instant' | 'fast' | 'delay' | 'failure' | 'optimal' | 'degraded' | 'down';
+  note: string;
+  latencySeconds: number;
+  averageLatencySeconds?: number;
+  channel?: string;
+  lastUpdated?: number;
+}
+
+export interface TenantMerchant {
+  id: string;
+  businessName: string;
+  location: string;
+  state: string;
+  ownerName: string;
+  ownerPhone: string;
+  subscriptionTier: 'Starter' | 'Growth' | 'Enterprise';
+  terminalsCount: number;
+  monthlyGmv: number;
+  status: 'Active' | 'Trial' | 'Past Due';
+  joinedDate: string;
+  moniepointBound: boolean;
+  opayBound: boolean;
+}
+
+export interface WebhookTechnicalLog {
+  id: string;
+  timestamp: number;
+  tenantName: string;
+  provider: 'Monnify / NIBSS' | 'Moniepoint ECR' | 'OPay CASH_API' | string;
+  sessionId: string;
+  amount: number;
+  latencyMs: number;
+  httpStatus: 200 | 500;
+  signatureVerified: boolean;
+  channel: string;
+}
+
+export type AnomalyPatternType =
+  | 'high_void_frequency'
+  | 'unassociated_drawer_opening'
+  | 'shift_shortage_deviation';
+
+export interface CashierAnomalyAlert {
+  id: string;
+  type: AnomalyPatternType;
+  title: string;
+  cashierName: string;
+  counterName: string;
+  branchId: string;
+  branchName: string;
+  timestamp: number;
+  riskLevel: ShiftRiskLevel;
+  description: string;
+  metricLabel: string;
+  metricValue: string;
+  estimatedExposure: number;
+  status: 'open' | 'investigating' | 'resolved';
+}
+
+export interface CustomerRetentionProfile {
+  id: string;
+  customerName: string;
+  phone: string;
+  favoriteProduct: string;
+  favoriteCategory: string;
+  expectedCycleDays: number;
+  daysSinceLastVisit: number;
+  lastPurchaseDate: string;
+  lifetimeSpend: number;
+  visitsCount: number;
+  branchId: string;
+  status: 'Active Regular' | 'Due Soon' | 'At Risk of Churn';
+  discountPercent: number;
+  lastOfferSentAt?: number;
+}
+
+export type SettlementPartner = 'moniepoint_monnify' | 'opay_business';
+export type VirtualAccountMode = 'dynamic_checkout' | 'static_counter';
+
+export interface GatewaySettingsConfig {
+  primaryPartner: SettlementPartner;
+  businessLegalName: string;
+  rcNumber: string;
+  monnifyContractCode: string;
+  opayMerchantId: string;
+  virtualAccountMode: VirtualAccountMode;
+  staticAccountNumber: string;
+  staticBankName: string;
+  webhookSecretKey: string;
+  isWebhookVerified: boolean;
+  lastVerifiedAt?: number;
+}
+
+export interface WebhookEventRecord {
+  id: string;
+  endpoint: '/api/v1/webhooks/monnify' | '/api/v1/webhooks/opay';
+  provider: 'moniepoint' | 'opay';
+  session_id: string;
+  rrn: string;
+  amount: number;
+  fee: number;
+  net_amount: number;
+  sender_name: string;
+  sender_bank: string;
+  is_claimed: boolean;
+  signature_header: string;
+  signature_verified: boolean;
+  status: 'processed' | 'rejected_duplicate' | 'rejected_signature';
+  http_status: 200 | 401 | 409;
+  invoice_id?: string;
+  invoice_status_after?: 'paid' | 'pending_payment';
+  created_at: number;
+}
+
+export interface PaymentAdapterSettings {
+  adapterId: string;
+  isEnabled: boolean;
+  merchantIdOrAccount: string;
+  apiKeyOrSecret: string;
+  passkeyOrPin?: string;
+  isSandBox: boolean;
+  lastTestedAt?: number;
+  testStatus?: 'connected' | 'error' | 'untested';
+}
+
+export interface MerchantRegionalSettings {
+  activeCountry: CountryCode;
+  activeCurrency: CurrencyCode;
+  customVatRate?: number;
+  taxRegistrationNumber?: string; // FIRS TIN / KRA PIN / GRA TIN / IRS EIN
+  adapters: Record<string, PaymentAdapterSettings>;
+}
+

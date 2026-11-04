@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { CartItem, PaymentMethod, SplitLeg, Order, TerminalDevice } from '../types/pos';
+import { usePaySync } from '../context/PaySyncContext';
 import {
-  formatNaira,
   calculatePOSFee,
   calculateNetSettlement,
   generateSessionId,
   generateRRN,
   generateVirtualAccountNumber,
 } from '../utils/reconciliation';
+import { calculateAdapterFee, findPaymentAdapter } from '../utils/paymentAdapters';
 import { speakAlert } from '../utils/speech';
 import {
   X,
@@ -26,6 +27,11 @@ import {
   ArrowRight,
   Plus,
   Trash2,
+  Smartphone,
+  Send,
+  Lock,
+  Radio,
+  Zap,
 } from 'lucide-react';
 
 interface CheckoutModalProps {
@@ -53,29 +59,59 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onClose,
   onPaymentSuccess,
 }) => {
-  const [method, setMethod] = useState<PaymentMethod | 'split'>(initialMethod);
+  const {
+    countryProfile,
+    activeAdapters,
+    formatAmount,
+    activeCurrency,
+    selectedCountry,
+  } = usePaySync();
+
+  const [method, setMethod] = useState<PaymentMethod | 'split'>(() => {
+    // Check if initial method is in activeAdapters or fallback to first adapter
+    if (initialMethod === 'split') return 'split';
+    const isAvail = activeAdapters.some((a) => a.id === initialMethod);
+    return isAvail ? initialMethod : (activeAdapters[0]?.id as PaymentMethod) || 'cash';
+  });
+
+  const activeAdapterObj = findPaymentAdapter(method);
 
   // Flow A: POS Terminal state machine: 1 = locked, 2 = card inserted, 3 = confirmed
   const [posStep, setPosStep] = useState<1 | 2 | 3>(1);
   const [selectedTerminal, setSelectedTerminal] = useState<TerminalDevice>(
-    terminals.find((t) => (initialMethod === 'opay_pos' ? t.provider === 'OPay' : t.provider === 'Moniepoint')) ||
+    terminals.find((t) => (method === 'opay_pos' ? t.provider === 'OPay' : t.provider === 'Moniepoint')) ||
       terminals[0]
   );
 
-  // Flow B: Dynamic Virtual Account state
+  // Flow B: Mobile Money (Safaricom M-Pesa / MTN MoMo / Airtel / Telecel) State
+  const [customerPhone, setCustomerPhone] = useState(countryProfile.phonePlaceholder);
+  const [stkState, setStkState] = useState<'idle' | 'prompt_dispatched' | 'pin_modal' | 'verifying' | 'confirmed'>('idle');
+  const [stkReceipt, setStkReceipt] = useState('');
+  const [stkPinInput, setStkPinInput] = useState('');
+
+  // Flow C: Stripe / Card Gateway State
+  const [cardHolder, setCardHolder] = useState('John Customer');
+  const [cardNumber, setCardNumber] = useState('•••• •••• •••• 4242');
+  const [cardProcessingState, setCardProcessingState] = useState<'ready' | 'tapping' | 'authorizing' | 'success'>('ready');
+  const [cardChargeRef, setCardChargeRef] = useState('');
+
+  // Flow D: Dynamic Virtual Account state
   const [virtualAccount, setVirtualAccount] = useState(() => generateVirtualAccountNumber('01'));
   const [countdownSeconds, setCountdownSeconds] = useState(600); // 10:00
   const [isCopied, setIsCopied] = useState(false);
   const [transferVerified, setTransferVerified] = useState(false);
   const [verifiedSender, setVerifiedSender] = useState({
-    name: 'Chinedu Eze',
-    bank: 'OPay',
+    name: selectedCountry === 'KE' ? 'Kamau Mwangi' : selectedCountry === 'GH' ? 'Kwame Mensah' : selectedCountry === 'GLOBAL' ? 'Sarah Jenkins' : 'Chinedu Eze',
+    bank: selectedCountry === 'KE' ? 'Equity Bank Kenya' : selectedCountry === 'GH' ? 'GCB Bank Ghana' : selectedCountry === 'GLOBAL' ? 'Chase Bank ACH' : 'OPay Digital MFB',
     accountMasked: '•••• 4892',
     sessionId: generateSessionId(),
     rrn: generateRRN(),
   });
 
-  // Flow C: Split Payment Engine state
+  // Flow E: Cash Payment state
+  const [tenderedCash, setTenderedCash] = useState<number>(totalAmount);
+
+  // Flow F: Split Payment Engine state
   const [splitLegs, setSplitLegs] = useState<SplitLeg[]>([
     {
       id: 'leg-1',
@@ -85,25 +121,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     },
     {
       id: 'leg-2',
-      method: 'moniepoint_pos',
+      method: (activeAdapters.find((a) => a.id !== 'cash')?.id as PaymentMethod) || 'cash',
       amount: Math.round(totalAmount * 0.6),
       status: 'pending',
     },
   ]);
 
-  // Flow D: Cash Payment state
-  const [tenderedCash, setTenderedCash] = useState<number>(totalAmount);
-
   // Countdown timer for virtual account
   useEffect(() => {
-    if (method !== 'bank_transfer' || transferVerified) return;
+    if (activeAdapterObj?.category !== 'bank_transfer' || transferVerified) return;
     const interval = setInterval(() => {
       setCountdownSeconds((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(interval);
-  }, [method, transferVerified]);
+  }, [method, transferVerified, activeAdapterObj]);
 
-  // Format countdown mm:ss
   const formatTimer = (sec: number) => {
     const mins = Math.floor(sec / 60);
     const secs = sec % 60;
@@ -127,7 +159,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       const fee = calculatePOSFee(selectedTerminal.provider === 'OPay' ? 'opay_pos' : 'moniepoint_pos', totalAmount);
       const net = calculateNetSettlement(totalAmount, fee);
 
-      // Create verified order
       const completedOrder: Order = {
         id: `ord-${Date.now().toString().slice(-6)}`,
         receiptNumber: `REC-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -144,32 +175,107 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         webhookReference: ref,
         sessionId: generatedSession,
         rrn: generatedRRN,
-        senderName: 'Customer Cardholder',
-        senderBank: selectedTerminal.provider,
         posFee: fee,
         netSettlement: net,
         auditFlag: 'normal',
       };
 
-      speakAlert(`POS Approved. ${totalAmount.toLocaleString()} Naira settled on ${selectedTerminal.provider} Terminal.`);
+      speakAlert(`Card payment approved. ${totalAmount.toLocaleString()} ${activeCurrency} received.`);
       onPaymentSuccess(completedOrder);
-    }, 1200);
+    }, 800);
   };
 
-  // --- Handlers for Bank Transfer Flow B ---
-  const handleSimulateCustomerTransfer = () => {
-    const sender = {
-      name: 'Chinedu Eze',
-      bank: 'OPay',
-      accountMasked: '•••• 4892',
-      sessionId: generateSessionId(),
-      rrn: generateRRN(),
-    };
-    setVerifiedSender(sender);
-    setTransferVerified(true);
+  // --- Handlers for Mobile Money (M-Pesa STK Push / MTN MoMo) Flow B ---
+  const handleDispatchStkPush = () => {
+    setStkState('prompt_dispatched');
+    speakAlert(`STK Push prompt sent to customer phone ${customerPhone}.`);
+    setTimeout(() => {
+      setStkState('pin_modal');
+    }, 600);
+  };
 
-    const fee = calculatePOSFee('bank_transfer', totalAmount);
-    const net = calculateNetSettlement(totalAmount, fee);
+  const handleSimulateCustomerPinEntry = () => {
+    setStkState('verifying');
+    const adapter = findPaymentAdapter(method);
+
+    setTimeout(() => {
+      setStkState('confirmed');
+      const verifyResult = adapter ? adapter.verify(`STK-${Date.now()}`) : { receiptCode: `MOMO-${Date.now()}` };
+      setStkReceipt(verifyResult.receiptCode);
+
+      const fee = calculateAdapterFee(method, totalAmount);
+      const net = Math.max(0, totalAmount - fee);
+
+      const completedOrder: Order = {
+        id: `ord-${Date.now().toString().slice(-6)}`,
+        receiptNumber: `REC-${countryProfile.code}-${Math.floor(1000 + Math.random() * 9000)}`,
+        items,
+        subtotal,
+        vatAmount,
+        totalAmount,
+        isVatApplied,
+        paymentMethod: method,
+        status: 'paid',
+        createdAt: Date.now(),
+        cashierName,
+        terminalId: 'MOBILE-STK',
+        webhookReference: verifyResult.receiptCode,
+        sessionId: `STK_SES_${Date.now()}`,
+        rrn: verifyResult.receiptCode,
+        posFee: fee,
+        netSettlement: net,
+        auditFlag: 'normal',
+      };
+
+      speakAlert(`${adapter?.brandName || 'Mobile Money'} confirmed. Receipt ${verifyResult.receiptCode}.`);
+      onPaymentSuccess(completedOrder);
+    }, 1100);
+  };
+
+  // --- Handlers for Stripe / Card Gateway Flow C ---
+  const handleSimulateStripeCard = () => {
+    setCardProcessingState('tapping');
+    setTimeout(() => {
+      setCardProcessingState('authorizing');
+      setTimeout(() => {
+        setCardProcessingState('success');
+        const chargeId = `ch_${Date.now()}_stripe_${Math.floor(Math.random() * 10000)}`;
+        setCardChargeRef(chargeId);
+        const fee = calculateAdapterFee('stripe_card', totalAmount);
+        const net = Math.max(0, totalAmount - fee);
+
+        const completedOrder: Order = {
+          id: `ord-${Date.now().toString().slice(-6)}`,
+          receiptNumber: `REC-US-${Math.floor(1000 + Math.random() * 9000)}`,
+          items,
+          subtotal,
+          vatAmount,
+          totalAmount,
+          isVatApplied,
+          paymentMethod: 'stripe_card',
+          status: 'paid',
+          createdAt: Date.now(),
+          cashierName,
+          terminalId: 'STRIPE-READER-01',
+          webhookReference: chargeId,
+          sessionId: `STRIPE-PI-${Date.now()}`,
+          rrn: chargeId,
+          posFee: fee,
+          netSettlement: net,
+          auditFlag: 'normal',
+        };
+
+        speakAlert(`Card payment successful via Stripe. ${formatAmount(totalAmount)} cleared.`);
+        onPaymentSuccess(completedOrder);
+      }, 700);
+    }, 600);
+  };
+
+  // --- Handlers for Bank Transfer Flow D ---
+  const handleSimulateTransferReceived = () => {
+    setTransferVerified(true);
+    const fee = calculateAdapterFee(method, totalAmount);
+    const net = Math.max(0, totalAmount - fee);
 
     const completedOrder: Order = {
       id: `ord-${Date.now().toString().slice(-6)}`,
@@ -179,77 +285,70 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       vatAmount,
       totalAmount,
       isVatApplied,
-      paymentMethod: 'bank_transfer',
+      paymentMethod: method,
       status: 'paid',
       createdAt: Date.now(),
       cashierName,
-      terminalId: selectedTerminal.serialNumber,
-      webhookReference: `WH_NIP_${Date.now().toString().slice(-6)}`,
-      sessionId: sender.sessionId,
-      rrn: sender.rrn,
-      senderName: sender.name,
-      senderBank: sender.bank,
+      terminalId: 'VIRTUAL-NUBAN',
+      webhookReference: `TRF_${Date.now().toString().slice(-6)}`,
+      sessionId: verifiedSender.sessionId,
+      rrn: verifiedSender.rrn,
+      senderName: verifiedSender.name,
+      senderBank: verifiedSender.bank,
       posFee: fee,
       netSettlement: net,
       auditFlag: 'normal',
     };
 
-    // Voice announcement per user brief
-    speakAlert(`Alert: ${totalAmount.toLocaleString()} Naira received from ${sender.name} via ${sender.bank}`);
+    speakAlert(`Bank credit verified from ${verifiedSender.name}. ${formatAmount(totalAmount)} confirmed.`);
     onPaymentSuccess(completedOrder);
   };
 
-  // --- Handlers for Split Payment Flow C ---
-  const totalPaidInSplit = splitLegs
-    .filter((l) => l.status === 'verified' || l.status === 'paid')
-    .reduce((s, l) => s + l.amount, 0);
+  // --- Handlers for Split Payment Flow E ---
+  const totalPaidInSplit = splitLegs.reduce((sum, leg) => sum + (leg.amount || 0), 0);
   const remainingInSplit = Math.max(0, totalAmount - totalPaidInSplit);
 
-  const handleVerifySplitLeg = (legId: string) => {
-    setSplitLegs((prev) =>
-      prev.map((leg) => {
-        if (leg.id === legId) {
-          return {
-            ...leg,
-            status: 'verified',
-            reference: `REF_${Date.now().toString().slice(-6)}`,
-            timestamp: Date.now(),
-          };
-        }
-        return leg;
-      })
-    );
+  const handleAddSplitLeg = () => {
+    const nextAmount = remainingInSplit > 0 ? remainingInSplit : 0;
+    const newLeg: SplitLeg = {
+      id: `leg-${Date.now()}`,
+      method: (activeAdapters[0]?.id as PaymentMethod) || 'cash',
+      amount: nextAmount,
+      status: 'pending',
+    };
+    setSplitLegs((prev) => [...prev, newLeg]);
   };
 
   const handleUpdateLegAmount = (legId: string, amount: number) => {
+    setSplitLegs((prev) => prev.map((l) => (l.id === legId ? { ...l, amount } : l)));
+  };
+
+  const handleRemoveSplitLeg = (legId: string) => {
+    if (splitLegs.length <= 1) return;
+    setSplitLegs((prev) => prev.filter((l) => l.id !== legId));
+  };
+
+  const handleVerifySplitLeg = (legId: string) => {
     setSplitLegs((prev) =>
-      prev.map((leg) => (leg.id === legId ? { ...leg, amount: Math.max(0, amount) } : leg))
+      prev.map((l) =>
+        l.id === legId
+          ? {
+              ...l,
+              status: 'verified',
+              reference: `${l.method.toUpperCase()}_${Date.now().toString().slice(-4)}`,
+            }
+          : l
+      )
     );
   };
 
-  const handleAddSplitLeg = () => {
-    const newLeg: SplitLeg = {
-      id: `leg-${Date.now().toString().slice(-4)}`,
-      method: 'opay_pos',
-      amount: remainingInSplit > 0 ? remainingInSplit : 5000,
-      status: 'pending',
-    };
-    setSplitLegs([...splitLegs, newLeg]);
-  };
-
-  const handleRemoveSplitLeg = (id: string) => {
-    if (splitLegs.length <= 1) return;
-    setSplitLegs(splitLegs.filter((l) => l.id !== id));
-  };
-
   const handleCompleteSplitPayment = () => {
-    const isAllPaid = splitLegs.every((l) => l.status === 'verified' || l.status === 'paid');
-    const totalAllocated = splitLegs.reduce((s, l) => s + l.amount, 0);
+    if (remainingInSplit > 0 || !splitLegs.every((l) => l.status === 'verified' || l.status === 'paid')) {
+      return;
+    }
 
-    if (totalAllocated < totalAmount || !isAllPaid) return;
-
-    const totalFee = splitLegs.reduce((s, l) => s + calculatePOSFee(l.method, l.amount), 0);
-    const net = calculateNetSettlement(totalAmount, totalFee);
+    const totalFee = splitLegs.reduce((s, l) => s + calculateAdapterFee(l.method, l.amount), 0);
+    const net = Math.max(0, totalAmount - totalFee);
 
     const completedOrder: Order = {
       id: `ord-${Date.now().toString().slice(-6)}`,
@@ -273,11 +372,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       auditFlag: 'normal',
     };
 
-    speakAlert(`Split payment complete. ${totalAmount.toLocaleString()} Naira verified.`);
+    speakAlert(`Split payment complete. ${formatAmount(totalAmount)} verified.`);
     onPaymentSuccess(completedOrder);
   };
 
-  // --- Handlers for Cash Flow D ---
+  // --- Handlers for Cash Flow F ---
   const handleCompleteCash = () => {
     const completedOrder: Order = {
       id: `ord-${Date.now().toString().slice(-6)}`,
@@ -297,87 +396,64 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       auditFlag: 'cash_override',
     };
 
-    speakAlert(`Cash sale completed. ${totalAmount.toLocaleString()} Naira recorded in register.`);
+    speakAlert(`Cash sale completed. ${formatAmount(totalAmount)} recorded in register.`);
     onPaymentSuccess(completedOrder);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
         {/* Modal Top Bar */}
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
           <div>
-            <div className="text-xs uppercase font-bold text-slate-400 tracking-wider">
-              Smart POS Checkout
+            <div className="flex items-center gap-2">
+              <span className="text-xs uppercase font-bold text-slate-400 tracking-wider">
+                Smart POS Checkout
+              </span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-slate-800 text-emerald-400 border border-slate-700">
+                {countryProfile.flag} {countryProfile.name}
+              </span>
             </div>
             <div className="text-xl font-bold tracking-tight text-white flex items-center gap-2 mt-0.5">
               <span>Amount Due:</span>
-              <span className="tabular-nums text-emerald-400 font-extrabold">{formatNaira(totalAmount)}</span>
+              <span className="tabular-nums text-emerald-400 font-extrabold">{formatAmount(totalAmount)}</span>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1 rounded-md transition-colors"
+            className="text-slate-400 hover:text-white p-1 rounded-md transition-colors cursor-pointer"
             aria-label="Close checkout"
           >
             <X className="w-6 h-6" />
           </button>
         </div>
 
-        {/* Channel Selector Pills */}
+        {/* Dynamic Channel Selector Pills based on activeAdapters */}
         <div className="p-3 bg-slate-100 border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-          <button
-            type="button"
-            onClick={() => setMethod('moniepoint_pos')}
-            className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-              method === 'moniepoint_pos'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-white text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <CreditCard className="w-3.5 h-3.5" />
-            <span>Moniepoint POS</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMethod('opay_pos')}
-            className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-              method === 'opay_pos'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-white text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <CreditCard className="w-3.5 h-3.5" />
-            <span>OPay POS</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMethod('bank_transfer')}
-            className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-              method === 'bank_transfer'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'bg-white text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <Building2 className="w-3.5 h-3.5" />
-            <span>Instant Transfer</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMethod('cash')}
-            className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
-              method === 'cash'
-                ? 'bg-slate-800 text-white shadow-xs'
-                : 'bg-white text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            <Banknote className="w-3.5 h-3.5" />
-            <span>Cash Tender</span>
-          </button>
+          {activeAdapters.map((adapter) => {
+            const isSelected = method === adapter.id;
+            return (
+              <button
+                key={adapter.id}
+                type="button"
+                onClick={() => setMethod(adapter.id as PaymentMethod)}
+                className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                  isSelected
+                    ? 'text-white shadow-xs'
+                    : 'bg-white text-slate-700 hover:bg-slate-200'
+                }`}
+                style={isSelected ? { backgroundColor: adapter.accentColor } : {}}
+              >
+                {adapter.category === 'mobile_money' && <Smartphone className="w-3.5 h-3.5" />}
+                {adapter.category === 'pos_terminal' && <CreditCard className="w-3.5 h-3.5" />}
+                {adapter.category === 'card_gateway' && <CreditCard className="w-3.5 h-3.5" />}
+                {adapter.category === 'bank_transfer' && <Building2 className="w-3.5 h-3.5" />}
+                {adapter.category === 'cash' && <Banknote className="w-3.5 h-3.5" />}
+                <span>{adapter.name}</span>
+              </button>
+            );
+          })}
 
           <button
             type="button"
@@ -437,7 +513,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     }`}
                   >
                     <div className="text-xs font-bold">1. Amount Locked</div>
-                    <div className="text-[11px] mt-1 font-mono tabular-nums">{formatNaira(totalAmount)}</div>
+                    <div className="text-[11px] mt-1 font-mono tabular-nums">{formatAmount(totalAmount)}</div>
                   </div>
 
                   <div
@@ -448,172 +524,315 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     }`}
                   >
                     <div className="text-xs font-bold">2. Card / PIN</div>
-                    <div className="text-[11px] mt-1">
-                      {posStep === 1 && 'Waiting for tap...'}
-                      {posStep >= 2 && 'Card Inserted & Verified'}
+                    <div className="text-[11px] mt-1 text-slate-500">
+                      {posStep >= 2 ? 'Card Inserted' : 'Awaiting Tap'}
                     </div>
                   </div>
 
                   <div
                     className={`p-3 rounded-lg border text-center transition-all ${
-                      posStep === 3
+                      posStep >= 3
                         ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
                         : 'bg-slate-50 border-slate-200 text-slate-400'
                     }`}
                   >
-                    <div className="text-xs font-bold">3. Webhook Confirmed</div>
-                    <div className="text-[11px] mt-1">
-                      {posStep === 3 ? 'Auto-Settled' : 'Awaiting Switch'}
+                    <div className="text-xs font-bold">3. Switch Approved</div>
+                    <div className="text-[11px] mt-1 text-slate-500">
+                      {posStep >= 3 ? 'Webhook Confirmed' : 'Waiting Switch'}
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Status Message */}
-              {posStep < 3 ? (
-                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3">
-                  <Loader2 className="w-5 h-5 text-amber-600 animate-spin shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-xs font-bold text-amber-900">
-                      Pushing {formatNaira(totalAmount)} to Physical Terminal (SN: {selectedTerminal.serialNumber})...
-                    </div>
-                    <div className="text-xs text-amber-700 mt-1">
-                      Amount is now locked on terminal screen. Cashier does not need to retype amount.
-                      Anti-Fake Alert lock is active until webhook fires.
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-3">
-                  <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-xs font-bold text-emerald-900">
-                      Payment Approved & Settled via Webhook!
-                    </div>
-                    <div className="text-xs text-emerald-700 mt-1">
-                      Reference: <span className="font-mono font-semibold">MP_POS_20261102_88921</span> · RRN:{' '}
-                      <span className="font-mono">{generateRRN()}</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Interactive Demo Simulation Button */}
-              {posStep < 3 && (
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={handleSimulateCardApproved}
-                    className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <CheckCircle className="w-4 h-4" />
-                    <span>[Demo] Simulate Customer Card Approved</span>
-                  </button>
-                  <p className="text-[11px] text-center text-slate-500 mt-2">
-                    Simulates customer inserting card & entering PIN on terminal with instant webhook callback.
-                  </p>
-                </div>
-              )}
+              {/* Simulation Action Buttons */}
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={handleSimulateCardApproved}
+                  className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  <span>Simulate Customer Card Insert & PIN Approval ({formatAmount(totalAmount)})</span>
+                </button>
+                <p className="text-center text-xs text-slate-400">
+                  Sends automated payload trigger to test hardware push response without physical device.
+                </p>
+              </div>
             </div>
           )}
 
-          {/* FLOW B: Dynamic Bank Transfer (Dynamic Virtual Account) */}
-          {method === 'bank_transfer' && (
+          {/* FLOW B: Mobile Money (Safaricom M-Pesa STK Push / MTN MoMo) */}
+          {activeAdapterObj?.category === 'mobile_money' && (
             <div className="space-y-5">
-              {!transferVerified ? (
-                <>
-                  <div className="p-5 rounded-xl bg-indigo-900 text-white shadow-md relative overflow-hidden">
-                    <div className="flex items-center justify-between text-xs text-indigo-200 font-semibold mb-2">
-                      <span>DYNAMIC VIRTUAL ACCOUNT (MONIEPOINT MFB)</span>
-                      <div className="flex items-center gap-1 bg-indigo-800/80 px-2 py-0.5 rounded text-amber-300 tabular-nums">
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>Expires in {formatTimer(countdownSeconds)}</span>
-                      </div>
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="w-10 h-10 rounded-lg flex items-center justify-center text-white"
+                      style={{ backgroundColor: activeAdapterObj.accentColor }}
+                    >
+                      <Smartphone className="w-5 h-5" />
                     </div>
-
-                    <div className="my-3 text-center">
-                      <div className="text-xs text-indigo-300">Direct Customer to Transfer Exactly:</div>
-                      <div className="text-3xl font-black text-white tabular-nums tracking-tight my-1">
-                        {formatNaira(totalAmount)}
-                      </div>
-                      <div className="text-xs text-indigo-200">Bank: Moniepoint Microfinance Bank</div>
-                    </div>
-
-                    <div className="bg-white/10 p-3 rounded-lg flex items-center justify-between mt-4">
-                      <div>
-                        <div className="text-[10px] text-indigo-300 uppercase tracking-wider font-semibold">
-                          Account Number (Dynamic)
-                        </div>
-                        <div className="text-2xl font-mono font-bold tracking-widest text-white tabular-nums">
-                          {virtualAccount}
-                        </div>
-                        <div className="text-[11px] text-indigo-200">
-                          Beneficiary: Eko Supermarket · Till #01
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleCopyAccount}
-                        className="px-3 py-1.5 bg-white text-indigo-950 font-bold text-xs rounded-md flex items-center gap-1.5 hover:bg-indigo-50 transition-colors cursor-pointer"
-                      >
-                        {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{isCopied ? 'Copied!' : 'Copy'}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     <div>
-                      <span className="font-bold">Anti-Fake Alert Shield:</span> Do NOT release goods or print receipt
-                      until the system verifies the incoming NIBSS credit payload.
+                      <h4 className="font-bold text-slate-900 text-sm">
+                        {activeAdapterObj.name}
+                      </h4>
+                      <p className="text-xs text-slate-500">
+                        Zero POS hardware required • Direct STK Push to customer's mobile phone
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs px-2.5 py-1 bg-emerald-100 text-emerald-800 font-semibold rounded-md">
+                    Daraja / MoMo Live
+                  </span>
+                </div>
+
+                {/* Customer Phone Number Input */}
+                <div className="pt-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Customer Mobile Number:
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span className="px-3 py-2 bg-slate-200 text-slate-700 rounded-lg font-mono font-bold text-xs">
+                      {countryProfile.phonePrefix}
+                    </span>
+                    <input
+                      type="tel"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder={countryProfile.phonePlaceholder}
+                      className="flex-1 px-3 py-2 text-sm font-bold font-mono border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleDispatchStkPush}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Send STK Prompt</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* STK Push State Machine / Interactive Phone Simulation */}
+              {stkState === 'prompt_dispatched' && (
+                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-3 text-emerald-900">
+                  <Loader2 className="w-5 h-5 animate-spin text-emerald-600 shrink-0" />
+                  <div className="text-xs">
+                    <div className="font-bold">Prompt dispatched to {countryProfile.phonePrefix} {customerPhone}</div>
+                    <div className="text-emerald-700">Awaiting customer to view SIM Toolkit popup...</div>
+                  </div>
+                </div>
+              )}
+
+              {(stkState === 'pin_modal' || stkState === 'verifying') && (
+                <div className="p-5 bg-slate-900 text-white rounded-2xl shadow-xl border border-slate-800 space-y-4 animate-in fade-in zoom-in-95">
+                  <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-800">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span className="font-bold text-slate-300">
+                        SIM Toolkit Simulation • {activeAdapterObj.brandName}
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-slate-500 font-mono">STK-USSD v3.1</span>
+                  </div>
+
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-center space-y-2">
+                    <div className="text-xs text-slate-400 uppercase font-semibold">
+                      Payment Authorization Request
+                    </div>
+                    <div className="text-lg font-black text-emerald-400 tabular-nums">
+                      {formatAmount(totalAmount)}
+                    </div>
+                    <div className="text-xs text-slate-300">
+                      Do you want to pay <strong>{formatAmount(totalAmount)}</strong> to{' '}
+                      <strong>PaySync Store</strong>?
+                    </div>
+
+                    <div className="pt-2 flex justify-center items-center gap-2">
+                      <Lock className="w-4 h-4 text-slate-500" />
+                      <span className="text-xs text-slate-400">PIN:</span>
+                      <span className="font-mono text-base tracking-widest text-white">••••</span>
                     </div>
                   </div>
 
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={stkState === 'verifying'}
+                      onClick={handleSimulateCustomerPinEntry}
+                      className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
+                    >
+                      {stkState === 'verifying' ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Verifying M-Pesa / MoMo Webhook Callback...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check className="w-4 h-4" />
+                          <span>Simulate Customer Enters PIN & Authorizes Payment</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {stkState === 'idle' && (
+                <div className="p-4 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-center text-xs text-slate-500">
+                  Click <strong>"Send STK Prompt"</strong> to simulate dispatching the prompt to the customer's mobile phone.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* FLOW C: Stripe / Card Gateway */}
+          {activeAdapterObj?.id === 'stripe_card' && (
+            <div className="space-y-5">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-indigo-600 flex items-center justify-center text-white">
+                      <CreditCard className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-slate-900 text-sm">
+                        Stripe Smart Card Gateway
+                      </h4>
+                      <p className="text-xs text-slate-500">
+                        Supports Visa, Mastercard, Apple Pay & Contactless NFC Readers
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs px-2.5 py-1 bg-indigo-100 text-indigo-800 font-semibold rounded-md">
+                    3D-Secure 2.0
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 pt-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Cardholder Name</label>
+                    <input
+                      type="text"
+                      value={cardHolder}
+                      onChange={(e) => setCardHolder(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg text-slate-900 font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Card Number</label>
+                    <input
+                      type="text"
+                      value={cardNumber}
+                      onChange={(e) => setCardNumber(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg text-slate-900 font-mono font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSimulateStripeCard}
+                disabled={cardProcessingState !== 'ready'}
+                className="w-full py-3.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+              >
+                {cardProcessingState === 'tapping' && <Loader2 className="w-4 h-4 animate-spin" />}
+                {cardProcessingState === 'authorizing' && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>
+                  {cardProcessingState === 'ready' && `Simulate Contactless Card Tap (${formatAmount(totalAmount)})`}
+                  {cardProcessingState === 'tapping' && 'Communicating with Card Reader...'}
+                  {cardProcessingState === 'authorizing' && 'Processing 3D-Secure with Visa...'}
+                  {cardProcessingState === 'success' && 'PaymentIntent Confirmed!'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* FLOW D: Instant Bank Transfer (Dynamic Virtual Account) */}
+          {(activeAdapterObj?.category === 'bank_transfer' || method === 'bank_transfer') && (
+            <div className="space-y-6">
+              <div className="p-4 rounded-xl bg-purple-50 border border-purple-200 flex items-center justify-between">
+                <div>
+                  <div className="text-xs uppercase font-bold text-purple-700 tracking-wider">
+                    {activeAdapterObj?.name || 'Dynamic Virtual NUBAN Account'}
+                  </div>
+                  <div className="text-2xl font-black font-mono tracking-wider text-purple-950 mt-1">
+                    {virtualAccount}
+                  </div>
+                  <div className="text-xs text-purple-800 mt-0.5">
+                    Assigned Bank: <strong>{verifiedSender.bank}</strong> • Name: <strong>PaySync / Counter 1</strong>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCopyAccount}
+                  className="p-2.5 bg-white border border-purple-300 hover:bg-purple-100 text-purple-800 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  {isCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                  <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              {/* Expiry Timer & Auto Listener Status */}
+              <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-slate-500" />
+                  <span className="text-slate-600">Dynamic Account Expires in:</span>
+                  <span className="font-mono font-bold text-slate-900 tabular-nums">
+                    {formatTimer(countdownSeconds)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-emerald-700 font-semibold">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>Real-Time Switch Listener Active</span>
+                </div>
+              </div>
+
+              {/* Simulation button for demo */}
+              {!transferVerified ? (
+                <div className="space-y-3">
                   <button
                     type="button"
-                    onClick={handleSimulateCustomerTransfer}
-                    className="w-full py-3.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+                    onClick={handleSimulateTransferReceived}
+                    className="w-full py-3.5 px-4 bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-95"
                   >
-                    <CheckCircle className="w-4 h-4" />
-                    <span>[Demo] Simulate Customer Transfer Webhook</span>
+                    <Building2 className="w-4 h-4" />
+                    <span>Simulate Inward Bank Transfer Credit ({formatAmount(totalAmount)})</span>
                   </button>
-                  <p className="text-[11px] text-center text-slate-500">
-                    Triggers voice announcement and completes order with NIBSS Session ID.
+                  <p className="text-center text-xs text-slate-400">
+                    Triggers webhook simulation to test the instant switch listener without genuine funds.
                   </p>
-                </>
+                </div>
               ) : (
-                <div className="space-y-4">
-                  <div className="p-5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 space-y-3">
-                    <div className="flex items-center gap-2 text-emerald-700 font-bold text-sm">
-                      <CheckCircle className="w-5 h-5 text-emerald-600" />
-                      <span>Transfer Verified & Credit Confirmed!</span>
-                    </div>
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 space-y-3">
+                  <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
+                    <CheckCircle className="w-5 h-5 text-emerald-600" />
+                    <span>Payment Received & Cryptographically Verified!</span>
+                  </div>
 
-                    <div className="grid grid-cols-2 gap-3 text-xs pt-1 border-t border-emerald-200">
-                      <div>
-                        <span className="text-slate-500">Sender Name:</span>
-                        <div className="font-bold text-slate-900">{verifiedSender.name}</div>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Sender Bank:</span>
-                        <div className="font-bold text-slate-900">{verifiedSender.bank}</div>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Amount Received:</span>
-                        <div className="font-extrabold text-emerald-800 text-sm tabular-nums">
-                          {formatNaira(totalAmount)}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Retrieval Ref (RRN):</span>
-                        <div className="font-mono text-slate-800">{verifiedSender.rrn}</div>
+                  <div className="grid grid-cols-2 gap-2 text-xs bg-white p-3 rounded-lg border border-emerald-200">
+                    <div>
+                      <span className="text-slate-500">Sender Name:</span>
+                      <div className="font-bold text-slate-900">{verifiedSender.name}</div>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Sender Bank:</span>
+                      <div className="font-bold text-slate-900">{verifiedSender.bank}</div>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Amount Received:</span>
+                      <div className="font-extrabold text-emerald-800 text-sm tabular-nums">
+                        {formatAmount(totalAmount)}
                       </div>
                     </div>
-
-                    <div className="text-[10px] text-slate-500 break-all pt-1 border-t border-emerald-200">
-                      <span>NIBSS Session ID: </span>
-                      <span className="font-mono text-slate-800">{verifiedSender.sessionId}</span>
+                    <div>
+                      <span className="text-slate-500">Retrieval Ref (RRN):</span>
+                      <div className="font-mono text-slate-800">{verifiedSender.rrn}</div>
                     </div>
                   </div>
                 </div>
@@ -621,14 +840,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           )}
 
-          {/* FLOW C: Smart Split-Payment Engine */}
+          {/* FLOW E: Smart Split-Payment Engine */}
           {method === 'split' && (
             <div className="space-y-5">
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="flex items-center justify-between text-xs mb-2">
                   <span className="font-bold text-slate-700">Split Payment Allocation:</span>
                   <span className="font-semibold tabular-nums text-slate-900">
-                    Paid: {formatNaira(totalPaidInSplit)} / {formatNaira(totalAmount)}
+                    Paid: {formatAmount(totalPaidInSplit)} / {formatAmount(totalAmount)}
                   </span>
                 </div>
                 {/* Progress bar */}
@@ -641,7 +860,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 {remainingInSplit > 0 ? (
                   <div className="text-xs font-bold text-amber-700 mt-2 flex items-center justify-between">
                     <span>Partially Paid Status</span>
-                    <span className="tabular-nums">Remaining: {formatNaira(remainingInSplit)}</span>
+                    <span className="tabular-nums">Remaining: {formatAmount(remainingInSplit)}</span>
                   </div>
                 ) : (
                   <div className="text-xs font-bold text-emerald-700 mt-2 flex items-center gap-1.5">
@@ -677,14 +896,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                           className="text-xs font-semibold px-2 py-1 border border-slate-300 rounded bg-white text-slate-800"
                         >
                           <option value="cash">Cash Tender</option>
-                          <option value="moniepoint_pos">Moniepoint POS</option>
-                          <option value="opay_pos">OPay POS</option>
-                          <option value="bank_transfer">Instant Transfer</option>
+                          {activeAdapters.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))}
                         </select>
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <span className="text-xs text-slate-500">Amount: ₦</span>
+                        <span className="text-xs text-slate-500">Amount:</span>
                         <input
                           type="number"
                           value={leg.amount}
@@ -696,7 +917,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRemoveSplitLeg(leg.id)}
-                            className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
+                            className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
                             title="Remove leg"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -752,25 +973,25 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 }`}
               >
                 <CheckCircle className="w-4 h-4" />
-                <span>Complete Split Order ({formatNaira(totalAmount)})</span>
+                <span>Complete Split Order ({formatAmount(totalAmount)})</span>
               </button>
             </div>
           )}
 
-          {/* FLOW D: Physical Cash Payment */}
+          {/* FLOW F: Physical Cash Payment */}
           {method === 'cash' && (
             <div className="space-y-5">
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-500 font-medium">Bill Total:</span>
                   <span className="font-extrabold text-slate-900 text-base tabular-nums">
-                    {formatNaira(totalAmount)}
+                    {formatAmount(totalAmount)}
                   </span>
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Cash Tendered by Customer (₦):
+                    Cash Tendered by Customer ({countryProfile.symbol}):
                   </label>
                   <input
                     type="number"
@@ -782,14 +1003,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
                 {/* Quick denomination pills */}
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {[totalAmount, Math.ceil(totalAmount / 1000) * 1000, 10000, 20000, 50000].map((preset, i) => (
+                  {[
+                    totalAmount,
+                    Math.ceil(totalAmount / 500) * 500,
+                    Math.ceil(totalAmount / 1000) * 1000,
+                    5000,
+                    10000,
+                  ].map((preset, i) => (
                     <button
                       key={i}
                       type="button"
                       onClick={() => setTenderedCash(preset)}
                       className="px-2.5 py-1 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-100 rounded-md tabular-nums cursor-pointer"
                     >
-                      {formatNaira(preset)}
+                      {formatAmount(preset)}
                     </button>
                   ))}
                 </div>
@@ -803,8 +1030,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     }`}
                   >
                     {tenderedCash >= totalAmount
-                      ? formatNaira(tenderedCash - totalAmount)
-                      : `Short by ${formatNaira(totalAmount - tenderedCash)}`}
+                      ? formatAmount(tenderedCash - totalAmount)
+                      : `Short by ${formatAmount(totalAmount - tenderedCash)}`}
                   </span>
                 </div>
               </div>
@@ -820,7 +1047,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 }`}
               >
                 <CheckCircle className="w-4 h-4" />
-                <span>Confirm Cash Received ({formatNaira(totalAmount)})</span>
+                <span>Confirm Cash Received ({formatAmount(totalAmount)})</span>
               </button>
             </div>
           )}
@@ -830,7 +1057,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
           <div className="flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            <span>Anti-Fake Alert Lock: Receipts strictly locked until webhook confirmation</span>
+            <span>Anti-Fake Alert Lock: Receipts strictly locked until gateway / switch verification</span>
           </div>
           <button
             type="button"

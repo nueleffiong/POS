@@ -7,12 +7,18 @@ interface NetworkWeatherBarProps {
   rails: BankRailHealth[];
   onSimulateWebhook: () => void;
   unclaimedCount: number;
+  isOffline: boolean;
+  onToggleOffline: () => void;
+  offlineQueueCount: number;
 }
 
 export const NetworkWeatherBar: React.FC<NetworkWeatherBarProps> = ({
   rails,
   onSimulateWebhook,
   unclaimedCount,
+  isOffline,
+  onToggleOffline,
+  offlineQueueCount,
 }) => {
   const [audioActive, setAudioActiveState] = useState(getAudioEnabled());
 
@@ -79,7 +85,31 @@ export const NetworkWeatherBar: React.FC<NetworkWeatherBarProps> = ({
         </div>
 
         {/* Global Demo Action Buttons */}
-        <div className="flex items-center gap-3 shrink-0 ml-auto">
+        <div className="flex items-center gap-2.5 shrink-0 ml-auto flex-wrap sm:flex-nowrap">
+          {/* Offline Mode Toggle (Pro-Tip #2) */}
+          <button
+            type="button"
+            onClick={onToggleOffline}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold transition-all border cursor-pointer ${
+              isOffline
+                ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-xs'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+            }`}
+            title="Simulate store internet outage and local offline POS queue"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isOffline ? 'bg-slate-950 animate-ping' : 'bg-emerald-400'
+              }`}
+            />
+            <span>{isOffline ? 'Offline Mode (Active)' : 'Internet: Online'}</span>
+            {offlineQueueCount > 0 && (
+              <span className="bg-slate-900 text-amber-300 px-1.5 py-0.2 rounded-full text-[10px] font-mono">
+                {offlineQueueCount} queued
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={toggleAudio}
@@ -93,12 +123,12 @@ export const NetworkWeatherBar: React.FC<NetworkWeatherBarProps> = ({
             {audioActive ? (
               <>
                 <Volume2 className="w-3 h-3 text-emerald-400" />
-                <span>Voice Alerts: ON</span>
+                <span>Voice: ON</span>
               </>
             ) : (
               <>
                 <VolumeX className="w-3 h-3 text-slate-400" />
-                <span>Voice Alerts: Muted</span>
+                <span>Voice: Muted</span>
               </>
             )}
           </button>

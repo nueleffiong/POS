@@ -32,6 +32,8 @@ interface CashierViewProps {
   onInitiatePayment: (method: PaymentMethod | 'split') => void;
   onOpenListener: () => void;
   unclaimedTransfersCount: number;
+  isOffline?: boolean;
+  offlineQueueCount?: number;
 }
 
 const CATEGORIES: ProductCategory[] = [
@@ -58,6 +60,8 @@ export const CashierView: React.FC<CashierViewProps> = ({
   onInitiatePayment,
   onOpenListener,
   unclaimedTransfersCount,
+  isOffline = false,
+  offlineQueueCount = 0,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<ProductCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -105,6 +109,23 @@ export const CashierView: React.FC<CashierViewProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6">
+      {/* Offline Mode Banner (Pro-Tip #2) */}
+      {isOffline && (
+        <div className="mb-4 p-3 bg-amber-500 text-slate-950 font-bold rounded-xl flex items-center justify-between gap-3 text-xs shadow-xs">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-slate-950 animate-ping" />
+            <span>
+              ⚡ OFFLINE MODE ACTIVE: Internet connection disconnected.
+            </span>
+            <span className="font-normal opacity-90">
+              You can keep scanning and completing sales. Receipts generate offline reference codes and auto-sync when online.
+            </span>
+          </div>
+          <span className="bg-slate-950 text-amber-300 px-2.5 py-1 rounded-md text-[11px] font-mono shrink-0">
+            {offlineQueueCount} Sales in Local Queue
+          </span>
+        </div>
+      )}
       {/* Transfer Alert banner if customer transferred before checkout */}
       {unclaimedTransfersCount > 0 && (
         <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-3 text-xs">

@@ -17,7 +17,20 @@ export interface CartItem {
   quantity: number;
 }
 
-export type PaymentMethod = 'moniepoint_pos' | 'opay_pos' | 'bank_transfer' | 'cash';
+export type PaymentMethod =
+  | 'moniepoint_pos'
+  | 'opay_pos'
+  | 'bank_transfer'
+  | 'nibss_transfer'
+  | 'mpesa_stk'
+  | 'airtel_money'
+  | 'pesalink'
+  | 'mtn_momo'
+  | 'telecel_cash'
+  | 'ghipss_instant'
+  | 'stripe_card'
+  | 'wire_ach'
+  | 'cash';
 
 export interface SplitLeg {
   id: string;
@@ -55,6 +68,12 @@ export interface Order {
   posFee: number;
   netSettlement: number;
   auditFlag?: 'normal' | 'unmatched_transfer' | 'cash_override' | 'delayed_reversal';
+  isOffline?: boolean;
+  offlineReference?: string;
+  currency?: string;
+  countryCode?: string;
+  taxRatePercent?: number;
+  paymentAdapterId?: string;
 }
 
 export interface IncomingTransfer {
@@ -78,12 +97,22 @@ export interface TerminalDevice {
   name: string;
   serialNumber: string;
   provider: 'Moniepoint' | 'OPay';
+  merchantId?: string;
   model: string;
   status: 'online' | 'busy' | 'offline';
   assignedCashier: string;
   batteryLevel: number;
   firmwareVersion: string;
   lastPing: number;
+}
+
+export interface BranchConfig {
+  id: string;
+  name: string;
+  monnifyContractCode: string;
+  opayMerchantId: string;
+  whatsappAlertNumber: string;
+  requireWebhookBeforePrint: boolean;
 }
 
 export interface BankRailHealth {
