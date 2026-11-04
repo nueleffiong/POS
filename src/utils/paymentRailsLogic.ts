@@ -6,10 +6,11 @@ import {
 import { calculatePOSFee, calculateNetSettlement } from './reconciliation';
 
 export interface IncomingWebhookRequest {
-  endpoint: '/api/v1/webhooks/monnify' | '/api/v1/webhooks/opay';
+  endpoint: '/api/v1/webhooks/monnify' | '/api/v1/webhooks/opay' | '/api/v1/webhooks/squad';
   headers: {
     'monnify-signature'?: string;
     'opay-rsa-signature'?: string;
+    'x-squad-signature'?: string;
   };
   payload: {
     session_id: string;
@@ -18,7 +19,7 @@ export interface IncomingWebhookRequest {
     sender_name: string;
     sender_bank: string;
     invoice_id?: string;
-    channel?: 'moniepoint_pos' | 'opay_pos' | 'nip_transfer';
+    channel?: 'moniepoint_pos' | 'opay_pos' | 'squad_pos' | 'nip_transfer';
   };
 }
 
@@ -36,12 +37,17 @@ export interface WebhookProcessResult {
  * and validates the incoming cryptographic signature header.
  */
 export function computeSimulatedSignature(
-  provider: 'moniepoint' | 'opay',
+  provider: 'moniepoint' | 'opay' | 'squad',
   sessionId: string,
   rrn: string,
   amount: number
 ): string {
-  const prefix = provider === 'moniepoint' ? 'hmac_sha512_' : 'rsa_sha256_';
+  const prefix =
+    provider === 'moniepoint'
+      ? 'hmac_sha512_'
+      : provider === 'opay'
+      ? 'rsa_sha256_'
+      : 'hmac_sha512_';
   const raw = `${sessionId}:${rrn}:${amount}`;
   let hash = 0;
   for (let i = 0; i < raw.length; i++) {
@@ -49,17 +55,22 @@ export function computeSimulatedSignature(
     hash |= 0;
   }
   const hex = Math.abs(hash).toString(16).padStart(8, '0');
-  return `${prefix}${hex}_verified_sig_99281a`;
+  const tag = provider === 'squad' ? '_squad_verified' : '_verified_sig_99281a';
+  return `${prefix}${hex}${tag}`;
 }
 
 export function verifyWebhookSignature(
-  endpoint: '/api/v1/webhooks/monnify' | '/api/v1/webhooks/opay',
+  endpoint: '/api/v1/webhooks/monnify' | '/api/v1/webhooks/opay' | '/api/v1/webhooks/squad',
   headers: IncomingWebhookRequest['headers']
 ): { valid: boolean; signatureUsed: string } {
   if (endpoint === '/api/v1/webhooks/monnify') {
     const sig = headers['monnify-signature'] || '';
     const valid = sig.startsWith('hmac_sha512_') && sig.length >= 20;
     return { valid, signatureUsed: sig || 'MISSING_MONNIFY_SIGNATURE' };
+  } else if (endpoint === '/api/v1/webhooks/squad') {
+    const sig = headers['x-squad-signature'] || '';
+    const valid = sig.startsWith('hmac_sha512_') && sig.length >= 20;
+    return { valid, signatureUsed: sig || 'MISSING_SQUAD_SIGNATURE' };
   } else {
     const sig = headers['opay-rsa-signature'] || '';
     const valid = sig.startsWith('rsa_sha256_') && sig.length >= 20;
@@ -77,8 +88,12 @@ export function processWebhookEndpointRequest(
   req: IncomingWebhookRequest,
   existingEvents: WebhookEventRecord[]
 ): WebhookProcessResult {
-  const provider: 'moniepoint' | 'opay' =
-    req.endpoint === '/api/v1/webhooks/monnify' ? 'moniepoint' : 'opay';
+  const provider: 'moniepoint' | 'opay' | 'squad' =
+    req.endpoint === '/api/v1/webhooks/squad'
+      ? 'squad'
+      : req.endpoint === '/api/v1/webhooks/monnify'
+      ? 'moniepoint'
+      : 'opay';
 
   // Step 1: Security Header Check
   const sigCheck = verifyWebhookSignature(req.endpoint, req.headers);
@@ -87,8 +102,10 @@ export function processWebhookEndpointRequest(
       ? 'opay_pos'
       : req.payload.channel === 'moniepoint_pos'
       ? 'moniepoint_pos'
+      : req.payload.channel === 'squad_pos'
+      ? 'squad_pos'
       : 'bank_transfer';
-  const fee = calculatePOSFee(feeMethod, req.payload.amount);
+  const fee = calculatePOSFee(feeMethod as any, req.payload.amount);
   const netAmount = calculateNetSettlement(req.payload.amount, fee);
 
   if (!sigCheck.valid) {
@@ -119,6 +136,8 @@ export function processWebhookEndpointRequest(
       reason:
         provider === 'moniepoint'
           ? 'Invalid or missing monnify-signature (HMAC-SHA512 verification failed).'
+          : provider === 'squad'
+          ? 'Invalid or missing x-squad-signature (Squad GTCO HMAC-SHA512 check failed).'
           : 'Invalid or missing opay-rsa-signature (OPay RSA cryptographic check failed).',
       record: rejectedRecord,
       realtimeBroadcastTriggered: false,
@@ -186,7 +205,12 @@ export function processWebhookEndpointRequest(
     created_at: Date.now(),
   };
 
-  const providerLabel = provider === 'moniepoint' ? 'Moniepoint' : 'OPay';
+  const providerLabel =
+    provider === 'moniepoint'
+      ? 'Moniepoint'
+      : provider === 'squad'
+      ? 'Squad (by GTCO)'
+      : 'OPay';
   return {
     accepted: true,
     httpStatus: 200,
@@ -211,6 +235,10 @@ export function validateGatewaySettings(config: GatewaySettingsConfig): {
     if (!config.monnifyContractCode || config.monnifyContractCode.trim().length < 6) {
       return { valid: false, error: 'Monnify Contract Code must be at least 6 characters.' };
     }
+  } else if (config.primaryPartner === 'squad_gtco') {
+    if (!config.squadMerchantId || config.squadMerchantId.trim().length < 5) {
+      return { valid: false, error: 'Squad Merchant ID must be at least 5 characters.' };
+    }
   } else {
     if (!config.opayMerchantId || config.opayMerchantId.trim().length < 6) {
       return { valid: false, error: 'OPay Merchant ID must be at least 6 characters.' };
@@ -220,7 +248,7 @@ export function validateGatewaySettings(config: GatewaySettingsConfig): {
 }
 
 export function validateNewTerminalBinding(
-  provider: 'Moniepoint' | 'OPay',
+  provider: 'Moniepoint' | 'OPay' | 'Squad GTCO' | string,
   serialNumber: string,
   assignedCounter: string,
   existingTerminals: TerminalDevice[]

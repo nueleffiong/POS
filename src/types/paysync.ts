@@ -216,6 +216,8 @@ export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'USD';
 export type PaymentMethod =
   | 'moniepoint_pos'
   | 'opay_pos'
+  | 'squad_pos'
+  | 'squad_transfer'
   | 'bank_transfer'
   | 'nibss_transfer'
   | 'mpesa_stk'
@@ -281,7 +283,7 @@ export interface IncomingTransfer {
   senderBank: string;
   senderAccountMasked: string;
   destinationAccount: string;
-  channel: 'moniepoint_pos' | 'opay_pos' | 'nip_transfer';
+  channel: 'moniepoint_pos' | 'opay_pos' | 'squad_pos' | 'nip_transfer';
   timestamp: number;
   status: 'unclaimed' | 'linked';
   linkedReceiptId?: string;
@@ -392,7 +394,7 @@ export interface TerminalDevice {
   id: string;
   name: string;
   serialNumber: string;
-  provider: 'Moniepoint' | 'OPay';
+  provider: 'Moniepoint' | 'OPay' | 'Squad GTCO' | string;
   merchantId?: string;
   model: string;
   status: 'online' | 'busy' | 'offline';
@@ -485,7 +487,7 @@ export interface CustomerRetentionProfile {
   lastOfferSentAt?: number;
 }
 
-export type SettlementPartner = 'moniepoint_monnify' | 'opay_business';
+export type SettlementPartner = 'moniepoint_monnify' | 'opay_business' | 'squad_gtco';
 export type VirtualAccountMode = 'dynamic_checkout' | 'static_counter';
 
 export interface GatewaySettingsConfig {
@@ -494,6 +496,8 @@ export interface GatewaySettingsConfig {
   rcNumber: string;
   monnifyContractCode: string;
   opayMerchantId: string;
+  squadMerchantId?: string;
+  squadApiKey?: string;
   virtualAccountMode: VirtualAccountMode;
   staticAccountNumber: string;
   staticBankName: string;
@@ -504,8 +508,8 @@ export interface GatewaySettingsConfig {
 
 export interface WebhookEventRecord {
   id: string;
-  endpoint: '/api/v1/webhooks/monnify' | '/api/v1/webhooks/opay';
-  provider: 'moniepoint' | 'opay';
+  endpoint: '/api/v1/webhooks/monnify' | '/api/v1/webhooks/opay' | '/api/v1/webhooks/squad';
+  provider: 'moniepoint' | 'opay' | 'squad';
   session_id: string;
   rrn: string;
   amount: number;

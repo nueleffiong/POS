@@ -78,10 +78,28 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   // Flow A: POS Terminal state machine: 1 = locked, 2 = card inserted, 3 = confirmed
   const [posStep, setPosStep] = useState<1 | 2 | 3>(1);
-  const [selectedTerminal, setSelectedTerminal] = useState<TerminalDevice>(
-    terminals.find((t) => (method === 'opay_pos' ? t.provider === 'OPay' : t.provider === 'Moniepoint')) ||
+  const [selectedTerminal, setSelectedTerminal] = useState<TerminalDevice>(() => {
+    if (method === 'squad_pos') {
+      return terminals.find((t) => t.provider === 'Squad GTCO') || terminals[0];
+    }
+    return (
+      terminals.find((t) => (method === 'opay_pos' ? t.provider === 'OPay' : t.provider === 'Moniepoint')) ||
       terminals[0]
-  );
+    );
+  });
+
+  useEffect(() => {
+    if (method === 'squad_pos') {
+      const match = terminals.find((t) => t.provider === 'Squad GTCO');
+      if (match) setSelectedTerminal(match);
+    } else if (method === 'opay_pos') {
+      const match = terminals.find((t) => t.provider === 'OPay');
+      if (match) setSelectedTerminal(match);
+    } else if (method === 'moniepoint_pos') {
+      const match = terminals.find((t) => t.provider === 'Moniepoint');
+      if (match) setSelectedTerminal(match);
+    }
+  }, [method, terminals]);
 
   // Flow B: Mobile Money (Safaricom M-Pesa / MTN MoMo / Airtel / Telecel) State
   const [customerPhone, setCustomerPhone] = useState(countryProfile.phonePlaceholder);
@@ -471,22 +489,26 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
         {/* Modal Dynamic Content */}
         <div className="p-6 overflow-y-auto flex-1">
-          {/* FLOW A: POS Terminal Push (Moniepoint or OPay) */}
-          {(method === 'moniepoint_pos' || method === 'opay_pos') && (
+          {/* FLOW A: POS Terminal Push (Moniepoint, OPay, or Squad GTCO) */}
+          {(method === 'moniepoint_pos' || method === 'opay_pos' || method === 'squad_pos') && (
             <div className="space-y-6">
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div
                       className={`w-10 h-10 rounded-lg flex items-center justify-center text-white ${
-                        method === 'opay_pos' ? 'bg-emerald-600' : 'bg-blue-600'
+                        method === 'squad_pos'
+                          ? 'bg-orange-600'
+                          : method === 'opay_pos'
+                          ? 'bg-emerald-600'
+                          : 'bg-blue-600'
                       }`}
                     >
                       <CreditCard className="w-5 h-5" />
                     </div>
                     <div>
                       <h4 className="font-bold text-slate-900 text-sm">
-                        Push to {method === 'opay_pos' ? 'OPay Smart POS' : 'Moniepoint Terminal'}
+                        Push to {method === 'squad_pos' ? 'Squad by GTCO Smart POS' : method === 'opay_pos' ? 'OPay Smart POS' : 'Moniepoint Terminal'}
                       </h4>
                       <p className="text-xs text-slate-500">
                         Target Device: {selectedTerminal.serialNumber} ({selectedTerminal.name})
@@ -549,7 +571,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <button
                   type="button"
                   onClick={handleSimulateCardApproved}
-                  className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+                  className={`w-full py-3.5 px-4 text-white font-bold text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-95 ${
+                    method === 'squad_pos'
+                      ? 'bg-orange-600 hover:bg-orange-700'
+                      : method === 'opay_pos'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
                 >
                   <CreditCard className="w-4 h-4" />
                   <span>Simulate Customer Card Insert & PIN Approval ({formatAmount(totalAmount)})</span>

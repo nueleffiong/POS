@@ -83,6 +83,9 @@ export const PaymentRailsHardwareHub: React.FC = () => {
   const [opayMerchantId, setOpayMerchantId] = useState(
     gatewaySettings.opayMerchantId
   );
+  const [squadMerchantId, setSquadMerchantId] = useState(
+    gatewaySettings.squadMerchantId || 'SQD-M-882910'
+  );
   const [virtualAccountMode, setVirtualAccountMode] = useState<VirtualAccountMode>(
     gatewaySettings.virtualAccountMode
   );
@@ -98,7 +101,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
 
   // Section B: Terminal Binding & 3-Step ₦10 Test Push state
   const [addTerminalModalOpen, setAddTerminalModalOpen] = useState(false);
-  const [newTermProvider, setNewTermProvider] = useState<'Moniepoint' | 'OPay'>(
+  const [newTermProvider, setNewTermProvider] = useState<'Moniepoint' | 'OPay' | 'Squad GTCO'>(
     'Moniepoint'
   );
   const [newTermSn, setNewTermSn] = useState('MP-8839455');
@@ -140,6 +143,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
       rcNumber,
       monnifyContractCode,
       opayMerchantId,
+      squadMerchantId,
       virtualAccountMode,
     };
 
@@ -159,15 +163,20 @@ export const PaymentRailsHardwareHub: React.FC = () => {
         rcNumber,
         monnifyContractCode,
         opayMerchantId,
+        squadMerchantId,
         virtualAccountMode,
         isWebhookVerified: true,
         lastVerifiedAt: Date.now(),
       });
       verifyWebhookConnection();
       setIsVerifyingHandshake(false);
-      setHandshakeBannerMessage(
-        'Webhook connection active with Monnify API sandbox.'
-      );
+      const partnerLabel =
+        primaryPartner === 'squad_gtco'
+          ? 'Squad (by GTCO) API sandbox (GTBank Direct Settlement Switch).'
+          : primaryPartner === 'opay_business'
+          ? 'OPay Business API sandbox.'
+          : 'Monnify API sandbox.';
+      setHandshakeBannerMessage(`Webhook connection active with ${partnerLabel}`);
     }, 650);
   };
 
@@ -276,6 +285,33 @@ export const PaymentRailsHardwareHub: React.FC = () => {
         sender_bank: 'OPay Digital Services',
         invoice_id: `INV-NG-${Math.floor(1000 + Math.random() * 9000)}`,
         channel: 'opay_pos',
+      },
+    });
+
+    setLastWebhookFeedback({
+      accepted: res.accepted,
+      httpStatus: res.httpStatus,
+      message: `${res.httpStatus} OK — ${res.reason}`,
+    });
+  };
+
+  const handleSimulateSquadWebhook = () => {
+    const session = generateSessionId();
+    const rrn = generateRRN();
+    const amt = 32500;
+    const sig = computeSimulatedSignature('squad', session, rrn, amt);
+
+    const res = triggerWebhookEndpointRequest({
+      endpoint: '/api/v1/webhooks/squad',
+      headers: { 'x-squad-signature': sig },
+      payload: {
+        session_id: session,
+        rrn,
+        amount: amt,
+        sender_name: 'Babajide Adeleke',
+        sender_bank: 'Guaranty Trust Bank (GTBank)',
+        invoice_id: `INV-NG-${Math.floor(1000 + Math.random() * 9000)}`,
+        channel: 'squad_pos',
       },
     });
 
@@ -811,6 +847,9 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                   <option value="opay_business">
                     OPay Business (OPay Merchant Aggregator & Smart POS)
                   </option>
+                  <option value="squad_gtco">
+                    Squad by GTCO (Guaranty Trust Bank Direct Clearing & Smart POS)
+                  </option>
                 </select>
                 <span className="text-[11px] text-slate-400 mt-1 block">
                   Determines default bank switch for dynamic invoice virtual accounts.
@@ -853,13 +892,15 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                 </span>
               </div>
 
-              {/* 4. Monnify Contract Code or OPay Merchant ID (masked text input + info tooltip) */}
+              {/* 4. Monnify Contract Code, Squad Merchant ID or OPay Merchant ID (masked text input + info tooltip) */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <span>
                       {primaryPartner === 'moniepoint_monnify'
                         ? 'Monnify Contract Code *'
+                        : primaryPartner === 'squad_gtco'
+                        ? 'Squad Merchant ID *'
                         : 'OPay Merchant ID *'}
                     </span>
                     <div className="relative inline-block">
@@ -869,19 +910,19 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                         onMouseEnter={() => setShowTooltip(true)}
                         onMouseLeave={() => setShowTooltip(false)}
                         className="text-blue-600 hover:text-blue-800 inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
-                        title="Copy this from your Moniepoint or OPay Business dashboard"
+                        title="Copy this from your Moniepoint, Squad, or OPay Business dashboard"
                       >
                         <Info className="w-3.5 h-3.5" />
                       </button>
                       {showTooltip && (
                         <div className="absolute left-0 bottom-full mb-1.5 w-64 p-2.5 rounded-lg bg-slate-900 text-white text-[11px] font-medium shadow-xl z-20">
-                          Copy this from your Moniepoint or OPay Business dashboard
+                          Copy this from your Moniepoint, Squad, or OPay Business dashboard
                         </div>
                       )}
                     </div>
                   </label>
                   <span className="text-[10px] text-slate-500 italic">
-                    Copy this from your Moniepoint or OPay Business dashboard
+                    Copy from provider business dashboard
                   </span>
                 </div>
 
@@ -892,11 +933,15 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                     value={
                       primaryPartner === 'moniepoint_monnify'
                         ? monnifyContractCode
+                        : primaryPartner === 'squad_gtco'
+                        ? squadMerchantId
                         : opayMerchantId
                     }
                     onChange={(e) => {
                       if (primaryPartner === 'moniepoint_monnify') {
                         setMonnifyContractCode(e.target.value);
+                      } else if (primaryPartner === 'squad_gtco') {
+                        setSquadMerchantId(e.target.value);
                       } else {
                         setOpayMerchantId(e.target.value);
                       }
@@ -904,6 +949,8 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                     placeholder={
                       primaryPartner === 'moniepoint_monnify'
                         ? 'Enter 12-digit Monnify Contract Code'
+                        : primaryPartner === 'squad_gtco'
+                        ? 'Enter Squad Merchant ID (SQD-M-...)'
                         : 'Enter OPay Merchant ID (OPM-...)'
                     }
                     className="w-full pl-3.5 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none tracking-wider"
@@ -1017,6 +1064,8 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                   <strong className="text-slate-800 font-mono">
                     {primaryPartner === 'moniepoint_monnify'
                       ? 'HMAC-SHA512 (monnify-signature)'
+                      : primaryPartner === 'squad_gtco'
+                      ? 'HMAC-SHA512 (x-squad-signature)'
                       : 'RSA-SHA256 (opay-rsa-signature)'}
                   </strong>
                 </span>
@@ -1176,16 +1225,24 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                         <div className="flex items-center gap-2.5">
                           <div
                             className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-white text-xs shadow-xs ${
-                              term.provider === 'Moniepoint'
+                              term.provider === 'Squad GTCO'
+                                ? 'bg-[#EA580C]'
+                                : term.provider === 'Moniepoint'
                                 ? 'bg-[#0357EE]'
                                 : 'bg-[#00B875]'
                             }`}
                           >
-                            {term.provider === 'Moniepoint' ? 'MP' : 'OP'}
+                            {term.provider === 'Squad GTCO'
+                              ? 'SQ'
+                              : term.provider === 'Moniepoint'
+                              ? 'MP'
+                              : 'OP'}
                           </div>
                           <div>
                             <div className="font-bold text-slate-900">
-                              {term.provider === 'Moniepoint'
+                              {term.provider === 'Squad GTCO'
+                                ? 'Squad by GTCO POS'
+                                : term.provider === 'Moniepoint'
                                 ? 'Moniepoint POS'
                                 : 'OPay Smart POS'}
                             </div>
@@ -1274,7 +1331,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                     BACKEND WEBHOOK & IDEMPOTENCY ENGINE
                   </span>
                   <span className="text-[11px] font-mono text-emerald-400">
-                    POST /api/v1/webhooks/monnify & /api/v1/webhooks/opay
+                    POST /api/v1/webhooks/{'monnify, opay, squad'}
                   </span>
                 </div>
                 <h2 className="text-base font-black text-white mt-0.5">
@@ -1300,6 +1357,14 @@ export const PaymentRailsHardwareHub: React.FC = () => {
               >
                 <Zap className="w-3.5 h-3.5" />
                 <span>Test OPay RSA 200 OK</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSimulateSquadWebhook}
+                className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>Test Squad GTCO 200 OK (₦32,500)</span>
               </button>
               <button
                 type="button"
@@ -1482,10 +1547,14 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                   aria-label="Select Provider"
                   value={newTermProvider}
                   onChange={(e) => {
-                    const next = e.target.value as 'Moniepoint' | 'OPay';
+                    const next = e.target.value as 'Moniepoint' | 'OPay' | 'Squad GTCO';
                     setNewTermProvider(next);
                     setNewTermSn(
-                      next === 'Moniepoint' ? 'MP-8839455' : 'OPAY-SPOS-9928'
+                      next === 'Squad GTCO'
+                        ? 'SQD-GTCO-8821'
+                        : next === 'Moniepoint'
+                        ? 'MP-8839455'
+                        : 'OPAY-SPOS-9928'
                     );
                     setModalPushStep(0);
                   }}
@@ -1493,6 +1562,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                 >
                   <option value="Moniepoint">Moniepoint POS</option>
                   <option value="OPay">OPay Smart POS</option>
+                  <option value="Squad GTCO">Squad by GTCO (Squad S1 Android Smart POS)</option>
                 </select>
               </div>
 

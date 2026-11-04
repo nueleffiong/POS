@@ -235,6 +235,18 @@ export const INITIAL_TERMINALS: TerminalDevice[] = [
     firmwareVersion: 'v3.0.1',
     lastPing: Date.now() - 3600000,
   },
+  {
+    id: 'term-sqd-04',
+    name: 'Squad GTCO Android POS #4',
+    serialNumber: 'SQD-GT-9912',
+    provider: 'Squad GTCO',
+    model: 'Squad S1 Android Smart POS',
+    status: 'online',
+    assignedCashier: 'Blessing Okon (Shift 1)',
+    batteryLevel: 98,
+    firmwareVersion: 'v2.8.4-GT',
+    lastPing: Date.now() - 2500,
+  },
 ];
 
 export const INITIAL_TRANSFERS: IncomingTransfer[] = [

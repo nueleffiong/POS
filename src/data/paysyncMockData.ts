@@ -639,6 +639,14 @@ export const INITIAL_WEBHOOK_LOGS: WebhookTechnicalLog[] = [
 
 export const INITIAL_BANK_HEALTH: BankRailHealth[] = [
   {
+    id: 'rail-squad-gtco',
+    rail: 'Squad by GTCO (GTBank Direct Clearing)',
+    uptime: 99.9,
+    status: 'instant',
+    note: 'Sub-2s clearing directly on GTBank core banking ledger switch.',
+    latencySeconds: 1.1,
+  },
+  {
     id: 'rail-opay',
     rail: 'OPay Instant NIP Transfers',
     uptime: 99.8,
@@ -700,6 +708,20 @@ export const INITIAL_TERMINALS: TerminalDevice[] = [
     batteryLevel: 88,
     firmwareVersion: 'v3.9.0-OP',
     lastPing: Date.now() - 6500,
+  },
+  {
+    id: 'term-sqd-04',
+    name: 'Squad GTCO Android POS #4',
+    serialNumber: 'SQD-GT-9912',
+    provider: 'Squad GTCO',
+    merchantId: 'SQD-M-882910',
+    model: 'Squad S1 Android Smart POS',
+    status: 'online',
+    assignedCashier: 'Blessing Okon (Shift 1)',
+    assignedCounter: 'Checkout Counter 3 (Quick Transfer Till)',
+    batteryLevel: 98,
+    firmwareVersion: 'v2.8.4-GT',
+    lastPing: Date.now() - 2500,
   },
   {
     id: 'term-mp-03',

@@ -232,7 +232,7 @@ interface PaySyncContextType {
 
   // Terminals & Hardware
   terminals: TerminalDevice[];
-  bindTerminal: (name: string, sn: string, provider: 'Moniepoint' | 'OPay', merchantId?: string, counter?: string) => void;
+  bindTerminal: (name: string, sn: string, provider: 'Moniepoint' | 'OPay' | 'Squad GTCO' | string, merchantId?: string, counter?: string) => void;
   removeTerminal: (terminalId: string) => void;
 
   // Bank Health & Webhook Simulator
@@ -1551,22 +1551,31 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const bindTerminal = (
     name: string,
     sn: string,
-    provider: 'Moniepoint' | 'OPay',
+    provider: 'Moniepoint' | 'OPay' | 'Squad GTCO' | string,
     merchantId?: string,
     counter: string = 'Checkout Counter #03'
   ) => {
+    const isSquad = provider === 'Squad GTCO';
+    const isMonie = provider === 'Moniepoint';
+    const defaultMid = isSquad ? 'SQD-M-882910' : isMonie ? 'MN-99021-NG' : 'OP-M-88912';
+    const defaultModel = isSquad
+      ? 'Squad S1 Android Smart POS'
+      : isMonie
+      ? 'Moniepoint Smart POS Android 11'
+      : 'OPay Omni Smart Q2';
+
     const device: TerminalDevice = {
       id: `term-${Date.now()}`,
       name,
       serialNumber: sn,
       provider,
-      merchantId: merchantId || (provider === 'Moniepoint' ? 'MN-99021-NG' : 'OP-M-88912'),
-      model: provider === 'Moniepoint' ? 'Moniepoint Smart POS Android 11' : 'OPay Omni Smart Q2',
+      merchantId: merchantId || defaultMid,
+      model: defaultModel,
       status: 'online',
       assignedCashier: 'Blessing Okon (Shift 1)',
       assignedCounter: counter,
       batteryLevel: 100,
-      firmwareVersion: 'v4.22.0',
+      firmwareVersion: isSquad ? 'v2.8.4-GT' : 'v4.22.0',
       lastPing: Date.now(),
     };
     setTerminals((prev) => [...prev, device]);

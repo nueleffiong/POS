@@ -20,6 +20,8 @@ export interface CartItem {
 export type PaymentMethod =
   | 'moniepoint_pos'
   | 'opay_pos'
+  | 'squad_pos'
+  | 'squad_transfer'
   | 'bank_transfer'
   | 'nibss_transfer'
   | 'mpesa_stk'
@@ -85,7 +87,7 @@ export interface IncomingTransfer {
   senderBank: string;
   senderAccountMasked: string;
   destinationAccount: string;
-  channel: 'moniepoint_pos' | 'opay_pos' | 'nip_transfer';
+  channel: 'moniepoint_pos' | 'opay_pos' | 'squad_pos' | 'nip_transfer';
   timestamp: number;
   status: 'unclaimed' | 'linked';
   linkedReceiptId?: string;
@@ -96,7 +98,7 @@ export interface TerminalDevice {
   id: string;
   name: string;
   serialNumber: string;
-  provider: 'Moniepoint' | 'OPay';
+  provider: 'Moniepoint' | 'OPay' | 'Squad GTCO' | string;
   merchantId?: string;
   model: string;
   status: 'online' | 'busy' | 'offline';
