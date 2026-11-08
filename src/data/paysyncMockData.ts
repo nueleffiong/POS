@@ -871,6 +871,22 @@ export const STAFF_ROLE_TEMPLATES: Record<StaffRole, StaffRoleDefinition> = {
     requiresPin: true,
     canOverrideSupervisor: true,
   },
+  manager: {
+    role: 'manager',
+    title: 'Branch Manager',
+    description: 'Full operational control over local branch inventory, staff shifts, cash float reconciliations, and floor overrides.',
+    badgeBg: 'bg-blue-50 border-blue-200 text-blue-700',
+    badgeText: 'Branch Manager',
+    permissions: [
+      'All Cashier & Supervisor permissions',
+      'Local branch inventory and restock management',
+      'Cash drawer float opening & closing audits',
+      'Branch staff scheduling and shift performance',
+      'Supervisor 4-digit PIN override authority',
+    ],
+    requiresPin: true,
+    canOverrideSupervisor: true,
+  },
   stock_manager: {
     role: 'stock_manager',
     title: 'Stock Manager',

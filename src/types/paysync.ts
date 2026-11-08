@@ -4,7 +4,10 @@ export type AppRoute =
   | '/app/signup'
   | '/app/forgot-password'
   | '/app/dashboard'
-  | '/app/dashboard/settings/hardware-payments';
+  | '/app/pos'
+  | '/app/dashboard/settings/hardware-payments'
+  | '/app/dashboard/settings/regional-setup'
+  | '/app/dashboard/settings/team-roles';
 
 export type ActiveModule =
   | 'landing'
@@ -13,6 +16,8 @@ export type ActiveModule =
   | 'bookkeeping'
   | 'owner'
   | 'hardware_hub'
+  | 'regional_setup'
+  | 'team_roles'
   | 'billing'
   | 'copilot'
   | 'admin'
@@ -109,7 +114,7 @@ export interface Branch {
   accentColor: string;
 }
 
-export type StaffRole = 'cashier' | 'supervisor' | 'stock_manager' | 'owner';
+export type StaffRole = 'cashier' | 'supervisor' | 'manager' | 'stock_manager' | 'owner';
 
 export interface StaffRoleDefinition {
   role: StaffRole;
@@ -134,6 +139,7 @@ export interface StaffMember {
   lastActive: string;
   shiftSchedule?: string;
   salesCountToday?: number;
+  activeShiftId?: string | null;
 }
 
 export interface StockTransfer {
@@ -153,6 +159,27 @@ export interface StockTransfer {
 }
 
 export type ShiftRiskLevel = 'Low Risk' | 'Medium Risk' | 'High Priority Audit Required';
+
+export interface ShiftSession {
+  id: string;
+  cashierId: string;
+  cashierName: string;
+  branchId: string;
+  branchName: string;
+  counterName: string;
+  clockInTime: number;
+  clockOutTime?: number;
+  startingFloat: number;
+  totalCashSales: number;
+  totalTransferSales: number;
+  totalPosSales: number;
+  expectedCash?: number;
+  actualCashCounted?: number;
+  cashDiscrepancy?: number;
+  discrepancyType?: 'balanced' | 'shortage' | 'excess';
+  status: 'active' | 'closed';
+  notes?: string;
+}
 
 export interface ShiftReport {
   id: string;

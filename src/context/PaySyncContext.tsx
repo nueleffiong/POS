@@ -19,6 +19,7 @@ import {
   Branch,
   StaffMember,
   StockTransfer,
+  ShiftSession,
   ShiftReport,
   AppRoute,
   AuthUser,
@@ -110,6 +111,12 @@ import {
   processQueueItem,
   getBranchChannelTopic,
 } from '../utils/enterpriseScaleLogic';
+import {
+  canAccessRoute,
+  canAccessModule,
+  calculateShiftExpectedCash,
+  calculateShiftDiscrepancy,
+} from '../utils/rbacLogic';
 
 interface PaySyncContextType {
   // Portal & App Routing
@@ -282,9 +289,22 @@ interface PaySyncContextType {
     notes?: string;
   }) => void;
 
-  // Shift Reports
+  // Shift Reports & Drawer Float Sessions (Module 15: RBAC & Shift Management)
   shiftReports: ShiftReport[];
   closeShiftReport: (report: Omit<ShiftReport, 'id'>) => void;
+  activeShiftSession: ShiftSession | null;
+  shiftSessions: ShiftSession[];
+  startCashierShift: (params: {
+    startingFloat: number;
+    counterName?: string;
+    cashierId?: string;
+    cashierName?: string;
+  }) => ShiftSession;
+  endCashierShift: (
+    actualCashCounted: number,
+    notes?: string
+  ) => { session: ShiftSession; discrepancy: number; isBalanced: boolean };
+  isShiftActive: boolean;
 
   // Module 8: Advanced AI Intelligence Suite (Margins, Anomalies & Loyalty)
   marginThreshold: number;
@@ -339,13 +359,49 @@ interface PaySyncContextType {
 const PaySyncContext = createContext<PaySyncContextType | undefined>(undefined);
 
 export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Authentication & Session
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>({
+    id: 'stf-4',
+    name: 'Chief Emeka Okafor',
+    role: 'owner',
+    email: 'emeka@paysync.ng',
+    phone: '08028889900',
+    storeName: 'Eko Mega Supermarket Ltd',
+    branchId: 'ikeja',
+    branchName: 'Ikeja Supermarket (Main)',
+  });
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
+
   // Navigation & Routing
-  const [activeModule, setActiveModule] = useState<ActiveModule>(() => {
-    if (typeof window !== 'undefined' && window.location.pathname === '/app/dashboard/settings/hardware-payments') {
-      return 'hardware_hub';
+  const [activeModule, setActiveModuleState] = useState<ActiveModule>(() => {
+    if (typeof window !== 'undefined') {
+      if (window.location.pathname === '/app/dashboard/settings/hardware-payments') {
+        return 'hardware_hub';
+      }
+      if (window.location.pathname === '/app/dashboard/settings/regional-setup') {
+        return 'regional_setup';
+      }
+      if (window.location.pathname === '/app/dashboard/settings/team-roles') {
+        return 'team_roles';
+      }
+      if (window.location.pathname === '/app/pos') {
+        return 'cashier';
+      }
     }
     return 'cashier';
   });
+
+  const setActiveModule = (mod: ActiveModule) => {
+    if (currentUser?.role === 'cashier') {
+      const modCheck = canAccessModule(currentUser.role, mod);
+      if (!modCheck.allowed) {
+        setSyncToast(`Access Denied: ${modCheck.reason || 'Cashiers are restricted to POS checkout only.'}`);
+        setActiveModuleState('cashier');
+        return;
+      }
+    }
+    setActiveModuleState(mod);
+  };
 
   const [currentRoute, setCurrentRouteState] = useState<AppRoute>(() => {
     if (typeof window !== 'undefined') {
@@ -355,6 +411,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path === '/app/signup' ||
         path === '/app/forgot-password' ||
         path === '/app/dashboard/settings/hardware-payments' ||
+        path === '/app/dashboard/settings/regional-setup' ||
+        path === '/app/dashboard/settings/team-roles' ||
+        path === '/app/pos' ||
         path.startsWith('/app')
       ) {
         return path as AppRoute;
@@ -371,11 +430,37 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const navigateTo = (route: AppRoute, module?: ActiveModule) => {
+    // RBAC Route & Module Protection Guard:
+    if (currentUser?.role === 'cashier') {
+      const routeCheck = canAccessRoute(currentUser.role, route);
+      if (!routeCheck.allowed) {
+        setSyncToast(`Access Denied: ${routeCheck.reason || 'Cashier restricted to POS only.'}`);
+        setCurrentRoute('/app/pos');
+        setActiveModule('cashier');
+        return;
+      }
+      if (module) {
+        const modCheck = canAccessModule(currentUser.role, module);
+        if (!modCheck.allowed) {
+          setSyncToast(`Access Denied: ${modCheck.reason || 'Cashier restricted to POS only.'}`);
+          setActiveModule('cashier');
+          setCurrentRoute('/app/pos');
+          return;
+        }
+      }
+    }
+
     setCurrentRoute(route);
     if (module) {
       setActiveModule(module);
     } else if (route === '/app/dashboard/settings/hardware-payments') {
       setActiveModule('hardware_hub');
+    } else if (route === '/app/dashboard/settings/regional-setup') {
+      setActiveModule('regional_setup');
+    } else if (route === '/app/dashboard/settings/team-roles') {
+      setActiveModule('team_roles');
+    } else if (route === '/app/pos') {
+      setActiveModule('cashier');
     }
   };
 
@@ -389,12 +474,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/signup',
           '/app/forgot-password',
           '/app/dashboard',
+          '/app/pos',
           '/app/dashboard/settings/hardware-payments',
+          '/app/dashboard/settings/regional-setup',
+          '/app/dashboard/settings/team-roles',
         ].includes(path)
       ) {
         setCurrentRouteState(path);
         if (path === '/app/dashboard/settings/hardware-payments') {
           setActiveModule('hardware_hub');
+        } else if (path === '/app/dashboard/settings/regional-setup') {
+          setActiveModule('regional_setup');
+        } else if (path === '/app/dashboard/settings/team-roles') {
+          setActiveModule('team_roles');
+        } else if (path === '/app/pos') {
+          setActiveModule('cashier');
         }
       }
     };
@@ -405,19 +499,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Tenants & Multi-tenancy
   const [tenants, setTenants] = useState<TenantMerchant[]>(INITIAL_TENANTS);
   const [currentTenant, setCurrentTenant] = useState<TenantMerchant>(INITIAL_TENANTS[0]);
-
-  // Authentication & Session
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>({
-    id: 'stf-4',
-    name: 'Chief Emeka Okafor',
-    role: 'owner',
-    email: 'emeka@paysync.ng',
-    phone: '08028889900',
-    storeName: 'Eko Mega Supermarket Ltd',
-    branchId: 'ikeja',
-    branchName: 'Ikeja Supermarket (Main)',
-  });
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
 
   // Security Audit Log & Supervisor Overrides
   const [auditLogs, setAuditLogs] = useState<SecurityAuditLog[]>(INITIAL_AUDIT_LOGS);
@@ -677,8 +758,160 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setTimeout(() => setSyncToast(null), 4000);
   };
 
-  // Shift Reports
+  // Shift Reports & Active Drawer Float Sessions (Module 15: RBAC & Shift Management)
   const [shiftReports, setShiftReports] = useState<ShiftReport[]>(INITIAL_SHIFT_REPORTS);
+
+  const [activeShiftSession, setActiveShiftSession] = useState<ShiftSession | null>({
+    id: 'shf-sess-current',
+    cashierId: 'stf-1',
+    cashierName: 'Blessing Okon',
+    branchId: 'ikeja',
+    branchName: 'Ikeja Supermarket (Main)',
+    counterName: 'Checkout Counter #01',
+    clockInTime: Date.now() - 1000 * 60 * 60 * 3, // 3 hours ago
+    startingFloat: 10000,
+    totalCashSales: 13760,
+    totalTransferSales: 23400,
+    totalPosSales: 40900,
+    expectedCash: 23760,
+    status: 'active',
+  });
+
+  const [shiftSessions, setShiftSessions] = useState<ShiftSession[]>([
+    {
+      id: 'shf-sess-prev-01',
+      cashierId: 'stf-2',
+      cashierName: 'Chinedu Eze',
+      branchId: 'alaba',
+      branchName: 'Alaba Wholesale Depot',
+      counterName: 'Depot Bulk Desk #01',
+      clockInTime: Date.now() - 1000 * 60 * 60 * 8,
+      clockOutTime: Date.now() - 1000 * 60 * 45,
+      startingFloat: 20000,
+      totalCashSales: 100000,
+      totalTransferSales: 340000,
+      totalPosSales: 780000,
+      expectedCash: 120000,
+      actualCashCounted: 119200,
+      cashDiscrepancy: -800,
+      discrepancyType: 'shortage',
+      status: 'closed',
+      notes: 'Slight end of rush shortage.',
+    },
+  ]);
+
+  const startCashierShift = (params: {
+    startingFloat: number;
+    counterName?: string;
+    cashierId?: string;
+    cashierName?: string;
+  }): ShiftSession => {
+    const newSession: ShiftSession = {
+      id: `shf-sess-${Date.now()}`,
+      cashierId: params.cashierId || currentUser?.id || 'stf-1',
+      cashierName: params.cashierName || currentUser?.name || 'Floor Cashier',
+      branchId: currentUser?.branchId || activeBranchId,
+      branchName: activeBranch.name,
+      counterName: params.counterName || 'Checkout Counter #01',
+      clockInTime: Date.now(),
+      startingFloat: params.startingFloat,
+      totalCashSales: 0,
+      totalTransferSales: 0,
+      totalPosSales: 0,
+      expectedCash: params.startingFloat,
+      status: 'active',
+    };
+    setActiveShiftSession(newSession);
+    setShiftSessions((prev) => [newSession, ...prev]);
+    setSyncToast(`Cash drawer float initialized at ₦${params.startingFloat.toLocaleString()}. Shift active.`);
+    speakAlert(`Cash drawer float initialized at ${params.startingFloat.toLocaleString()} Naira. Shift is active.`);
+    return newSession;
+  };
+
+  const endCashierShift = (
+    actualCashCounted: number,
+    notes?: string
+  ): { session: ShiftSession; discrepancy: number; isBalanced: boolean } => {
+    const current = activeShiftSession;
+    const expected = current ? current.startingFloat + current.totalCashSales : actualCashCounted;
+    const { discrepancy, discrepancyType } = calculateShiftDiscrepancy(expected, actualCashCounted);
+
+    const closedSession: ShiftSession = current
+      ? {
+          ...current,
+          clockOutTime: Date.now(),
+          actualCashCounted,
+          expectedCash: expected,
+          cashDiscrepancy: discrepancy,
+          discrepancyType,
+          status: 'closed',
+          notes: notes || 'Physical drawer count signed off.',
+        }
+      : {
+          id: `shf-sess-${Date.now()}`,
+          cashierId: currentUser?.id || 'stf-1',
+          cashierName: currentUser?.name || 'Floor Cashier',
+          branchId: activeBranchId,
+          branchName: activeBranch.name,
+          counterName: 'Checkout Counter #01',
+          clockInTime: Date.now() - 1000 * 60 * 60 * 4,
+          clockOutTime: Date.now(),
+          startingFloat: 10000,
+          totalCashSales: 0,
+          totalTransferSales: 0,
+          totalPosSales: 0,
+          expectedCash: 10000,
+          actualCashCounted,
+          cashDiscrepancy: discrepancy,
+          discrepancyType,
+          status: 'closed',
+          notes: notes || 'Physical drawer count signed off.',
+        };
+
+    setActiveShiftSession(null);
+    setShiftSessions((prev) => [closedSession, ...prev.filter((s) => s.id !== closedSession.id)]);
+
+    const report: ShiftReport = {
+      id: `shf-rep-${Date.now()}`,
+      cashierName: closedSession.cashierName,
+      cashierId: closedSession.cashierId,
+      branchId: closedSession.branchId,
+      branchName: closedSession.branchName,
+      counterName: closedSession.counterName,
+      startTime: closedSession.clockInTime,
+      endTime: closedSession.clockOutTime || Date.now(),
+      ticketsCount: Math.max(1, Math.floor(closedSession.totalCashSales / 4500)),
+      grossSales: closedSession.totalCashSales + closedSession.totalTransferSales + closedSession.totalPosSales,
+      expectedCash: expected,
+      declaredCash: actualCashCounted,
+      cashVariance: discrepancy,
+      posSales: closedSession.totalPosSales,
+      transferSales: closedSession.totalTransferSales,
+      status: discrepancy === 0 ? 'closed' : 'flagged',
+      notes: notes || `Physical drawer reconciliation: ${discrepancyType}`,
+      riskLevel: Math.abs(discrepancy) >= 2000 ? 'High Priority Audit Required' : 'Low Risk',
+    };
+    setShiftReports((prev) => [report, ...prev]);
+
+    setSyncToast(
+      `Shift ended: Drawer ${
+        discrepancy === 0
+          ? 'balanced'
+          : `${discrepancy < 0 ? 'shortage' : 'excess'} ₦${Math.abs(discrepancy).toLocaleString()}`
+      }.`
+    );
+    speakAlert(
+      discrepancy === 0
+        ? 'Shift closed. Cash drawer is perfectly balanced.'
+        : `Shift closed. Discrepancy of ${Math.abs(discrepancy).toLocaleString()} Naira recorded.`
+    );
+
+    return {
+      session: closedSession,
+      discrepancy,
+      isBalanced: discrepancy === 0,
+    };
+  };
 
   const closeShiftReport = (report: Omit<ShiftReport, 'id'>) => {
     const newReport: ShiftReport = {
@@ -1172,6 +1405,34 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } else {
       setOrders((prev) => [finalizedOrder, ...prev]);
     }
+
+    // 6. UPDATE ACTIVE SHIFT DRAWER SALES TOTALS (MODULE 15: RBAC & SHIFT MANAGEMENT)
+    setActiveShiftSession((prev) => {
+      if (!prev || prev.status !== 'active') return prev;
+      const isCash = finalizedOrder.paymentMethod === 'cash';
+      const isTransfer =
+        finalizedOrder.paymentMethod === 'bank_transfer' ||
+        finalizedOrder.paymentMethod === 'squad_transfer' ||
+        finalizedOrder.paymentMethod === 'nibss_transfer';
+      const isPos =
+        finalizedOrder.paymentMethod === 'moniepoint_pos' ||
+        finalizedOrder.paymentMethod === 'opay_pos' ||
+        finalizedOrder.paymentMethod === 'squad_pos' ||
+        finalizedOrder.paymentMethod === 'stripe_card';
+
+      const nextCash = isCash ? prev.totalCashSales + finalizedOrder.totalAmount : prev.totalCashSales;
+      const nextTransfer = isTransfer ? prev.totalTransferSales + finalizedOrder.totalAmount : prev.totalTransferSales;
+      const nextPos = isPos ? prev.totalPosSales + finalizedOrder.totalAmount : prev.totalPosSales;
+      const nextExpected = prev.startingFloat + nextCash;
+
+      return {
+        ...prev,
+        totalCashSales: nextCash,
+        totalTransferSales: nextTransfer,
+        totalPosSales: nextPos,
+        expectedCash: nextExpected,
+      };
+    });
 
     // Reset cart and open receipt
     clearCart();
@@ -1865,7 +2126,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         branchName: 'Ikeja Supermarket (Main)',
       });
       setIsAuthenticated(true);
-      navigateTo('/app/dashboard', 'cashier');
+      navigateTo('/app/pos', 'cashier');
       speakAlert('Logged in as Cashier: Blessing Okon');
     }
   };
@@ -2079,6 +2340,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         transferStockBetweenBranches,
         shiftReports,
         closeShiftReport,
+        activeShiftSession,
+        shiftSessions,
+        startCashierShift,
+        endCashierShift,
+        isShiftActive: !!activeShiftSession && activeShiftSession.status === 'active',
         marginThreshold,
         setMarginThreshold,
         updateShelfPriceOneClick,

@@ -26,7 +26,11 @@ import {
   Bot,
   Sparkles,
   Cpu,
+  Users,
+  KeyRound,
+  Coins,
 } from 'lucide-react';
+import { canAccessModule } from '../utils/rbacLogic';
 
 export const PaySyncTopBar: React.FC = () => {
   const {
@@ -57,6 +61,7 @@ export const PaySyncTopBar: React.FC = () => {
     activeCurrency,
     countryProfile,
     setCountryProfile,
+    activeShiftSession,
   } = usePaySync();
 
   const [audioActive, setAudioActiveState] = React.useState<boolean>(getAudioEnabled());
@@ -82,11 +87,20 @@ export const PaySyncTopBar: React.FC = () => {
     { id: 'inventory', label: 'Inventory & Restock', icon: <Package className="w-4 h-4" /> },
     { id: 'bookkeeping', label: 'Bookkeeping & P&L', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'owner', label: 'Owner Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'team_roles', label: 'Team Roles & RBAC', icon: <Users className="w-4 h-4 text-indigo-400" /> },
+    { id: 'regional_setup', label: 'Regional Setup', icon: <Globe className="w-4 h-4 text-emerald-400" /> },
     { id: 'hardware_hub', label: 'Payment Rails & Hardware', icon: <Cpu className="w-4 h-4 text-emerald-400" /> },
     { id: 'billing', label: 'SaaS Billing', icon: <CreditCard className="w-4 h-4 text-emerald-400" /> },
     { id: 'copilot', label: 'AI Copilot', icon: <Bot className="w-4 h-4 text-blue-400" /> },
     { id: 'superadmin', label: 'SaaS Super Admin', icon: <ShieldAlert className="w-4 h-4 text-amber-400" /> },
   ];
+
+  // RBAC filtered navigation: Floor Cashiers only see Cashier POS and Public Portal!
+  const visibleNavItems = navItems.filter((item) => {
+    if (!currentUser) return item.id === 'landing' || item.id === 'cashier';
+    const access = canAccessModule(currentUser.role, item.id);
+    return access.allowed;
+  });
 
   return (
     <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-800 text-white shadow-md">
@@ -120,6 +134,20 @@ export const PaySyncTopBar: React.FC = () => {
 
         {/* Right: Simulator & Network Controls */}
         <div className="flex items-center gap-2 shrink-0">
+          {/* Active Drawer Shift Status Pill */}
+          {activeShiftSession && activeShiftSession.status === 'active' && (
+            <button
+              type="button"
+              onClick={() => navigateTo('/app/pos', 'cashier')}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-900 transition cursor-pointer"
+              title="Active till drawer float initialized. Click to view POS till."
+            >
+              <Coins className="w-3 h-3 text-emerald-400" />
+              <span>Till Float: ₦{activeShiftSession.startingFloat.toLocaleString()}</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            </button>
+          )}
+
           {/* Simulate Bank Webhook Button */}
           <button
             type="button"
@@ -509,9 +537,9 @@ export const PaySyncTopBar: React.FC = () => {
           </div>
         </div>
 
-        {/* 6 Module Selector Pills */}
+        {/* RBAC-Scoped Module Selector Pills */}
         <nav className="flex items-center gap-1 overflow-x-auto py-1 scrollbar-none">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const isActive = activeModule === item.id;
             return (
               <button
@@ -520,6 +548,12 @@ export const PaySyncTopBar: React.FC = () => {
                 onClick={() => {
                   if (item.id === 'hardware_hub') {
                     navigateTo('/app/dashboard/settings/hardware-payments', 'hardware_hub');
+                  } else if (item.id === 'regional_setup') {
+                    navigateTo('/app/dashboard/settings/regional-setup', 'regional_setup');
+                  } else if (item.id === 'team_roles') {
+                    navigateTo('/app/dashboard/settings/team-roles', 'team_roles');
+                  } else if (item.id === 'cashier') {
+                    navigateTo('/app/pos', 'cashier');
                   } else if (item.id === 'landing') {
                     navigateTo('/', 'landing');
                   } else {

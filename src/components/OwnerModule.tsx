@@ -63,6 +63,7 @@ export const OwnerModule: React.FC = () => {
     auditLogs,
     cashierAnomalies,
     customerRetentionProfiles,
+    navigateTo,
   } = usePaySync();
 
   // Active module tab
@@ -271,6 +272,16 @@ export const OwnerModule: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Regional Payment & Hardware Setup Screen (Module 14) */}
+          <button
+            type="button"
+            onClick={() => navigateTo('/app/dashboard/settings/regional-setup', 'regional_setup')}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+          >
+            <Smartphone className="w-4 h-4 text-emerald-400" />
+            <span>Regional Payment & Hardware Setup</span>
+          </button>
+
           {/* Shift Closing WhatsApp Report Trigger */}
           <button
             type="button"

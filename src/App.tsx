@@ -9,6 +9,8 @@ import { OwnerModule } from './components/OwnerModule';
 import { SaaSBillingModule } from './components/SaaSBillingModule';
 import { SuperAdminModule } from './components/SuperAdminModule';
 import { PaymentRailsHardwareHub } from './components/PaymentRailsHardwareHub';
+import { RegionalPaymentSetupScreen } from './components/RegionalPaymentSetupScreen';
+import { TeamRolesManagementScreen } from './components/TeamRolesManagementScreen';
 import { PaySyncAICopilotModule } from './components/copilot/PaySyncAICopilotModule';
 import { FloatingCopilotWidget } from './components/copilot/FloatingCopilotWidget';
 import { MerchantOnboardingModal } from './components/MerchantOnboardingModal';
@@ -72,6 +74,8 @@ function AppContent() {
         {activeModule === 'bookkeeping' && <BookkeepingModule />}
         {activeModule === 'owner' && <OwnerModule />}
         {activeModule === 'hardware_hub' && <PaymentRailsHardwareHub />}
+        {activeModule === 'regional_setup' && <RegionalPaymentSetupScreen />}
+        {activeModule === 'team_roles' && <TeamRolesManagementScreen />}
         {activeModule === 'billing' && <SaaSBillingModule />}
         {activeModule === 'copilot' && <PaySyncAICopilotModule />}
         {activeModule === 'superadmin' && <SuperAdminModule />}
