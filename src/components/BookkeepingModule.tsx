@@ -23,9 +23,11 @@ import {
   Bot,
   Clock,
   Sparkles,
+  Scale,
 } from 'lucide-react';
 import { DebtRecoveryCopilotModal } from './copilot/DebtRecoveryCopilotModal';
 import { getDebtAgingBuckets } from '../utils/aiCopilotLogic';
+import { ShiftAuditComponent } from './ShiftAuditComponent';
 
 export const BookkeepingModule: React.FC = () => {
   const {
@@ -40,7 +42,7 @@ export const BookkeepingModule: React.FC = () => {
   } = usePaySync();
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<'pnl' | 'ledger' | 'expenses' | 'debtors'>('pnl');
+  const [activeTab, setActiveTab] = useState<'pnl' | 'ledger' | 'expenses' | 'debtors' | 'shift_audit'>('pnl');
 
   // Ledger Filters
   const [accountFilter, setAccountFilter] = useState<string>('All');
@@ -303,6 +305,17 @@ export const BookkeepingModule: React.FC = () => {
           >
             <Users className="w-4 h-4" />
             <span>Debtors & Wholesale Credit ({customerDebts.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('shift_audit')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
+              activeTab === 'shift_audit' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Scale className="w-4 h-4" />
+            <span>Shift Audit & Drawer Reconciler</span>
           </button>
         </div>
 
@@ -756,6 +769,9 @@ export const BookkeepingModule: React.FC = () => {
           </div>
         );
       })()}
+
+      {/* TAB 5: SHIFT AUDIT & CASH DRAWER RECONCILIATION */}
+      {activeTab === 'shift_audit' && <ShiftAuditComponent />}
 
       {/* MODAL: RECORD EXPENSE */}
       {expenseModalOpen && (

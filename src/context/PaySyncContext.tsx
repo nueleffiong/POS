@@ -292,6 +292,19 @@ interface PaySyncContextType {
   // Shift Reports & Drawer Float Sessions (Module 15: RBAC & Shift Management)
   shiftReports: ShiftReport[];
   closeShiftReport: (report: Omit<ShiftReport, 'id'>) => void;
+  reconcileShiftAudit: (params: {
+    shiftId: string;
+    declaredCash: number;
+    cashVariance: number;
+    status: 'closed' | 'active' | 'flagged' | 'reviewed';
+    notes?: string;
+    reason: string;
+    managerName?: string;
+    createLedgerAdjustment?: boolean;
+    denominations?: Record<string, number>;
+    cashExpensesDeducted?: number;
+    startingFloat?: number;
+  }) => void;
   activeShiftSession: ShiftSession | null;
   shiftSessions: ShiftSession[];
   startCashierShift: (params: {
@@ -387,8 +400,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (window.location.pathname === '/app/pos') {
         return 'cashier';
       }
+      if (window.location.pathname === '/') {
+        return 'landing';
+      }
     }
-    return 'cashier';
+    return 'landing';
   });
 
   const setActiveModule = (mod: ActiveModule) => {
@@ -921,6 +937,108 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setShiftReports((prev) => [newReport, ...prev]);
     setSyncToast(`Shift closing for ${report.cashierName} successfully archived.`);
     setTimeout(() => setSyncToast(null), 3000);
+  };
+
+  const reconcileShiftAudit = (params: {
+    shiftId: string;
+    declaredCash: number;
+    cashVariance: number;
+    status: 'closed' | 'active' | 'flagged' | 'reviewed';
+    notes?: string;
+    reason: string;
+    managerName?: string;
+    createLedgerAdjustment?: boolean;
+    denominations?: Record<string, number>;
+    cashExpensesDeducted?: number;
+    startingFloat?: number;
+  }) => {
+    let affectedCashier = 'Cashier';
+    const auditor = params.managerName || currentUser?.name || 'Store Manager';
+
+    setShiftReports((prev) =>
+      prev.map((s) => {
+        if (s.id === params.shiftId) {
+          affectedCashier = s.cashierName;
+          const absDiff = Math.abs(params.cashVariance);
+          return {
+            ...s,
+            declaredCash: params.declaredCash,
+            cashVariance: params.cashVariance,
+            status: params.status,
+            notes: params.notes || s.notes,
+            riskLevel:
+              absDiff >= 2000
+                ? ('High Priority Audit Required' as const)
+                : absDiff > 0
+                ? ('Medium Risk' as const)
+                : ('Low Risk' as const),
+            auditDetails: {
+              auditedBy: auditor,
+              auditedAt: Date.now(),
+              reason: params.reason,
+              denominations: params.denominations,
+              hasLedgerAdjustment: !!params.createLedgerAdjustment,
+              cashExpensesDeducted: params.cashExpensesDeducted,
+              startingFloat: params.startingFloat,
+            },
+          };
+        }
+        return s;
+      })
+    );
+
+    // Update active shift session if matched
+    if (activeShiftSession && activeShiftSession.id === params.shiftId) {
+      setActiveShiftSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              actualCashCounted: params.declaredCash,
+              cashDiscrepancy: params.cashVariance,
+              discrepancyType:
+                params.cashVariance < 0 ? 'shortage' : params.cashVariance > 0 ? 'excess' : 'balanced',
+            }
+          : null
+      );
+    }
+
+    // Update shiftSessions if matched
+    setShiftSessions((prev) =>
+      prev.map((s) => {
+        if (s.id === params.shiftId) {
+          return {
+            ...s,
+            actualCashCounted: params.declaredCash,
+            cashDiscrepancy: params.cashVariance,
+            discrepancyType:
+              params.cashVariance < 0 ? 'shortage' : params.cashVariance > 0 ? 'excess' : 'balanced',
+            status: 'closed' as const,
+          };
+        }
+        return s;
+      })
+    );
+
+    // Create General Ledger Adjustment if requested and variance is non-zero
+    if (params.createLedgerAdjustment && params.cashVariance !== 0) {
+      const isShortage = params.cashVariance < 0;
+      const absAmount = Math.abs(params.cashVariance);
+      const ledgerEntry: LedgerEntry = {
+        id: `ledg-audit-${Date.now()}`,
+        date: Date.now(),
+        refId: `AUDIT-${params.shiftId.slice(-6).toUpperCase()}`,
+        description: `Shift Audit Adjustment: ${params.reason} (${affectedCashier}) - Audited by ${auditor}`,
+        account: 'Cash Drawer Float & Till',
+        type: 'audit_adjustment',
+        debit: isShortage ? absAmount : 0,
+        credit: isShortage ? 0 : absAmount,
+        netBalance: isShortage ? -absAmount : absAmount,
+      };
+      setLedgerEntries((prev) => [ledgerEntry, ...prev]);
+    }
+
+    setSyncToast(`Shift audit reconciliation recorded for ${affectedCashier}`);
+    setTimeout(() => setSyncToast(null), 3500);
   };
 
   // Module 8: Advanced AI Intelligence Suite State
@@ -2340,6 +2458,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         transferStockBetweenBranches,
         shiftReports,
         closeShiftReport,
+        reconcileShiftAudit,
         activeShiftSession,
         shiftSessions,
         startCashierShift,

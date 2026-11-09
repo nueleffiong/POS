@@ -197,12 +197,21 @@ export interface ShiftReport {
   cashVariance: number;
   posSales: number;
   transferSales: number;
-  status: 'closed' | 'active' | 'flagged';
+  status: 'closed' | 'active' | 'flagged' | 'reviewed';
   notes?: string;
   voidsAfterCashCount?: number;
   unassociatedDrawerOpenings?: number;
   fourteenDayAvgShortage?: number;
   riskLevel?: ShiftRiskLevel;
+  auditDetails?: {
+    auditedBy: string;
+    auditedAt: number;
+    reason: string;
+    denominations?: Record<string, number>;
+    hasLedgerAdjustment?: boolean;
+    cashExpensesDeducted?: number;
+    startingFloat?: number;
+  };
 }
 
 export interface Product {
@@ -371,8 +380,8 @@ export interface LedgerEntry {
   date: number;
   refId: string;
   description: string;
-  account: 'Moniepoint MFB' | 'OPay Merchant' | 'Cash Drawer' | 'General Safe';
-  type: 'sale' | 'cogs' | 'pos_fee' | 'expense' | 'restock' | 'debt_repayment';
+  account: 'Moniepoint MFB' | 'OPay Merchant' | 'Cash Drawer' | 'General Safe' | 'Cash Drawer Float & Till' | string;
+  type: 'sale' | 'cogs' | 'pos_fee' | 'expense' | 'restock' | 'debt_repayment' | 'audit_adjustment';
   debit: number; // money out
   credit: number; // money in
   netBalance: number;

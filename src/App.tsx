@@ -41,11 +41,9 @@ function AppContent() {
   }
 
   // 2. Public Marketing Portal (when route is '/' or user selected landing module)
-  // If explicitly navigating to public portal without an app submodule selected
-  if (currentRoute === '/' && activeModule === 'landing') {
+  if (currentRoute === '/' || activeModule === 'landing') {
     return (
       <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col antialiased relative">
-        <PaySyncTopBar />
         <LandingPage />
         <MerchantOnboardingModal />
       </div>
@@ -68,7 +66,6 @@ function AppContent() {
 
       {/* Main Active Module View */}
       <main className="flex-1 pb-12">
-        {activeModule === 'landing' && <LandingPage />}
         {activeModule === 'cashier' && <CashierModule />}
         {activeModule === 'inventory' && <InventoryModule />}
         {activeModule === 'bookkeeping' && <BookkeepingModule />}
