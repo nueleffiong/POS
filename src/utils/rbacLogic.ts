@@ -174,15 +174,28 @@ export function canAccessRoute(
     };
   }
 
-  // Virtual Account & Terminal Self-Service Hub requires Owner or Branch Manager
-  if (route === '/app/dashboard/settings/terminals') {
-    if (role === 'owner' || role === 'manager') {
+  // Merchant Settlement Bank Accounts, Branches, Inventory, Shifts, Campaigns, AI Sentinel & Terminal Hub
+  if (
+    route === '/app/dashboard/settings/branches' ||
+    route === '/app/dashboard/inventory' ||
+    route === '/app/dashboard/settings/bank-accounts' ||
+    route === '/app/dashboard/settings/terminals' ||
+    route === '/app/dashboard/shifts' ||
+    route === '/app/dashboard/campaigns' ||
+    route === '/app/dashboard/ai-sentinel'
+  ) {
+    if (
+      role === 'owner' ||
+      role === 'manager' ||
+      ((route === '/app/dashboard/shifts' || route === '/app/dashboard/inventory') &&
+        (role === 'supervisor' || role === 'stock_manager'))
+    ) {
       return { allowed: true, redirectTo: route };
     }
     return {
       allowed: false,
       redirectTo: '/app/pos',
-      reason: 'Terminal binding and virtual account provisioning requires Manager or Owner privileges.',
+      reason: 'Branch management, bank registries, shift assignments, loyalty campaigns, and AI Autopilot require Branch Manager or Owner privileges.',
     };
   }
 
@@ -221,14 +234,21 @@ export function canAccessModule(
     };
   }
 
-  // Supervisors and Branch Managers have access to Cashier, Inventory, Team Roles, Ledger Stream, and Terminals
+  // Supervisors and Branch Managers
   if (role === 'supervisor' || role === 'manager') {
     if (
       module === 'inventory' ||
       module === 'team_roles' ||
       module === 'copilot' ||
       module === 'ledger_stream' ||
-      (module === 'terminals_hub' && role === 'manager')
+      module === 'shifts_hub' ||
+      module === 'branches_hub' ||
+      module === 'business_wizard' ||
+      ((module === 'terminals_hub' ||
+        module === 'bank_accounts' ||
+        module === 'campaigns_hub' ||
+        module === 'ai_sentinel') &&
+        role === 'manager')
     ) {
       return { allowed: true, fallbackModule: module };
     }
@@ -263,10 +283,22 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     return ['cashier', 'landing'];
   }
   if (role === 'supervisor') {
-    return ['cashier', 'ledger_stream', 'inventory', 'team_roles', 'copilot', 'landing'];
+    return ['cashier', 'shifts_hub', 'branches_hub', 'inventory', 'team_roles', 'copilot', 'landing'];
   }
   if (role === 'manager') {
-    return ['cashier', 'ledger_stream', 'terminals_hub', 'inventory', 'team_roles', 'copilot', 'landing'];
+    return [
+      'cashier',
+      'branches_hub',
+      'inventory',
+      'shifts_hub',
+      'bank_accounts',
+      'campaigns_hub',
+      'ai_sentinel',
+      'business_wizard',
+      'team_roles',
+      'copilot',
+      'landing',
+    ];
   }
   if (role === 'stock_manager') {
     return ['inventory', 'cashier', 'landing'];
@@ -274,17 +306,18 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
   // Owner / Superadmin
   return [
     'cashier',
-    'ledger_stream',
-    'terminals_hub',
+    'branches_hub',
     'inventory',
+    'shifts_hub',
+    'bank_accounts',
+    'campaigns_hub',
+    'ai_sentinel',
+    'business_wizard',
     'bookkeeping',
     'owner',
-    'regional_setup',
-    'hardware_hub',
     'team_roles',
     'billing',
     'copilot',
-    'superadmin',
     'landing',
   ];
 }

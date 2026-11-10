@@ -289,7 +289,7 @@ export const VirtualAccountTerminalHub: React.FC = () => {
                 </option>
                 {virtualAccounts.map((va) => {
                   const isCurrent = va.terminalId === selectedTerminal.id;
-                  const isOther = va.terminalId && va.terminalId !== selectedTerminal.id;
+                  const isOther = Boolean(va.terminalId && va.terminalId !== selectedTerminal.id);
                   return (
                     <option key={va.id} value={va.id} disabled={isOther}>
                       {va.accountNumber} • {va.provider.toUpperCase()} • {va.accountName}{' '}

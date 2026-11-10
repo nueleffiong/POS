@@ -29,6 +29,9 @@ import {
   Camera,
   Sparkles,
   Keyboard,
+  Download,
+  FileSpreadsheet,
+  RefreshCw,
 } from 'lucide-react';
 import { PredictiveRestockBanner } from './copilot/PredictiveRestockBanner';
 import { MarginSentinelBanner } from './copilot/MarginSentinelBanner';
@@ -37,7 +40,17 @@ import { calculateMarginHealth } from '../utils/aiCopilotLogic';
 import { CameraBarcodeScannerModal } from './CameraBarcodeScannerModal';
 import { PrintBarcodeLabelModal } from './PrintBarcodeLabelModal';
 import { BulkCSVImportModal } from './BulkCSVImportModal';
-import { generateEAN13Barcode, playScannerBeep } from '../utils/barcodeLogic';
+import {
+  generateEAN13Barcode,
+  playScannerBeep,
+  parseBulkProductCSV,
+  ACCOUNTING_CSV_PRESETS,
+  exportCatalogToCSV,
+  BulkImportOptions,
+  DuplicateSkuMode,
+} from '../utils/barcodeLogic';
+import { BUSINESS_VERTICAL_CONFIGS, computeBranchInventoryPerformance } from '../utils/multiVerticalLogic';
+import { BusinessVerticalType } from '../types/paysync';
 
 export const InventoryModule: React.FC = () => {
   const {
@@ -58,12 +71,17 @@ export const InventoryModule: React.FC = () => {
     transferStockBetweenBranches,
     marginThreshold,
     updateShelfPriceOneClick,
+    businessVertical,
+    setBusinessVertical,
+    navigateTo,
   } = usePaySync();
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const [verticalFilter, setVerticalFilter] = useState<BusinessVerticalType | 'all'>('all');
   const [stockStatusFilter, setStockStatusFilter] = useState<'all' | 'low' | 'out'>('all');
+  const [transferError, setTransferError] = useState<string | null>(null);
   const searchBarRef = useRef<HTMLInputElement | null>(null);
 
   // Modals
@@ -74,12 +92,17 @@ export const InventoryModule: React.FC = () => {
   const [adjustmentModalOpen, setAdjustmentModalOpen] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'catalog' | 'transfers' | 'grn' | 'adjustments'>('catalog');
+  const [activeTab, setActiveTab] = useState<'catalog' | 'csv_import' | 'transfers' | 'grn' | 'adjustments'>('catalog');
 
-  // Module 11: Barcode & Rapid SKU Modals
+  // Module 11: Barcode & Rapid SKU Modals + Inline CSV Accounting Sync State
   const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const [printLabelModalProduct, setPrintLabelModalProduct] = useState<Product | null>(null);
   const [bulkImportModalOpen, setBulkImportModalOpen] = useState(false);
+  const [csvImportFeedback, setCsvImportFeedback] = useState<string | null>(null);
+  const [inlineCsvText, setInlineCsvText] = useState<string>(() => ACCOUNTING_CSV_PRESETS.accounting_erp.content);
+  const [inlinePresetKey, setInlinePresetKey] = useState<string>('accounting_erp');
+  const [inlineTargetBranch, setInlineTargetBranch] = useState<string>('all');
+  const [inlineDuplicateMode, setInlineDuplicateMode] = useState<DuplicateSkuMode>('update_stock');
 
   // Stock Transfer Form State
   const [transferForm, setTransferForm] = useState({
@@ -129,8 +152,12 @@ export const InventoryModule: React.FC = () => {
     const matchesSearch =
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.sku.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (p.brand && p.brand.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      (p.variantMeta && p.variantMeta.toLowerCase().includes(searchQuery.toLowerCase())) ||
       (p.barcode && p.barcode.includes(searchQuery));
     const matchesCat = selectedCategory === 'All' || p.category === selectedCategory;
+    const matchesVertical =
+      verticalFilter === 'all' || !p.businessType || p.businessType === verticalFilter;
     const matchesStatus =
       stockStatusFilter === 'all'
         ? true
@@ -138,14 +165,16 @@ export const InventoryModule: React.FC = () => {
         ? p.stock <= p.reorderLevel && p.stock > 0
         : p.stock === 0;
 
-    return matchesSearch && matchesCat && matchesStatus;
+    return matchesSearch && matchesCat && matchesVertical && matchesStatus;
   });
 
-  // Metrics
-  const totalInventoryValue = products.reduce((sum, p) => sum + p.costPrice * p.stock, 0);
-  const totalRetailValue = products.reduce((sum, p) => sum + p.price * p.stock, 0);
-  const totalUnitsInStock = products.reduce((sum, p) => sum + p.stock, 0);
-  const lowStockCount = products.filter((p) => p.stock <= p.reorderLevel).length;
+  // Branch-Specific Inventory & SKU Performance Metrics
+  const branchPerf = computeBranchInventoryPerformance(products, activeBranchId);
+  const totalInventoryValue = branchPerf.totalCostValuation;
+  const totalRetailValue = branchPerf.totalRetailValuation;
+  const totalUnitsInStock = branchPerf.totalUnitsInStock;
+  const lowStockCount = branchPerf.lowStockCount;
+  const fastMovingRows = branchPerf.branchRows.filter((r) => r.velocityTag === 'Fast-Moving');
 
   // Global keyboard shortcuts (Alt+N: New SKU, F2: Search, Alt+I: Bulk CSV, Esc: Close)
   useEffect(() => {
@@ -196,18 +225,129 @@ export const InventoryModule: React.FC = () => {
     setProductModalOpen(true);
   };
 
-  const handleBulkImport = (newItems: Omit<Product, 'id'>[]) => {
+  const handleBulkImport = (newItems: Omit<Product, 'id'>[], options?: BulkImportOptions) => {
+    const mode: DuplicateSkuMode = options?.duplicateMode || 'update_stock';
+    const targetBranch = options?.targetBranchId || activeBranchId || 'all';
+    let createdCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+
     newItems.forEach((item) => {
-      addProduct({
-        ...item,
-        branchStock: {
-          ikeja: Math.round(item.stock * 0.45),
-          alaba: Math.round(item.stock * 0.38),
-          uyo: Math.max(1, item.stock - Math.round(item.stock * 0.45) - Math.round(item.stock * 0.38)),
-        },
-      });
+      const existing = products.find(
+        (p) =>
+          p.sku.trim().toLowerCase() === item.sku.trim().toLowerCase() ||
+          (item.barcode && p.barcode && p.barcode.trim().toLowerCase() === item.barcode.trim().toLowerCase())
+      );
+
+      const computeBranchAllocation = (qty: number, currentBranchStock?: Product['branchStock'], isIncrement = false) => {
+        const base = currentBranchStock || {
+          ikeja: Math.round((existing?.stock || 0) * 0.45),
+          alaba: Math.round((existing?.stock || 0) * 0.38),
+          uyo: Math.max(0, (existing?.stock || 0) - Math.round((existing?.stock || 0) * 0.45) - Math.round((existing?.stock || 0) * 0.38)),
+        };
+
+        if (targetBranch === 'all') {
+          const addIkeja = Math.round(qty * 0.45);
+          const addAlaba = Math.round(qty * 0.38);
+          const addUyo = Math.max(0, qty - addIkeja - addAlaba);
+          return isIncrement
+            ? {
+                ikeja: (base.ikeja || 0) + addIkeja,
+                alaba: (base.alaba || 0) + addAlaba,
+                uyo: (base.uyo || 0) + addUyo,
+              }
+            : {
+                ikeja: addIkeja,
+                alaba: addAlaba,
+                uyo: addUyo,
+              };
+        }
+
+        const updatedBranchStock = { ...base };
+        const key = targetBranch as 'ikeja' | 'alaba' | 'uyo';
+        updatedBranchStock[key] = isIncrement ? (base[key] || 0) + qty : qty;
+        return updatedBranchStock;
+      };
+
+      if (existing) {
+        if (mode === 'skip') {
+          skippedCount += 1;
+          return;
+        }
+        const isIncrement = mode === 'update_stock';
+        const nextBranchStock = computeBranchAllocation(item.stock, existing.branchStock, isIncrement);
+        const nextTotalStock =
+          targetBranch === 'all'
+            ? isIncrement
+              ? existing.stock + item.stock
+              : item.stock
+            : (nextBranchStock.ikeja || 0) + (nextBranchStock.alaba || 0) + (nextBranchStock.uyo || 0);
+
+        updateProduct(existing.id, {
+          ...existing,
+          name: item.name || existing.name,
+          category: (item.category as any) || existing.category,
+          brand: item.brand || existing.brand,
+          costPrice: item.costPrice > 0 ? item.costPrice : existing.costPrice,
+          previousCostPrice: item.costPrice !== existing.costPrice ? existing.costPrice : existing.previousCostPrice,
+          price: item.price > 0 ? item.price : existing.price,
+          sellingPrice: item.price > 0 ? item.price : existing.sellingPrice,
+          stock: nextTotalStock,
+          branchStock: nextBranchStock,
+          reorderLevel: item.reorderLevel || existing.reorderLevel,
+          unit: item.unit || existing.unit,
+          variantMeta: item.variantMeta || existing.variantMeta,
+          expiryDate: item.expiryDate || existing.expiryDate,
+        });
+        updatedCount += 1;
+      } else {
+        const initialBranchStock =
+          targetBranch === 'all'
+            ? {
+                ikeja: Math.round(item.stock * 0.45),
+                alaba: Math.round(item.stock * 0.38),
+                uyo: Math.max(0, item.stock - Math.round(item.stock * 0.45) - Math.round(item.stock * 0.38)),
+              }
+            : {
+                ikeja: targetBranch === 'ikeja' ? item.stock : 0,
+                alaba: targetBranch === 'alaba' ? item.stock : 0,
+                uyo: targetBranch === 'uyo' ? item.stock : 0,
+              };
+
+        addProduct({
+          ...item,
+          businessType: businessVertical,
+          branchStock: initialBranchStock,
+        });
+        createdCount += 1;
+      }
     });
+
     playScannerBeep('success');
+    setCsvImportFeedback(
+      `CSV Sync Complete: ${createdCount} new SKU(s) created, ${updatedCount} existing SKU(s) updated${
+        skippedCount > 0 ? `, ${skippedCount} skipped` : ''
+      } (${targetBranch === 'all' ? 'All Branches' : targetBranch.toUpperCase()}).`
+    );
+    setTimeout(() => setCsvImportFeedback(null), 7000);
+  };
+
+  const handleExportCatalogCSV = () => {
+    const csvString = exportCatalogToCSV(filteredProducts, activeBranchId);
+    const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute(
+      'download',
+      `PaySyncOS_Catalog_${activeBranchId === 'all' ? 'All_Branches' : activeBranchId}_${new Date()
+        .toISOString()
+        .slice(0, 10)}.csv`
+    );
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const handleOpenEditProduct = (prod: Product) => {
@@ -295,17 +435,18 @@ export const InventoryModule: React.FC = () => {
 
   const handleSaveTransfer = (e: React.FormEvent) => {
     e.preventDefault();
+    setTransferError(null);
     const prod = products.find((p) => p.id === transferForm.productId);
     if (!prod) return;
 
     if (transferForm.fromBranchId === transferForm.toBranchId) {
-      alert('Source and destination branches must be different.');
+      setTransferError('Source and destination branches must be different.');
       return;
     }
 
     const available = prod.branchStock?.[transferForm.fromBranchId as 'ikeja' | 'alaba' | 'uyo'] ?? prod.stock;
     if (transferForm.quantity > available) {
-      alert(`Cannot transfer ${transferForm.quantity} units. Only ${available} units available at origin branch.`);
+      setTransferError(`Cannot transfer ${transferForm.quantity} units. Only ${available} units available at origin branch.`);
       return;
     }
 
@@ -328,17 +469,43 @@ export const InventoryModule: React.FC = () => {
       {/* Top Header & Fast Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Inventory & Supplier Procurement</h1>
+          <div className="flex flex-wrap items-center gap-2 mb-1">
+            <span className="px-2.5 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded text-[10px] font-bold uppercase tracking-wider">
+              {BUSINESS_VERTICAL_CONFIGS[businessVertical].label} Vertical
+            </span>
+            <span className="text-[11px] font-semibold text-slate-600 bg-white border border-[#E2E8F0] px-2.5 py-0.5 rounded">
+              Branch Manager in Charge:{' '}
+              <strong className="text-slate-900">
+                {activeBranchId === 'all'
+                  ? 'All Branch Managers Consolidated'
+                  : `${activeBranch.managerName || 'Assigned Manager'} (${activeBranch.managerPhone || 'Verified'})`}
+              </strong>
+            </span>
+          </div>
+          <h1 className="text-xl font-bold text-slate-900">
+            Branch-Specific Inventory, SKU Performance & Procurement
+          </h1>
           <p className="text-xs text-slate-500">
-            Real-time multi-counter stock deduction, distributor GRN restock & shrinkage audit
+            Granular branch stock valuation, fast-moving SKU telemetry, bulk CSV import & distributor GRN restock
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Open Branch & CSV Hub Button */}
+          <button
+            type="button"
+            onClick={() => navigateTo('/app/dashboard/settings/branches', 'branches_hub')}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+          >
+            <MapPin className="w-4 h-4 text-blue-600" />
+            <span>Branches & Managers Setup</span>
+          </button>
+
           {/* Inter-Branch Transfer Button */}
           <button
             type="button"
             onClick={() => {
+              setTransferError(null);
               setTransferForm((prev) => ({
                 ...prev,
                 productId: products[0]?.id || '',
@@ -383,14 +550,25 @@ export const InventoryModule: React.FC = () => {
             <span>Voice Intake</span>
           </button>
 
+          {/* Export CSV Button */}
+          <button
+            type="button"
+            onClick={handleExportCatalogCSV}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            title="Export active product catalog and branch stock levels to CSV"
+          >
+            <Download className="w-4 h-4 text-emerald-600" />
+            <span>Export CSV</span>
+          </button>
+
           {/* Bulk CSV / Excel Import */}
           <button
             type="button"
             onClick={() => setBulkImportModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
-            title="Import multiple products via CSV spreadsheet (Alt+I)"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            title="Import multiple products or sync stock from accounting/spreadsheet CSV (Alt+I)"
           >
-            <Upload className="w-4 h-4 text-blue-600" />
+            <Upload className="w-4 h-4 text-emerald-700" />
             <span>Bulk Import CSV</span>
           </button>
 
@@ -404,6 +582,70 @@ export const InventoryModule: React.FC = () => {
             <Plus className="w-4 h-4" />
             <span>Add New SKU</span>
           </button>
+        </div>
+      </div>
+
+      {/* CSV Import Confirmation Banner */}
+      {csvImportFeedback && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{csvImportFeedback}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCsvImportFeedback(null)}
+            className="text-emerald-700 hover:text-emerald-950 font-mono text-xs px-2 py-0.5 rounded cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Multi-Vertical Filter Pill Bar */}
+      <div className="bg-white p-3 rounded-xl border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+            Vertical Catalog Filter:
+          </span>
+          <button
+            type="button"
+            onClick={() => setVerticalFilter('all')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              verticalFilter === 'all'
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-[#E2E8F0]'
+            }`}
+          >
+            All Store Verticals ({products.length})
+          </button>
+          {(Object.keys(BUSINESS_VERTICAL_CONFIGS) as BusinessVerticalType[]).map((vKey) => {
+            const cfg = BUSINESS_VERTICAL_CONFIGS[vKey];
+            const isSelected = verticalFilter === vKey;
+            return (
+              <button
+                key={vKey}
+                type="button"
+                onClick={() => {
+                  setVerticalFilter(vKey);
+                  setBusinessVertical(vKey);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  isSelected
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-[#E2E8F0]'
+                }`}
+              >
+                {cfg.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="text-[11px] text-slate-500 font-mono">
+          Active Attribute Mode:{' '}
+          <strong className="text-slate-900">
+            {BUSINESS_VERTICAL_CONFIGS[businessVertical].skuAttributeLabel}
+          </strong>
         </div>
       </div>
 
@@ -442,19 +684,26 @@ export const InventoryModule: React.FC = () => {
       {/* KPI Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <div className="text-xs text-slate-500 font-semibold uppercase">Total Inventory (Cost)</div>
-          <div className="text-xl font-black text-slate-900 tabular-nums mt-1">
+          <div className="text-xs text-slate-500 font-semibold uppercase">
+            {activeBranchId === 'all' ? 'Total Inventory (Cost)' : `${activeBranch.name.split(' (')[0]} Cost Value`}
+          </div>
+          <div className="text-xl font-black text-slate-900 font-mono tabular-nums mt-1">
             {formatNaira(totalInventoryValue)}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Est. Retail: {formatNaira(totalRetailValue)}</div>
+          <div className="text-[10px] text-slate-500 mt-0.5 font-mono">
+            Est. Retail: {formatNaira(totalRetailValue)} • Margin: +{formatNaira(branchPerf.projectedGrossMargin)}
+          </div>
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <div className="text-xs text-slate-500 font-semibold uppercase">Total Units in Stock</div>
-          <div className="text-xl font-black text-slate-900 tabular-nums mt-1">
+          <div className="text-xs text-slate-500 font-semibold uppercase">Branch Units in Stock</div>
+          <div className="text-xl font-black text-slate-900 font-mono tabular-nums mt-1">
             {totalUnitsInStock.toLocaleString()} <span className="text-xs font-normal text-slate-500">items</span>
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Across {products.length} registered SKUs</div>
+          <div className="text-[10px] text-slate-500 mt-0.5">
+            Fast-Moving Top SKU:{' '}
+            <strong className="text-slate-700">{fastMovingRows[0]?.product.name || 'N/A'}</strong>
+          </div>
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
@@ -462,42 +711,59 @@ export const InventoryModule: React.FC = () => {
             <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
             <span>Low Stock Warnings</span>
           </div>
-          <div className="text-xl font-black text-amber-600 tabular-nums mt-1">
+          <div className="text-xl font-black text-amber-600 font-mono tabular-nums mt-1">
             {lowStockCount} <span className="text-xs font-normal text-slate-500">SKUs</span>
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Below reorder threshold</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">Below branch reorder threshold</div>
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
           <div className="text-xs text-blue-700 font-semibold uppercase flex items-center gap-1">
-            <Truck className="w-3.5 h-3.5 text-blue-500" />
-            <span>Active Suppliers</span>
+            <TrendingUp className="w-3.5 h-3.5 text-blue-500" />
+            <span>Top Velocity SKUs</span>
           </div>
-          <div className="text-xl font-black text-blue-700 tabular-nums mt-1">
-            {suppliers.length} <span className="text-xs font-normal text-slate-500">Distributors</span>
+          <div className="text-xs font-bold text-slate-900 mt-1.5 space-y-1">
+            {fastMovingRows.slice(0, 2).map((fast) => (
+              <div key={fast.product.id} className="flex items-center justify-between text-[11px]">
+                <span className="truncate max-w-[140px]">{fast.product.name}</span>
+                <span className="font-mono font-bold text-emerald-700">{fast.marginPercent}% margin</span>
+              </div>
+            ))}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Dufil, NBL, Flour Mills, Fidson</div>
         </div>
       </div>
 
-      {/* Navigation Tabs (Master Catalog vs Inter-Branch Transfers vs GRN Ledger vs Shrinkage Logs) */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
+      {/* Navigation Tabs (Master Catalog vs CSV Bulk Import vs Inter-Branch Transfers vs GRN Ledger vs Shrinkage Logs) */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto scrollbar-none">
         <button
           type="button"
           onClick={() => setActiveTab('catalog')}
           className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 shrink-0 ${
-            activeTab === 'catalog' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-slate-600 hover:bg-slate-100'
+            activeTab === 'catalog' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-slate-600 hover:bg-slate-100 border border-[#E2E8F0]'
           }`}
         >
           <Package className="w-4 h-4" />
-          <span>Master SKU Catalog ({products.length})</span>
+          <span>Master SKU Catalog ({filteredProducts.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('csv_import')}
+          className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 shrink-0 ${
+            activeTab === 'csv_import'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'bg-white text-emerald-800 hover:bg-emerald-50 border border-emerald-200'
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          <span>CSV Bulk Import & Accounting Sync</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('transfers')}
           className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 shrink-0 ${
-            activeTab === 'transfers' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-slate-600 hover:bg-slate-100'
+            activeTab === 'transfers' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-white text-slate-600 hover:bg-slate-100 border border-[#E2E8F0]'
           }`}
         >
           <ArrowLeftRight className="w-4 h-4" />
@@ -508,7 +774,7 @@ export const InventoryModule: React.FC = () => {
           type="button"
           onClick={() => setActiveTab('grn')}
           className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 shrink-0 ${
-            activeTab === 'grn' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-slate-600 hover:bg-slate-100'
+            activeTab === 'grn' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-slate-600 hover:bg-slate-100 border border-[#E2E8F0]'
           }`}
         >
           <FileCheck className="w-4 h-4" />
@@ -519,7 +785,7 @@ export const InventoryModule: React.FC = () => {
           type="button"
           onClick={() => setActiveTab('adjustments')}
           className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 shrink-0 ${
-            activeTab === 'adjustments' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-slate-600 hover:bg-slate-100'
+            activeTab === 'adjustments' ? 'bg-blue-600 text-white shadow-xs' : 'bg-white text-slate-600 hover:bg-slate-100 border border-[#E2E8F0]'
           }`}
         >
           <RotateCcw className="w-4 h-4" />
@@ -548,12 +814,12 @@ export const InventoryModule: React.FC = () => {
               >
                 <span>🌐 All Branches</span>
                 <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${activeBranchId === 'all' ? 'bg-slate-700 text-slate-200' : 'bg-slate-100 text-slate-600'}`}>
-                  {totalUnitsInStock}
+                  {products.reduce((s, p) => s + p.stock, 0)}
                 </span>
               </button>
               {branches.map((b) => {
                 const isSelected = activeBranchId === b.id;
-                const branchTotal = products.reduce((acc, p) => acc + (p.branchStock?.[b.id as 'ikeja' | 'alaba' | 'uyo'] ?? 0), 0);
+                const branchTotal = products.reduce((acc, p) => acc + (p.branchStock?.[b.id as 'ikeja' | 'alaba' | 'uyo'] ?? Math.round(p.stock * 0.25)), 0);
                 return (
                   <button
                     key={b.id}
@@ -575,7 +841,12 @@ export const InventoryModule: React.FC = () => {
             </div>
 
             <div className="text-xs text-slate-500">
-              Active Context: <strong className="text-slate-800">{activeBranchId === 'all' ? 'All Locations' : activeBranch.name}</strong>
+              Active Context:{' '}
+              <strong className="text-slate-800">
+                {activeBranchId === 'all'
+                  ? 'All Locations'
+                  : `${activeBranch.name} • Manager: ${activeBranch.managerName || 'Assigned'}`}
+              </strong>
             </div>
           </div>
 
@@ -589,7 +860,7 @@ export const InventoryModule: React.FC = () => {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search SKU, Product Name, or Barcode (F2)..."
+                  placeholder="Search SKU, Product Name, Brand, Variant or Barcode (F2)..."
                   className="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
                 />
               </div>
@@ -631,14 +902,134 @@ export const InventoryModule: React.FC = () => {
             </div>
           </div>
 
-          {/* 3. Products Table with exact requested columns */}
-          <div className="overflow-x-auto">
+          {/* 3A. Mobile & Tablet Responsive SKU Cards (visible on < md screens) */}
+          <div className="md:hidden divide-y divide-slate-200">
+            {filteredProducts.map((prod) => {
+              const bStock = prod.branchStock || {
+                ikeja: Math.round(prod.stock * 0.45),
+                alaba: Math.round(prod.stock * 0.38),
+                uyo: Math.max(1, prod.stock - Math.round(prod.stock * 0.45) - Math.round(prod.stock * 0.38)),
+              };
+              const activeCount =
+                activeBranchId === 'all'
+                  ? prod.stock
+                  : bStock[activeBranchId as 'ikeja' | 'alaba' | 'uyo'] ?? prod.stock;
+              const isOut = activeCount === 0;
+              const isLow = activeCount <= prod.reorderLevel && activeCount > 0;
+              const marginHealth = calculateMarginHealth(prod.costPrice, prod.price, marginThreshold, 20);
+
+              return (
+                <div key={prod.id} className="p-4 space-y-3 bg-white">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                          {prod.sku}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400 truncate">{prod.barcode}</span>
+                      </div>
+                      <h4 className="text-sm font-bold text-slate-900 mt-1 leading-snug">{prod.name}</h4>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                          {prod.category}
+                        </span>
+                        {prod.brand && (
+                          <span className="text-[10px] font-bold text-slate-500">• {prod.brand}</span>
+                        )}
+                        {prod.variantMeta && (
+                          <span className="text-[10px] font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                            {prod.variantMeta}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <span
+                      className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-bold font-mono tabular-nums ${
+                        isOut
+                          ? 'bg-rose-100 text-rose-700 border border-rose-200'
+                          : isLow
+                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                          : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                      }`}
+                    >
+                      {activeCount} {prod.unit}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase">Cost Price</div>
+                      <div className="font-mono font-bold text-slate-700 tabular-nums">
+                        {formatNaira(prod.costPrice)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase">Selling Price</div>
+                      <div className="font-mono font-extrabold text-slate-900 tabular-nums">
+                        {formatNaira(prod.price)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500 uppercase">Margin</div>
+                      <div
+                        className={`font-mono font-bold tabular-nums ${
+                          marginHealth.status === 'critical'
+                            ? 'text-rose-700'
+                            : marginHealth.status === 'compressed'
+                            ? 'text-amber-700'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {marginHealth.marginPercent}%
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[10px] font-mono text-slate-500">
+                      IKJ:{bStock.ikeja} | ALB:{bStock.alaba} | UYO:{bStock.uyo}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setPrintLabelModalProduct(prod)}
+                        className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Label</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditProduct(prod)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteProduct(prod.id)}
+                        className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 cursor-pointer"
+                        title="Delete SKU"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 3B. Desktop Products Table (visible on md+ screens) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 text-slate-600 uppercase font-semibold text-[10px] tracking-wider border-b border-slate-200">
                   <th className="py-3 px-4">SKU / Barcode</th>
-                  <th className="py-3 px-4">Product Name</th>
-                  <th className="py-3 px-4">Category</th>
+                  <th className="py-3 px-4">Product Name & Variant</th>
+                  <th className="py-3 px-4">Category & Brand</th>
                   <th className="py-3 px-4 text-right">Cost Price (₦)</th>
                   <th className="py-3 px-4 text-right">Selling Price (₦)</th>
                   <th className="py-3 px-4 text-center">Margin Health</th>
@@ -676,14 +1067,26 @@ export const InventoryModule: React.FC = () => {
                       {/* 2. Product Name */}
                       <td className="py-3 px-4">
                         <div className="font-bold text-slate-900">{prod.name}</div>
-                        <div className="text-[10px] text-slate-400">{prod.supplier}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                          {prod.variantMeta && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                              {prod.variantMeta}
+                            </span>
+                          )}
+                          <span className="text-[10px] text-slate-400">{prod.supplier}</span>
+                        </div>
                       </td>
 
-                      {/* 3. Category */}
+                      {/* 3. Category & Brand */}
                       <td className="py-3 px-4">
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium border border-slate-200">
-                          {prod.category}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium border border-slate-200">
+                            {prod.category}
+                          </span>
+                          {prod.brand && (
+                            <span className="text-[10px] font-bold text-slate-500">Brand: {prod.brand}</span>
+                          )}
+                        </div>
                       </td>
 
                       {/* 4. Cost Price (₦) */}
@@ -835,6 +1238,286 @@ export const InventoryModule: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* TAB: CSV BULK IMPORT & ACCOUNTING SYNC WORKSPACE */}
+      {activeTab === 'csv_import' && (
+        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-xs overflow-hidden">
+          <div className="p-4 sm:p-5 bg-[#0F172A] text-white flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-emerald-600 text-white">
+                <FileSpreadsheet className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-bold">
+                  CSV Bulk-Import & Accounting Stock Synchronization
+                </h3>
+                <p className="text-xs text-slate-300">
+                  Import product catalogs and sync branch stock quantities from QuickBooks, Sage, Zoho, Excel, or Google Sheets
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportCatalogCSV}
+                className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Export Current Catalog (.CSV)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkImportModalOpen(true)}
+                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Open Fullscreen CSV Wizard</span>
+              </button>
+            </div>
+          </div>
+
+          {(() => {
+            const inlineParsed = parseBulkProductCSV(inlineCsvText);
+            return (
+              <div className="p-4 sm:p-6 space-y-5">
+                {/* 1-Click Accounting & Industry Presets */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-700">
+                      1. Load Accounting or Industry Spreadsheet Template:
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-500">
+                      Supports Comma (,), Tab (\t), and Semicolon (;) delimiters
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                    {Object.values(ACCOUNTING_CSV_PRESETS).map((preset) => {
+                      const active = inlinePresetKey === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setInlinePresetKey(preset.id);
+                            setInlineCsvText(preset.content);
+                          }}
+                          className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                            active
+                              ? 'bg-[#0F172A] text-white border-[#0F172A] shadow-xs'
+                              : 'bg-[#F8FAFC] text-slate-800 border-[#E2E8F0] hover:bg-slate-100'
+                          }`}
+                        >
+                          <div className="text-xs font-bold">{preset.label}</div>
+                          <div
+                            className={`text-[10px] mt-1 line-clamp-2 ${
+                              active ? 'text-slate-300' : 'text-slate-500'
+                            }`}
+                          >
+                            {preset.subtitle}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Target Branch & Duplicate SKU Conflict Rules */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      2. Target Branch Stock Allocation
+                    </label>
+                    <select
+                      value={inlineTargetBranch}
+                      onChange={(e) => setInlineTargetBranch(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-[#E2E8F0] rounded-lg font-semibold text-slate-900"
+                    >
+                      <option value="all">🌐 All Branches (Proportional Split)</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          📍 {b.name} (Mgr: {b.managerName || 'Assigned'})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      3. Duplicate SKU Conflict Handling
+                    </label>
+                    <select
+                      value={inlineDuplicateMode}
+                      onChange={(e) => setInlineDuplicateMode(e.target.value as DuplicateSkuMode)}
+                      className="w-full px-3 py-2 bg-white border border-[#E2E8F0] rounded-lg font-semibold text-slate-900"
+                    >
+                      <option value="update_stock">Add Imported Stock to Existing SKU + Update Prices</option>
+                      <option value="overwrite">Overwrite Existing SKU Stock & Prices</option>
+                      <option value="skip">Skip Existing SKUs (Create New Only)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      4. Upload Local .CSV / .TSV File
+                    </label>
+                    <label className="w-full px-3 py-2 bg-white hover:bg-blue-50 border border-dashed border-blue-400 rounded-lg font-bold text-blue-700 flex items-center justify-center gap-2 cursor-pointer transition">
+                      <Upload className="w-4 h-4" />
+                      <span>Choose Spreadsheet File (.csv / .tsv)</span>
+                      <input
+                        type="file"
+                        accept=".csv,.tsv,.txt,text/csv"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = (ev) => {
+                            const content = ev.target?.result as string;
+                            if (content) setInlineCsvText(content);
+                          };
+                          reader.readAsText(file);
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Editable Spreadsheet Textarea & Live Telemetry */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  <div className="lg:col-span-5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-700">
+                        Spreadsheet / Accounting CSV Content (Editable):
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setInlineCsvText('')}
+                        className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <textarea
+                      rows={9}
+                      value={inlineCsvText}
+                      onChange={(e) => setInlineCsvText(e.target.value)}
+                      placeholder="Paste CSV or Excel rows here..."
+                      className="w-full p-3 font-mono text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="lg:col-span-7 space-y-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Valid SKUs</div>
+                        <div className="text-lg font-black text-emerald-700 font-mono tabular-nums">
+                          {inlineParsed.validCount} / {inlineParsed.totalRows}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Total Units</div>
+                        <div className="text-lg font-black text-slate-900 font-mono tabular-nums">
+                          {inlineParsed.products.reduce((s, p) => s + (p.isValid ? p.stock : 0), 0)}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Import Cost</div>
+                        <div className="text-sm font-black text-slate-900 font-mono tabular-nums">
+                          {formatNaira(inlineParsed.totalCostValuation)}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Est. Retail</div>
+                        <div className="text-sm font-black text-blue-700 font-mono tabular-nums">
+                          {formatNaira(inlineParsed.totalRetailValuation)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="border border-[#E2E8F0] rounded-xl overflow-hidden">
+                      <div className="max-h-52 overflow-x-auto overflow-y-auto text-xs">
+                        <table className="w-full text-left">
+                          <thead className="bg-slate-100 text-[10px] uppercase text-slate-600 sticky top-0 border-b border-[#E2E8F0]">
+                            <tr>
+                              <th className="px-3 py-2">SKU</th>
+                              <th className="px-3 py-2">Product Name</th>
+                              <th className="px-3 py-2">Category</th>
+                              <th className="px-3 py-2 text-right">Cost</th>
+                              <th className="px-3 py-2 text-right">Selling</th>
+                              <th className="px-3 py-2 text-center">Qty</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {inlineParsed.products.map((item, idx) => (
+                              <tr key={idx} className={item.isValid ? 'hover:bg-slate-50' : 'bg-rose-50'}>
+                                <td className="px-3 py-1.5 font-mono font-bold text-slate-800 whitespace-nowrap">
+                                  {item.sku}
+                                </td>
+                                <td className="px-3 py-1.5 font-semibold text-slate-900 truncate max-w-[180px]">
+                                  {item.name}
+                                </td>
+                                <td className="px-3 py-1.5 text-slate-600 whitespace-nowrap">{item.category}</td>
+                                <td className="px-3 py-1.5 text-right font-mono tabular-nums whitespace-nowrap">
+                                  {formatNaira(item.costPrice)}
+                                </td>
+                                <td className="px-3 py-1.5 text-right font-mono font-bold text-blue-700 tabular-nums whitespace-nowrap">
+                                  {formatNaira(item.sellingPrice)}
+                                </td>
+                                <td className="px-3 py-1.5 text-center font-mono font-bold tabular-nums whitespace-nowrap">
+                                  {item.stock}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                      <button
+                        type="button"
+                        disabled={inlineParsed.validCount === 0}
+                        onClick={() => {
+                          const validItems: Omit<Product, 'id'>[] = inlineParsed.products
+                            .filter((p) => p.isValid)
+                            .map((p) => ({
+                              name: p.name,
+                              category: (p.category as any) || 'Food & Grains',
+                              brand: p.brand,
+                              costPrice: p.costPrice,
+                              price: p.sellingPrice,
+                              sellingPrice: p.sellingPrice,
+                              stock: p.stock,
+                              barcode: p.barcode,
+                              sku: p.sku,
+                              reorderLevel: p.reorderLevel || 5,
+                              unit: p.unit || 'Pieces',
+                              variantMeta: p.variantMeta,
+                              supplier: p.supplier || p.brand || 'CSV Accounting Sync',
+                              expiryDate: p.expiryDate || '2027-12-31',
+                            }));
+
+                          handleBulkImport(validItems, {
+                            duplicateMode: inlineDuplicateMode,
+                            targetBranchId: inlineTargetBranch,
+                          });
+                          setActiveTab('catalog');
+                        }}
+                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 shadow-sm cursor-pointer transition"
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>
+                          Import & Sync {inlineParsed.validCount} SKUs into Catalog
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1732,6 +2415,9 @@ export const InventoryModule: React.FC = () => {
         isOpen={bulkImportModalOpen}
         onClose={() => setBulkImportModalOpen(false)}
         onImport={handleBulkImport}
+        branches={branches}
+        activeBranchId={activeBranchId}
+        existingProducts={products}
       />
     </div>
   );

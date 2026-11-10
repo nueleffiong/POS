@@ -22,20 +22,25 @@ export const FloatingCopilotWidget: React.FC = () => {
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [debtModalOpen, setDebtModalOpen] = useState(false);
 
-  // Strict RBAC: Floor Cashiers are blocked from viewing AI CFO net profit/margin insights
-  if (activeModule === 'copilot' || activeModule === 'landing' || currentUser?.role === 'cashier') {
+  // Strict RBAC & Workspace Clarity: Hide floating drawer on Cashier POS, Copilot, and Landing
+  if (
+    activeModule === 'copilot' ||
+    activeModule === 'landing' ||
+    activeModule === 'cashier' ||
+    currentUser?.role === 'cashier'
+  ) {
     return null;
   }
 
   return (
     <>
       {/* Floating Trigger Button */}
-      <div className="fixed bottom-5 right-5 z-40">
+      <div className="fixed bottom-16 lg:bottom-4 left-3 lg:left-4 z-30">
         {!isOpen && (
           <button
             type="button"
             onClick={() => setIsOpen(true)}
-            className="flex items-center gap-2.5 px-4 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-full shadow-2xl border border-slate-700 hover:scale-105 transition-all cursor-pointer group"
+            className="flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-lg border border-slate-700 transition-all cursor-pointer group"
           >
             <div className="w-6 h-6 rounded-full bg-emerald-600 flex items-center justify-center text-white relative">
               <MessageSquare className="w-3.5 h-3.5" />

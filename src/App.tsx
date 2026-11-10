@@ -13,6 +13,11 @@ import { RegionalPaymentSetupScreen } from './components/RegionalPaymentSetupScr
 import { TeamRolesManagementScreen } from './components/TeamRolesManagementScreen';
 import { LiveLedgerStreamScreen } from './components/LiveLedgerStreamScreen';
 import { VirtualAccountTerminalHub } from './components/VirtualAccountTerminalHub';
+import { MerchantBankAccountsScreen } from './components/MerchantBankAccountsScreen';
+import { ShiftAssignmentScreen } from './components/ShiftAssignmentScreen';
+import { LoyaltyCampaignsScreen } from './components/LoyaltyCampaignsScreen';
+import { AIAutopilotWatchtowerScreen } from './components/AIAutopilotWatchtowerScreen';
+import { BranchManagementHubScreen } from './components/BranchManagementHubScreen';
 import { PaySyncAICopilotModule } from './components/copilot/PaySyncAICopilotModule';
 import { FloatingCopilotWidget } from './components/copilot/FloatingCopilotWidget';
 import { MerchantOnboardingModal } from './components/MerchantOnboardingModal';
@@ -67,8 +72,13 @@ function AppContent() {
       <PaySyncTopBar />
 
       {/* Main Active Module View */}
-      <main className="flex-1 pb-12">
+      <main className="flex-1 pb-24 lg:pb-12 overflow-x-hidden">
         {activeModule === 'cashier' && <CashierModule />}
+        {(activeModule === 'branches_hub' || activeModule === 'business_wizard') && <BranchManagementHubScreen />}
+        {activeModule === 'shifts_hub' && <ShiftAssignmentScreen />}
+        {activeModule === 'bank_accounts' && <MerchantBankAccountsScreen />}
+        {activeModule === 'campaigns_hub' && <LoyaltyCampaignsScreen />}
+        {activeModule === 'ai_sentinel' && <AIAutopilotWatchtowerScreen />}
         {activeModule === 'inventory' && <InventoryModule />}
         {activeModule === 'bookkeeping' && <BookkeepingModule />}
         {activeModule === 'owner' && <OwnerModule />}

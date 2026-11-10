@@ -37,7 +37,18 @@ import {
   CurrencyCode,
   PaymentAdapterSettings,
   MerchantRegionalSettings,
+  MerchantSettlementAccount,
+  RegisteredBankAccount,
+  CustomerProfile,
+  LoyaltyCampaign,
+  GiftCard,
+  AIAutopilotInsight,
+  BusinessVerticalType,
 } from '../types/paysync';
+import {
+  BUSINESS_VERTICAL_CONFIGS,
+  parseInventoryCsvContent,
+} from '../utils/multiVerticalLogic';
 import {
   COUNTRY_PROFILES,
   CountryProfile,
@@ -63,6 +74,12 @@ import {
   INITIAL_TERMINALS,
   INITIAL_TRANSFERS,
   INITIAL_VIRTUAL_ACCOUNTS,
+  INITIAL_SETTLEMENT_ACCOUNTS,
+  INITIAL_REGISTERED_BANK_ACCOUNTS,
+  INITIAL_CUSTOMERS,
+  INITIAL_LOYALTY_CAMPAIGNS,
+  INITIAL_GIFT_CARDS,
+  INITIAL_AI_AUTOPILOT_INSIGHTS,
   SAMPLE_SENDERS,
   INITIAL_BRANCHES,
   INITIAL_STAFF,
@@ -76,6 +93,13 @@ import {
   INITIAL_GATEWAY_SETTINGS,
   INITIAL_WEBHOOK_EVENTS,
 } from '../data/paysyncMockData';
+import {
+  calculateLoyaltyPointsEarned,
+  calculateLoyaltyPointsRedemption,
+  evaluateGiftCardRedemption,
+  runAIAutopilotDiagnosticScan,
+  buildMultichannelReceiptNotification,
+} from '../utils/autopilotAndRewardsLogic';
 import {
   computeSimulatedSignature,
   processWebhookEndpointRequest,
@@ -242,6 +266,62 @@ interface PaySyncContextType {
   virtualAccounts: VirtualAccount[];
   bindVirtualAccountToTerminal: (virtualAccountId: string, terminalId: string | null) => Promise<void>;
 
+  // Merchant Direct Settlement Bank Accounts & Registered Bank Accounts (The Vault)
+  currentBranch?: Branch;
+  registeredBankAccounts: RegisteredBankAccount[];
+  saveRegisteredBankAccount: (account: {
+    branchId?: string;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    isActive?: boolean;
+  }) => Promise<{ success: boolean; account?: RegisteredBankAccount; error?: string }>;
+  toggleRegisteredBankAccountActive: (id: string, isActive: boolean) => Promise<void>;
+  deleteRegisteredBankAccount: (id: string) => Promise<void>;
+  settlementAccounts: MerchantSettlementAccount[];
+  saveSettlementAccount: (account: {
+    branchId: string;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    isPrimary?: boolean;
+  }) => Promise<{ success: boolean; account?: MerchantSettlementAccount; error?: string }>;
+  setPrimarySettlementAccount: (id: string, branchId?: string) => Promise<{ success: boolean; error?: string }>;
+  deleteSettlementAccount: (id: string) => Promise<{ success: boolean; error?: string }>;
+
+  // Customers, Loyalty Campaigns, Gift Cards & AI Autopilot Watchtower
+  customers: CustomerProfile[];
+  selectedPosCustomer: CustomerProfile | null;
+  setSelectedPosCustomer: (customer: CustomerProfile | null) => void;
+  registerOrLookupCustomer: (params: { fullName: string; phoneNumber: string; email?: string }) => Promise<CustomerProfile>;
+  loyaltyCampaigns: LoyaltyCampaign[];
+  createLoyaltyCampaign: (params: {
+    campaignName: string;
+    campaignType: 'points_multiplier' | 'discount_tier' | 'gift_card';
+    budgetAllocated: number;
+    rewardValue: number;
+  }) => Promise<LoyaltyCampaign>;
+  updateLoyaltyCampaignStatus: (campaignId: string, status: 'active' | 'paused' | 'exhausted') => Promise<void>;
+  topUpLoyaltyCampaignBudget: (campaignId: string, additionalBudget: number) => Promise<void>;
+  giftCards: GiftCard[];
+  createGiftCard: (params: { code: string; initialValue: number; expiresAt?: string }) => Promise<GiftCard>;
+  aiAutopilotInsights: AIAutopilotInsight[];
+  markAIInsightRead: (id: string) => Promise<void>;
+  runLiveAIAutopilotScan: () => Promise<number>;
+  lastMultichannelNotification: {
+    smsDispatched: boolean;
+    emailDispatched: boolean;
+    whatsappDispatched: boolean;
+    summaryText: string;
+    customerName?: string;
+  } | null;
+  confirmInstantPosPayment: (params: {
+    paymentMethod: PaymentMethod;
+    redeemLoyaltyPoints?: boolean;
+    giftCardCode?: string;
+    customCustomerPhone?: string;
+  }) => Promise<Order | null>;
+
   // Bookkeeping & P&L
   ledgerEntries: LedgerEntry[];
   expenses: OperatingExpense[];
@@ -288,11 +368,45 @@ interface PaySyncContextType {
   isListenerDrawerOpen: boolean;
   setIsListenerDrawerOpen: (open: boolean) => void;
 
-  // Multi-Branch Context
+  // Multi-Branch Context & CRUD
   branches: Branch[];
   activeBranchId: string;
   setActiveBranchId: (id: string) => void;
   activeBranch: Branch;
+  addBranch: (input: {
+    name: string;
+    address: string;
+    managerName: string;
+    managerPhone: string;
+    dailyTarget?: number;
+    terminalsCount?: number;
+    type?: string;
+  }) => Promise<Branch>;
+  updateBranch: (
+    branchId: string,
+    updates: {
+      name?: string;
+      address?: string;
+      managerName?: string;
+      managerPhone?: string;
+      isActive?: boolean;
+      dailyTarget?: number;
+      terminalsCount?: number;
+    }
+  ) => Promise<void>;
+  deleteBranch: (branchId: string) => Promise<void>;
+
+  // Multi-Vertical Business Type & CSV Bulk Import
+  businessVertical: BusinessVerticalType;
+  setBusinessVertical: (vertical: BusinessVerticalType, customBusinessName?: string) => void;
+  customCategories: string[];
+  customBrands: string[];
+  addCustomCategory: (name: string) => void;
+  addCustomBrand: (name: string) => void;
+  bulkImportCsvProducts: (
+    csvText: string,
+    targetBranchId?: string
+  ) => Promise<{ importedCount: number; categoriesAdded: string[]; brandsAdded: string[] }>;
 
   // Staff & RBAC
   staffMembers: StaffMember[];
@@ -336,6 +450,8 @@ interface PaySyncContextType {
     counterName?: string;
     cashierId?: string;
     cashierName?: string;
+    assignedBankAccountId?: string;
+    terminalIdentifier?: string;
   }) => ShiftSession;
   endCashierShift: (
     actualCashCounted: number,
@@ -412,8 +528,26 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Navigation & Routing
   const [activeModule, setActiveModuleState] = useState<ActiveModule>(() => {
     if (typeof window !== 'undefined') {
+      if (window.location.pathname === '/app/dashboard/settings/branches') {
+        return 'branches_hub';
+      }
+      if (window.location.pathname === '/app/dashboard/inventory') {
+        return 'inventory';
+      }
       if (window.location.pathname === '/app/dashboard/ledger-stream') {
         return 'ledger_stream';
+      }
+      if (window.location.pathname === '/app/dashboard/shifts') {
+        return 'shifts_hub';
+      }
+      if (window.location.pathname === '/app/dashboard/campaigns') {
+        return 'campaigns_hub';
+      }
+      if (window.location.pathname === '/app/dashboard/ai-sentinel') {
+        return 'ai_sentinel';
+      }
+      if (window.location.pathname === '/app/dashboard/settings/bank-accounts') {
+        return 'bank_accounts';
       }
       if (window.location.pathname === '/app/dashboard/settings/terminals') {
         return 'terminals_hub';
@@ -428,7 +562,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return 'team_roles';
       }
       if (window.location.pathname.startsWith('/app/dashboard')) {
-        return 'ledger_stream';
+        return 'shifts_hub';
       }
       if (window.location.pathname === '/app/pos') {
         return 'cashier';
@@ -459,6 +593,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path === '/app/login' ||
         path === '/app/signup' ||
         path === '/app/forgot-password' ||
+        path === '/app/dashboard/settings/branches' ||
+        path === '/app/dashboard/inventory' ||
+        path === '/app/dashboard/shifts' ||
+        path === '/app/dashboard/campaigns' ||
+        path === '/app/dashboard/ai-sentinel' ||
+        path === '/app/dashboard/settings/bank-accounts' ||
         path === '/app/dashboard/settings/hardware-payments' ||
         path === '/app/dashboard/settings/regional-setup' ||
         path === '/app/dashboard/settings/team-roles' ||
@@ -502,8 +642,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCurrentRoute(route);
     if (module) {
       setActiveModule(module);
+    } else if (route === '/app/dashboard/settings/branches') {
+      setActiveModule('branches_hub');
+    } else if (route === '/app/dashboard/inventory') {
+      setActiveModule('inventory');
+    } else if (route === '/app/dashboard/shifts') {
+      setActiveModule('shifts_hub');
+    } else if (route === '/app/dashboard/campaigns') {
+      setActiveModule('campaigns_hub');
+    } else if (route === '/app/dashboard/ai-sentinel') {
+      setActiveModule('ai_sentinel');
     } else if (route === '/app/dashboard/ledger-stream') {
       setActiveModule('ledger_stream');
+    } else if (route === '/app/dashboard/settings/bank-accounts') {
+      setActiveModule('bank_accounts');
     } else if (route === '/app/dashboard/settings/terminals') {
       setActiveModule('terminals_hub');
     } else if (route === '/app/dashboard/settings/hardware-payments') {
@@ -527,14 +679,32 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/signup',
           '/app/forgot-password',
           '/app/dashboard',
+          '/app/dashboard/settings/branches',
+          '/app/dashboard/inventory',
+          '/app/dashboard/shifts',
+          '/app/dashboard/campaigns',
+          '/app/dashboard/ai-sentinel',
           '/app/pos',
+          '/app/dashboard/settings/bank-accounts',
           '/app/dashboard/settings/hardware-payments',
           '/app/dashboard/settings/regional-setup',
           '/app/dashboard/settings/team-roles',
         ].includes(path)
       ) {
         setCurrentRouteState(path);
-        if (path === '/app/dashboard/settings/hardware-payments') {
+        if (path === '/app/dashboard/settings/branches') {
+          setActiveModule('branches_hub');
+        } else if (path === '/app/dashboard/inventory') {
+          setActiveModule('inventory');
+        } else if (path === '/app/dashboard/shifts') {
+          setActiveModule('shifts_hub');
+        } else if (path === '/app/dashboard/campaigns') {
+          setActiveModule('campaigns_hub');
+        } else if (path === '/app/dashboard/ai-sentinel') {
+          setActiveModule('ai_sentinel');
+        } else if (path === '/app/dashboard/settings/bank-accounts') {
+          setActiveModule('bank_accounts');
+        } else if (path === '/app/dashboard/settings/hardware-payments') {
           setActiveModule('hardware_hub');
         } else if (path === '/app/dashboard/settings/regional-setup') {
           setActiveModule('regional_setup');
@@ -690,6 +860,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [transfers, setTransfers] = useState<IncomingTransfer[]>(INITIAL_TRANSFERS);
   const [virtualAccounts, setVirtualAccounts] = useState<VirtualAccount[]>(INITIAL_VIRTUAL_ACCOUNTS);
+  const [settlementAccounts, setSettlementAccounts] = useState<MerchantSettlementAccount[]>(INITIAL_SETTLEMENT_ACCOUNTS);
+  const [registeredBankAccounts, setRegisteredBankAccounts] = useState<RegisteredBankAccount[]>(INITIAL_REGISTERED_BANK_ACCOUNTS);
+  const [customers, setCustomers] = useState<CustomerProfile[]>(INITIAL_CUSTOMERS);
+  const [selectedPosCustomer, setSelectedPosCustomer] = useState<CustomerProfile | null>(INITIAL_CUSTOMERS[0]);
+  const [loyaltyCampaigns, setLoyaltyCampaigns] = useState<LoyaltyCampaign[]>(INITIAL_LOYALTY_CAMPAIGNS);
+  const [giftCards, setGiftCards] = useState<GiftCard[]>(INITIAL_GIFT_CARDS);
+  const [aiAutopilotInsights, setAiAutopilotInsights] = useState<AIAutopilotInsight[]>(INITIAL_AI_AUTOPILOT_INSIGHTS);
+  const [lastMultichannelNotification, setLastMultichannelNotification] = useState<{
+    smsDispatched: boolean;
+    emailDispatched: boolean;
+    whatsappDispatched: boolean;
+    summaryText: string;
+    customerName?: string;
+  } | null>(null);
 
   // Bookkeeping, Expenses, Debtors
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>(INITIAL_LEDGER_ENTRIES);
@@ -720,10 +904,34 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     recommendedAction: 'Direct cardholders to Moniepoint or OPay POS terminal.',
   });
 
-  // Multi-Branch Context
-  const [branches] = useState<Branch[]>(INITIAL_BRANCHES);
+  // Multi-Branch Context & CRUD
+  const [branches, setBranches] = useState<Branch[]>(INITIAL_BRANCHES);
   const [activeBranchId, setActiveBranchIdState] = useState<string>('ikeja');
   const activeBranch = branches.find((b) => b.id === activeBranchId) || branches[0];
+
+  // Multi-Vertical Business Type & CSV Bulk Import State
+  const [businessVertical, setBusinessVerticalState] = useState<BusinessVerticalType>('supermarket');
+  const [customCategories, setCustomCategories] = useState<string[]>([
+    'Antibiotics & Analgesics',
+    'Vitamins & Supplements',
+    'Diagnostics & BP Monitors',
+    'Luxury Ready-to-Wear',
+    'Footwear & Leather Goods',
+    'Smartphones & Tablets',
+    'Audio & Wearables',
+    'Kitchen & Small Appliances',
+  ]);
+  const [customBrands, setCustomBrands] = useState<string[]>([
+    'GSK / Fidson Healthcare',
+    'Emzor Pharmaceutical',
+    'Omron Healthcare',
+    'UrbanVibe Lagos Atelier',
+    'Aldo / Italian Calfskin',
+    'Samsung Nigeria',
+    'Apple Authorized Selection',
+    'Oraimo Smart Accessories',
+    'Binatone / Scanfrost',
+  ]);
 
   const setActiveBranchId = (branchId: string) => {
     setActiveBranchIdState(branchId);
@@ -731,6 +939,241 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const label = branchId === 'all' ? 'All Branches (Consolidated View)' : target ? target.name : branchId;
     setSyncToast(`Switched context to ${label}`);
     setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  const addBranch = async (input: {
+    name: string;
+    address: string;
+    managerName: string;
+    managerPhone: string;
+    dailyTarget?: number;
+    terminalsCount?: number;
+    type?: string;
+  }): Promise<Branch> => {
+    const cleanId = input.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 18) || `br-${Date.now()}`;
+    const newBranch: Branch = {
+      id: cleanId,
+      name: input.name.trim(),
+      code: `BR-${input.name.trim().slice(0, 3).toUpperCase()}-${Math.floor(10 + Math.random() * 89)}`,
+      address: input.address.trim(),
+      phone: input.managerPhone.trim(),
+      managerName: input.managerName.trim(),
+      managerPhone: input.managerPhone.trim(),
+      isActive: true,
+      type: input.type || `${BUSINESS_VERTICAL_CONFIGS[businessVertical].label} Branch`,
+      terminalsCount: input.terminalsCount ?? 2,
+      activeCashiers: 2,
+      dailyTarget: input.dailyTarget ?? 2500000,
+      accentColor: '#2563EB',
+    };
+
+    setBranches((prev) => [...prev, newBranch]);
+    try {
+      await fetch('/api/branches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branchName: newBranch.name,
+          locationAddress: newBranch.address,
+          managerName: newBranch.managerName,
+          managerPhone: newBranch.managerPhone,
+          isActive: true,
+        }),
+      });
+    } catch {
+      // Fallback to local state if offline
+    }
+    setSyncToast(`✓ Branch "${newBranch.name}" created with Manager in Charge: ${newBranch.managerName}`);
+    setTimeout(() => setSyncToast(null), 4000);
+    return newBranch;
+  };
+
+  const updateBranch = async (
+    branchId: string,
+    updates: {
+      name?: string;
+      address?: string;
+      managerName?: string;
+      managerPhone?: string;
+      isActive?: boolean;
+      dailyTarget?: number;
+      terminalsCount?: number;
+    }
+  ): Promise<void> => {
+    setBranches((prev) =>
+      prev.map((b) => {
+        if (b.id !== branchId) return b;
+        const nextManagerName = updates.managerName ?? b.managerName;
+        const nextManagerPhone = updates.managerPhone ?? b.managerPhone ?? b.phone;
+        return {
+          ...b,
+          name: updates.name ?? b.name,
+          address: updates.address ?? b.address,
+          phone: nextManagerPhone,
+          managerName: nextManagerName,
+          managerPhone: nextManagerPhone,
+          isActive: updates.isActive ?? b.isActive,
+          dailyTarget: updates.dailyTarget ?? b.dailyTarget,
+          terminalsCount: updates.terminalsCount ?? b.terminalsCount,
+        };
+      })
+    );
+    try {
+      await fetch(`/api/branches/${branchId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branchName: updates.name,
+          locationAddress: updates.address,
+          managerName: updates.managerName,
+          managerPhone: updates.managerPhone,
+          isActive: updates.isActive,
+        }),
+      });
+    } catch {
+      // Local fallback
+    }
+    setSyncToast(`✓ Updated branch & manager-in-charge assignment.`);
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  const deleteBranch = async (branchId: string): Promise<void> => {
+    if (branches.length <= 1) {
+      setSyncToast('Cannot delete the last remaining active branch.');
+      setTimeout(() => setSyncToast(null), 3500);
+      return;
+    }
+    setBranches((prev) => prev.filter((b) => b.id !== branchId));
+    if (activeBranchId === branchId) {
+      const remaining = branches.filter((b) => b.id !== branchId);
+      setActiveBranchIdState(remaining[0]?.id || 'all');
+    }
+    try {
+      await fetch(`/api/branches/${branchId}`, { method: 'DELETE' });
+    } catch {
+      // Local fallback
+    }
+    setSyncToast('Branch removed from organization.');
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  const setBusinessVertical = (vertical: BusinessVerticalType, customBusinessName?: string) => {
+    setBusinessVerticalState(vertical);
+    if (customBusinessName && customBusinessName.trim()) {
+      setCurrentTenant((prev) => ({
+        ...prev,
+        businessName: customBusinessName.trim(),
+      }));
+    }
+    fetch('/api/organizations/business-type', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessType: vertical,
+        businessName: customBusinessName?.trim() || currentTenant.businessName,
+      }),
+    }).catch(() => {});
+    setSyncToast(`Switched Store OS Vertical to ${BUSINESS_VERTICAL_CONFIGS[vertical].label}`);
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  const addCustomCategory = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setCustomCategories((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    fetch('/api/inventory/categories', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: clean, businessType: businessVertical }),
+    }).catch(() => {});
+  };
+
+  const addCustomBrand = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setCustomBrands((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    fetch('/api/inventory/brands', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: clean }),
+    }).catch(() => {});
+  };
+
+  const bulkImportCsvProducts = async (
+    csvText: string,
+    targetBranchId?: string
+  ): Promise<{ importedCount: number; categoriesAdded: string[]; brandsAdded: string[] }> => {
+    const parsed = parseInventoryCsvContent(csvText, businessVertical);
+    if (parsed.items.length === 0) {
+      return { importedCount: 0, categoriesAdded: [], brandsAdded: [] };
+    }
+
+    const newProducts: Product[] = parsed.items.map((row, idx) => ({
+      id: `csv-${Date.now()}-${idx}`,
+      sku: row.skuCode,
+      barcode: `615${Math.floor(1000000000 + Math.random() * 8999999999)}`,
+      name: row.itemName,
+      category: row.category as any,
+      brand: row.brand,
+      variantMeta: row.variantMeta,
+      businessType: row.businessType,
+      price: row.sellingPrice,
+      sellingPrice: row.sellingPrice,
+      costPrice: row.costPrice,
+      stock: row.stockQuantity,
+      reorderLevel: Math.max(5, Math.round(row.stockQuantity * 0.2)),
+      unit: 'Unit',
+      expiryDate: '2027-12-31',
+      supplier: row.brand,
+      branchId: targetBranchId && targetBranchId !== 'all' ? targetBranchId : activeBranch.id,
+      branchStock: {
+        ikeja:
+          !targetBranchId || targetBranchId === 'all' || targetBranchId === 'ikeja'
+            ? row.stockQuantity
+            : Math.round(row.stockQuantity * 0.4),
+        alaba:
+          targetBranchId === 'alaba'
+            ? row.stockQuantity
+            : Math.round(row.stockQuantity * 0.35),
+        uyo:
+          targetBranchId === 'uyo'
+            ? row.stockQuantity
+            : Math.round(row.stockQuantity * 0.25),
+      },
+    }));
+
+    setProducts((prev) => [...newProducts, ...prev]);
+    setCustomCategories((prev) => Array.from(new Set([...prev, ...parsed.categories])));
+    setCustomBrands((prev) => Array.from(new Set([...prev, ...parsed.brands])));
+
+    try {
+      await fetch('/api/inventory/bulk-import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branchId: targetBranchId && targetBranchId !== 'all' ? targetBranchId : activeBranch.id,
+          businessType: businessVertical,
+          items: parsed.items,
+        }),
+      });
+    } catch {
+      // Local fallback
+    }
+
+    setSyncToast(
+      `✓ Bulk imported ${parsed.items.length} SKUs (${parsed.categories.length} categories, ${parsed.brands.length} brands)`
+    );
+    setTimeout(() => setSyncToast(null), 4000);
+
+    return {
+      importedCount: parsed.items.length,
+      categoriesAdded: parsed.categories,
+      brandsAdded: parsed.brands,
+    };
   };
 
   const activeBranchTopic = getBranchChannelTopic(activeBranchId);
@@ -825,7 +1268,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     branchId: 'ikeja',
     branchName: 'Ikeja Supermarket (Main)',
     counterName: 'Checkout Counter #01',
-    clockInTime: Date.now() - 1000 * 60 * 60 * 3, // 3 hours ago
+    assignedBankAccountId: '66661111-1111-4111-8111-111111111101',
+    assignedBankName: 'Moniepoint MFB',
+    assignedBankAccountNumber: '8093829104',
+    assignedBankAccountName: 'EKO MEGA SUPERMARKET LTD - IKEJA SHIFT 1',
+    terminalIdentifier: 'Moniepoint Terminal #1',
+    clockInTime: Date.now() - 1000 * 60 * 60 * 3,
     startingFloat: 10000,
     totalCashSales: 13760,
     totalTransferSales: 23400,
@@ -842,6 +1290,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       branchId: 'alaba',
       branchName: 'Alaba Wholesale Depot',
       counterName: 'Depot Bulk Desk #01',
+      assignedBankAccountId: '66661111-1111-4111-8111-111111111103',
+      assignedBankName: 'GTBank Corporate',
+      assignedBankAccountNumber: '0123456789',
+      assignedBankAccountName: 'EKO MEGA SUPERMARKET LTD - WHOLESALE',
+      terminalIdentifier: 'Moniepoint Terminal #3',
       clockInTime: Date.now() - 1000 * 60 * 60 * 8,
       clockOutTime: Date.now() - 1000 * 60 * 45,
       startingFloat: 20000,
@@ -862,14 +1315,28 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     counterName?: string;
     cashierId?: string;
     cashierName?: string;
+    assignedBankAccountId?: string;
+    terminalIdentifier?: string;
   }): ShiftSession => {
+    const matchedBank =
+      registeredBankAccounts.find((b) => b.id === params.assignedBankAccountId) ||
+      registeredBankAccounts.find((b) => b.isActive) ||
+      registeredBankAccounts[0];
+
+    const terminalLabel = params.terminalIdentifier || 'Moniepoint Terminal #1';
+
     const newSession: ShiftSession = {
       id: `shf-sess-${Date.now()}`,
       cashierId: params.cashierId || currentUser?.id || 'stf-1',
       cashierName: params.cashierName || currentUser?.name || 'Floor Cashier',
       branchId: currentUser?.branchId || activeBranchId,
       branchName: activeBranch.name,
-      counterName: params.counterName || 'Checkout Counter #01',
+      counterName: params.counterName || terminalLabel,
+      assignedBankAccountId: matchedBank?.id,
+      assignedBankName: matchedBank?.bankName || 'Moniepoint MFB',
+      assignedBankAccountNumber: matchedBank?.accountNumber || '8093829104',
+      assignedBankAccountName: matchedBank?.accountName || 'EKO MEGA SUPERMARKET LTD',
+      terminalIdentifier: terminalLabel,
       clockInTime: Date.now(),
       startingFloat: params.startingFloat,
       totalCashSales: 0,
@@ -880,8 +1347,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     setActiveShiftSession(newSession);
     setShiftSessions((prev) => [newSession, ...prev]);
-    setSyncToast(`Cash drawer float initialized at ₦${params.startingFloat.toLocaleString()}. Shift active.`);
-    speakAlert(`Cash drawer float initialized at ${params.startingFloat.toLocaleString()} Naira. Shift is active.`);
+    setSyncToast(
+      `Shift Active: ${newSession.cashierName} bound to ${terminalLabel} & ${newSession.assignedBankName} (${newSession.assignedBankAccountNumber}) • Float ₦${params.startingFloat.toLocaleString()}`
+    );
+    speakAlert(
+      `Shift opened for ${newSession.cashierName} on ${terminalLabel}. Starting float ${params.startingFloat.toLocaleString()} Naira.`
+    );
     fetch('/api/shifts/start', {
       method: 'POST',
       headers: {
@@ -889,7 +1360,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
       },
       body: JSON.stringify({
+        cashierId: newSession.cashierId,
+        branchId: newSession.branchId,
         startingFloat: params.startingFloat,
+        assignedBankAccountId: matchedBank?.id,
+        terminalIdentifier: terminalLabel,
       }),
     }).catch(() => {});
     return newSession;
@@ -1586,7 +2061,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         latencyMs: Math.floor(120 + Math.random() * 90),
         httpStatus: 200,
         signatureVerified: true,
-        channel: incomingEntry.channel,
+        channel: incomingEntry.channel || 'nip_transfer',
       };
       setWebhookLogs((prev) => [techLog, ...prev]);
     }
@@ -1971,6 +2446,55 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           )
         );
       });
+
+      socket.on('settlement-account:created', (data: any) => {
+        const row = data.account;
+        if (!row) return;
+        const newAcc: MerchantSettlementAccount = {
+          id: row.id,
+          orgId: row.org_id,
+          branchId: row.branch_id,
+          bankName: row.bank_name,
+          accountNumber: row.account_number,
+          accountName: row.account_name,
+          isPrimary: row.is_primary,
+          createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+        };
+        setSettlementAccounts((prev) => {
+          if (prev.some((a) => a.id === newAcc.id)) return prev;
+          if (newAcc.isPrimary) {
+            return [newAcc, ...prev.map((a) => (a.branchId === newAcc.branchId ? { ...a, isPrimary: false } : a))];
+          }
+          return [...prev, newAcc];
+        });
+      });
+
+      socket.on('settlement-account:updated', (data: any) => {
+        const row = data.account;
+        if (!row) return;
+        setSettlementAccounts((prev) =>
+          prev.map((a) => {
+            if (a.id === row.id) {
+              return {
+                ...a,
+                isPrimary: row.is_primary,
+                accountName: row.account_name,
+                bankName: row.bank_name,
+                accountNumber: row.account_number,
+              };
+            }
+            if (row.is_primary && a.branchId === row.branch_id && a.id !== row.id) {
+              return { ...a, isPrimary: false };
+            }
+            return a;
+          })
+        );
+      });
+
+      socket.on('settlement-account:deleted', (data: any) => {
+        if (!data?.id) return;
+        setSettlementAccounts((prev) => prev.filter((a) => a.id !== data.id));
+      });
     } catch (e) {
       console.warn('Socket.io connection bypassed in current environment:', e);
     }
@@ -1987,6 +2511,89 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     fetch('/api/core-snapshot')
       .then((r) => r.json())
       .then((data) => {
+        if (data.registeredBankAccounts && data.registeredBankAccounts.length > 0) {
+          const mappedVault: RegisteredBankAccount[] = data.registeredBankAccounts.map((row: any) => ({
+            id: row.id,
+            orgId: row.org_id || row.orgId || '11111111-1111-4111-8111-111111111111',
+            branchId: row.branch_id || row.branchId || '22222222-2222-4222-8222-222222222201',
+            branchName:
+              (row.branch_id || row.branchId || '').includes('202')
+                ? 'Alaba Wholesale Depot'
+                : 'Ikeja Supermarket (Main)',
+            bankName: row.bank_name || row.bankName,
+            accountNumber: row.account_number || row.accountNumber,
+            accountName: row.account_name || row.accountName,
+            isActive: Boolean(row.is_active ?? row.isActive ?? true),
+            createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+          }));
+          setRegisteredBankAccounts(mappedVault);
+        }
+        if (data.customers && data.customers.length > 0) {
+          const mappedCustomers: CustomerProfile[] = data.customers.map((row: any) => ({
+            id: row.id,
+            orgId: row.org_id || row.orgId || '11111111-1111-4111-8111-111111111111',
+            fullName: row.full_name || row.fullName,
+            phoneNumber: row.phone_number || row.phoneNumber,
+            email: row.email || '',
+            loyaltyPointsBalance: Number(row.loyalty_points_balance ?? row.loyaltyPointsBalance ?? 0),
+            totalSpend: Number(row.total_spend ?? row.totalSpend ?? 0),
+            createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+          }));
+          setCustomers(mappedCustomers);
+          setSelectedPosCustomer(mappedCustomers[0]);
+        }
+        if (data.loyaltyCampaigns && data.loyaltyCampaigns.length > 0) {
+          const mappedCampaigns: LoyaltyCampaign[] = data.loyaltyCampaigns.map((row: any) => ({
+            id: row.id,
+            orgId: row.org_id || row.orgId || '11111111-1111-4111-8111-111111111111',
+            campaignName: row.campaign_name || row.campaignName,
+            campaignType: row.campaign_type || row.campaignType || 'points_multiplier',
+            budgetAllocated: Number(row.budget_allocated ?? row.budgetAllocated ?? 100000),
+            budgetSpent: Number(row.budget_spent ?? row.budgetSpent ?? 0),
+            rewardValue: Number(row.reward_value ?? row.rewardValue ?? 2),
+            status: row.status || 'active',
+            createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+          }));
+          setLoyaltyCampaigns(mappedCampaigns);
+        }
+        if (data.giftCards && data.giftCards.length > 0) {
+          const mappedCards: GiftCard[] = data.giftCards.map((row: any) => ({
+            id: row.id,
+            orgId: row.org_id || row.orgId || '11111111-1111-4111-8111-111111111111',
+            code: row.code,
+            initialValue: Number(row.initial_value ?? row.initialValue ?? 10000),
+            currentBalance: Number(row.current_balance ?? row.currentBalance ?? 10000),
+            isRedeemed: Boolean(row.is_redeemed ?? row.isRedeemed ?? false),
+            expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : Date.now() + 90 * 86400000,
+            createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+          }));
+          setGiftCards(mappedCards);
+        }
+        if (data.aiAutopilotInsights && data.aiAutopilotInsights.length > 0) {
+          const mappedInsights: AIAutopilotInsight[] = data.aiAutopilotInsights.map((row: any) => ({
+            id: row.id,
+            orgId: row.org_id || row.orgId || '11111111-1111-4111-8111-111111111111',
+            insightType: row.insight_type || row.insightType || 'campaign_budget',
+            severity: row.severity || 'info',
+            message: row.message,
+            isRead: Boolean(row.is_read ?? row.isRead ?? false),
+            createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+          }));
+          setAiAutopilotInsights(mappedInsights);
+        }
+        if (data.settlementAccounts && data.settlementAccounts.length > 0) {
+          const mappedAccounts: MerchantSettlementAccount[] = data.settlementAccounts.map((row: any) => ({
+            id: row.id,
+            orgId: row.org_id,
+            branchId: row.branch_id,
+            bankName: row.bank_name,
+            accountNumber: row.account_number,
+            accountName: row.account_name,
+            isPrimary: row.is_primary,
+            createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+          }));
+          setSettlementAccounts(mappedAccounts);
+        }
         if (data.virtualAccounts && data.virtualAccounts.length > 0) {
           const mappedVa: VirtualAccount[] = data.virtualAccounts.map((row: any) => ({
             id: row.id,
@@ -2398,6 +3005,641 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setTerminals((prev) => prev.filter((t) => t.id !== terminalId));
     setSyncToast('POS Terminal unbound from counter.');
     setTimeout(() => setSyncToast(null), 3000);
+  };
+
+  // MERCHANT SETTLEMENT BANK ACCOUNTS (MODULE 16 - DIRECT SETTLEMENT ROUTING)
+  const saveSettlementAccount = async (account: {
+    branchId: string;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    isPrimary?: boolean;
+  }): Promise<{ success: boolean; account?: MerchantSettlementAccount; error?: string }> => {
+    try {
+      const res = await fetch('/api/settlement-accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branchId: account.branchId || activeBranchId,
+          bankName: account.bankName,
+          accountNumber: account.accountNumber,
+          accountName: account.accountName,
+          isPrimary: account.isPrimary ?? true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to save settlement account');
+      }
+      const raw = data.account;
+      const newAcc: MerchantSettlementAccount = {
+        id: raw.id,
+        orgId: raw.org_id,
+        branchId: raw.branch_id,
+        bankName: raw.bank_name,
+        accountNumber: raw.account_number,
+        accountName: raw.account_name,
+        isPrimary: raw.is_primary,
+        createdAt: raw.created_at ? new Date(raw.created_at).getTime() : Date.now(),
+      };
+      setSettlementAccounts((prev) => {
+        const without = prev.filter((a) => a.id !== newAcc.id);
+        if (newAcc.isPrimary) {
+          return [newAcc, ...without.map((a) => (a.branchId === newAcc.branchId ? { ...a, isPrimary: false } : a))];
+        }
+        return [...without, newAcc];
+      });
+      setSyncToast(`Bound ${newAcc.bankName} (${newAcc.accountNumber}) as settlement account`);
+      speakAlert(`Settlement bank account ${newAcc.bankName} bound.`);
+      return { success: true, account: newAcc };
+    } catch (err: any) {
+      console.error('Error saving settlement account:', err);
+      // Fallback local persistence
+      const fallbackAcc: MerchantSettlementAccount = {
+        id: `acc-${Date.now()}`,
+        orgId: currentTenant?.id || '11111111-1111-4111-8111-111111111111',
+        branchId: account.branchId || activeBranchId,
+        bankName: account.bankName,
+        accountNumber: account.accountNumber,
+        accountName: account.accountName,
+        isPrimary: account.isPrimary ?? true,
+        createdAt: Date.now(),
+      };
+      setSettlementAccounts((prev) => {
+        const without = prev.filter((a) => a.id !== fallbackAcc.id);
+        if (fallbackAcc.isPrimary) {
+          return [fallbackAcc, ...without.map((a) => (a.branchId === fallbackAcc.branchId ? { ...a, isPrimary: false } : a))];
+        }
+        return [...without, fallbackAcc];
+      });
+      setSyncToast(`Settlement account saved (${account.bankName})`);
+      return { success: true, account: fallbackAcc };
+    }
+  };
+
+  const setPrimarySettlementAccount = async (id: string, branchId?: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const res = await fetch(`/api/settlement-accounts/${id}/primary`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branchId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to set primary settlement account');
+      }
+      setSettlementAccounts((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, isPrimary: true } : (!branchId || a.branchId === branchId) ? { ...a, isPrimary: false } : a))
+      );
+      setSyncToast('Primary settlement account updated');
+      return { success: true };
+    } catch (err: any) {
+      console.error('Error setting primary settlement account:', err);
+      setSettlementAccounts((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, isPrimary: true } : (!branchId || a.branchId === branchId) ? { ...a, isPrimary: false } : a))
+      );
+      return { success: true };
+    }
+  };
+
+  const deleteSettlementAccount = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const res = await fetch(`/api/settlement-accounts/${id}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to delete settlement account');
+      }
+      setSettlementAccounts((prev) => prev.filter((a) => a.id !== id));
+      setSyncToast('Settlement account removed');
+      return { success: true };
+    } catch (err: any) {
+      console.error('Error deleting settlement account:', err);
+      setSettlementAccounts((prev) => prev.filter((a) => a.id !== id));
+      return { success: true };
+    }
+  };
+
+  // REGISTERED BANK ACCOUNTS (THE VAULT)
+  const saveRegisteredBankAccount = async (account: {
+    branchId?: string;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    isActive?: boolean;
+  }): Promise<{ success: boolean; account?: RegisteredBankAccount; error?: string }> => {
+    try {
+      const res = await fetch('/api/registered-bank-accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orgId: '11111111-1111-4111-8111-111111111111',
+          branchId: account.branchId || activeBranchId,
+          bankName: account.bankName,
+          accountNumber: account.accountNumber,
+          accountName: account.accountName,
+          isActive: account.isActive ?? true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to save registered bank account');
+      }
+      const raw = data.account;
+      const newVaultAcc: RegisteredBankAccount = {
+        id: raw.id,
+        orgId: raw.org_id || '11111111-1111-4111-8111-111111111111',
+        branchId: raw.branch_id || activeBranchId,
+        branchName: activeBranch.name,
+        bankName: raw.bank_name,
+        accountNumber: raw.account_number,
+        accountName: raw.account_name,
+        isActive: Boolean(raw.is_active ?? true),
+        createdAt: raw.created_at ? new Date(raw.created_at).getTime() : Date.now(),
+      };
+      setRegisteredBankAccounts((prev) => [newVaultAcc, ...prev]);
+      setSyncToast(`Vault Account Added: ${newVaultAcc.bankName} (${newVaultAcc.accountNumber})`);
+      speakAlert(`Bank account ${newVaultAcc.bankName} registered in The Vault.`);
+      return { success: true, account: newVaultAcc };
+    } catch (err: any) {
+      const fallbackAcc: RegisteredBankAccount = {
+        id: `vault-${Date.now()}`,
+        orgId: '11111111-1111-4111-8111-111111111111',
+        branchId: account.branchId || activeBranchId,
+        branchName: activeBranch.name,
+        bankName: account.bankName,
+        accountNumber: account.accountNumber.slice(0, 10),
+        accountName: account.accountName,
+        isActive: account.isActive ?? true,
+        createdAt: Date.now(),
+      };
+      setRegisteredBankAccounts((prev) => [fallbackAcc, ...prev]);
+      setSyncToast(`Vault Account Registered: ${fallbackAcc.bankName} (${fallbackAcc.accountNumber})`);
+      return { success: true, account: fallbackAcc };
+    }
+  };
+
+  const toggleRegisteredBankAccountActive = async (id: string, isActive: boolean): Promise<void> => {
+    setRegisteredBankAccounts((prev) =>
+      prev.map((acc) => (acc.id === id ? { ...acc, isActive } : acc))
+    );
+    setSyncToast(`Bank account status set to ${isActive ? 'ACTIVE' : 'INACTIVE'}`);
+    fetch(`/api/registered-bank-accounts/${id}/active`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isActive }),
+    }).catch(() => {});
+  };
+
+  const deleteRegisteredBankAccount = async (id: string): Promise<void> => {
+    setRegisteredBankAccounts((prev) => prev.filter((acc) => acc.id !== id));
+    setSyncToast('Bank account removed from The Vault.');
+    fetch(`/api/registered-bank-accounts/${id}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+  };
+
+  // CUSTOMERS, LOYALTY CAMPAIGNS, GIFT CARDS & AI AUTOPILOT WATCHTOWER
+  const registerOrLookupCustomer = async (params: {
+    fullName: string;
+    phoneNumber: string;
+    email?: string;
+  }): Promise<CustomerProfile> => {
+    const cleanPhone = params.phoneNumber.trim();
+    const existingLocal = customers.find((c) => c.phoneNumber === cleanPhone);
+    if (existingLocal) {
+      setSelectedPosCustomer(existingLocal);
+      setSyncToast(`Customer tagged: ${existingLocal.fullName} (${existingLocal.loyaltyPointsBalance} pts)`);
+      return existingLocal;
+    }
+
+    try {
+      const res = await fetch('/api/customers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orgId: '11111111-1111-4111-8111-111111111111',
+          fullName: params.fullName,
+          phoneNumber: cleanPhone,
+          email: params.email || '',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.customer) {
+        const raw = data.customer;
+        const created: CustomerProfile = {
+          id: raw.id,
+          orgId: raw.org_id || '11111111-1111-4111-8111-111111111111',
+          fullName: raw.full_name || params.fullName,
+          phoneNumber: raw.phone_number || cleanPhone,
+          email: raw.email || params.email || '',
+          loyaltyPointsBalance: Number(raw.loyalty_points_balance ?? 100),
+          totalSpend: Number(raw.total_spend ?? 0),
+          createdAt: Date.now(),
+        };
+        setCustomers((prev) => [created, ...prev]);
+        setSelectedPosCustomer(created);
+        setSyncToast(`Customer enrolled with 100 welcome loyalty points: ${created.fullName}`);
+        return created;
+      }
+    } catch {
+      // Fallback
+    }
+
+    const fallbackCustomer: CustomerProfile = {
+      id: `cust-${Date.now()}`,
+      orgId: '11111111-1111-4111-8111-111111111111',
+      fullName: params.fullName,
+      phoneNumber: cleanPhone,
+      email: params.email || '',
+      loyaltyPointsBalance: 100,
+      totalSpend: 0,
+      createdAt: Date.now(),
+    };
+    setCustomers((prev) => [fallbackCustomer, ...prev]);
+    setSelectedPosCustomer(fallbackCustomer);
+    setSyncToast(`Customer enrolled: ${fallbackCustomer.fullName} (+100 welcome pts)`);
+    return fallbackCustomer;
+  };
+
+  const createLoyaltyCampaign = async (params: {
+    campaignName: string;
+    campaignType: 'points_multiplier' | 'discount_tier' | 'gift_card';
+    budgetAllocated: number;
+    rewardValue: number;
+  }): Promise<LoyaltyCampaign> => {
+    try {
+      const res = await fetch('/api/campaigns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orgId: '11111111-1111-4111-8111-111111111111',
+          ...params,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.campaign) {
+        const raw = data.campaign;
+        const created: LoyaltyCampaign = {
+          id: raw.id,
+          orgId: raw.org_id || '11111111-1111-4111-8111-111111111111',
+          campaignName: raw.campaign_name,
+          campaignType: raw.campaign_type,
+          budgetAllocated: Number(raw.budget_allocated),
+          budgetSpent: Number(raw.budget_spent || 0),
+          rewardValue: Number(raw.reward_value),
+          status: raw.status || 'active',
+          createdAt: Date.now(),
+        };
+        setLoyaltyCampaigns((prev) => [created, ...prev]);
+        setSyncToast(`Loyalty Campaign Launched: ${created.campaignName}`);
+        speakAlert(`Loyalty campaign ${created.campaignName} is now active.`);
+        return created;
+      }
+    } catch {
+      // Fallback
+    }
+    const fallback: LoyaltyCampaign = {
+      id: `camp-${Date.now()}`,
+      orgId: '11111111-1111-4111-8111-111111111111',
+      campaignName: params.campaignName,
+      campaignType: params.campaignType,
+      budgetAllocated: params.budgetAllocated,
+      budgetSpent: 0,
+      rewardValue: params.rewardValue,
+      status: 'active',
+      createdAt: Date.now(),
+    };
+    setLoyaltyCampaigns((prev) => [fallback, ...prev]);
+    setSyncToast(`Loyalty Campaign Launched: ${fallback.campaignName}`);
+    return fallback;
+  };
+
+  const updateLoyaltyCampaignStatus = async (
+    campaignId: string,
+    status: 'active' | 'paused' | 'exhausted'
+  ): Promise<void> => {
+    setLoyaltyCampaigns((prev) =>
+      prev.map((c) => (c.id === campaignId ? { ...c, status } : c))
+    );
+    setSyncToast(`Campaign status updated to ${status.toUpperCase()}`);
+    fetch(`/api/campaigns/${campaignId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    }).catch(() => {});
+  };
+
+  const topUpLoyaltyCampaignBudget = async (
+    campaignId: string,
+    additionalBudget: number
+  ): Promise<void> => {
+    setLoyaltyCampaigns((prev) =>
+      prev.map((c) =>
+        c.id === campaignId
+          ? {
+              ...c,
+              budgetAllocated: c.budgetAllocated + additionalBudget,
+              status: 'active',
+            }
+          : c
+      )
+    );
+    setSyncToast(`Campaign budget topped up by ${formatNaira(additionalBudget)}`);
+    speakAlert(`Campaign budget topped up by ${additionalBudget.toLocaleString()} Naira.`);
+    fetch(`/api/campaigns/${campaignId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ additionalBudget }),
+    }).catch(() => {});
+  };
+
+  const createGiftCard = async (params: {
+    code: string;
+    initialValue: number;
+    expiresAt?: string;
+  }): Promise<GiftCard> => {
+    try {
+      const res = await fetch('/api/gift-cards', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orgId: '11111111-1111-4111-8111-111111111111',
+          ...params,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.giftCard) {
+        const raw = data.giftCard;
+        const created: GiftCard = {
+          id: raw.id,
+          orgId: raw.org_id || '11111111-1111-4111-8111-111111111111',
+          code: raw.code,
+          initialValue: Number(raw.initial_value),
+          currentBalance: Number(raw.current_balance),
+          isRedeemed: Boolean(raw.is_redeemed),
+          expiresAt: raw.expires_at ? new Date(raw.expires_at).getTime() : Date.now() + 180 * 86400000,
+          createdAt: Date.now(),
+        };
+        setGiftCards((prev) => [created, ...prev]);
+        setSyncToast(`Branded Gift Card Generated: ${created.code} (${formatNaira(created.initialValue)})`);
+        return created;
+      }
+    } catch {
+      // Fallback
+    }
+    const fallbackCard: GiftCard = {
+      id: `gc-${Date.now()}`,
+      orgId: '11111111-1111-4111-8111-111111111111',
+      code: params.code.toUpperCase(),
+      initialValue: params.initialValue,
+      currentBalance: params.initialValue,
+      isRedeemed: false,
+      expiresAt: params.expiresAt ? new Date(params.expiresAt).getTime() : Date.now() + 180 * 86400000,
+      createdAt: Date.now(),
+    };
+    setGiftCards((prev) => [fallbackCard, ...prev]);
+    setSyncToast(`Branded Gift Card Generated: ${fallbackCard.code} (${formatNaira(fallbackCard.initialValue)})`);
+    return fallbackCard;
+  };
+
+  const markAIInsightRead = async (id: string): Promise<void> => {
+    setAiAutopilotInsights((prev) =>
+      prev.map((ins) => (ins.id === id ? { ...ins, isRead: true } : ins))
+    );
+    fetch(`/api/ai-sentinel/insights/${id}/read`, {
+      method: 'PATCH',
+    }).catch(() => {});
+  };
+
+  const runLiveAIAutopilotScan = async (): Promise<number> => {
+    const generated = runAIAutopilotDiagnosticScan({
+      orgId: '11111111-1111-4111-8111-111111111111',
+      campaigns: loyaltyCampaigns,
+      customers,
+      shifts: shiftSessions,
+    });
+
+    const newInsights: AIAutopilotInsight[] = generated.map((g, idx) => ({
+      ...g,
+      id: `ai-scan-${Date.now()}-${idx}`,
+      createdAt: Date.now() - idx * 1000,
+    }));
+
+    setAiAutopilotInsights((prev) => {
+      const existingMsgs = new Set(prev.map((i) => i.message));
+      const unique = newInsights.filter((n) => !existingMsgs.has(n.message));
+      return [...unique, ...prev];
+    });
+
+    for (const item of newInsights) {
+      fetch('/api/ai-sentinel/insights', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orgId: item.orgId,
+          insightType: item.insightType,
+          severity: item.severity,
+          message: item.message,
+        }),
+      }).catch(() => {});
+    }
+
+    setSyncToast(`AI Autopilot Watchtower completed live scan: ${newInsights.length} actionable telemetry insights evaluated.`);
+    speakAlert(`AI Autopilot scan complete. ${newInsights.length} insights evaluated.`);
+    return newInsights.length;
+  };
+
+  const confirmInstantPosPayment = async (params: {
+    paymentMethod: PaymentMethod;
+    redeemLoyaltyPoints?: boolean;
+    giftCardCode?: string;
+    customCustomerPhone?: string;
+  }): Promise<Order | null> => {
+    if (cart.length === 0) return null;
+
+    const grossAmount = cartTotal;
+    const cogs = cartCogs;
+
+    // 1. Evaluate Loyalty Points & Active Campaign
+    const activeCustomer =
+      (params.customCustomerPhone
+        ? customers.find((c) => c.phoneNumber === params.customCustomerPhone?.trim())
+        : null) || selectedPosCustomer;
+
+    const pointsResult = calculateLoyaltyPointsEarned(grossAmount, loyaltyCampaigns);
+    const pointsEarned = pointsResult.pointsEarned;
+
+    let pointsRedeemed = 0;
+    let loyaltyDiscountNaira = 0;
+    if (params.redeemLoyaltyPoints && activeCustomer && activeCustomer.loyaltyPointsBalance > 0) {
+      const redemption = calculateLoyaltyPointsRedemption(
+        activeCustomer.loyaltyPointsBalance,
+        activeCustomer.loyaltyPointsBalance,
+        grossAmount
+      );
+      pointsRedeemed = redemption.validPointsToRedeem;
+      loyaltyDiscountNaira = redemption.discountNaira;
+    }
+
+    // 2. Evaluate Gift Card Redemption if code provided
+    let giftCardDeductionNaira = 0;
+    let appliedGiftCardCode: string | undefined;
+    if (params.giftCardCode && params.giftCardCode.trim()) {
+      const evalResult = evaluateGiftCardRedemption(
+        params.giftCardCode.trim(),
+        giftCards,
+        Math.max(0, grossAmount - loyaltyDiscountNaira)
+      );
+      if (evalResult.valid && evalResult.redeemAmount > 0 && evalResult.giftCard) {
+        const targetCard = evalResult.giftCard;
+        giftCardDeductionNaira = evalResult.redeemAmount;
+        appliedGiftCardCode = targetCard.code;
+
+        setGiftCards((prev) =>
+          prev.map((g) =>
+            g.id === targetCard.id
+              ? {
+                  ...g,
+                  currentBalance: evalResult.remainingCardBalance,
+                  isRedeemed: evalResult.remainingCardBalance <= 0,
+                }
+              : g
+          )
+        );
+
+        fetch('/api/gift-cards/redeem', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code: targetCard.code,
+            amountToDeduct: giftCardDeductionNaira,
+          }),
+        }).catch(() => {});
+      }
+    }
+
+    const finalPayableAmount = Math.max(0, grossAmount - loyaltyDiscountNaira - giftCardDeductionNaira);
+    const fee = calculatePOSFee(params.paymentMethod, finalPayableAmount);
+    const receiptNumber = `REC-${Math.floor(1000 + Math.random() * 9000)}`;
+    const shiftBank =
+      registeredBankAccounts.find((b) => b.id === activeShiftSession?.assignedBankAccountId) ||
+      registeredBankAccounts.find((b) => b.isActive) ||
+      registeredBankAccounts[0];
+
+    const terminalLabel = activeShiftSession?.terminalIdentifier || 'Moniepoint Terminal #1';
+    const shiftAccountLabel = shiftBank
+      ? `${shiftBank.bankName} • ${shiftBank.accountNumber}`
+      : 'Moniepoint MFB • 8093829104';
+
+    const newPointsBalance = activeCustomer
+      ? Math.max(0, activeCustomer.loyaltyPointsBalance - pointsRedeemed + pointsEarned)
+      : pointsEarned;
+
+    // 3. Update Customer Loyalty Ledger in State & Cloud SQL
+    if (activeCustomer) {
+      const updatedCustomer: CustomerProfile = {
+        ...activeCustomer,
+        loyaltyPointsBalance: newPointsBalance,
+        totalSpend: activeCustomer.totalSpend + finalPayableAmount,
+      };
+      setCustomers((prev) => prev.map((c) => (c.id === activeCustomer.id ? updatedCustomer : c)));
+      setSelectedPosCustomer(updatedCustomer);
+
+      const activeCamp = loyaltyCampaigns.find((c) => c.status === 'active');
+      if (activeCamp && loyaltyDiscountNaira > 0) {
+        setLoyaltyCampaigns((prev) =>
+          prev.map((c) =>
+            c.id === activeCamp.id
+              ? {
+                  ...c,
+                  budgetSpent: Math.min(c.budgetAllocated, c.budgetSpent + loyaltyDiscountNaira),
+                }
+              : c
+          )
+        );
+      }
+
+      fetch('/api/customers/checkout-loyalty', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: activeCustomer.id,
+          phoneNumber: activeCustomer.phoneNumber,
+          pointsEarned,
+          pointsRedeemed,
+          amountSpent: finalPayableAmount,
+          campaignId: activeCamp?.id,
+          discountGranted: loyaltyDiscountNaira,
+        }),
+      }).catch(() => {});
+    }
+
+    // 4. Trigger Automated Multichannel Notification (SMS, Email, WhatsApp)
+    const multichannel = buildMultichannelReceiptNotification({
+      storeName: currentTenant.businessName,
+      customerName: activeCustomer?.fullName || 'Walk-In Customer',
+      customerPhone: activeCustomer?.phoneNumber || '08030000000',
+      receiptNumber,
+      amountPaid: finalPayableAmount,
+      pointsEarned,
+      newPointsBalance,
+      terminalLabel,
+    });
+
+    setLastMultichannelNotification({
+      smsDispatched: true,
+      emailDispatched: true,
+      whatsappDispatched: true,
+      summaryText: multichannel.smsText,
+      customerName: activeCustomer?.fullName,
+    });
+
+    const finalizedOrder: Order = {
+      id: `ord-pos-${Date.now()}`,
+      receiptNumber,
+      items: [...cart],
+      subtotal: cartSubtotal,
+      vatAmount: cartVat,
+      totalAmount: finalPayableAmount,
+      isVatApplied,
+      paymentMethod: params.paymentMethod,
+      status: 'paid',
+      createdAt: Date.now(),
+      cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon',
+      terminalId: terminalLabel,
+      terminalIdentifier: terminalLabel,
+      shiftBankAccountLabel: shiftAccountLabel,
+      webhookReference: `POS_CONFIRMED_${Date.now().toString().slice(-6)}`,
+      sessionId: generateSessionId(),
+      rrn: generateRRN(),
+      senderName: activeCustomer?.fullName || 'POS Terminal Customer',
+      senderBank: shiftBank?.bankName || 'Moniepoint MFB',
+      posFee: fee,
+      netSettlement: calculateNetSettlement(finalPayableAmount, fee),
+      cogsAmount: cogs,
+      grossProfit: finalPayableAmount - cogs,
+      auditFlag: 'normal',
+      customerId: activeCustomer?.id,
+      customerName: activeCustomer?.fullName,
+      customerPhone: activeCustomer?.phoneNumber,
+      loyaltyPointsEarned: pointsEarned,
+      loyaltyPointsRedeemed: pointsRedeemed,
+      loyaltyDiscountAmount: loyaltyDiscountNaira,
+      giftCardCodeRedeemed: appliedGiftCardCode,
+      giftCardAmountDeducted: giftCardDeductionNaira,
+      multichannelAlertsSent: ['sms', 'email', 'whatsapp'],
+    };
+
+    completeCheckout(finalizedOrder);
+    setSyncToast(
+      `Payment Confirmed (${formatNaira(finalPayableAmount)}) on ${terminalLabel} • +${pointsEarned} pts • SMS/WhatsApp/Email Dispatched`
+    );
+    speakAlert(
+      `Payment confirmed on ${terminalLabel}. Receipt ${receiptNumber} unlocked for thermal printing.`
+    );
+    return finalizedOrder;
   };
 
   // BANK RAIL OVERRIDE (SUPER ADMIN)
@@ -3022,6 +4264,30 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         simulateIncomingTransferWebhook,
         virtualAccounts,
         bindVirtualAccountToTerminal,
+        currentBranch: activeBranch,
+        registeredBankAccounts,
+        saveRegisteredBankAccount,
+        toggleRegisteredBankAccountActive,
+        deleteRegisteredBankAccount,
+        settlementAccounts,
+        saveSettlementAccount,
+        setPrimarySettlementAccount,
+        deleteSettlementAccount,
+        customers,
+        selectedPosCustomer,
+        setSelectedPosCustomer,
+        registerOrLookupCustomer,
+        loyaltyCampaigns,
+        createLoyaltyCampaign,
+        updateLoyaltyCampaignStatus,
+        topUpLoyaltyCampaignBudget,
+        giftCards,
+        createGiftCard,
+        aiAutopilotInsights,
+        markAIInsightRead,
+        runLiveAIAutopilotScan,
+        lastMultichannelNotification,
+        confirmInstantPosPayment,
         ledgerEntries,
         expenses,
         recordExpense,
@@ -3055,6 +4321,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         activeBranchId,
         setActiveBranchId,
         activeBranch,
+        addBranch,
+        updateBranch,
+        deleteBranch,
+        businessVertical,
+        setBusinessVertical,
+        customCategories,
+        customBrands,
+        addCustomCategory,
+        addCustomBrand,
+        bulkImportCsvProducts,
         staffMembers,
         addStaffMember,
         updateStaffMember,

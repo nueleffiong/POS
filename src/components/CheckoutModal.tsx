@@ -65,7 +65,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     formatAmount,
     activeCurrency,
     selectedCountry,
+    settlementAccounts,
+    activeBranchId,
   } = usePaySync();
+
+  const activeSettlementAccount =
+    settlementAccounts?.find((a) => (a.branchId === activeBranchId || !a.branchId) && a.isPrimary) ||
+    settlementAccounts?.[0];
 
   const [method, setMethod] = useState<PaymentMethod | 'split'>(() => {
     if (initialMethod === 'split') return 'split';
@@ -160,8 +166,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const displayAccountNum = activeSettlementAccount?.accountNumber || virtualAccount;
+  const displayBankName = activeSettlementAccount?.bankName || (selectedCountry === 'NG' ? 'Moniepoint MFB' : 'Commercial Clearing Bank');
+  const displayAccountName = activeSettlementAccount?.accountName || 'PaySync / Counter 01';
+
   const handleCopyAccount = () => {
-    navigator.clipboard.writeText(virtualAccount);
+    navigator.clipboard.writeText(displayAccountNum);
     setIsCopied(true);
     setTimeout(() => setIsCopied(false), 2000);
   };
@@ -784,14 +794,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             <div className="space-y-6">
               <div className="p-4 rounded-xl bg-purple-50 border border-purple-200 flex items-center justify-between">
                 <div>
-                  <div className="text-xs uppercase font-bold text-purple-700 tracking-wider">
-                    {activeAdapterObj?.name || 'Dynamic Virtual NUBAN Account'}
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs uppercase font-bold text-purple-700 tracking-wider">
+                      {activeSettlementAccount ? 'Direct Settlement Bank Account' : (activeAdapterObj?.name || 'Dynamic Virtual NUBAN Account')}
+                    </span>
+                    {activeSettlementAccount && (
+                      <span className="text-[9px] font-mono font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded border border-emerald-300">
+                        DIRECT SETTLEMENT ACTIVE
+                      </span>
+                    )}
                   </div>
                   <div className="text-2xl font-black font-mono tracking-wider text-purple-950 mt-1">
-                    {virtualAccount}
+                    {displayAccountNum}
                   </div>
                   <div className="text-xs text-purple-800 mt-0.5">
-                    Assigned Bank: <strong>{verifiedSender.bank}</strong> • Name: <strong>PaySync / Counter 1</strong>
+                    Bank: <strong>{displayBankName}</strong> • Name: <strong>{displayAccountName}</strong>
                   </div>
                 </div>
 

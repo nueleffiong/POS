@@ -1,11 +1,26 @@
+export type BusinessVerticalType =
+  | 'supermarket'
+  | 'pharmacy'
+  | 'boutique'
+  | 'phones_and_gadgets'
+  | 'homeware'
+  | 'general_retail';
+
 export type AppRoute =
   | '/'
+  | '/landing'
   | '/app/login'
   | '/app/signup'
   | '/app/forgot-password'
   | '/app/dashboard'
   | '/app/pos'
+  | '/app/dashboard/inventory'
+  | '/app/dashboard/shifts'
+  | '/app/dashboard/campaigns'
+  | '/app/dashboard/ai-sentinel'
   | '/app/dashboard/ledger-stream'
+  | '/app/dashboard/settings/branches'
+  | '/app/dashboard/settings/bank-accounts'
   | '/app/dashboard/settings/terminals'
   | '/app/dashboard/settings/hardware-payments'
   | '/app/dashboard/settings/regional-setup'
@@ -17,7 +32,13 @@ export type ActiveModule =
   | 'inventory'
   | 'bookkeeping'
   | 'owner'
+  | 'branches_hub'
+  | 'business_wizard'
+  | 'shifts_hub'
+  | 'campaigns_hub'
+  | 'ai_sentinel'
   | 'ledger_stream'
+  | 'bank_accounts'
   | 'terminals_hub'
   | 'hardware_hub'
   | 'regional_setup'
@@ -26,6 +47,80 @@ export type ActiveModule =
   | 'copilot'
   | 'admin'
   | 'superadmin';
+
+export interface RegisteredBankAccount {
+  id: string;
+  orgId: string;
+  branchId: string;
+  branchName?: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  isActive: boolean;
+  createdAt?: string | number;
+}
+
+export interface CustomerProfile {
+  id: string;
+  orgId: string;
+  fullName: string;
+  phoneNumber: string;
+  email?: string;
+  loyaltyPointsBalance: number;
+  totalSpend: number;
+  createdAt?: string | number;
+}
+
+export type LoyaltyCampaignType = 'points_multiplier' | 'discount_tier' | 'gift_card';
+export type LoyaltyCampaignStatus = 'active' | 'paused' | 'exhausted';
+
+export interface LoyaltyCampaign {
+  id: string;
+  orgId: string;
+  campaignName: string;
+  campaignType: LoyaltyCampaignType;
+  budgetAllocated: number;
+  budgetSpent: number;
+  rewardValue: number;
+  status: LoyaltyCampaignStatus;
+  createdAt?: string | number;
+}
+
+export interface GiftCard {
+  id: string;
+  orgId: string;
+  code: string;
+  initialValue: number;
+  currentBalance: number;
+  isRedeemed: boolean;
+  expiresAt?: string | number;
+  createdAt?: string | number;
+}
+
+export type AIInsightSeverity = 'info' | 'warning' | 'action_required';
+
+export interface AIAutopilotInsight {
+  id: string;
+  orgId: string;
+  insightType: string;
+  severity: AIInsightSeverity;
+  message: string;
+  isRead: boolean;
+  createdAt?: string | number;
+}
+
+export interface MerchantSettlementAccount {
+  id: string;
+  orgId: string;
+  branchId: string;
+  branchName?: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  isPrimary: boolean;
+  isActive?: boolean;
+  createdAt?: string | number;
+}
 
 export interface AuthUser {
   id: string;
@@ -100,18 +195,21 @@ export type ProductCategory =
   | 'Toiletries & Household'
   | 'Drinks & Alcohol'
   | 'Snacks & Confectionery'
-  | 'Baby & Mothercare';
+  | 'Baby & Mothercare'
+  | string;
 
-export type BranchId = 'ikeja' | 'alaba' | 'uyo' | 'all';
+export type BranchId = 'ikeja' | 'alaba' | 'uyo' | 'all' | string;
 
 export interface Branch {
   id: string;
   name: string;
   code: string;
-  type: 'supermarket' | 'wholesale_depot' | 'retail_branch';
+  type: 'supermarket' | 'wholesale_depot' | 'retail_branch' | string;
   address: string;
   phone: string;
   managerName: string;
+  managerPhone?: string;
+  isActive?: boolean;
   activeCashiers: number;
   terminalsCount: number;
   dailyTarget: number;
@@ -171,6 +269,11 @@ export interface ShiftSession {
   branchId: string;
   branchName: string;
   counterName: string;
+  assignedBankAccountId?: string;
+  assignedBankName?: string;
+  assignedBankAccountNumber?: string;
+  assignedBankAccountName?: string;
+  terminalIdentifier?: string;
   clockInTime: number;
   clockOutTime?: number;
   startingFloat: number;
@@ -229,7 +332,8 @@ export interface Product {
   sellingPrice: number;
   price: number; // Aliased for POS compatibility
   stock: number;
-  branchStock?: {
+  branchId?: string;
+  branchStock?: Record<string, number> & {
     ikeja: number;
     alaba: number;
     uyo: number;
@@ -242,6 +346,8 @@ export interface Product {
   brand?: string;
   supplierName?: string;
   supplier?: string;
+  businessType?: BusinessVerticalType;
+  variantMeta?: string;
 }
 
 export interface CartItem {
@@ -295,6 +401,8 @@ export interface Order {
   createdAt: number;
   cashierName: string;
   terminalId: string;
+  terminalIdentifier?: string;
+  shiftBankAccountLabel?: string;
   webhookReference?: string;
   sessionId?: string;
   rrn?: string;
@@ -305,6 +413,20 @@ export interface Order {
   cogsAmount: number;
   grossProfit: number;
   customerTag?: 'Walk-in' | 'Wholesale Credit' | 'VIP Customer';
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+  loyaltyPointsEarned?: number;
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountAmount?: number;
+  giftCardCode?: string;
+  giftCardCodeRedeemed?: string;
+  giftCardRedeemedAmount?: number;
+  giftCardAmountDeducted?: number;
+  assignedBankName?: string;
+  assignedBankAccountNumber?: string;
+  notificationsDispatched?: ('sms' | 'email' | 'whatsapp')[];
+  multichannelAlertsSent?: ('sms' | 'email' | 'whatsapp')[];
   isOffline?: boolean;
   offlineReference?: string;
   auditFlag?: 'normal' | 'unmatched_transfer' | 'cash_override' | 'delayed_reversal';
