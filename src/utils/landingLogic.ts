@@ -338,3 +338,118 @@ export function generateFAQPageSchema(faqs: FAQItem[] = LANDING_FAQS) {
     })),
   };
 }
+
+export type HeroFeatureTab = 'pos' | 'cfo' | 'qsr';
+
+export interface CfoQueryResponse {
+  query: string;
+  response: string;
+  metrics?: { label: string; value: string; color?: string }[];
+  audioAlertText: string;
+}
+
+export const CFO_SAMPLE_QUERIES: CfoQueryResponse[] = [
+  {
+    query: 'What was my net profit today after gateway fees?',
+    response:
+      'Chief, your 3 operating branches generated ₦1,420,800 in gross revenue today. After deducting ₦985,000 COGS, ₦5,350 in Moniepoint/OPay switch fees, and ₦118,000 for generator diesel, your bankable Net Profit is ₦312,450 (22.0% Net Margin).',
+    metrics: [
+      { label: 'Gross Sales', value: '₦1,420,800', color: 'text-slate-900' },
+      { label: 'POS Switch Fees', value: '-₦5,350', color: 'text-rose-600' },
+      { label: 'Bankable Net Profit', value: '₦312,450', color: 'text-emerald-600' },
+      { label: 'Net Margin', value: '22.0%', color: 'text-emerald-600' },
+    ],
+    audioAlertText: 'Net profit today is 312,450 Naira across 3 branches.',
+  },
+  {
+    query: 'How much did Ikeja branch make today vs last Friday?',
+    response:
+      'Ikeja Flagship brought in ₦684,200 today (+14.2% vs last Friday’s ₦599,100). Rush hour peak velocity occurred between 1:30 PM and 3:00 PM with 124 completed tickets.',
+    metrics: [
+      { label: 'Today (Ikeja)', value: '₦684,200', color: 'text-emerald-600' },
+      { label: 'Last Friday', value: '₦599,100', color: 'text-slate-600' },
+      { label: 'Growth Delta', value: '+14.2%', color: 'text-emerald-600' },
+    ],
+    audioAlertText: 'Ikeja generated 684,200 Naira today, up 14.2 percent.',
+  },
+  {
+    query: 'Did we have any cashier till shortages today?',
+    response:
+      '1 shift discrepancy was flagged: Checkout Counter #02 (Tunde Bakare, Night Shift) had a -₦7,500 deficit. Audit investigation by Store Manager verified an unrecorded generator diesel expense; General Ledger adjusted cleanly.',
+    metrics: [
+      { label: 'Audited Shifts', value: '5 Shifts', color: 'text-slate-900' },
+      { label: 'Clean Shifts', value: '4 Balanced', color: 'text-emerald-600' },
+      { label: 'Resolved Shortage', value: '-₦7,500 (Diesel)', color: 'text-amber-600' },
+    ],
+    audioAlertText: 'One till shortage of 7,500 Naira was resolved by manager as diesel expense.',
+  },
+  {
+    query: 'Which supplier price change affected our gross margin?',
+    response:
+      'Indomie Super Pack carton wholesale cost rose from ₦12,800 to ₦13,400 from BUA Wholesale. Shelf price auto-adjusted from ₦14,200 to ₦14,800 to protect your 18% gross margin target.',
+    metrics: [
+      { label: 'Old Cost', value: '₦12,800', color: 'text-slate-600' },
+      { label: 'New Cost', value: '₦13,400', color: 'text-rose-600' },
+      { label: 'Protected Margin', value: '18.2%', color: 'text-emerald-600' },
+    ],
+    audioAlertText: 'Indomie wholesale price rose; shelf price protected 18 percent margin.',
+  },
+];
+
+export function getCfoResponse(queryText: string): CfoQueryResponse {
+  const normalized = queryText.toLowerCase();
+  if (normalized.includes('ikeja') || normalized.includes('branch') || normalized.includes('friday')) {
+    return CFO_SAMPLE_QUERIES[1];
+  }
+  if (normalized.includes('shortage') || normalized.includes('till') || normalized.includes('cashier')) {
+    return CFO_SAMPLE_QUERIES[2];
+  }
+  if (normalized.includes('supplier') || normalized.includes('price') || normalized.includes('cost')) {
+    return CFO_SAMPLE_QUERIES[3];
+  }
+  return CFO_SAMPLE_QUERIES[0];
+}
+
+export interface HeroKdsOrder {
+  id: string;
+  token: string;
+  type: 'DINE-IN' | 'TAKEAWAY';
+  destination: string;
+  items: string[];
+  total: number;
+  timerSeconds: number;
+  status: 'PREPARING' | 'READY' | 'DISPATCHED';
+}
+
+export const HERO_SAMPLE_KDS_ORDERS: HeroKdsOrder[] = [
+  {
+    id: 'kds-01',
+    token: '#TK-108',
+    type: 'TAKEAWAY',
+    destination: 'Packaging Counter #02',
+    items: ['2x Kilimanjaro Jollof Combo', '2x Crispy Drumstick', '1x Chivita 1L'],
+    total: 11600,
+    timerSeconds: 165,
+    status: 'PREPARING',
+  },
+  {
+    id: 'kds-02',
+    token: '#DI-042',
+    type: 'DINE-IN',
+    destination: 'Table #08 (Ground Floor)',
+    items: ['1x Fried Rice & Peppered Beef', '1x Maltina Can 33cl'],
+    total: 5400,
+    timerSeconds: 32,
+    status: 'READY',
+  },
+  {
+    id: 'kds-03',
+    token: '#TK-109',
+    type: 'TAKEAWAY',
+    destination: 'Delivery Courier Shelf B',
+    items: ['1x Spicy Asun Rice Bowl', '1x Eva Water 75cl'],
+    total: 4750,
+    timerSeconds: 280,
+    status: 'PREPARING',
+  },
+];

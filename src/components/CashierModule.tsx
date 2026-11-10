@@ -57,6 +57,7 @@ export const CashierModule: React.FC = () => {
     unclaimedTransfersCount,
     transfers,
     linkTransferToCart,
+    claimIncomingTransfer,
     simulateIncomingWebhook,
     isOffline,
     offlineQueue,
@@ -75,6 +76,8 @@ export const CashierModule: React.FC = () => {
     startCashierShift,
     endCashierShift,
     logout,
+    activeOrderType,
+    setActiveOrderType,
   } = usePaySync();
 
   // Search & Filter State
@@ -90,13 +93,20 @@ export const CashierModule: React.FC = () => {
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Module 15: Shift Login, Float & Reconciliation State
-  const [isShiftInitModalOpen, setIsShiftInitModalOpen] = useState(false);
+  const [isShiftInitModalOpen, setIsShiftInitModalOpen] = useState(
+    () => !activeShiftSession || activeShiftSession.status !== 'active'
+  );
   const [shiftFloatInput, setShiftFloatInput] = useState('10000');
   const [isCloseShiftModalOpen, setIsCloseShiftModalOpen] = useState(false);
   const [closeCountedCash, setCloseCountedCash] = useState('');
   const [closeNotes, setCloseNotes] = useState('');
   const [isLogoutPromptOpen, setIsLogoutPromptOpen] = useState(false);
+
+  useEffect(() => {
+    if (!activeShiftSession || activeShiftSession.status !== 'active') {
+      setIsShiftInitModalOpen(true);
+    }
+  }, [activeShiftSession]);
 
   // Supervisor Security Override Handlers
   const handleClearCartRequest = () => {
@@ -245,11 +255,11 @@ export const CashierModule: React.FC = () => {
                 </button>
               )}
             </div>
-            <p className="text-xs text-slate-500">
-              Terminal: {terminals[0]?.name || 'Moniepoint Smart POS'} (SN: {terminals[0]?.serialNumber || 'MP-8839201'})
+            <p className="text-xs text-slate-500 font-mono">
+              Rail Mode: Direct NIBSS / Monnify / OPay / Squad Transfer & Cash Drawer
               {activeShiftSession && (
-                <span className="ml-2 font-medium text-slate-700">
-                  • Shift Cash: <strong className="text-emerald-600">+₦{activeShiftSession.totalCashSales.toLocaleString()}</strong> | Expected in Drawer: <strong className="text-slate-900">₦{(activeShiftSession.startingFloat + activeShiftSession.totalCashSales).toLocaleString()}</strong>
+                <span className="ml-2 font-medium text-slate-700 font-sans">
+                  • Shift Cash: <strong className="text-emerald-600 font-mono">+₦{activeShiftSession.totalCashSales.toLocaleString()}</strong> | Expected in Drawer: <strong className="text-slate-900 font-mono">₦{(activeShiftSession.startingFloat + activeShiftSession.totalCashSales).toLocaleString()}</strong>
                 </span>
               )}
             </p>
@@ -512,6 +522,35 @@ export const CashierModule: React.FC = () => {
               )}
             </div>
 
+            {/* Multi-Industry Order Type Mode Switcher (Retail | Dine-In | Takeaway) */}
+            <div className="px-4 py-2 bg-slate-100 border-b border-[#E2E8F0] flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Order Mode:
+              </span>
+              <div className="grid grid-cols-3 gap-1.5 flex-1 max-w-xs">
+                {(
+                  [
+                    { id: 'retail', label: 'Retail' },
+                    { id: 'dine_in', label: 'Dine-In' },
+                    { id: 'takeaway', label: 'Takeaway' },
+                  ] as const
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setActiveOrderType(mode.id)}
+                    className={`py-1 px-2 rounded text-[11px] font-bold transition cursor-pointer border ${
+                      activeOrderType === mode.id
+                        ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                        : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Cart Items List */}
             <div className="p-4 max-h-[340px] overflow-y-auto space-y-3">
               {cart.length === 0 ? (
@@ -663,27 +702,60 @@ export const CashierModule: React.FC = () => {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                {activeAdapters.map((adapter) => (
-                  <button
-                    key={adapter.id}
-                    type="button"
-                    disabled={cart.length === 0 || !activeShiftSession || activeShiftSession.status !== 'active'}
-                    onClick={() => setActivePaymentMethod(adapter.id as any)}
-                    className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 bg-slate-50/90 hover:bg-slate-100/90 text-slate-900 font-bold text-xs flex items-center gap-2.5 transition disabled:opacity-50 disabled:pointer-events-none cursor-pointer text-left"
-                  >
-                    <div
-                      className="w-7 h-7 rounded-lg text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs"
-                      style={{ backgroundColor: adapter.accentColor }}
-                    >
-                      {adapter.brandName.charAt(0)}
-                    </div>
-                    <div className="overflow-hidden min-w-0">
-                      <div className="truncate text-slate-900 font-bold">{adapter.name}</div>
-                      <div className="text-[10px] font-normal text-slate-500 truncate">{adapter.badge}</div>
-                    </div>
-                  </button>
-                ))}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  disabled={cart.length === 0 || !activeShiftSession || activeShiftSession.status !== 'active'}
+                  onClick={() => setActivePaymentMethod('cash')}
+                  className="p-3 rounded-xl border border-[#E2E8F0] hover:border-emerald-400 bg-emerald-50/60 hover:bg-emerald-50 text-slate-900 font-bold text-xs flex flex-col gap-1 transition disabled:opacity-50 disabled:pointer-events-none cursor-pointer text-left"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="w-6 h-6 rounded-md bg-emerald-600 text-white flex items-center justify-center font-black text-[11px]">
+                      ₦
+                    </span>
+                    <span className="text-[9px] font-mono font-bold uppercase text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
+                      CHANGE CALC
+                    </span>
+                  </div>
+                  <div className="text-slate-900 font-bold mt-1">Cash Payment</div>
+                  <div className="text-[10px] font-normal text-slate-500">Physical Till Drawer</div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={cart.length === 0 || !activeShiftSession || activeShiftSession.status !== 'active'}
+                  onClick={() => setActivePaymentMethod('nibss_transfer')}
+                  className="p-3 rounded-xl border border-[#E2E8F0] hover:border-blue-400 bg-blue-50/60 hover:bg-blue-50 text-slate-900 font-bold text-xs flex flex-col gap-1 transition disabled:opacity-50 disabled:pointer-events-none cursor-pointer text-left"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="w-6 h-6 rounded-md bg-blue-600 text-white flex items-center justify-center font-black text-[11px]">
+                      B
+                    </span>
+                    <span className="text-[9px] font-mono font-bold uppercase text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">
+                      WEBHOOK VOICE
+                    </span>
+                  </div>
+                  <div className="text-slate-900 font-bold mt-1">Bank Transfer</div>
+                  <div className="text-[10px] font-normal text-slate-500">Monnify / OPay / Squad</div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={cart.length === 0 || !activeShiftSession || activeShiftSession.status !== 'active'}
+                  onClick={() => setActivePaymentMethod('mtn_momo')}
+                  className="p-3 rounded-xl border border-[#E2E8F0] hover:border-amber-400 bg-amber-50/60 hover:bg-amber-50 text-slate-900 font-bold text-xs flex flex-col gap-1 transition disabled:opacity-50 disabled:pointer-events-none cursor-pointer text-left"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="w-6 h-6 rounded-md bg-amber-500 text-slate-950 flex items-center justify-center font-black text-[11px]">
+                      M
+                    </span>
+                    <span className="text-[9px] font-mono font-bold uppercase text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+                      USSD / MOMO
+                    </span>
+                  </div>
+                  <div className="text-slate-900 font-bold mt-1">Mobile Money</div>
+                  <div className="text-[10px] font-normal text-slate-500">MoMo / M-Pesa STK</div>
+                </button>
               </div>
 
               {/* 5. Split Payment Action */}
@@ -734,6 +806,12 @@ export const CashierModule: React.FC = () => {
                 onLinkTransferToCart={(t) => {
                   linkTransferToCart(t as any);
                   setIsListenerOpen(false);
+                }}
+                onClaimTransferAtomic={async (t) => {
+                  const res = await claimIncomingTransfer(t.id);
+                  if (res.success) {
+                    setIsListenerOpen(false);
+                  }
                 }}
                 onRefreshFeed={() => simulateIncomingWebhook()}
               />

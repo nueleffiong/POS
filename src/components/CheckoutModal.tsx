@@ -68,8 +68,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   } = usePaySync();
 
   const [method, setMethod] = useState<PaymentMethod | 'split'>(() => {
-    // Check if initial method is in activeAdapters or fallback to first adapter
     if (initialMethod === 'split') return 'split';
+    if (findPaymentAdapter(initialMethod)) return initialMethod;
     const isAvail = activeAdapters.some((a) => a.id === initialMethod);
     return isAvail ? initialMethod : (activeAdapters[0]?.id as PaymentMethod) || 'cash';
   });
@@ -318,7 +318,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       auditFlag: 'normal',
     };
 
-    speakAlert(`Bank credit verified from ${verifiedSender.name}. ${formatAmount(totalAmount)} confirmed.`);
+    speakAlert(`Payment confirmed. ${totalAmount.toLocaleString()} Naira received.`);
     onPaymentSuccess(completedOrder);
   };
 

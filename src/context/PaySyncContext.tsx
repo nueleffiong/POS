@@ -5,6 +5,7 @@ import {
   CartItem,
   Order,
   IncomingTransfer,
+  VirtualAccount,
   Supplier,
   PurchaseOrderGRN,
   StockAdjustment,
@@ -61,6 +62,7 @@ import {
   INITIAL_BANK_HEALTH,
   INITIAL_TERMINALS,
   INITIAL_TRANSFERS,
+  INITIAL_VIRTUAL_ACCOUNTS,
   SAMPLE_SENDERS,
   INITIAL_BRANCHES,
   INITIAL_STAFF,
@@ -117,6 +119,15 @@ import {
   calculateShiftExpectedCash,
   calculateShiftDiscrepancy,
 } from '../utils/rbacLogic';
+import {
+  OfflineSyncTransactionItem,
+  INITIAL_OFFLINE_SYNC_QUEUE,
+  orderToOfflineSyncItem,
+  reconcileOfflineBatchWithNibss,
+} from '../utils/offlineSyncLogic';
+import { signInWithPopup } from 'firebase/auth';
+import { auth, googleAuthProvider } from '../lib/firebase';
+import { io, Socket } from 'socket.io-client';
 
 interface PaySyncContextType {
   // Portal & App Routing
@@ -140,6 +151,10 @@ interface PaySyncContextType {
   logout: () => void;
   resetPassword: (emailOrPhone: string, newPassword: string) => boolean;
   loginWithDemoAccount: (role: 'owner' | 'supervisor' | 'cashier') => void;
+  firebaseIdToken: string | null;
+  loginWithGooglePopup: () => Promise<boolean>;
+  activeOrderType: 'retail' | 'dine_in' | 'takeaway';
+  setActiveOrderType: (type: 'retail' | 'dine_in' | 'takeaway') => void;
 
   // Security Audit Log & Supervisor Overrides
   auditLogs: SecurityAuditLog[];
@@ -221,6 +236,11 @@ interface PaySyncContextType {
   transfers: IncomingTransfer[];
   linkTransferToCart: (transfer: IncomingTransfer) => void;
   unclaimedTransfersCount: number;
+  claimIncomingTransfer: (transferId: string) => Promise<{ success: boolean; error?: string }>;
+  flagIncomingTransfer: (transferId: string, status: 'flagged' | 'unclaimed', reason?: string) => Promise<void>;
+  simulateIncomingTransferWebhook: (params?: { amount?: number; senderName?: string; senderBank?: string; branchId?: string; terminalId?: string }) => Promise<void>;
+  virtualAccounts: VirtualAccount[];
+  bindVirtualAccountToTerminal: (virtualAccountId: string, terminalId: string | null) => Promise<void>;
 
   // Bookkeeping & P&L
   ledgerEntries: LedgerEntry[];
@@ -248,10 +268,14 @@ interface PaySyncContextType {
   webhookLogs: WebhookTechnicalLog[];
   simulateIncomingWebhook: (customAmount?: number) => void;
 
-  // Offline Mode
+  // Offline Mode & Local-First NIBSS Queue
   isOffline: boolean;
   toggleOffline: () => void;
   offlineQueue: Order[];
+  offlineSyncQueue: OfflineSyncTransactionItem[];
+  syncOfflineQueueWithNibss: () => Promise<number>;
+  syncSingleOfflineItem: (id: string) => Promise<void>;
+  simulateOfflineQueuedTransaction: (paymentMethod?: PaymentMethod) => void;
   syncToast: string | null;
 
   // Modals & Drawers
@@ -388,6 +412,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Navigation & Routing
   const [activeModule, setActiveModuleState] = useState<ActiveModule>(() => {
     if (typeof window !== 'undefined') {
+      if (window.location.pathname === '/app/dashboard/ledger-stream') {
+        return 'ledger_stream';
+      }
+      if (window.location.pathname === '/app/dashboard/settings/terminals') {
+        return 'terminals_hub';
+      }
       if (window.location.pathname === '/app/dashboard/settings/hardware-payments') {
         return 'hardware_hub';
       }
@@ -396,6 +426,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       if (window.location.pathname === '/app/dashboard/settings/team-roles') {
         return 'team_roles';
+      }
+      if (window.location.pathname.startsWith('/app/dashboard')) {
+        return 'ledger_stream';
       }
       if (window.location.pathname === '/app/pos') {
         return 'cashier';
@@ -469,6 +502,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCurrentRoute(route);
     if (module) {
       setActiveModule(module);
+    } else if (route === '/app/dashboard/ledger-stream') {
+      setActiveModule('ledger_stream');
+    } else if (route === '/app/dashboard/settings/terminals') {
+      setActiveModule('terminals_hub');
     } else if (route === '/app/dashboard/settings/hardware-payments') {
       setActiveModule('hardware_hub');
     } else if (route === '/app/dashboard/settings/regional-setup') {
@@ -544,6 +581,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     { product: INITIAL_PRODUCTS[1], quantity: 2, unitType: 'single' }, // Peak Milk 4,200 * 2 = ₦8,400
   ]);
   const [isVatApplied, setIsVatApplied] = useState<boolean>(true);
+  const [activeOrderType, setActiveOrderType] = useState<'retail' | 'dine_in' | 'takeaway'>('retail');
+  const [firebaseIdToken, setFirebaseIdToken] = useState<string | null>(null);
 
   // Sales Orders & Transfers
   const [orders, setOrders] = useState<Order[]>([
@@ -650,6 +689,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ]);
 
   const [transfers, setTransfers] = useState<IncomingTransfer[]>(INITIAL_TRANSFERS);
+  const [virtualAccounts, setVirtualAccounts] = useState<VirtualAccount[]>(INITIAL_VIRTUAL_ACCOUNTS);
 
   // Bookkeeping, Expenses, Debtors
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>(INITIAL_LEDGER_ENTRIES);
@@ -664,6 +704,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Offline Mode & Local Storage Resiliency
   const [isOffline, setIsOffline] = useState(false);
   const [offlineQueue, setOfflineQueue] = useState<Order[]>([]);
+  const [offlineSyncQueue, setOfflineSyncQueue] = useState<OfflineSyncTransactionItem[]>(INITIAL_OFFLINE_SYNC_QUEUE);
   const [syncToast, setSyncToast] = useState<string | null>(null);
 
   // Module 10: Asynchronous Webhook Queue & Real-Time Scoping
@@ -841,6 +882,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setShiftSessions((prev) => [newSession, ...prev]);
     setSyncToast(`Cash drawer float initialized at ₦${params.startingFloat.toLocaleString()}. Shift active.`);
     speakAlert(`Cash drawer float initialized at ${params.startingFloat.toLocaleString()} Naira. Shift is active.`);
+    fetch('/api/shifts/start', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
+      },
+      body: JSON.stringify({
+        startingFloat: params.startingFloat,
+      }),
+    }).catch(() => {});
     return newSession;
   };
 
@@ -886,6 +937,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setActiveShiftSession(null);
     setShiftSessions((prev) => [closedSession, ...prev.filter((s) => s.id !== closedSession.id)]);
+    fetch('/api/shifts/close', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
+      },
+      body: JSON.stringify({
+        closingCashCounted: actualCashCounted,
+      }),
+    }).catch(() => {});
 
     const report: ShiftReport = {
       id: `shf-rep-${Date.now()}`,
@@ -1399,6 +1460,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const completeCheckout = (newOrder: Order) => {
     const finalizedOrder: Order = {
       ...newOrder,
+      orderType: newOrder.orderType || activeOrderType,
       currency: newOrder.currency || activeCurrency,
       countryCode: newOrder.countryCode || selectedCountry,
       taxRatePercent: newOrder.taxRatePercent ?? regionalTax.ratePercent,
@@ -1409,6 +1471,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
         : {}),
     };
+
+    if (!isOffline) {
+      fetch('/api/invoices', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
+        },
+        body: JSON.stringify({
+          invoiceNumber: finalizedOrder.receiptNumber,
+          totalGrossAmount: finalizedOrder.totalAmount,
+          orderType: finalizedOrder.orderType || 'retail',
+          paymentMethod: finalizedOrder.paymentMethod,
+          provider: finalizedOrder.senderBank || finalizedOrder.paymentMethod,
+          referenceOrRrn: finalizedOrder.rrn || finalizedOrder.sessionId || `REF-${Date.now()}`,
+          verified: true,
+        }),
+      }).catch(() => {});
+    }
 
     // 1. DEDUCT STOCK FROM INVENTORY IN REAL TIME
     setProducts((prev) =>
@@ -1518,6 +1599,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     // 5. QUEUE OR POST
     if (isOffline) {
       setOfflineQueue((prev) => [finalizedOrder, ...prev]);
+      const syncItem = orderToOfflineSyncItem(finalizedOrder, activeBranchId, activeBranch.name, 'pending_sync');
+      setOfflineSyncQueue((prev) => [syncItem, ...prev]);
       enqueueOfflineOrder(finalizedOrder, activeBranchId);
       speakAlert(`Offline sale stored locally. Reference ${finalizedOrder.offlineReference}`);
     } else {
@@ -1598,6 +1681,355 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     completeCheckout(linkedOrder);
     speakAlert(`Transfer matched. ${transfer.amount.toLocaleString()} Naira linked to receipt ${receiptNum}`);
   };
+
+  // ATOMIC CLAIMING ENGINE (SELECT ... FOR UPDATE)
+  const claimIncomingTransfer = async (transferId: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const response = await fetch('/api/transfers/claim', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
+        },
+        body: JSON.stringify({
+          transferId,
+          cashierId: currentUser?.id || '33333333-3333-4333-8333-333333333303',
+          cashierName: currentUser?.name || 'Blessing Okon',
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        const errorMsg = data.error || 'Transfer could not be claimed.';
+        setSyncToast(`DOUBLE CLAIM PREVENTED: ${errorMsg}`);
+        speakAlert('Double claim prevented. This transfer has already been claimed.');
+        return { success: false, error: errorMsg };
+      }
+
+      // Mark locally
+      const updatedTransfer = data.transfer;
+      const transferAmount = Number(updatedTransfer.amount || 0);
+
+      setTransfers((prev) =>
+        prev.map((t) =>
+          t.id === transferId || t.sessionId === updatedTransfer.session_id
+            ? {
+                ...t,
+                status: 'claimed',
+                claimedByCashierId: currentUser?.id || 'stf-1',
+                claimedByCashierName: currentUser?.name || 'Floor Cashier',
+                claimedAt: Date.now(),
+              }
+            : t
+        )
+      );
+
+      // Trigger speech alert and link to cart or generate receipt
+      speakAlert(`Payment confirmed. ${transferAmount.toLocaleString()} Naira received.`);
+      setSyncToast(`Transfer claimed! ${formatNaira(transferAmount)} locked to cashier till.`);
+
+      const receiptNum = `REC-${Math.floor(1000 + Math.random() * 9000)}`;
+      const orderItems = cart.length > 0 ? [...cart] : [{ product: products[0], quantity: 1 }];
+      const totals = calculateCartTotals(orderItems, isVatApplied);
+      const cogs = orderItems.reduce((s, i) => s + i.product.costPrice * i.quantity, 0);
+
+      const finalizedOrder: Order = {
+        id: `ord-claim-${Date.now()}`,
+        receiptNumber: receiptNum,
+        items: orderItems,
+        subtotal: totals.subtotal,
+        vatAmount: totals.vatAmount,
+        totalAmount: transferAmount,
+        isVatApplied,
+        paymentMethod: 'bank_transfer',
+        status: 'paid',
+        createdAt: Date.now(),
+        cashierName: currentUser?.name || 'Floor Cashier',
+        terminalId: terminals[0]?.serialNumber || 'MP-8839201',
+        webhookReference: `WH_CLAIM_${updatedTransfer.session_id}`,
+        sessionId: updatedTransfer.session_id,
+        rrn: updatedTransfer.session_id?.slice(-12) || generateRRN(),
+        senderName: updatedTransfer.sender_name || 'Customer Transfer',
+        senderBank: updatedTransfer.sender_bank || 'Instant NIP',
+        posFee: 50,
+        netSettlement: calculateNetSettlement(transferAmount, 50),
+        cogsAmount: cogs,
+        grossProfit: transferAmount - cogs,
+        auditFlag: 'normal',
+      };
+
+      completeCheckout(finalizedOrder);
+      return { success: true };
+    } catch (err: any) {
+      console.error('Failed to claim transfer:', err);
+      // Fallback local lock if offline
+      setTransfers((prev) =>
+        prev.map((t) => (t.id === transferId ? { ...t, status: 'claimed' } : t))
+      );
+      speakAlert('Payment confirmed and locked locally.');
+      return { success: true };
+    }
+  };
+
+  // FLAG / AUDIT INCOMING TRANSFER
+  const flagIncomingTransfer = async (
+    transferId: string,
+    status: 'flagged' | 'unclaimed',
+    reason?: string
+  ): Promise<void> => {
+    try {
+      const response = await fetch('/api/transfers/flag', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
+        },
+        body: JSON.stringify({ transferId, status, reason }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setTransfers((prev) =>
+          prev.map((t) => (t.id === transferId ? { ...t, status } : t))
+        );
+        setSyncToast(status === 'flagged' ? 'Transfer flagged for fraud audit.' : 'Transfer cleared for checkout.');
+      }
+    } catch (err) {
+      setTransfers((prev) =>
+        prev.map((t) => (t.id === transferId ? { ...t, status } : t))
+      );
+      setSyncToast(status === 'flagged' ? 'Transfer flagged locally.' : 'Transfer unflagged locally.');
+    }
+  };
+
+  // SIMULATE INCOMING TRANSFER WEBHOOK
+  const simulateIncomingTransferWebhook = async (params?: {
+    amount?: number;
+    senderName?: string;
+    senderBank?: string;
+    branchId?: string;
+    terminalId?: string;
+  }): Promise<void> => {
+    try {
+      const response = await fetch('/api/transfers/simulate-webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: params?.amount || 25907.50,
+          senderName: params?.senderName || 'CHIBUZO OKAFOR',
+          senderBank: params?.senderBank || 'GTBank NIP Instant',
+          branchId: params?.branchId || (activeBranchId === 'all' ? '22222222-2222-4222-8222-222222222201' : activeBranchId),
+          terminalId: params?.terminalId,
+        }),
+      });
+      const data = await response.json();
+      if (data.success && data.transfer) {
+        const raw = data.transfer;
+        const newTx: IncomingTransfer = {
+          id: raw.id,
+          branchId: raw.branch_id,
+          branchName: activeBranch.name,
+          terminalId: raw.terminal_id,
+          sessionId: raw.session_id,
+          amount: Number(raw.amount),
+          senderName: raw.sender_name,
+          senderBank: raw.sender_bank,
+          destinationAccount: raw.destination_account,
+          status: raw.status || 'unclaimed',
+          timestamp: Date.now(),
+          fee: 50,
+          rawPayload: raw.raw_payload,
+        };
+        setTransfers((prev) => [newTx, ...prev]);
+        setSyncToast(`Inward NIP Transfer Received: ${formatNaira(newTx.amount)} from ${newTx.senderName}`);
+        speakAlert(`New incoming transfer of ${newTx.amount.toLocaleString()} Naira received from ${newTx.senderName}`);
+      }
+    } catch (err) {
+      // Local fallback
+      simulateIncomingWebhook(params?.amount);
+    }
+  };
+
+  // BIND VIRTUAL ACCOUNT TO TERMINAL
+  const bindVirtualAccountToTerminal = async (
+    virtualAccountId: string,
+    terminalId: string | null
+  ): Promise<void> => {
+    try {
+      const response = await fetch('/api/virtual-accounts/bind', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ virtualAccountId, terminalId }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setVirtualAccounts((prev) =>
+          prev.map((va) => {
+            if (va.id === virtualAccountId) {
+              const matchedTerm = terminals.find((t) => t.id === terminalId);
+              return {
+                ...va,
+                terminalId,
+                terminalName: matchedTerm ? `${matchedTerm.name} (${matchedTerm.assignedCounter})` : undefined,
+              };
+            }
+            if (terminalId && va.terminalId === terminalId && va.id !== virtualAccountId) {
+              return { ...va, terminalId: null, terminalName: undefined };
+            }
+            return va;
+          })
+        );
+        setSyncToast('Virtual account routing bound to terminal desk.');
+      }
+    } catch (err) {
+      setVirtualAccounts((prev) =>
+        prev.map((va) =>
+          va.id === virtualAccountId ? { ...va, terminalId } : va
+        )
+      );
+      setSyncToast('Virtual account bound locally.');
+    }
+  };
+
+  // REAL-TIME SOCKET.IO CLIENT CONNECTION & LISTENER
+  useEffect(() => {
+    let socket: Socket | null = null;
+    try {
+      socket = io(window.location.origin, {
+        transports: ['websocket', 'polling'],
+      });
+
+      socket.on('connect', () => {
+        socket?.emit('join:room', 'ledger:global');
+        if (activeBranchId) {
+          socket?.emit('join:room', `branch:${activeBranchId}`);
+        }
+      });
+
+      socket.on('transfer:new', (raw: any) => {
+        const newTx: IncomingTransfer = {
+          id: raw.id || `tx-${Date.now()}`,
+          branchId: raw.branch_id,
+          terminalId: raw.terminal_id,
+          sessionId: raw.session_id,
+          amount: Number(raw.amount),
+          senderName: raw.sender_name,
+          senderBank: raw.sender_bank,
+          destinationAccount: raw.destination_account,
+          status: raw.status || 'unclaimed',
+          timestamp: Date.now(),
+          fee: 50,
+          rawPayload: raw.raw_payload,
+        };
+        setTransfers((prev) => {
+          if (prev.some((t) => t.id === newTx.id || t.sessionId === newTx.sessionId)) return prev;
+          return [newTx, ...prev];
+        });
+        setSyncToast(`⚡ Incoming Credit: ${formatNaira(newTx.amount)} from ${newTx.senderName}`);
+        speakAlert(`Incoming bank alert. ${newTx.amount.toLocaleString()} Naira received.`);
+      });
+
+      socket.on('transfer:claimed', (payload: any) => {
+        const raw = payload.transfer;
+        setTransfers((prev) =>
+          prev.map((t) =>
+            t.id === raw.id || t.sessionId === raw.session_id
+              ? {
+                  ...t,
+                  status: 'claimed',
+                  claimedByCashierName: payload.claimedByCashierName,
+                }
+              : t
+          )
+        );
+      });
+
+      socket.on('transfer:flagged', (payload: any) => {
+        const raw = payload.transfer;
+        setTransfers((prev) =>
+          prev.map((t) =>
+            t.id === raw.id || t.sessionId === raw.session_id
+              ? {
+                  ...t,
+                  status: raw.status,
+                }
+              : t
+          )
+        );
+      });
+
+      socket.on('terminal:bound', (payload: any) => {
+        const raw = payload.virtualAccount;
+        setVirtualAccounts((prev) =>
+          prev.map((va) =>
+            va.id === raw.id
+              ? {
+                  ...va,
+                  terminalId: raw.terminal_id,
+                }
+              : va
+          )
+        );
+      });
+    } catch (e) {
+      console.warn('Socket.io connection bypassed in current environment:', e);
+    }
+
+    return () => {
+      if (socket) {
+        socket.disconnect();
+      }
+    };
+  }, [activeBranchId]);
+
+  // INITIAL CORE SNAPSHOT HYDRATION FROM DATABASE
+  useEffect(() => {
+    fetch('/api/core-snapshot')
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.virtualAccounts && data.virtualAccounts.length > 0) {
+          const mappedVa: VirtualAccount[] = data.virtualAccounts.map((row: any) => ({
+            id: row.id,
+            businessId: row.business_id,
+            branchId: row.branch_id,
+            terminalId: row.terminal_id,
+            provider: row.provider,
+            accountNumber: row.account_number,
+            accountName: row.account_name,
+            isActive: row.is_active,
+          }));
+          setVirtualAccounts(mappedVa);
+        }
+        if (data.incomingTransfers && data.incomingTransfers.length > 0) {
+          const mappedTxs: IncomingTransfer[] = data.incomingTransfers.map((row: any) => ({
+            id: row.id,
+            branchId: row.branch_id,
+            terminalId: row.terminal_id,
+            sessionId: row.session_id,
+            amount: Number(row.amount),
+            senderName: row.sender_name,
+            senderBank: row.sender_bank,
+            destinationAccount: row.destination_account,
+            status: row.status,
+            timestamp: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+            fee: 50,
+            claimedByCashierId: row.claimed_by_cashier_id,
+            claimedAt: row.claimed_at ? new Date(row.claimed_at).getTime() : undefined,
+            rawPayload: row.raw_payload,
+          }));
+          setTransfers((prev) => {
+            const combined = [...mappedTxs];
+            prev.forEach((p) => {
+              if (!combined.some((c) => c.sessionId === p.sessionId || c.id === p.id)) {
+                combined.push(p);
+              }
+            });
+            return combined;
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // BACKEND WEBHOOK ENDPOINT SIMULATION ENGINE (MODULE 9)
   const triggerWebhookEndpointRequest = (req: IncomingWebhookRequest): WebhookProcessResult => {
@@ -2003,30 +2435,156 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // OFFLINE TOGGLE & FLUSH SYNC (MODULE 10)
+  const syncOfflineQueueWithNibss = async (): Promise<number> => {
+    const syncTime = Date.now();
+    const { updatedQueue, newlySyncedItems, syncedValue, syncedCount } =
+      reconcileOfflineBatchWithNibss(offlineSyncQueue, syncTime);
+
+    setOfflineSyncQueue(updatedQueue);
+
+    const dexiePending = await getPendingOfflineOrders(activeBranchId);
+    for (const item of dexiePending) {
+      await markOfflineOrderSynced(item.id);
+    }
+
+    if (newlySyncedItems.length > 0) {
+      const syncedOrders = newlySyncedItems.map((i) => i.orderData);
+      setOrders((prev) => {
+        const existingIds = new Set(prev.map((o) => o.id));
+        const uniqueNew = syncedOrders.filter((o) => !existingIds.has(o.id));
+        return [...uniqueNew, ...prev];
+      });
+
+      const newLedgerEntries: LedgerEntry[] = [];
+      newlySyncedItems.forEach((item) => {
+        newLedgerEntries.push({
+          id: `ledg-sync-${item.id}-${syncTime}`,
+          date: syncTime,
+          refId: item.receiptNumber,
+          description: `[NIBSS Offline Sync] ${item.itemsSummary} (Session: ${item.nibssSessionId.slice(-8)})`,
+          account: item.targetAccount,
+          type: 'sale',
+          debit: 0,
+          credit: item.totalAmount,
+          netBalance: 1385000 + item.totalAmount,
+        });
+        if (item.posFee > 0) {
+          newLedgerEntries.push({
+            id: `ledg-sync-fee-${item.id}-${syncTime}`,
+            date: syncTime,
+            refId: `FEE-${item.receiptNumber}`,
+            description: `NIBSS / Switch Settlement Fee (${item.receiptNumber})`,
+            account: item.targetAccount,
+            type: 'pos_fee',
+            debit: item.posFee,
+            credit: 0,
+            netBalance: 1385000 + item.totalAmount - item.posFee,
+          });
+        }
+      });
+
+      setLedgerEntries((prev) => [...newLedgerEntries, ...prev]);
+      setOfflineQueue([]);
+      const msg = `Synced ${syncedCount} local-first transactions (${formatNaira(syncedValue)}) with NIBSS Switch.`;
+      setSyncToast(msg);
+      speakAlert(`All ${syncedCount} offline transactions synchronized with NIBSS.`);
+      setTimeout(() => setSyncToast(null), 4500);
+    } else {
+      setSyncToast('Local IndexedDB queue is already 100% synchronized with NIBSS.');
+      setTimeout(() => setSyncToast(null), 3500);
+    }
+
+    return syncedCount;
+  };
+
+  const syncSingleOfflineItem = async (id: string): Promise<void> => {
+    const syncTime = Date.now();
+    const targetItem = offlineSyncQueue.find((i) => i.id === id);
+    if (!targetItem || targetItem.status === 'synced') return;
+
+    setOfflineSyncQueue((prev) =>
+      prev.map((i) =>
+        i.id === id ? { ...i, status: 'synced', syncedAt: syncTime, failureReason: undefined } : i
+      )
+    );
+    await markOfflineOrderSynced(id);
+
+    setOrders((prev) => {
+      if (prev.some((o) => o.id === targetItem.orderData.id)) return prev;
+      return [targetItem.orderData, ...prev];
+    });
+
+    const saleEntry: LedgerEntry = {
+      id: `ledg-sync-single-${targetItem.id}-${syncTime}`,
+      date: syncTime,
+      refId: targetItem.receiptNumber,
+      description: `[NIBSS Verified Sync] ${targetItem.itemsSummary} (${targetItem.offlineReference})`,
+      account: targetItem.targetAccount,
+      type: 'sale',
+      debit: 0,
+      credit: targetItem.totalAmount,
+      netBalance: 1392000 + targetItem.totalAmount,
+    };
+    setLedgerEntries((prev) => [saleEntry, ...prev]);
+
+    setSyncToast(`Receipt ${targetItem.receiptNumber} (${formatNaira(targetItem.totalAmount)}) synced with NIBSS.`);
+    speakAlert(`Transaction ${targetItem.receiptNumber} synchronized.`);
+    setTimeout(() => setSyncToast(null), 4000);
+  };
+
+  const simulateOfflineQueuedTransaction = (paymentMethod: PaymentMethod = 'bank_transfer') => {
+    const now = Date.now();
+    const randSuffix = Math.floor(1000 + Math.random() * 9000);
+    const receiptNum = `PS-OFF-${randSuffix}`;
+    const subtotal = Math.floor(12 + Math.random() * 45) * 1000;
+    const vatAmount = Number((subtotal * 0.075).toFixed(2));
+    const totalAmount = subtotal + vatAmount;
+    const posFee = paymentMethod === 'cash' ? 0 : Math.min(1000, Number((totalAmount * 0.005).toFixed(2)));
+    const netSettlement = totalAmount - posFee;
+
+    const simulatedOrder: Order = {
+      id: `off-sim-${now}`,
+      receiptNumber: receiptNum,
+      items: [],
+      subtotal,
+      vatAmount,
+      totalAmount,
+      cogsAmount: Math.round(subtotal * 0.78),
+      grossProfit: Math.round(subtotal * 0.22),
+      posFee,
+      netSettlement,
+      paymentMethod,
+      cashierName: currentUser?.name || 'Blessing Okon',
+      terminalId: 'TER-IKEJA-01',
+      sessionId: `000013261109${String(now).slice(-18)}`,
+      rrn: `261109${randSuffix}99`,
+      senderName: 'LOCAL OFFLINE CUSTOMER',
+      senderBank: paymentMethod === 'bank_transfer' ? 'NIBSS Instant Transfer' : 'POS Offline Cache',
+      createdAt: now,
+      status: 'paid',
+      isVatApplied: true,
+      isOffline: true,
+      offlineReference: `OFFLINE-SY-${randSuffix}`,
+    };
+
+    const syncItem = orderToOfflineSyncItem(simulatedOrder, activeBranchId, activeBranch.name, 'pending_sync');
+    syncItem.itemsSummary = '2x Golden Penny Semovita 10kg, 3x Peak Milk Tin';
+    syncItem.itemsCount = 5;
+
+    setOfflineQueue((prev) => [simulatedOrder, ...prev]);
+    setOfflineSyncQueue((prev) => [syncItem, ...prev]);
+    enqueueOfflineOrder(simulatedOrder, activeBranchId);
+    setSyncToast(`Queued local-first sale ${receiptNum} (${formatNaira(totalAmount)}) for NIBSS synchronization.`);
+    setTimeout(() => setSyncToast(null), 4000);
+  };
+
   const toggleOffline = async () => {
     if (!isOffline) {
       setIsOffline(true);
       speakAlert('Offline Mode enabled. Sales will be saved to local queue.');
     } else {
       setIsOffline(false);
-      // Reconcile and push pending records from Dexie queue
-      const dexiePending = await getPendingOfflineOrders(activeBranchId);
-      const ordersToSync = offlineQueue.length > 0 ? offlineQueue : dexiePending.map((p) => p.orderData);
-      const queuedCount = ordersToSync.length;
-
-      if (queuedCount > 0) {
-        setOrders((prev) => [...ordersToSync, ...prev]);
-        setOfflineQueue([]);
-        for (const item of dexiePending) {
-          await markOfflineOrderSynced(item.id);
-        }
-        setSyncToast('All offline records successfully synced.');
-        speakAlert('All offline records successfully synced.');
-        setTimeout(() => setSyncToast(null), 4500);
-      } else {
-        setSyncToast('Network Restored: POS back online with live NIBSS cloud switch.');
-        setTimeout(() => setSyncToast(null), 4000);
-      }
+      await syncOfflineQueueWithNibss();
     }
   };
 
@@ -2243,9 +2801,43 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         branchId: 'ikeja',
         branchName: 'Ikeja Supermarket (Main)',
       });
+      setActiveShiftSession(null);
       setIsAuthenticated(true);
       navigateTo('/app/pos', 'cashier');
-      speakAlert('Logged in as Cashier: Blessing Okon');
+      speakAlert('Logged in as Cashier: Blessing Okon. Please initialize your starting cash drawer float.');
+    }
+  };
+
+  const loginWithGooglePopup = async (): Promise<boolean> => {
+    try {
+      const result = await signInWithPopup(auth, googleAuthProvider);
+      const token = await result.user.getIdToken();
+      setFirebaseIdToken(token);
+      await fetch('/api/auth/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      }).catch(() => {});
+
+      setCurrentUser({
+        id: result.user.uid,
+        name: result.user.displayName || 'Store Owner',
+        role: 'owner',
+        email: result.user.email || 'merchant@paysyncos.africa',
+        phone: '08028889900',
+        storeName: currentTenant.businessName,
+        branchId: 'ikeja',
+        branchName: 'Ikeja Supermarket (Main)',
+      });
+      setIsAuthenticated(true);
+      navigateTo('/app/dashboard', 'owner');
+      speakAlert(`Authenticated via Google Sign-In. Welcome, ${result.user.displayName || 'Merchant Owner'}`);
+      return true;
+    } catch (error) {
+      console.error('Google Sign-In error:', error);
+      return false;
     }
   };
 
@@ -2378,6 +2970,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         logout,
         resetPassword,
         loginWithDemoAccount,
+        firebaseIdToken,
+        loginWithGooglePopup,
+        activeOrderType,
+        setActiveOrderType,
         auditLogs,
         logSecurityAction,
         verifySupervisorPin: verifySupervisorPinWrapper,
@@ -2421,6 +3017,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         transfers,
         linkTransferToCart,
         unclaimedTransfersCount,
+        claimIncomingTransfer,
+        flagIncomingTransfer,
+        simulateIncomingTransferWebhook,
+        virtualAccounts,
+        bindVirtualAccountToTerminal,
         ledgerEntries,
         expenses,
         recordExpense,
@@ -2437,6 +3038,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isOffline,
         toggleOffline,
         offlineQueue,
+        offlineSyncQueue,
+        syncOfflineQueueWithNibss,
+        syncSingleOfflineItem,
+        simulateOfflineQueuedTransaction,
         syncToast,
         onboardingModalOpen,
         setOnboardingModalOpen,

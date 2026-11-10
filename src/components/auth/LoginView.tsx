@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 
 export const LoginView: React.FC = () => {
-  const { login, loginWithDemoAccount, navigateTo } = usePaySync();
+  const { login, loginWithDemoAccount, loginWithGooglePopup, navigateTo } = usePaySync();
   const [emailOrPhone, setEmailOrPhone] = useState('accounts@ekomegasupermarket.ng');
   const [password, setPassword] = useState('password123');
   const [showPassword, setShowPassword] = useState(false);
@@ -179,13 +179,26 @@ export const LoginView: React.FC = () => {
               </label>
             </div>
 
-            <div className="pt-2">
+            <div className="pt-2 space-y-2.5">
               <button
                 type="submit"
                 className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl shadow-md bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition cursor-pointer"
               >
                 <span>Sign In to App Dashboard</span>
                 <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  loginWithGooglePopup();
+                }}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs transition cursor-pointer shadow-2xs"
+              >
+                <span className="w-4 h-4 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center font-black text-[10px] border border-blue-200">
+                  G
+                </span>
+                <span>Continue with Google Sign-In</span>
               </button>
             </div>
           </form>

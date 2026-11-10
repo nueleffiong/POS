@@ -16,14 +16,14 @@ import {
 } from 'lucide-react';
 
 export const FloatingCopilotWidget: React.FC = () => {
-  const { setActiveModule, activeModule } = usePaySync();
+  const { setActiveModule, activeModule, currentUser } = usePaySync();
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'chat' | 'restock'>('chat');
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [debtModalOpen, setDebtModalOpen] = useState(false);
 
-  // If user is already on the dedicated copilot page, hide the floating trigger to avoid clutter
-  if (activeModule === 'copilot' || activeModule === 'landing') {
+  // Strict RBAC: Floor Cashiers are blocked from viewing AI CFO net profit/margin insights
+  if (activeModule === 'copilot' || activeModule === 'landing' || currentUser?.role === 'cashier') {
     return null;
   }
 
@@ -37,13 +37,13 @@ export const FloatingCopilotWidget: React.FC = () => {
             onClick={() => setIsOpen(true)}
             className="flex items-center gap-2.5 px-4 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-full shadow-2xl border border-slate-700 hover:scale-105 transition-all cursor-pointer group"
           >
-            <div className="w-6 h-6 rounded-full bg-blue-600 flex items-center justify-center text-white relative">
-              <Bot className="w-3.5 h-3.5" />
+            <div className="w-6 h-6 rounded-full bg-emerald-600 flex items-center justify-center text-white relative">
+              <MessageSquare className="w-3.5 h-3.5" />
               <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
             </div>
-            <span className="text-xs font-bold tracking-tight">AI Copilot</span>
-            <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded-full font-semibold border border-blue-500/30">
-              Active
+            <span className="text-xs font-bold tracking-tight">WhatsApp AI CFO Drawer</span>
+            <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded-full font-semibold border border-emerald-500/30">
+              Live
             </span>
           </button>
         )}

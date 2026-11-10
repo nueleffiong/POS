@@ -9,6 +9,11 @@ import {
   buildTerminalSimulation,
   TerminalSimulationResult,
   IndustryModeKey,
+  HeroFeatureTab,
+  CFO_SAMPLE_QUERIES,
+  getCfoResponse,
+  HERO_SAMPLE_KDS_ORDERS,
+  HeroKdsOrder,
 } from '../utils/landingLogic';
 import { speakAlert } from '../utils/speech';
 import {
@@ -48,15 +53,56 @@ import {
   CreditCard,
   Radio,
   Share2,
+  Send,
+  CheckCheck,
+  Package,
+  Flame,
+  Volume2,
+  RefreshCw,
 } from 'lucide-react';
 
 export const LandingPage: React.FC = () => {
   const { navigateTo, simulateIncomingWebhook } = usePaySync();
 
-  // 1. Interactive Terminal Simulator State
+  // 1. Dynamic Hero Multi-Feature Tab State
+  const [activeHeroTab, setActiveHeroTab] = useState<HeroFeatureTab>('pos');
+
+  // Interactive Terminal Simulator State
   const [simulationState, setSimulationState] = useState<'idle' | 'pushing' | 'verified'>('idle');
   const [simulationData, setSimulationData] = useState<TerminalSimulationResult | null>(null);
   const [simulatedAmount, setSimulatedAmount] = useState<number>(28500);
+
+  // WhatsApp AI CFO Simulator State
+  const [cfoQueryInput, setCfoQueryInput] = useState('');
+  const [isCfoTyping, setIsCfoTyping] = useState(false);
+  const [cfoMessages, setCfoMessages] = useState<
+    Array<{
+      sender: 'user' | 'cfo';
+      text: string;
+      time: string;
+      metrics?: Array<{ label: string; value: string; color?: string }>;
+      audioAlertText?: string;
+    }>
+  >([
+    {
+      sender: 'user',
+      text: CFO_SAMPLE_QUERIES[0].query,
+      time: '10:42 AM',
+    },
+    {
+      sender: 'cfo',
+      text: CFO_SAMPLE_QUERIES[0].response,
+      time: '10:42 AM',
+      metrics: CFO_SAMPLE_QUERIES[0].metrics,
+      audioAlertText: CFO_SAMPLE_QUERIES[0].audioAlertText,
+    },
+  ]);
+
+  // QSR Live KDS Simulator State
+  const [heroKdsOrders, setHeroKdsOrders] = useState<HeroKdsOrder[]>(HERO_SAMPLE_KDS_ORDERS);
+  const [commissarySyncText, setCommissarySyncText] = useState(
+    'Ikeja Central Commissary ➔ Alaba Depot: 20 Bags Rice Transferred [Yield: 98.4%]'
+  );
 
   // 2. Industry Mode Switcher State
   const [activeIndustry, setActiveIndustry] = useState<IndustryModeKey>('retail');
@@ -87,6 +133,60 @@ export const LandingPage: React.FC = () => {
       // Trigger context webhook listener simulation
       simulateIncomingWebhook(amount);
     }, 1200);
+  };
+
+  // WhatsApp CFO Query Handler
+  const handleAskCfo = (queryText: string) => {
+    if (!queryText.trim() || isCfoTyping) return;
+    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setCfoMessages((prev) => [...prev, { sender: 'user', text: queryText, time: now }]);
+    setCfoQueryInput('');
+    setIsCfoTyping(true);
+
+    setTimeout(() => {
+      const resp = getCfoResponse(queryText);
+      const respTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setCfoMessages((prev) => [
+        ...prev,
+        {
+          sender: 'cfo',
+          text: resp.response,
+          time: respTime,
+          metrics: resp.metrics,
+          audioAlertText: resp.audioAlertText,
+        },
+      ]);
+      setIsCfoTyping(false);
+      speakAlert(resp.audioAlertText);
+    }, 650);
+  };
+
+  // QSR KDS Order State Toggle Handler
+  const handleToggleKdsOrderStatus = (orderId: string) => {
+    setHeroKdsOrders((prev) =>
+      prev.map((ord) => {
+        if (ord.id === orderId) {
+          const nextStatus = ord.status === 'PREPARING' ? 'READY' : ord.status === 'READY' ? 'DISPATCHED' : 'PREPARING';
+          if (nextStatus === 'READY') {
+            speakAlert(`Order ${ord.token} is ready for ${ord.destination}`);
+          }
+          return { ...ord, status: nextStatus };
+        }
+        return ord;
+      })
+    );
+  };
+
+  // Central Commissary Stock Transfer Trigger
+  const handleTriggerCommissarySync = () => {
+    const batches = [
+      'Victoria Island Central ➔ Lekki Phase 1: 15 Crates Chicken [Yield: 99.1%]',
+      'Port Harcourt Central ➔ GRA Phase 2: 30 Bags Parboiled Rice [Yield: 98.7%]',
+      'Ikeja Central Commissary ➔ Alaba Depot: 20 Bags Rice Transferred [Yield: 98.4%]',
+    ];
+    const nextBatch = batches[Math.floor(Math.random() * batches.length)];
+    setCommissarySyncText(nextBatch);
+    speakAlert('Commissary inventory transfer verified and yields reconciled.');
   };
 
   const toggleFaq = (id: string) => {
@@ -201,28 +301,28 @@ export const LandingPage: React.FC = () => {
       </header>
 
       {/* ========================================================================= */}
-      {/* SECTION B: HERO SECTION (ASYMMETRIC 7/5 SPLIT GRID)                       */}
+      {/* SECTION B: DYNAMIC INTERACTIVE HERO SECTION (7/5 SPLIT GRID)              */}
       {/* ========================================================================= */}
       <section className="relative overflow-hidden pt-12 pb-20 px-4 sm:px-6 lg:px-8 border-b border-[#E2E8F0] bg-gradient-to-b from-white via-slate-50/50 to-[#F8FAFC]">
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          {/* Left Column (7 Columns) */}
+          {/* Left Column (7 Columns - Compelling Value Proposition) */}
           <div className="lg:col-span-7 space-y-6">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-50/80 border border-blue-200/80 text-blue-800 text-xs font-mono font-bold">
-              <span className="w-2 h-2 rounded-full bg-blue-600 animate-ping" />
-              <span>ENTERPRISE OPERATING SYSTEM • NGA | KEN | GHA</span>
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span>PAN-AFRICAN ENTERPRISE POS &amp; FINANCIAL OS • NGA | KEN | GHA</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-slate-950 leading-[1.12]">
-              The receipt doesn&apos;t print until the money hits your bank.
+              Stop sharing your corporate bank credentials with cashiers just to verify a transfer.
             </h1>
 
             <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
-              PaySyncOS connects your checkout counters, kitchens, and inventory directly to{' '}
+              Eliminate the 5-minute queue bottleneck caused by manual phone calls and WhatsApp screenshot verification. PaySyncOS bridges your checkout counters, barcode scanners, and kitchen displays directly to{' '}
               <strong className="text-slate-900 font-bold">Moniepoint</strong>,{' '}
               <strong className="text-slate-900 font-bold">OPay</strong>,{' '}
               <strong className="text-slate-900 font-bold">Squad</strong>,{' '}
               <strong className="text-slate-900 font-bold">M-Pesa</strong>, and{' '}
-              <strong className="text-slate-900 font-bold">MTN MoMo</strong>. No calling the boss. No fake SMS alerts. No miskeyed POS figures.
+              <strong className="text-slate-900 font-bold">MTN MoMo</strong>—locking cash drawers until webhooks cryptographically confirm every kobo while insulating your reserves from floor staff.
             </p>
 
             {/* Primary Action Buttons */}
@@ -232,16 +332,16 @@ export const LandingPage: React.FC = () => {
                 onClick={() => navigateTo('/app/signup')}
                 className="flex items-center gap-2 px-6 py-3.5 bg-[#1E40AF] hover:bg-blue-800 text-white rounded-xl text-sm font-bold shadow-md shadow-blue-900/10 hover:shadow-lg transition cursor-pointer"
               >
-                <span>Start Free Branch Trial</span>
+                <span>Deploy Free Store Branch Trial</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
               <a
-                href="#regional-rails"
+                href="#solutions"
                 className="flex items-center gap-2 px-5 py-3.5 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-bold border border-[#E2E8F0] shadow-2xs transition cursor-pointer"
               >
                 <Terminal className="w-4 h-4 text-blue-600" />
-                <span>View Architecture & API Docs</span>
+                <span>Explore Live Platform Features</span>
               </a>
 
               <button
@@ -274,127 +374,449 @@ export const LandingPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Column (5 Columns) — Interactive Terminal Simulator */}
+          {/* Right Column (5 Columns) — Dynamic Multi-Feature Hero Switcher */}
           <div className="lg:col-span-5">
             <div className="bg-[#0A0F1D] rounded-2xl p-5 text-white shadow-2xl border border-slate-800 relative space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <div className="flex items-center gap-2">
-                  <Terminal className="w-4 h-4 text-emerald-400" />
-                  <span className="text-xs font-mono font-bold tracking-wider text-slate-200">
-                    LIVE TERMINAL SIMULATOR
-                  </span>
+              {/* Feature Tab Switcher Header */}
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800 gap-2">
+                <div className="flex items-center gap-1.5 p-1 bg-slate-900/90 rounded-xl border border-slate-800 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveHeroTab('pos')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                      activeHeroTab === 'pos'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5 text-amber-400" />
+                    <span>⚡ POS &amp; Webhook</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveHeroTab('cfo')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                      activeHeroTab === 'cfo'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Bot className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>🤖 WhatsApp AI CFO</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveHeroTab('qsr')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                      activeHeroTab === 'qsr'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Utensils className="w-3.5 h-3.5 text-amber-300" />
+                    <span>🍗 QSR &amp; Inventory</span>
+                  </button>
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono font-bold">
-                  Cloud ECR v2.4
+                <span className="hidden sm:inline-block text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono font-bold shrink-0">
+                  LIVE DEMO
                 </span>
               </div>
 
-              {/* Counter Hardware State */}
-              <div className="bg-slate-900/90 rounded-xl p-3.5 border border-slate-800 space-y-2 text-xs">
-                <div className="flex justify-between items-center text-slate-400">
-                  <span>Checkout Counter #01</span>
-                  <span className="text-emerald-400 font-mono">● Bound (SN: MP-8839201)</span>
-                </div>
-                <div className="flex justify-between items-baseline">
-                  <span className="text-slate-300 text-xs">Target POS Device:</span>
-                  <span className="font-semibold text-white">Moniepoint Android Smart POS</span>
-                </div>
-                <div className="flex justify-between items-baseline border-t border-slate-800 pt-2">
-                  <span className="text-slate-400 text-xs">Simulated Cart Total:</span>
-                  <span className="font-mono text-2xl font-black text-white">
-                    ₦{simulatedAmount.toLocaleString()}.00
-                  </span>
-                </div>
-              </div>
-
-              {/* Action Button: Push to Terminal */}
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  disabled={simulationState === 'pushing'}
-                  onClick={() => handleRunSimulator(28500)}
-                  aria-label="Push ₦28,500 to Moniepoint Terminal #1"
-                  className={`w-full py-3.5 px-4 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 shadow-lg cursor-pointer ${
-                    simulationState === 'pushing'
-                      ? 'bg-amber-600 text-white animate-pulse'
-                      : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                  }`}
-                >
-                  <Zap className="w-4 h-4" />
-                  <span>
-                    {simulationState === 'pushing'
-                      ? 'Beaming to Terminal & Awaiting Webhook...'
-                      : 'Push ₦28,500 to Moniepoint Terminal #1'}
-                  </span>
-                </button>
-
-                <div className="flex items-center justify-between text-[11px] text-slate-400 px-1 font-mono">
-                  <span>Or test preset:</span>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleRunSimulator(14500)}
-                      className="hover:text-emerald-300 underline cursor-pointer"
-                    >
-                      ₦14,500
-                    </button>
-                    <span>|</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRunSimulator(45000)}
-                      className="hover:text-emerald-300 underline cursor-pointer"
-                    >
-                      ₦45,000
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Verified Green Thermal Receipt Output */}
-              {simulationState === 'verified' && simulationData && (
-                <div className="bg-slate-950 rounded-xl p-4 border border-emerald-500/40 space-y-3 font-mono text-xs animate-in fade-in slide-in-from-top-2 duration-300">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-emerald-400 font-bold">
-                    <div className="flex items-center gap-1.5">
-                      <CheckCircle className="w-4 h-4 text-emerald-400" />
-                      <span>WEBHOOK CONFIRMED (184ms)</span>
+              {/* ============================================================= */}
+              {/* TAB 1: POS & WEBHOOK TERMINAL SIMULATOR                       */}
+              {/* ============================================================= */}
+              {activeHeroTab === 'pos' && (
+                <div className="space-y-4 animate-in fade-in duration-200">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <div className="flex items-center gap-2">
+                      <Terminal className="w-4 h-4 text-emerald-400" />
+                      <span className="font-mono font-bold text-slate-200">TERMINAL CLOUD PUSH</span>
                     </div>
-                    <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded">
-                      PRINT PERMITTED
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono font-bold">
+                      Cloud ECR v2.4
                     </span>
                   </div>
 
-                  <div className="space-y-1 text-slate-300 text-[11px]">
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Merchant:</span>
-                      <span className="text-white font-semibold">{simulationData.merchantName}</span>
+                  {/* Counter Hardware State */}
+                  <div className="bg-slate-900/90 rounded-xl p-3.5 border border-slate-800 space-y-2 text-xs">
+                    <div className="flex justify-between items-center text-slate-400">
+                      <span>Checkout Counter #01</span>
+                      <span className="text-emerald-400 font-mono">● Bound (SN: MP-8839201)</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">RRN / Session ID:</span>
-                      <span className="text-white">{simulationData.rrn}</span>
+                    <div className="flex justify-between items-baseline">
+                      <span className="text-slate-300 text-xs">Target POS Device:</span>
+                      <span className="font-semibold text-white">Moniepoint Android Smart POS</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Auth Code:</span>
-                      <span className="text-emerald-400 font-bold">{simulationData.authCode}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Card PAN:</span>
-                      <span className="text-slate-200">{simulationData.cardPanMasked}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Net Amount Paid:</span>
-                      <span className="text-white font-bold">₦{simulationData.amount.toLocaleString()}.00</span>
+                    <div className="flex justify-between items-baseline border-t border-slate-800 pt-2">
+                      <span className="text-slate-400 text-xs">Simulated Cart Total:</span>
+                      <span className="font-mono text-2xl font-black text-white">
+                        ₦{simulatedAmount.toLocaleString()}.00
+                      </span>
                     </div>
                   </div>
 
-                  {/* Cryptographic SHA-512 Hash Preview */}
-                  <div className="bg-slate-900 p-2 rounded border border-slate-800 text-[10px] text-slate-400 space-y-0.5">
-                    <div className="text-slate-500 uppercase font-semibold">HMAC-SHA512 Signature Verified:</div>
-                    <div className="truncate text-emerald-300">{simulationData.hmacSignature}</div>
+                  {/* Action Button: Push to Terminal */}
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={simulationState === 'pushing'}
+                      onClick={() => handleRunSimulator(simulatedAmount)}
+                      aria-label="Push simulated amount to Moniepoint Terminal #1"
+                      className={`w-full py-3.5 px-4 rounded-xl font-mono text-xs font-bold transition flex items-center justify-center gap-2 shadow-lg cursor-pointer ${
+                        simulationState === 'pushing'
+                          ? 'bg-amber-600 text-white animate-pulse'
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      }`}
+                    >
+                      <Zap className="w-4 h-4" />
+                      <span>
+                        {simulationState === 'pushing'
+                          ? 'Beaming to Terminal & Awaiting Webhook...'
+                          : `Push ₦${simulatedAmount.toLocaleString()} to Moniepoint Terminal #1`}
+                      </span>
+                    </button>
+
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 px-1 font-mono">
+                      <span>Or test preset:</span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleRunSimulator(14500)}
+                          className="hover:text-emerald-300 underline cursor-pointer"
+                        >
+                          ₦14,500
+                        </button>
+                        <span>|</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRunSimulator(28500)}
+                          className="hover:text-emerald-300 underline cursor-pointer"
+                        >
+                          ₦28,500
+                        </button>
+                        <span>|</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRunSimulator(45000)}
+                          className="hover:text-emerald-300 underline cursor-pointer"
+                        >
+                          ₦45,000
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="text-[10px] text-slate-400 italic flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-amber-400" />
-                    <span>Voice audio alerted: &quot;{simulationData.spokenText}&quot;</span>
+                  {/* Verified Green Thermal Receipt Output */}
+                  {simulationState === 'verified' && simulationData && (
+                    <div className="bg-slate-950 rounded-xl p-4 border border-emerald-500/40 space-y-3 font-mono text-xs animate-in fade-in slide-in-from-top-2 duration-300">
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-emerald-400 font-bold">
+                        <div className="flex items-center gap-1.5">
+                          <CheckCircle className="w-4 h-4 text-emerald-400" />
+                          <span>WEBHOOK CONFIRMED ({simulationData.latencyMs}ms)</span>
+                        </div>
+                        <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded">
+                          PRINT PERMITTED
+                        </span>
+                      </div>
+
+                      <div className="space-y-1 text-slate-300 text-[11px]">
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Merchant:</span>
+                          <span className="text-white font-semibold">{simulationData.merchantName}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">RRN / Session ID:</span>
+                          <span className="text-white">{simulationData.rrn}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Auth Code:</span>
+                          <span className="text-emerald-400 font-bold">{simulationData.authCode}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Card PAN:</span>
+                          <span className="text-slate-200">{simulationData.cardPanMasked}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Net Amount Paid:</span>
+                          <span className="text-white font-bold">₦{simulationData.amount.toLocaleString()}.00</span>
+                        </div>
+                      </div>
+
+                      {/* Cryptographic SHA-512 Hash Preview */}
+                      <div className="bg-slate-900 p-2 rounded border border-slate-800 text-[10px] text-slate-400 space-y-0.5">
+                        <div className="text-slate-500 uppercase font-semibold">HMAC-SHA512 Signature Verified:</div>
+                        <div className="truncate text-emerald-300">{simulationData.hmacSignature}</div>
+                      </div>
+
+                      <div className="text-[10px] text-slate-400 italic flex items-center gap-1">
+                        <Sparkles className="w-3 h-3 text-amber-400" />
+                        <span>Voice audio alerted: &quot;{simulationData.spokenText}&quot;</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ============================================================= */}
+              {/* TAB 2: WHATSAPP AI CFO SIMULATOR                             */}
+              {/* ============================================================= */}
+              {activeHeroTab === 'cfo' && (
+                <div className="space-y-3 animate-in fade-in duration-200">
+                  {/* WhatsApp Profile Header */}
+                  <div className="bg-[#0B1E19] border border-emerald-900/60 p-3 rounded-xl flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <div className="relative">
+                        <div className="w-8 h-8 rounded-full bg-emerald-600 flex items-center justify-center text-white">
+                          <Bot className="w-4 h-4" />
+                        </div>
+                        <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#0B1E19]" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span>PaySync AI CFO</span>
+                          <span className="text-[9px] bg-emerald-500/20 text-emerald-300 font-mono px-1 py-0.2 rounded">
+                            Autonomous
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-emerald-400/80 font-mono">
+                          Online • Direct General Ledger &amp; Bank Feeds
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      title="Speak latest financial summary"
+                      onClick={() => {
+                        const last = cfoMessages[cfoMessages.length - 1];
+                        if (last?.audioAlertText) speakAlert(last.audioAlertText);
+                      }}
+                      className="p-1.5 rounded-lg bg-emerald-900/50 hover:bg-emerald-800 text-emerald-300 transition cursor-pointer"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* WhatsApp Encryption Security Banner */}
+                  <div className="bg-slate-900/70 border border-slate-800 py-1 px-2.5 rounded-lg text-center text-[10px] text-slate-400 font-mono flex items-center justify-center gap-1">
+                    <Lock className="w-3 h-3 text-emerald-400" />
+                    <span>End-to-end encrypted financial intelligence. Bank feeds synced in real-time.</span>
+                  </div>
+
+                  {/* Sample Query Fast-Click Pills */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-[10px] font-mono no-scrollbar">
+                    <span className="text-slate-500 shrink-0">Ask CFO:</span>
+                    <button
+                      type="button"
+                      onClick={() => handleAskCfo(CFO_SAMPLE_QUERIES[0].query)}
+                      className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 shrink-0 transition cursor-pointer"
+                    >
+                      💰 Net Profit Today
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAskCfo(CFO_SAMPLE_QUERIES[1].query)}
+                      className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 shrink-0 transition cursor-pointer"
+                    >
+                      📍 Ikeja Friday Growth
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAskCfo(CFO_SAMPLE_QUERIES[2].query)}
+                      className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 shrink-0 transition cursor-pointer"
+                    >
+                      ⚠️ Till Shortages
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAskCfo(CFO_SAMPLE_QUERIES[3].query)}
+                      className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 shrink-0 transition cursor-pointer"
+                    >
+                      📈 Margin Leakage
+                    </button>
+                  </div>
+
+                  {/* Message Stream */}
+                  <div className="max-h-[220px] overflow-y-auto space-y-2.5 pr-1 text-xs">
+                    {cfoMessages.map((msg, idx) => (
+                      <div
+                        key={idx}
+                        className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}
+                      >
+                        <div
+                          className={`max-w-[90%] p-3 rounded-2xl ${
+                            msg.sender === 'user'
+                              ? 'bg-[#005C4B] text-white rounded-tr-xs'
+                              : 'bg-slate-900 border border-slate-800 text-slate-200 rounded-tl-xs'
+                          }`}
+                        >
+                          <p className="text-xs leading-relaxed">{msg.text}</p>
+
+                          {/* Render Financial Metric Chips if present */}
+                          {msg.metrics && msg.metrics.length > 0 && (
+                            <div className="grid grid-cols-2 gap-1.5 mt-2.5 pt-2 border-t border-slate-800/80">
+                              {msg.metrics.map((m, mIdx) => (
+                                <div key={mIdx} className="bg-slate-950/70 p-1.5 rounded-lg border border-slate-800">
+                                  <div className="text-[10px] text-slate-400">{m.label}</div>
+                                  <div className={`font-mono text-xs font-black ${m.color}`}>{m.value}</div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div
+                            className={`flex items-center gap-1 text-[9px] mt-1 font-mono ${
+                              msg.sender === 'user' ? 'justify-end text-emerald-200/80' : 'justify-start text-slate-500'
+                            }`}
+                          >
+                            <span>{msg.time}</span>
+                            {msg.sender === 'user' && <CheckCheck className="w-3 h-3 text-cyan-300" />}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Typing state */}
+                    {isCfoTyping && (
+                      <div className="flex items-center gap-2 p-2.5 bg-slate-900 border border-slate-800 rounded-2xl rounded-tl-xs max-w-[70%] text-slate-400 text-xs font-mono animate-pulse">
+                        <Bot className="w-3.5 h-3.5 text-emerald-400 animate-spin" />
+                        <span>AI CFO crunching branch ledgers...</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Input Row */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleAskCfo(cfoQueryInput);
+                    }}
+                    className="flex items-center gap-2 pt-1 border-t border-slate-800"
+                  >
+                    <input
+                      type="text"
+                      value={cfoQueryInput}
+                      onChange={(e) => setCfoQueryInput(e.target.value)}
+                      placeholder="Ask CFO (e.g. diesel expenses, margin leakage)..."
+                      className="flex-1 bg-slate-900 text-white placeholder-slate-500 text-xs px-3 py-2 rounded-xl border border-slate-800 focus:outline-hidden focus:border-emerald-500 font-sans"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!cfoQueryInput.trim() || isCfoTyping}
+                      className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 text-white font-bold text-xs transition cursor-pointer flex items-center gap-1 shrink-0"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Send</span>
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {/* ============================================================= */}
+              {/* TAB 3: QSR & COMMISSARY KITCHEN DISPLAY SYSTEM (KDS)          */}
+              {/* ============================================================= */}
+              {activeHeroTab === 'qsr' && (
+                <div className="space-y-3 animate-in fade-in duration-200">
+                  {/* KDS Header & Station Routing */}
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-xs">
+                    <div className="flex items-center gap-2">
+                      <Flame className="w-4 h-4 text-amber-500 animate-pulse" />
+                      <span className="font-mono font-bold text-slate-200">KDS ROUTER • STATION 01</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] font-mono">
+                      <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold">
+                        ● TAKEAWAY
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-bold">
+                        ● DINE-IN
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Dual-Queue Orders List */}
+                  <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                    {heroKdsOrders.map((ord) => (
+                      <div
+                        key={ord.id}
+                        className={`p-3 rounded-xl border transition ${
+                          ord.status === 'READY'
+                            ? 'bg-emerald-950/40 border-emerald-500/50'
+                            : ord.status === 'DISPATCHED'
+                            ? 'bg-slate-900/40 border-slate-800 opacity-60'
+                            : 'bg-slate-900 border-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-black text-white">{ord.token}</span>
+                            <span
+                              className={`text-[9px] font-mono px-1.5 py-0.2 rounded font-bold uppercase ${
+                                ord.type === 'TAKEAWAY'
+                                  ? 'bg-rose-500/20 text-rose-300'
+                                  : 'bg-blue-500/20 text-blue-300'
+                              }`}
+                            >
+                              {ord.type}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-amber-400" />
+                              {Math.floor(ord.timerSeconds / 60)}m {ord.timerSeconds % 60}s
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleKdsOrderStatus(ord.id)}
+                              className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition cursor-pointer ${
+                                ord.status === 'PREPARING'
+                                  ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                                  : ord.status === 'READY'
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {ord.status === 'PREPARING'
+                                ? 'Mark Ready'
+                                : ord.status === 'READY'
+                                ? 'Dispatched ✓'
+                                : 'Reopen'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mt-1 text-[11px] text-slate-300 truncate">
+                          {ord.items.join(' • ')}
+                        </div>
+
+                        <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-1 pt-1 border-t border-slate-800/60">
+                          <span>Route: {ord.destination}</span>
+                          <span className="font-bold text-white">₦{ord.total.toLocaleString()}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Central Commissary Transfer Sync Ticker */}
+                  <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800 space-y-1.5 font-mono text-[10px]">
+                    <div className="flex items-center justify-between text-slate-400">
+                      <div className="flex items-center gap-1.5 text-amber-400 font-bold">
+                        <Package className="w-3.5 h-3.5 text-amber-400" />
+                        <span>COMMISSARY YIELD RECONCILIATION</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleTriggerCommissarySync}
+                        className="text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                        title="Simulate central kitchen stock transfer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Sync</span>
+                      </button>
+                    </div>
+                    <div className="text-emerald-400 truncate">
+                      {commissarySyncText}
+                    </div>
                   </div>
                 </div>
               )}

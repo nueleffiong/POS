@@ -11,6 +11,8 @@ import { SuperAdminModule } from './components/SuperAdminModule';
 import { PaymentRailsHardwareHub } from './components/PaymentRailsHardwareHub';
 import { RegionalPaymentSetupScreen } from './components/RegionalPaymentSetupScreen';
 import { TeamRolesManagementScreen } from './components/TeamRolesManagementScreen';
+import { LiveLedgerStreamScreen } from './components/LiveLedgerStreamScreen';
+import { VirtualAccountTerminalHub } from './components/VirtualAccountTerminalHub';
 import { PaySyncAICopilotModule } from './components/copilot/PaySyncAICopilotModule';
 import { FloatingCopilotWidget } from './components/copilot/FloatingCopilotWidget';
 import { MerchantOnboardingModal } from './components/MerchantOnboardingModal';
@@ -40,8 +42,8 @@ function AppContent() {
     return <ForgotPasswordView />;
   }
 
-  // 2. Public Marketing Portal (when route is '/' or user selected landing module)
-  if (currentRoute === '/' || activeModule === 'landing') {
+  // 2. Public Marketing Portal (when route is '/' or user selected landing module while not on /app/*)
+  if (currentRoute === '/' || (activeModule === 'landing' && !currentRoute.startsWith('/app'))) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col antialiased relative">
         <LandingPage />
@@ -70,6 +72,8 @@ function AppContent() {
         {activeModule === 'inventory' && <InventoryModule />}
         {activeModule === 'bookkeeping' && <BookkeepingModule />}
         {activeModule === 'owner' && <OwnerModule />}
+        {activeModule === 'ledger_stream' && <LiveLedgerStreamScreen />}
+        {activeModule === 'terminals_hub' && <VirtualAccountTerminalHub />}
         {activeModule === 'hardware_hub' && <PaymentRailsHardwareHub />}
         {activeModule === 'regional_setup' && <RegionalPaymentSetupScreen />}
         {activeModule === 'team_roles' && <TeamRolesManagementScreen />}

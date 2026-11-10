@@ -135,8 +135,15 @@ export function canAccessRoute(
     return { allowed: true, redirectTo: '/app/pos' };
   }
 
-  // General dashboard
+  // General dashboard requires non-cashier roles (supervisor, manager, owner)
   if (route === '/app/dashboard') {
+    if (role === 'cashier') {
+      return {
+        allowed: false,
+        redirectTo: '/app/pos',
+        reason: 'Floor cashiers are restricted to POS checkout only.',
+      };
+    }
     return { allowed: true, redirectTo: '/app/dashboard' };
   }
 
@@ -152,6 +159,30 @@ export function canAccessRoute(
       allowed: false,
       redirectTo: '/app/pos',
       reason: 'Payment rail configurations and hardware credentials require Owner privileges.',
+    };
+  }
+
+  // Live Bank Alert Ledger Stream requires Owner, Branch Manager, or Supervisor
+  if (route === '/app/dashboard/ledger-stream') {
+    if (role === 'owner' || role === 'manager' || role === 'supervisor') {
+      return { allowed: true, redirectTo: route };
+    }
+    return {
+      allowed: false,
+      redirectTo: '/app/pos',
+      reason: 'Floor cashiers are restricted from global ledger stream. Use active POS live drawer.',
+    };
+  }
+
+  // Virtual Account & Terminal Self-Service Hub requires Owner or Branch Manager
+  if (route === '/app/dashboard/settings/terminals') {
+    if (role === 'owner' || role === 'manager') {
+      return { allowed: true, redirectTo: route };
+    }
+    return {
+      allowed: false,
+      redirectTo: '/app/pos',
+      reason: 'Terminal binding and virtual account provisioning requires Manager or Owner privileges.',
     };
   }
 
@@ -190,12 +221,14 @@ export function canAccessModule(
     };
   }
 
-  // Supervisors and Branch Managers have access to Cashier, Inventory, and Team Roles
+  // Supervisors and Branch Managers have access to Cashier, Inventory, Team Roles, Ledger Stream, and Terminals
   if (role === 'supervisor' || role === 'manager') {
     if (
       module === 'inventory' ||
       module === 'team_roles' ||
-      module === 'copilot'
+      module === 'copilot' ||
+      module === 'ledger_stream' ||
+      (module === 'terminals_hub' && role === 'manager')
     ) {
       return { allowed: true, fallbackModule: module };
     }
@@ -229,8 +262,11 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
   if (role === 'cashier') {
     return ['cashier', 'landing'];
   }
-  if (role === 'supervisor' || role === 'manager') {
-    return ['cashier', 'inventory', 'team_roles', 'copilot', 'landing'];
+  if (role === 'supervisor') {
+    return ['cashier', 'ledger_stream', 'inventory', 'team_roles', 'copilot', 'landing'];
+  }
+  if (role === 'manager') {
+    return ['cashier', 'ledger_stream', 'terminals_hub', 'inventory', 'team_roles', 'copilot', 'landing'];
   }
   if (role === 'stock_manager') {
     return ['inventory', 'cashier', 'landing'];
@@ -238,6 +274,8 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
   // Owner / Superadmin
   return [
     'cashier',
+    'ledger_stream',
+    'terminals_hub',
     'inventory',
     'bookkeeping',
     'owner',

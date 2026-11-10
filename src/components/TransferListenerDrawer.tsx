@@ -19,6 +19,7 @@ interface TransferListenerDrawerProps {
   activeCartTotal: number;
   hasActiveCart: boolean;
   onLinkTransferToCart: (transfer: IncomingTransfer) => void;
+  onClaimTransferAtomic?: (transfer: IncomingTransfer) => void;
   onRefreshFeed?: () => void;
 }
 
@@ -27,6 +28,7 @@ export const TransferListenerDrawer: React.FC<TransferListenerDrawerProps> = ({
   activeCartTotal,
   hasActiveCart,
   onLinkTransferToCart,
+  onClaimTransferAtomic,
   onRefreshFeed,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -231,18 +233,31 @@ export const TransferListenerDrawer: React.FC<TransferListenerDrawerProps> = ({
                     </div>
 
                     {tx.status === 'unclaimed' && (
-                      <button
-                        type="button"
-                        onClick={() => onLinkTransferToCart(tx)}
-                        className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 ${
-                          isAmountMatch
-                            ? 'bg-indigo-600 hover:bg-indigo-700 text-white ring-2 ring-indigo-300'
-                            : 'bg-slate-900 hover:bg-slate-800 text-white'
-                        }`}
-                      >
-                        <Link className="w-3.5 h-3.5" />
-                        <span>Link to Current Cart</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {onClaimTransferAtomic && (
+                          <button
+                            type="button"
+                            onClick={() => onClaimTransferAtomic(tx)}
+                            className="px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                            title="Execute atomic SELECT ... FOR UPDATE claim and print receipt"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-200" />
+                            <span>Claim & Print</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onLinkTransferToCart(tx)}
+                          className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 ${
+                            isAmountMatch
+                              ? 'bg-indigo-600 hover:bg-indigo-700 text-white ring-2 ring-indigo-300'
+                              : 'bg-slate-900 hover:bg-slate-800 text-white'
+                          }`}
+                        >
+                          <Link className="w-3.5 h-3.5" />
+                          <span>Link to Cart</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>

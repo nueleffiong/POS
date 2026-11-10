@@ -24,10 +24,12 @@ import {
   Clock,
   Sparkles,
   Scale,
+  Database,
 } from 'lucide-react';
 import { DebtRecoveryCopilotModal } from './copilot/DebtRecoveryCopilotModal';
 import { getDebtAgingBuckets } from '../utils/aiCopilotLogic';
 import { ShiftAuditComponent } from './ShiftAuditComponent';
+import { OfflineSyncDashboard } from './OfflineSyncDashboard';
 
 export const BookkeepingModule: React.FC = () => {
   const {
@@ -39,10 +41,17 @@ export const BookkeepingModule: React.FC = () => {
     recordDebtRepayment,
     orders,
     currentTenant,
+    offlineSyncQueue,
   } = usePaySync();
 
+  const pendingSyncCount = offlineSyncQueue.filter(
+    (item) => item.status === 'pending_sync' || item.status === 'conflict_flagged'
+  ).length;
+
   // Active Tab
-  const [activeTab, setActiveTab] = useState<'pnl' | 'ledger' | 'expenses' | 'debtors' | 'shift_audit'>('pnl');
+  const [activeTab, setActiveTab] = useState<
+    'pnl' | 'ledger' | 'expenses' | 'debtors' | 'shift_audit' | 'offline_sync'
+  >('pnl');
 
   // Ledger Filters
   const [accountFilter, setAccountFilter] = useState<string>('All');
@@ -260,9 +269,12 @@ export const BookkeepingModule: React.FC = () => {
         </div>
       </div>
 
+      {/* PERSISTENT OFFLINE SYNC & NIBSS QUEUE STATUS DASHBOARD */}
+      <OfflineSyncDashboard forceExpanded={activeTab === 'offline_sync'} />
+
       {/* Navigation Sub-Tabs */}
-      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between border-b border-slate-200 pb-2 gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('pnl')}
@@ -316,6 +328,19 @@ export const BookkeepingModule: React.FC = () => {
           >
             <Scale className="w-4 h-4" />
             <span>Shift Audit & Drawer Reconciler</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('offline_sync')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
+              activeTab === 'offline_sync'
+                ? 'bg-blue-600 text-white'
+                : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Database className="w-4 h-4" />
+            <span>Offline Sync &amp; NIBSS Queue ({pendingSyncCount})</span>
           </button>
         </div>
 

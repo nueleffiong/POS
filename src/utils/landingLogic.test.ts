@@ -93,4 +93,28 @@ describe('PaySyncOS Landing Page & Knowledge Hub Logic Tests', () => {
     assert.strictEqual(schema.mainEntity[0]['@type'], 'Question');
     assert.strictEqual(schema.mainEntity[0].acceptedAnswer['@type'], 'Answer');
   });
+
+  it('getCfoResponse returns accurate financial insights for WhatsApp CFO simulation', async () => {
+    const { getCfoResponse, CFO_SAMPLE_QUERIES } = await import('./landingLogic');
+    assert.strictEqual(CFO_SAMPLE_QUERIES.length >= 4, true);
+
+    const netProfitRes = getCfoResponse('What was my net profit today after gateway fees?');
+    assert.strictEqual(netProfitRes.response.includes('₦312,450'), true);
+    assert.strictEqual(netProfitRes.metrics?.length, 4);
+
+    const ikejaRes = getCfoResponse('How much did Ikeja branch make today vs last Friday?');
+    assert.strictEqual(ikejaRes.response.includes('₦684,200'), true);
+    assert.strictEqual(ikejaRes.response.includes('+14.2%'), true);
+
+    const shortageRes = getCfoResponse('Did we have any cashier till shortages?');
+    assert.strictEqual(shortageRes.response.includes('-₦7,500'), true);
+  });
+
+  it('HERO_SAMPLE_KDS_ORDERS contains dual-queue Takeaway and Dine-In tokens', async () => {
+    const { HERO_SAMPLE_KDS_ORDERS } = await import('./landingLogic');
+    assert.strictEqual(HERO_SAMPLE_KDS_ORDERS.length >= 3, true);
+    assert.strictEqual(HERO_SAMPLE_KDS_ORDERS.some((o) => o.type === 'TAKEAWAY'), true);
+    assert.strictEqual(HERO_SAMPLE_KDS_ORDERS.some((o) => o.type === 'DINE-IN'), true);
+    assert.strictEqual(HERO_SAMPLE_KDS_ORDERS[0].token.startsWith('#TK-'), true);
+  });
 });

@@ -29,6 +29,8 @@ import {
   Users,
   KeyRound,
   Coins,
+  Activity,
+  Smartphone,
 } from 'lucide-react';
 import { canAccessModule } from '../utils/rbacLogic';
 
@@ -87,6 +89,13 @@ export const PaySyncTopBar: React.FC = () => {
     { id: 'inventory', label: 'Inventory & Restock', icon: <Package className="w-4 h-4" /> },
     { id: 'bookkeeping', label: 'Bookkeeping & P&L', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'owner', label: 'Owner Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
+    {
+      id: 'ledger_stream',
+      label: 'Live Bank Ledger Stream',
+      icon: <Activity className="w-4 h-4 text-emerald-400" />,
+      badge: unclaimedTransfersCount > 0 ? unclaimedTransfersCount : undefined,
+    },
+    { id: 'terminals_hub', label: 'Terminals & Virtual Accounts', icon: <Smartphone className="w-4 h-4 text-blue-400" /> },
     { id: 'team_roles', label: 'Team Roles & RBAC', icon: <Users className="w-4 h-4 text-indigo-400" /> },
     { id: 'regional_setup', label: 'Regional Setup', icon: <Globe className="w-4 h-4 text-emerald-400" /> },
     { id: 'hardware_hub', label: 'Payment Rails & Hardware', icon: <Cpu className="w-4 h-4 text-emerald-400" /> },
@@ -546,7 +555,11 @@ export const PaySyncTopBar: React.FC = () => {
                 key={item.id}
                 type="button"
                 onClick={() => {
-                  if (item.id === 'hardware_hub') {
+                  if (item.id === 'ledger_stream') {
+                    navigateTo('/app/dashboard/ledger-stream', 'ledger_stream');
+                  } else if (item.id === 'terminals_hub') {
+                    navigateTo('/app/dashboard/settings/terminals', 'terminals_hub');
+                  } else if (item.id === 'hardware_hub') {
                     navigateTo('/app/dashboard/settings/hardware-payments', 'hardware_hub');
                   } else if (item.id === 'regional_setup') {
                     navigateTo('/app/dashboard/settings/regional-setup', 'regional_setup');

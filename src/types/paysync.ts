@@ -5,6 +5,8 @@ export type AppRoute =
   | '/app/forgot-password'
   | '/app/dashboard'
   | '/app/pos'
+  | '/app/dashboard/ledger-stream'
+  | '/app/dashboard/settings/terminals'
   | '/app/dashboard/settings/hardware-payments'
   | '/app/dashboard/settings/regional-setup'
   | '/app/dashboard/settings/team-roles';
@@ -15,6 +17,8 @@ export type ActiveModule =
   | 'inventory'
   | 'bookkeeping'
   | 'owner'
+  | 'ledger_stream'
+  | 'terminals_hub'
   | 'hardware_hub'
   | 'regional_setup'
   | 'team_roles'
@@ -308,22 +312,45 @@ export interface Order {
   countryCode?: CountryCode;
   paymentAdapterId?: string;
   taxRatePercent?: number;
+  orderType?: 'retail' | 'dine_in' | 'takeaway';
+}
+
+export interface VirtualAccount {
+  id: string;
+  businessId: string;
+  branchId: string;
+  branchName?: string;
+  terminalId?: string | null;
+  terminalName?: string;
+  provider: 'moniepoint' | 'opay' | 'squad' | 'paystack' | string;
+  accountNumber: string;
+  accountName: string;
+  isActive: boolean;
+  createdAt?: number;
 }
 
 export interface IncomingTransfer {
   id: string;
+  branchId?: string;
+  branchName?: string;
+  terminalId?: string | null;
+  terminalName?: string;
   sessionId: string;
-  rrn: string;
+  rrn?: string;
   amount: number;
   senderName: string;
   senderBank: string;
-  senderAccountMasked: string;
+  senderAccountMasked?: string;
   destinationAccount: string;
-  channel: 'moniepoint_pos' | 'opay_pos' | 'squad_pos' | 'nip_transfer';
+  channel?: 'moniepoint_pos' | 'opay_pos' | 'squad_pos' | 'nip_transfer' | string;
   timestamp: number;
-  status: 'unclaimed' | 'linked';
+  status: 'unclaimed' | 'processing' | 'claimed' | 'flagged' | 'linked';
   linkedReceiptId?: string;
   fee: number;
+  claimedByCashierId?: string;
+  claimedByCashierName?: string;
+  claimedAt?: number;
+  rawPayload?: any;
 }
 
 export interface Supplier {
