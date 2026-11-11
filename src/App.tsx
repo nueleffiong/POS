@@ -8,16 +8,14 @@ import { BookkeepingModule } from './components/BookkeepingModule';
 import { OwnerModule } from './components/OwnerModule';
 import { SaaSBillingModule } from './components/SaaSBillingModule';
 import { SuperAdminModule } from './components/SuperAdminModule';
-import { PaymentRailsHardwareHub } from './components/PaymentRailsHardwareHub';
 import { RegionalPaymentSetupScreen } from './components/RegionalPaymentSetupScreen';
 import { TeamRolesManagementScreen } from './components/TeamRolesManagementScreen';
-import { LiveLedgerStreamScreen } from './components/LiveLedgerStreamScreen';
-import { VirtualAccountTerminalHub } from './components/VirtualAccountTerminalHub';
 import { MerchantBankAccountsScreen } from './components/MerchantBankAccountsScreen';
 import { ShiftAssignmentScreen } from './components/ShiftAssignmentScreen';
 import { LoyaltyCampaignsScreen } from './components/LoyaltyCampaignsScreen';
 import { AIAutopilotWatchtowerScreen } from './components/AIAutopilotWatchtowerScreen';
 import { BranchManagementHubScreen } from './components/BranchManagementHubScreen';
+import { HardwarePeripheralsHubScreen } from './components/HardwarePeripheralsHubScreen';
 import { PaySyncAICopilotModule } from './components/copilot/PaySyncAICopilotModule';
 import { FloatingCopilotWidget } from './components/copilot/FloatingCopilotWidget';
 import { MerchantOnboardingModal } from './components/MerchantOnboardingModal';
@@ -74,17 +72,17 @@ function AppContent() {
       {/* Main Active Module View */}
       <main className="flex-1 pb-24 lg:pb-12 overflow-x-hidden">
         {activeModule === 'cashier' && <CashierModule />}
-        {(activeModule === 'branches_hub' || activeModule === 'business_wizard') && <BranchManagementHubScreen />}
+        {(activeModule === 'branches_hub' ||
+          activeModule === 'business_profile' ||
+          activeModule === 'business_wizard') && <BranchManagementHubScreen />}
         {activeModule === 'shifts_hub' && <ShiftAssignmentScreen />}
         {activeModule === 'bank_accounts' && <MerchantBankAccountsScreen />}
         {activeModule === 'campaigns_hub' && <LoyaltyCampaignsScreen />}
         {activeModule === 'ai_sentinel' && <AIAutopilotWatchtowerScreen />}
+        {activeModule === 'hardware_hub' && <HardwarePeripheralsHubScreen />}
         {activeModule === 'inventory' && <InventoryModule />}
         {activeModule === 'bookkeeping' && <BookkeepingModule />}
         {activeModule === 'owner' && <OwnerModule />}
-        {activeModule === 'ledger_stream' && <LiveLedgerStreamScreen />}
-        {activeModule === 'terminals_hub' && <VirtualAccountTerminalHub />}
-        {activeModule === 'hardware_hub' && <PaymentRailsHardwareHub />}
         {activeModule === 'regional_setup' && <RegionalPaymentSetupScreen />}
         {activeModule === 'team_roles' && <TeamRolesManagementScreen />}
         {activeModule === 'billing' && <SaaSBillingModule />}

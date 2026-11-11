@@ -174,12 +174,15 @@ export function canAccessRoute(
     };
   }
 
-  // Merchant Settlement Bank Accounts, Branches, Inventory, Shifts, Campaigns, AI Sentinel & Terminal Hub
+  // Merchant Settlement Bank Accounts, Branches, Business Profile, Inventory, Shifts, Campaigns, AI Sentinel & Hardware Hub
   if (
+    route === '/app/dashboard/branches' ||
+    route === '/app/dashboard/settings/business-profile' ||
     route === '/app/dashboard/settings/branches' ||
     route === '/app/dashboard/inventory' ||
     route === '/app/dashboard/settings/bank-accounts' ||
     route === '/app/dashboard/settings/terminals' ||
+    route === '/app/dashboard/settings/hardware' ||
     route === '/app/dashboard/shifts' ||
     route === '/app/dashboard/campaigns' ||
     route === '/app/dashboard/ai-sentinel'
@@ -187,7 +190,9 @@ export function canAccessRoute(
     if (
       role === 'owner' ||
       role === 'manager' ||
-      ((route === '/app/dashboard/shifts' || route === '/app/dashboard/inventory') &&
+      ((route === '/app/dashboard/shifts' ||
+        route === '/app/dashboard/inventory' ||
+        route === '/app/dashboard/settings/hardware') &&
         (role === 'supervisor' || role === 'stock_manager'))
     ) {
       return { allowed: true, redirectTo: route };
@@ -240,12 +245,12 @@ export function canAccessModule(
       module === 'inventory' ||
       module === 'team_roles' ||
       module === 'copilot' ||
-      module === 'ledger_stream' ||
       module === 'shifts_hub' ||
       module === 'branches_hub' ||
+      module === 'business_profile' ||
       module === 'business_wizard' ||
-      ((module === 'terminals_hub' ||
-        module === 'bank_accounts' ||
+      module === 'hardware_hub' ||
+      ((module === 'bank_accounts' ||
         module === 'campaigns_hub' ||
         module === 'ai_sentinel') &&
         role === 'manager')
@@ -261,7 +266,7 @@ export function canAccessModule(
   }
 
   if (role === 'stock_manager') {
-    if (module === 'inventory') {
+    if (module === 'inventory' || module === 'hardware_hub') {
       return { allowed: true, fallbackModule: module };
     }
     return {
@@ -283,17 +288,19 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     return ['cashier', 'landing'];
   }
   if (role === 'supervisor') {
-    return ['cashier', 'shifts_hub', 'branches_hub', 'inventory', 'team_roles', 'copilot', 'landing'];
+    return ['cashier', 'shifts_hub', 'branches_hub', 'business_profile', 'inventory', 'hardware_hub', 'team_roles', 'copilot', 'landing'];
   }
   if (role === 'manager') {
     return [
       'cashier',
       'branches_hub',
+      'business_profile',
       'inventory',
       'shifts_hub',
       'bank_accounts',
       'campaigns_hub',
       'ai_sentinel',
+      'hardware_hub',
       'business_wizard',
       'team_roles',
       'copilot',
@@ -301,17 +308,19 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     ];
   }
   if (role === 'stock_manager') {
-    return ['inventory', 'cashier', 'landing'];
+    return ['inventory', 'hardware_hub', 'cashier', 'landing'];
   }
   // Owner / Superadmin
   return [
     'cashier',
     'branches_hub',
+    'business_profile',
     'inventory',
     'shifts_hub',
     'bank_accounts',
     'campaigns_hub',
     'ai_sentinel',
+    'hardware_hub',
     'business_wizard',
     'bookkeeping',
     'owner',

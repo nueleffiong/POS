@@ -33,8 +33,10 @@ import {
   UserCheck,
   Menu,
   X,
+  Printer,
 } from 'lucide-react';
 import { canAccessModule } from '../utils/rbacLogic';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export const PaySyncTopBar: React.FC = () => {
   const {
@@ -88,15 +90,27 @@ export const PaySyncTopBar: React.FC = () => {
     },
     {
       id: 'branches_hub',
-      label: 'Branches, Managers & CSV',
+      label: 'Branches & Managers',
       shortLabel: 'Branches',
       icon: <Building2 className="w-4 h-4 text-blue-400" />,
+    },
+    {
+      id: 'business_profile',
+      label: 'Business Type & Verticals',
+      shortLabel: 'Verticals',
+      icon: <Store className="w-4 h-4 text-emerald-400" />,
     },
     {
       id: 'inventory',
       label: 'Branch Inventory & SKUs',
       shortLabel: 'Inventory',
       icon: <Package className="w-4 h-4 text-emerald-400" />,
+    },
+    {
+      id: 'hardware_hub',
+      label: 'Hardware & Peripherals',
+      shortLabel: 'Hardware',
+      icon: <Printer className="w-4 h-4 text-emerald-400" />,
     },
     {
       id: 'shifts_hub',
@@ -118,7 +132,7 @@ export const PaySyncTopBar: React.FC = () => {
     },
     {
       id: 'ai_sentinel',
-      label: 'AI Autopilot Watchtower',
+      label: 'AI Autopilot Sentinel',
       shortLabel: 'Autopilot',
       icon: <Radar className="w-4 h-4 text-blue-400" />,
       badge: unreadAiCount > 0 ? unreadAiCount : undefined,
@@ -142,9 +156,13 @@ export const PaySyncTopBar: React.FC = () => {
   const handleModuleNavigation = (moduleId: ActiveModule) => {
     setMobileMenuOpen(false);
     if (moduleId === 'branches_hub') {
-      navigateTo('/app/dashboard/settings/branches', 'branches_hub');
+      navigateTo('/app/dashboard/branches', 'branches_hub');
+    } else if (moduleId === 'business_profile') {
+      navigateTo('/app/dashboard/settings/business-profile', 'business_profile');
     } else if (moduleId === 'inventory') {
       navigateTo('/app/dashboard/inventory', 'inventory');
+    } else if (moduleId === 'hardware_hub') {
+      navigateTo('/app/dashboard/settings/hardware', 'hardware_hub');
     } else if (moduleId === 'shifts_hub') {
       navigateTo('/app/dashboard/shifts', 'shifts_hub');
     } else if (moduleId === 'campaigns_hub') {
@@ -175,9 +193,9 @@ export const PaySyncTopBar: React.FC = () => {
           <div className="flex items-center gap-2 sm:gap-3 overflow-x-auto py-0.5 scrollbar-none text-[11px] max-w-full">
             <button
               type="button"
-              onClick={() => navigateTo('/app/dashboard/settings/branches', 'branches_hub')}
+              onClick={() => navigateTo('/app/dashboard/settings/business-profile', 'business_profile')}
               className="inline-flex items-center gap-1.5 bg-blue-950/90 border border-blue-500/40 px-2.5 py-0.5 rounded text-blue-300 font-bold shrink-0 cursor-pointer hover:bg-blue-900 transition"
-              title="Switch Business Vertical or Manage Store Branches"
+              title="Switch Business Vertical or Configure Store Profile"
             >
               <Building2 className="w-3 h-3 text-blue-400" />
               <span>{BUSINESS_VERTICAL_CONFIGS[businessVertical].label}</span>
@@ -214,6 +232,9 @@ export const PaySyncTopBar: React.FC = () => {
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               </button>
             )}
+
+            {/* Installable PWA Button */}
+            <PWAInstallButton />
 
             {/* Offline Mode Switch */}
             <button

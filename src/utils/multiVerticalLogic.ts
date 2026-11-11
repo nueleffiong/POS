@@ -1,5 +1,13 @@
 import { BusinessVerticalType, Product } from '../types/paysync';
 
+export interface VerticalFeatureFlags {
+  enableBatchAndExpiry: boolean;
+  enablePosExpiryLockout: boolean;
+  enableSerialImeiCapture: boolean;
+  enableSizeColorVariants: boolean;
+  enableRecipeBomDepletion: boolean;
+}
+
 export interface VerticalProfileConfig {
   id: BusinessVerticalType;
   label: string;
@@ -9,6 +17,7 @@ export interface VerticalProfileConfig {
   posCatalogSubtitle: string;
   skuAttributeLabel: string;
   skuAttributePlaceholder: string;
+  featureFlags: VerticalFeatureFlags;
   defaultCategories: string[];
   defaultBrands: string[];
   sampleCsvHeader: string;
@@ -28,10 +37,17 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     shortTag: 'SUPERMARKET & FMCG',
     badgeColor: 'bg-emerald-50 text-emerald-800 border-emerald-200',
     description:
-      'High-velocity barcode scanning, single-vs-carton wholesale pricing, FMCG batch tracking, and multi-till cash float control.',
-    posCatalogSubtitle: 'FMCG Barcode & Carton-Break Catalog • Instant NIBSS & POS Terminal Sync',
-    skuAttributeLabel: 'Packing / Carton Ratio',
-    skuAttributePlaceholder: 'e.g. Carton of 40 pcs • Fast Moving',
+      'High-velocity barcode scanning, single-vs-carton wholesale pricing, FMCG batch & expiry lockout, and multi-till cash float control.',
+    posCatalogSubtitle: 'FMCG Barcode & Carton-Break Catalog • Batch & Expiry Lockout Active',
+    skuAttributeLabel: 'Packing / Batch & Expiry',
+    skuAttributePlaceholder: 'e.g. Batch #B-904 • Carton of 40 pcs',
+    featureFlags: {
+      enableBatchAndExpiry: true,
+      enablePosExpiryLockout: true,
+      enableSerialImeiCapture: false,
+      enableSizeColorVariants: false,
+      enableRecipeBomDepletion: false,
+    },
     defaultCategories: [
       'Provisions & Dairy',
       'Bulk Cartons & Grains',
@@ -49,9 +65,9 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     ],
     sampleCsvHeader: 'sku_code,item_name,category,brand,cost_price,selling_price,stock_quantity,variant_meta',
     sampleCsvRows: [
-      'SUP-IND-40,Indomie Super Pack Carton (40 pcs),Bulk Cartons & Grains,Dufil Prima / Indomie,12400,14500,45,Carton of 40x120g',
-      'SUP-PEAK-400,Peak Full Cream Milk Refill 400g,Provisions & Dairy,FrieslandCampina Peak,4100,4800,80,Pouch 400g',
-      'SUP-GP-SEMO5,Golden Penny Semovita 5kg,Bulk Cartons & Grains,Golden Penny,7800,8900,50,5kg Sealed Bag',
+      'SUP-IND-40,Indomie Super Pack Carton (40 pcs),Bulk Cartons & Grains,Dufil Prima / Indomie,12400,14500,45,Batch #IND-092 • Carton of 40x120g',
+      'SUP-PEAK-400,Peak Full Cream Milk Refill 400g,Provisions & Dairy,FrieslandCampina Peak,4100,4800,80,Batch #PK-441 • Pouch 400g',
+      'SUP-GP-SEMO5,Golden Penny Semovita 5kg,Bulk Cartons & Grains,Golden Penny,7800,8900,50,Batch #GP-118 • 5kg Sealed Bag',
     ],
     suggestedUpgrades: [
       {
@@ -76,10 +92,17 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     shortTag: 'PHARMACY & HEALTHCARE',
     badgeColor: 'bg-blue-50 text-blue-800 border-blue-200',
     description:
-      'FEFO (First-Expired, First-Out) batch control, NAFDAC registration tracking, dosage instructions on thermal receipts, and controlled drug audit logs.',
-    posCatalogSubtitle: 'Clinical FEFO & Dosage Catalog • NAFDAC Batch & Expiry Guard',
+      'FEFO (First-Expired, First-Out) batch control, POS expired drug lockout, NAFDAC registration tracking, and dosage labels on thermal receipts.',
+    posCatalogSubtitle: 'Clinical FEFO & Dosage Catalog • NAFDAC Batch & Expiry Lockout Active',
     skuAttributeLabel: 'Dosage / NAFDAC & Expiry',
-    skuAttributePlaceholder: 'e.g. 625mg BD • Exp: 11/2027 • NAFDAC A4-0921',
+    skuAttributePlaceholder: 'e.g. 625mg BD • Batch #AUG-204 • NAFDAC A4-0921',
+    featureFlags: {
+      enableBatchAndExpiry: true,
+      enablePosExpiryLockout: true,
+      enableSerialImeiCapture: false,
+      enableSizeColorVariants: false,
+      enableRecipeBomDepletion: false,
+    },
     defaultCategories: [
       'Antibiotics & Analgesics',
       'Vitamins & Supplements',
@@ -103,9 +126,9 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     ],
     suggestedUpgrades: [
       {
-        title: '90-Day FEFO Expiry Quarantine Sentinel',
+        title: '60-Day FEFO Expiry Quarantine Sentinel',
         description:
-          'Automatically locks batches within 60 days of expiration from POS checkout and triggers supplier return credit notes.',
+          'Automatically locks expired batches from POS checkout and triggers 15% WhatsApp clearance campaigns for stock expiring within 60 days.',
         impactMetric: 'Zero Expired Drug Liability',
         category: 'Clinical Compliance',
       },
@@ -124,10 +147,17 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     shortTag: 'BOUTIQUE & APPAREL',
     badgeColor: 'bg-purple-50 text-purple-800 border-purple-200',
     description:
-      'Size/color matrix SKU variants, seasonal collection lookbooks, VIP clienteling & gift card vouchers, and zero-leakage branch transfers.',
+      'Size/color matrix SKU variant tags, seasonal collection lookbooks, VIP clienteling & gift card vouchers, and zero-leakage branch transfers.',
     posCatalogSubtitle: 'Apparel Size/Color Matrix • VIP Clienteling & Gift Card Redemption',
     skuAttributeLabel: 'Size / Color & Fabric Matrix',
     skuAttributePlaceholder: 'e.g. Size: L • Color: Emerald Indigo • 100% Silk',
+    featureFlags: {
+      enableBatchAndExpiry: false,
+      enablePosExpiryLockout: false,
+      enableSerialImeiCapture: false,
+      enableSizeColorVariants: true,
+      enableRecipeBomDepletion: false,
+    },
     defaultCategories: [
       'Luxury Ready-to-Wear',
       'Footwear & Leather Goods',
@@ -171,10 +201,17 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     shortTag: 'GADGETS & IMEI TRACKING',
     badgeColor: 'bg-indigo-50 text-indigo-800 border-indigo-200',
     description:
-      'Mandatory IMEI / Serial number capture on ESC/POS receipts, warranty lookup, high-value split-tender checkout, and anti-swap audit trails.',
-    posCatalogSubtitle: 'IMEI & Serial Verified Catalog • High-Value Split Tender & Warranty Print',
+      'Mandatory 15-digit IMEI / Serial number capture at POS checkout, ESC/POS warranty receipt printing, high-value split-tender checkout, and anti-swap audit trails.',
+    posCatalogSubtitle: 'IMEI & Serial Verified Catalog • Mandatory 15-Digit IMEI Checkout Guard',
     skuAttributeLabel: 'IMEI / Serial & Warranty',
     skuAttributePlaceholder: 'e.g. IMEI Tracked • 24M Warranty • 256GB Titanium',
+    featureFlags: {
+      enableBatchAndExpiry: false,
+      enablePosExpiryLockout: false,
+      enableSerialImeiCapture: true,
+      enableSizeColorVariants: false,
+      enableRecipeBomDepletion: false,
+    },
     defaultCategories: [
       'Smartphones & Tablets',
       'Laptops & Workstations',
@@ -192,14 +229,14 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     sampleCsvHeader: 'sku_code,item_name,category,brand,cost_price,selling_price,stock_quantity,variant_meta',
     sampleCsvRows: [
       'GAD-S24U-256,Samsung Galaxy S24 Ultra 5G (256GB),Smartphones & Tablets,Samsung Nigeria,1420000,1650000,7,IMEI Tracked • 24M Carlcare Warranty • Titanium',
-      'GAD-AIRP-P2,Apple AirPods Pro (2nd Gen USB-C),Audio & Wearables,Apple Authorized Selection,265000,325000,19,Serial Verified • 1Yr Apple Warranty',
+      'GAD-IP16PM-256,Apple iPhone 16 Pro Max (256GB),Smartphones & Tablets,Apple Authorized Selection,1850000,2150000,5,IMEI Tracked • 1Yr Apple Warranty • Natural Titanium',
       'GAD-ORM-27K,Oraimo Traveler 3 Lit 27000mAh PowerBank,Power Banks & Fast Chargers,Oraimo Smart Accessories,21000,29500,42,15W Type-C PD • 365-Day Swap Warranty',
     ],
     suggestedUpgrades: [
       {
         title: 'ESC/POS IMEI & Warranty Certificate Printing',
         description:
-          'Binds device IMEI/Serial number directly to the customer phone number and prints tamper-proof warranty terms on the thermal receipt.',
+          'Binds device 15-digit IMEI/Serial number directly to the customer receipt in JetBrains Mono for anti-swap warranty verification.',
         impactMetric: 'Eliminates Return Fraud',
         category: 'Anti-Fraud Serialization',
       },
@@ -218,10 +255,17 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     shortTag: 'HOMEWARE & APPLIANCES',
     badgeColor: 'bg-amber-50 text-amber-800 border-amber-200',
     description:
-      'Showroom-to-warehouse stock dispatch, appliance warranty registration, wedding/bridal gift cards, and multi-branch showroom reconciliation.',
-    posCatalogSubtitle: 'Appliance & Decor Catalog • Showroom-to-Depot Fulfillment',
-    skuAttributeLabel: 'Specs / Wattage & Warranty',
-    skuAttributePlaceholder: 'e.g. 1500W Copper Motor • 2Yr Warranty',
+      'Mandatory appliance serial number capture at POS checkout, showroom-to-warehouse stock dispatch, wedding/bridal gift cards, and multi-branch showroom reconciliation.',
+    posCatalogSubtitle: 'Appliance & Decor Catalog • Serial Warranty & Showroom Fulfillment',
+    skuAttributeLabel: 'Specs / Serial & Warranty',
+    skuAttributePlaceholder: 'e.g. Serial Tracked • 1500W Copper Motor • 2Yr Warranty',
+    featureFlags: {
+      enableBatchAndExpiry: false,
+      enablePosExpiryLockout: false,
+      enableSerialImeiCapture: true,
+      enableSizeColorVariants: false,
+      enableRecipeBomDepletion: false,
+    },
     defaultCategories: [
       'Kitchen & Small Appliances',
       'Cookware & Dining Sets',
@@ -238,29 +282,81 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     ],
     sampleCsvHeader: 'sku_code,item_name,category,brand,cost_price,selling_price,stock_quantity,variant_meta',
     sampleCsvRows: [
-      'HOM-BLND-1500,Binatone Heavy-Duty Commercial Blender 2.0L,Kitchen & Small Appliances,Binatone / Scanfrost,58000,79500,22,1500W Copper Motor • Unbreakable Jar • 2Yr Warranty',
+      'HOM-BLND-1500,Binatone Heavy-Duty Commercial Blender 2.0L,Kitchen & Small Appliances,Binatone / Scanfrost,58000,79500,22,Serial Tracked • 1500W Copper Motor • 2Yr Warranty',
       'HOM-TEF-10PC,Tefal Non-Stick Induction Cookware Set (10pc),Cookware & Dining Sets,Tefal & Prestige Cookware,95000,132000,14,10-Piece Titanium Coating • Thermo-Signal',
     ],
     suggestedUpgrades: [
       {
         title: 'Showroom Sale → Warehouse Gate-Pass Dispatch',
         description:
-          'Prints a dual ESC/POS customer receipt and warehouse collection gate-pass when bulky appliances are paid for on the showroom floor.',
+          'Prints a dual ESC/POS customer receipt with serial number and warehouse collection gate-pass when bulky appliances are paid for.',
         impactMetric: 'Zero Warehouse Pilferage',
         category: 'Fulfillment Control',
       },
     ],
   },
+  qsr_eatery: {
+    id: 'qsr_eatery',
+    label: 'QSR, Restaurant & Lounge Eatery',
+    shortTag: 'QSR & RECIPE BOM',
+    badgeColor: 'bg-rose-50 text-rose-800 border-rose-200',
+    description:
+      'Automated Recipe Bill-of-Materials (BOM) raw ingredient depletion on every POS order, dine-in vs. takeaway ticket routing, and kitchen variance guardrails.',
+    posCatalogSubtitle: 'QSR & Hospitality POS • Automated Recipe BOM Raw Ingredient Depletion',
+    skuAttributeLabel: 'Recipe BOM / Portion Yield',
+    skuAttributePlaceholder: 'e.g. BOM: 250g Basmati + 180g Grilled Chicken + 1 Pack',
+    featureFlags: {
+      enableBatchAndExpiry: true,
+      enablePosExpiryLockout: true,
+      enableSerialImeiCapture: false,
+      enableSizeColorVariants: false,
+      enableRecipeBomDepletion: true,
+    },
+    defaultCategories: [
+      'Signature Rice & Combos',
+      'Grills, Shawarma & Burgers',
+      'Pastries & Fresh Bakery',
+      'Chilled Drinks & Smoothies',
+      'Raw Kitchen Ingredients (BOM)',
+    ],
+    defaultBrands: [
+      'Chef Kitchen Signature',
+      'FreshGrills Smokehouse',
+      'Artisan Bakery',
+      'Coca-Cola / Monster Beverage',
+    ],
+    sampleCsvHeader: 'sku_code,item_name,category,brand,cost_price,selling_price,stock_quantity,variant_meta',
+    sampleCsvRows: [
+      'QSR-JOL-CMB,Smoky Party Jollof & Quarter Grilled Chicken Combo,Signature Rice & Combos,Chef Kitchen Signature,2400,5500,120,BOM: 250g Rice + 220g Chicken + 50ml Oil + 1 Takeaway Pack',
+      'QSR-SHW-SPL,Double Sausage Beef Shawarma Wrap,Grills, Shawarma & Burgers,FreshGrills Smokehouse,1800,4200,85,BOM: 1 Lebanon Bread + 150g Beef + 2 Sausages + Cream',
+    ],
+    suggestedUpgrades: [
+      {
+        title: 'Live Recipe BOM Kitchen Variance Sentinel',
+        description:
+          'Compares theoretical raw ingredient usage (kg of rice, chicken, cooking oil) against physical kitchen closing counts to catch portion theft.',
+        impactMetric: '-32% Kitchen Food Cost Leakage',
+        category: 'Recipe BOM Control',
+      },
+    ],
+  },
   general_retail: {
     id: 'general_retail',
-    label: 'General Retail, QSR & Multi-Store',
-    shortTag: 'GENERAL RETAIL & QSR',
+    label: 'General Retail & Multi-Store',
+    shortTag: 'GENERAL RETAIL',
     badgeColor: 'bg-slate-100 text-slate-800 border-slate-300',
     description:
-      'Flexible SKU catalog, recipe/bundle stock depletion, shift-bound POS terminal reconciliation, and multi-branch manager oversight.',
+      'Flexible SKU catalog, batch/serial hybrid support, shift-bound POS terminal reconciliation, and multi-branch manager oversight.',
     posCatalogSubtitle: 'Universal Multi-Branch Retail Catalog • Shift Vault & Loyalty Sync',
     skuAttributeLabel: 'Variant / Specification',
     skuAttributePlaceholder: 'e.g. Standard Retail Unit • Fast Moving',
+    featureFlags: {
+      enableBatchAndExpiry: true,
+      enablePosExpiryLockout: true,
+      enableSerialImeiCapture: true,
+      enableSizeColorVariants: true,
+      enableRecipeBomDepletion: false,
+    },
     defaultCategories: ['General Merchandise', 'Fast-Moving Bundles', 'Accessories', 'Seasonal Specials'],
     defaultBrands: ['Store House Brand', 'Premium Import', 'Direct Wholesale'],
     sampleCsvHeader: 'sku_code,item_name,category,brand,cost_price,selling_price,stock_quantity,variant_meta',
@@ -278,6 +374,80 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
     ],
   },
 };
+
+export function getVerticalFeatureFlags(businessType: BusinessVerticalType): VerticalFeatureFlags {
+  return (
+    BUSINESS_VERTICAL_CONFIGS[businessType]?.featureFlags ||
+    BUSINESS_VERTICAL_CONFIGS.supermarket.featureFlags
+  );
+}
+
+/**
+ * Checks if a product's expiryDate is strictly in the past relative to referenceDate.
+ */
+export function isProductExpired(expiryDate?: string, referenceDate: Date = new Date()): boolean {
+  if (!expiryDate || expiryDate === 'N/A' || expiryDate.trim() === '') return false;
+  const parsed = new Date(expiryDate);
+  if (Number.isNaN(parsed.getTime())) return false;
+  // Compare end of expiry day against referenceDate
+  const expiryEnd = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 23, 59, 59, 999);
+  return expiryEnd.getTime() < referenceDate.getTime();
+}
+
+/**
+ * Computes days until expiry (negative if already expired, null if no valid expiry date).
+ */
+export function getDaysUntilExpiry(expiryDate?: string, referenceDate: Date = new Date()): number | null {
+  if (!expiryDate || expiryDate === 'N/A' || expiryDate.trim() === '') return null;
+  const parsed = new Date(expiryDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const diffMs = parsed.getTime() - referenceDate.getTime();
+  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+}
+
+/**
+ * Checks if a product is not yet expired, but expiring within `daysThreshold` days (default 60 days).
+ */
+export function isProductNearExpiry(
+  expiryDate?: string,
+  daysThreshold = 60,
+  referenceDate: Date = new Date()
+): boolean {
+  if (isProductExpired(expiryDate, referenceDate)) return false;
+  const days = getDaysUntilExpiry(expiryDate, referenceDate);
+  if (days === null) return false;
+  return days >= 0 && days <= daysThreshold;
+}
+
+/**
+ * Validates a 15-digit IMEI or appliance Serial Number captured at POS checkout.
+ */
+export function validateSerialOrImei(rawInput: string): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const normalized = (rawInput || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!normalized) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'IMEI or Serial Number is required before adding this serialized item to the cart.',
+    };
+  }
+  const digitsOnly = normalized.replace(/[^0-9]/g, '');
+  if (digitsOnly.length === 15) {
+    return { valid: true, normalized: digitsOnly };
+  }
+  if (normalized.length >= 8 && /^[A-Z0-9-]+$/.test(normalized)) {
+    return { valid: true, normalized };
+  }
+  return {
+    valid: false,
+    normalized,
+    error: 'Enter a valid 15-digit IMEI (e.g. 358920104829104) or alphanumeric appliance Serial Number (min 8 chars).',
+  };
+}
 
 export interface ParsedCsvInventoryRow {
   skuCode: string;
@@ -317,7 +487,6 @@ export function parseInventoryCsvContent(
   const brandSet = new Set<string>();
   const errors: string[] = [];
 
-  // Detect if first row is a header
   const firstLower = lines[0].toLowerCase();
   const hasHeader =
     firstLower.includes('sku') ||
@@ -382,6 +551,7 @@ export function validateBranchFormInput(input: {
   locationAddress: string;
   managerName: string;
   managerPhone: string;
+  managerEmail?: string;
 }): { valid: boolean; error?: string } {
   if (!input.branchName || input.branchName.trim().length < 3) {
     return { valid: false, error: 'Branch name must be at least 3 characters long.' };
@@ -396,15 +566,19 @@ export function validateBranchFormInput(input: {
   if (!cleanPhone || cleanPhone.length < 10) {
     return { valid: false, error: 'Please enter a valid phone number for the Branch Manager in charge.' };
   }
+  if (input.managerEmail && input.managerEmail.trim().length > 0 && !input.managerEmail.includes('@')) {
+    return { valid: false, error: 'Please enter a valid email address for the Branch Manager.' };
+  }
   return { valid: true };
 }
 
 /**
- * Computes branch-specific inventory valuation, margin potential, and SKU velocity metrics.
+ * Computes branch-specific inventory valuation, margin potential, SKU performance KPIs, and expiry alerts.
  */
 export function computeBranchInventoryPerformance(
   products: Product[],
-  branchId: string | 'all'
+  branchId: string | 'all',
+  referenceDate: Date = new Date()
 ): {
   totalSkus: number;
   totalUnitsInStock: number;
@@ -413,6 +587,34 @@ export function computeBranchInventoryPerformance(
   projectedGrossMargin: number;
   lowStockCount: number;
   outOfStockCount: number;
+  nearExpiryCount: number;
+  expiredCount: number;
+  deadSlowStockCount: number;
+  topPerformingByRevenue: Array<{
+    product: Product;
+    branchQty: number;
+    unitsSold: number;
+    revenueGenerated: number;
+    marginPercent: number;
+  }>;
+  fastestMovingByUnits: Array<{
+    product: Product;
+    branchQty: number;
+    unitsSold: number;
+    revenueGenerated: number;
+  }>;
+  deadSlowStockSkus: Array<{
+    product: Product;
+    branchQty: number;
+    unitsSold: number;
+    capitalTiedUp: number;
+  }>;
+  nearExpirySkus: Array<{
+    product: Product;
+    branchQty: number;
+    daysLeft: number;
+    isExpired: boolean;
+  }>;
   branchRows: Array<{
     product: Product;
     branchQty: number;
@@ -420,7 +622,12 @@ export function computeBranchInventoryPerformance(
     retailValuation: number;
     unitMargin: number;
     marginPercent: number;
-    velocityTag: 'Fast-Moving' | 'Steady' | 'Reorder Soon';
+    unitsSold: number;
+    revenueGenerated: number;
+    daysUntilExpiry: number | null;
+    isExpired: boolean;
+    isNearExpiry: boolean;
+    velocityTag: 'Fast-Moving' | 'Steady' | 'Dead/Slow Stock' | 'Reorder Soon';
   }>;
 } {
   let totalUnitsInStock = 0;
@@ -428,6 +635,12 @@ export function computeBranchInventoryPerformance(
   let totalRetailValuation = 0;
   let lowStockCount = 0;
   let outOfStockCount = 0;
+  let nearExpiryCount = 0;
+  let expiredCount = 0;
+  let deadSlowStockCount = 0;
+
+  const branchMultiplier =
+    branchId === 'all' ? 1 : branchId === 'ikeja' ? 0.52 : branchId === 'alaba' ? 0.31 : 0.17;
 
   const branchRows = products.map((product) => {
     let branchQty = product.stock;
@@ -447,6 +660,24 @@ export function computeBranchInventoryPerformance(
     const marginPercent =
       product.sellingPrice > 0 ? Number(((unitMargin / product.sellingPrice) * 100).toFixed(1)) : 0;
 
+    const baseUnitsSold =
+      product.totalUnitsSold !== undefined
+        ? product.totalUnitsSold
+        : Math.max(2, Math.round((120 - Math.min(100, product.stock)) * 1.4));
+    const unitsSold = Math.max(1, Math.round(baseUnitsSold * branchMultiplier));
+    const baseRevenue =
+      product.totalRevenueGenerated !== undefined
+        ? product.totalRevenueGenerated
+        : baseUnitsSold * product.sellingPrice;
+    const revenueGenerated = Math.round(baseRevenue * branchMultiplier);
+
+    const expired = isProductExpired(product.expiryDate, referenceDate);
+    const nearExpiry = isProductNearExpiry(product.expiryDate, 60, referenceDate);
+    const daysUntilExpiry = getDaysUntilExpiry(product.expiryDate, referenceDate);
+
+    if (expired) expiredCount += 1;
+    if (nearExpiry) nearExpiryCount += 1;
+
     totalUnitsInStock += branchQty;
     totalCostValuation += costVal;
     totalRetailValuation += retailVal;
@@ -457,12 +688,19 @@ export function computeBranchInventoryPerformance(
       lowStockCount += 1;
     }
 
-    const velocityTag: 'Fast-Moving' | 'Steady' | 'Reorder Soon' =
+    const isDeadSlow = branchQty > product.reorderLevel * 2 && unitsSold <= 12;
+    if (isDeadSlow) {
+      deadSlowStockCount += 1;
+    }
+
+    const velocityTag: 'Fast-Moving' | 'Steady' | 'Dead/Slow Stock' | 'Reorder Soon' =
       branchQty <= product.reorderLevel
         ? 'Reorder Soon'
-        : marginPercent >= 18 || product.sellingPrice >= 10000
-          ? 'Fast-Moving'
-          : 'Steady';
+        : isDeadSlow
+          ? 'Dead/Slow Stock'
+          : unitsSold >= 45 || marginPercent >= 22
+            ? 'Fast-Moving'
+            : 'Steady';
 
     return {
       product,
@@ -471,9 +709,56 @@ export function computeBranchInventoryPerformance(
       retailValuation: retailVal,
       unitMargin,
       marginPercent,
+      unitsSold,
+      revenueGenerated,
+      daysUntilExpiry,
+      isExpired: expired,
+      isNearExpiry: nearExpiry,
       velocityTag,
     };
   });
+
+  const topPerformingByRevenue = [...branchRows]
+    .sort((a, b) => b.revenueGenerated - a.revenueGenerated)
+    .slice(0, 6)
+    .map((r) => ({
+      product: r.product,
+      branchQty: r.branchQty,
+      unitsSold: r.unitsSold,
+      revenueGenerated: r.revenueGenerated,
+      marginPercent: r.marginPercent,
+    }));
+
+  const fastestMovingByUnits = [...branchRows]
+    .sort((a, b) => b.unitsSold - a.unitsSold)
+    .slice(0, 6)
+    .map((r) => ({
+      product: r.product,
+      branchQty: r.branchQty,
+      unitsSold: r.unitsSold,
+      revenueGenerated: r.revenueGenerated,
+    }));
+
+  const deadSlowStockSkus = [...branchRows]
+    .filter((r) => r.velocityTag === 'Dead/Slow Stock' || r.unitsSold <= 18)
+    .sort((a, b) => a.unitsSold - b.unitsSold)
+    .slice(0, 6)
+    .map((r) => ({
+      product: r.product,
+      branchQty: r.branchQty,
+      unitsSold: r.unitsSold,
+      capitalTiedUp: r.costValuation,
+    }));
+
+  const nearExpirySkus = [...branchRows]
+    .filter((r) => r.isExpired || r.isNearExpiry)
+    .sort((a, b) => (a.daysUntilExpiry ?? 999) - (b.daysUntilExpiry ?? 999))
+    .map((r) => ({
+      product: r.product,
+      branchQty: r.branchQty,
+      daysLeft: r.daysUntilExpiry ?? 0,
+      isExpired: r.isExpired,
+    }));
 
   return {
     totalSkus: products.length,
@@ -483,6 +768,13 @@ export function computeBranchInventoryPerformance(
     projectedGrossMargin: Math.max(0, totalRetailValuation - totalCostValuation),
     lowStockCount,
     outOfStockCount,
+    nearExpiryCount,
+    expiredCount,
+    deadSlowStockCount,
+    topPerformingByRevenue,
+    fastestMovingByUnits,
+    deadSlowStockSkus,
+    nearExpirySkus,
     branchRows,
   };
 }

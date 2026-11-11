@@ -11,6 +11,9 @@ import {
   Zap,
   Award,
   Clock,
+  Calendar,
+  Send,
+  QrCode,
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
 
@@ -19,6 +22,7 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
     aiAutopilotInsights,
     markAIInsightRead,
     runLiveAIAutopilotScan,
+    launchExpiryClearanceCampaign,
     loyaltyCampaigns,
     topUpLoyaltyCampaignBudget,
     navigateTo,
@@ -33,7 +37,9 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
     setIsScanning(true);
     try {
       const count = await runLiveAIAutopilotScan();
-      setActionBanner(`AI Autopilot Watchtower evaluated ${count} live telemetry signals across campaigns, customer repeat cycles, and shift drawers.`);
+      setActionBanner(
+        `AI Autopilot Sentinel evaluated ${count} live telemetry signals across near-expiry FEFO batches, serial/recipe variances, campaign budgets, and shift drawers.`
+      );
       setTimeout(() => setActionBanner(null), 5000);
     } finally {
       setIsScanning(false);
@@ -42,11 +48,20 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
 
   const handleQuickRemediate = async (insightId: string, insightType: string) => {
     await markAIInsightRead(insightId);
-    if (insightType === 'campaign_budget') {
+    if (insightType === 'expiry_guardrail') {
+      await launchExpiryClearanceCampaign(insightId);
+      setActionBanner(
+        'Launched 15% Clearance Discount Campaign via WhatsApp/SMS for near-expiry Pharmacy & Supermarket batches.'
+      );
+    } else if (insightType === 'serial_variance') {
+      navigateTo('/app/dashboard/shifts', 'shifts_hub');
+    } else if (insightType === 'campaign_budget') {
       const criticalCamp = loyaltyCampaigns[1] || loyaltyCampaigns[0];
       if (criticalCamp) {
         await topUpLoyaltyCampaignBudget(criticalCamp.id, 100000);
-        setActionBanner(`Auto-remediated: Topped up "${criticalCamp.campaignName}" by ${formatAmount(100000)} and marked insight resolved.`);
+        setActionBanner(
+          `Auto-remediated: Topped up "${criticalCamp.campaignName}" by ${formatAmount(100000)} and marked insight resolved.`
+        );
       }
     } else if (insightType === 'shift_discrepancy') {
       navigateTo('/app/dashboard/shifts', 'shifts_hub');
@@ -78,17 +93,17 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
               <span>Autonomous Intelligence</span>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-blue-600 font-bold">AI Autopilot Watchtower</span>
+              <span className="text-blue-600 font-bold">/app/dashboard/ai-sentinel</span>
               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold ml-2">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 SENTINEL ONLINE
               </span>
             </div>
             <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-              AI Autopilot Watchtower & Telemetry Command Center
+              AI Autopilot Sentinel & Anti-Fraud Watchtower
             </h1>
-            <p className="text-xs text-slate-500 mt-1 max-w-2xl">
-              Continuous autonomous monitoring of reward campaign budget burn, customer repeat-purchase drop-offs, and shift drawer discrepancies across all branches.
+            <p className="text-xs text-slate-500 mt-1 max-w-3xl">
+              Autonomous monitoring of Pharmacy/Supermarket 30–60 day expiry guardrails, POS void rates, QSR recipe BOM depletion mismatches, shift float shortages, and loyalty campaign ROI.
             </p>
           </div>
 
@@ -123,6 +138,105 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
           </div>
         )}
 
+        {/* Dedicated Featured Guardrail Cards (Expiry Guardrail + Serial/Variance Alert) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* 1. Expiry Guardrail Alert Card */}
+          <div className="bg-white rounded-xl border border-amber-300 p-5 space-y-3 shadow-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+                      EXPIRY GUARDRAIL ALERT (30–60 DAYS)
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">FEFO WATCH</span>
+                  </div>
+                  <h2 className="text-sm font-extrabold text-slate-900 mt-1">
+                    Near-Expiry Pharmacy & Supermarket Batches Flagged
+                  </h2>
+                </div>
+              </div>
+              <span className="font-mono text-xs font-black text-amber-800 bg-amber-50 px-2.5 py-1 rounded border border-amber-200">
+                3 Batches • ₦1.43M
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Batches <code className="font-mono bg-slate-100 px-1 rounded">#GSK-9021</code> (Augmentin 625mg),{' '}
+              <code className="font-mono bg-slate-100 px-1 rounded">#LON-4410</code> (Lonart DS), and{' '}
+              <code className="font-mono bg-slate-100 px-1 rounded">#DN-2026-09</code> (Dano Full Cream 800g) expire within 32–42 days. Strictly expired batches are automatically locked out at POS checkout.
+            </p>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0]">
+              <button
+                type="button"
+                onClick={() => handleQuickRemediate('aaaa2222-2222-4222-8222-222222222205', 'expiry_guardrail')}
+                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Launch 15% Clearance Discount Campaign via WhatsApp/SMS</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('/app/dashboard/inventory', 'inventory')}
+                className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                Inspect Batches →
+              </button>
+            </div>
+          </div>
+
+          {/* 2. Serial / Recipe / Shift Variance Alert Card */}
+          <div className="bg-white rounded-xl border border-rose-300 p-5 space-y-3 shadow-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <QrCode className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-rose-100 text-rose-900">
+                      SERIAL / VARIANCE ALERT
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">ANTI-FRAUD</span>
+                  </div>
+                  <h2 className="text-sm font-extrabold text-slate-900 mt-1">
+                    Void Rate, Recipe BOM Depletion & Shift Float Audit
+                  </h2>
+                </div>
+              </div>
+              <span className="font-mono text-xs font-black text-rose-700 bg-rose-50 px-2.5 py-1 rounded border border-rose-200">
+                -₦7,500 Float
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Flagged unusual post-tender void rate (4 voids in 35 mins on Counter #02), a 1.8kg QSR Jollof chicken Recipe BOM depletion mismatch, and a <strong className="font-mono text-rose-700">-₦7,500</strong> cashier shift float shortage on Moniepoint Terminal #3.
+            </p>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2E8F0]">
+              <button
+                type="button"
+                onClick={() => handleQuickRemediate('aaaa2222-2222-4222-8222-222222222206', 'serial_variance')}
+                className="px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <span>Audit Shift Float & Void Log</span>
+                <ArrowRight className="w-3.5 h-3.5 text-emerald-400" />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('/app/pos', 'cashier')}
+                className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                Verify POS Serial Guard →
+              </button>
+            </div>
+          </div>
+        </div>
+
         {/* Top Watchtower Telemetry Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white p-4 rounded-xl border border-[#E2E8F0] flex items-center justify-between">
@@ -134,7 +248,7 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
                 {actionRequiredCount}
               </div>
               <span className="text-[11px] text-slate-500">
-                Budget exhaustion & shift variances
+                Expiry guardrails, serial & shift variances
               </span>
             </div>
             <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
@@ -291,7 +405,29 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {insight.insightType === 'expiry_guardrail' && (
+                      <button
+                        type="button"
+                        onClick={() => handleQuickRemediate(insight.id, insight.insightType)}
+                        className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Launch 15% Clearance Discount Campaign via WhatsApp/SMS</span>
+                      </button>
+                    )}
+
+                    {insight.insightType === 'serial_variance' && (
+                      <button
+                        type="button"
+                        onClick={() => handleQuickRemediate(insight.id, insight.insightType)}
+                        className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                      >
+                        <span>Audit Variance & Shift Float</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
                     {insight.insightType === 'campaign_budget' && (
                       <button
                         type="button"

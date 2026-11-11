@@ -15,6 +15,10 @@
 
 /* Custom thermal receipt styling */
 @media print {
+  @page {
+    margin: 0;
+    size: 80mm auto;
+  }
   body * {
     visibility: hidden;
   }
@@ -26,7 +30,8 @@
     left: 0;
     top: 0;
     width: 80mm !important;
-    padding: 8mm !important;
+    padding: 6mm !important;
+    margin: 0 !important;
     background: white !important;
     color: black !important;
     box-shadow: none !important;

@@ -4,6 +4,7 @@ export type BusinessVerticalType =
   | 'boutique'
   | 'phones_and_gadgets'
   | 'homeware'
+  | 'qsr_eatery'
   | 'general_retail';
 
 export type AppRoute =
@@ -18,13 +19,16 @@ export type AppRoute =
   | '/app/dashboard/shifts'
   | '/app/dashboard/campaigns'
   | '/app/dashboard/ai-sentinel'
-  | '/app/dashboard/ledger-stream'
+  | '/app/dashboard/branches'
+  | '/app/dashboard/settings/business-profile'
   | '/app/dashboard/settings/branches'
   | '/app/dashboard/settings/bank-accounts'
-  | '/app/dashboard/settings/terminals'
-  | '/app/dashboard/settings/hardware-payments'
   | '/app/dashboard/settings/regional-setup'
-  | '/app/dashboard/settings/team-roles';
+  | '/app/dashboard/settings/team-roles'
+  | '/app/dashboard/ledger-stream'
+  | '/app/dashboard/settings/terminals'
+  | '/app/dashboard/settings/hardware'
+  | '/app/dashboard/settings/hardware-payments';
 
 export type ActiveModule =
   | 'landing'
@@ -33,6 +37,7 @@ export type ActiveModule =
   | 'bookkeeping'
   | 'owner'
   | 'branches_hub'
+  | 'business_profile'
   | 'business_wizard'
   | 'shifts_hub'
   | 'campaigns_hub'
@@ -209,6 +214,7 @@ export interface Branch {
   phone: string;
   managerName: string;
   managerPhone?: string;
+  managerEmail?: string;
   isActive?: boolean;
   activeCashiers: number;
   terminalsCount: number;
@@ -342,7 +348,12 @@ export interface Product {
   unit: string;
   cartonRatio?: number;
   wholesaleCartonPrice?: number;
+  batchNumber?: string;
   expiryDate: string;
+  requiresSerialTracking?: boolean;
+  variantMetadata?: Record<string, string>;
+  totalUnitsSold?: number;
+  totalRevenueGenerated?: number;
   brand?: string;
   supplierName?: string;
   supplier?: string;
@@ -354,6 +365,7 @@ export interface CartItem {
   product: Product;
   quantity: number;
   unitType?: 'single' | 'carton';
+  serialOrImeiNumber?: string;
 }
 
 export type CountryCode = 'NG' | 'KE' | 'GH' | 'GLOBAL';
@@ -419,6 +431,7 @@ export interface Order {
   loyaltyPointsEarned?: number;
   loyaltyPointsRedeemed?: number;
   loyaltyDiscountAmount?: number;
+  customerLoyaltyBalanceAfter?: number;
   giftCardCode?: string;
   giftCardCodeRedeemed?: string;
   giftCardRedeemedAmount?: number;
@@ -429,6 +442,8 @@ export interface Order {
   multichannelAlertsSent?: ('sms' | 'email' | 'whatsapp')[];
   isOffline?: boolean;
   offlineReference?: string;
+  clientTxId?: string;
+  syncTokenShort?: string;
   auditFlag?: 'normal' | 'unmatched_transfer' | 'cash_override' | 'delayed_reversal';
   currency?: CurrencyCode;
   countryCode?: CountryCode;

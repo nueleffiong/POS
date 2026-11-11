@@ -23,6 +23,7 @@ import {
   Sparkles,
   Store,
   UserCheck,
+  UtensilsCrossed,
   Zap,
   Menu,
   X,
@@ -39,7 +40,7 @@ export const LandingPage: React.FC = () => {
     if (selectedVertical) {
       setBusinessVertical(selectedVertical);
     }
-    navigateTo('/app/dashboard/settings/branches', 'branches_hub');
+    navigateTo('/app/dashboard/branches', 'branches_hub');
   };
 
   const scrollToSection = (id: string) => {
@@ -50,11 +51,12 @@ export const LandingPage: React.FC = () => {
   };
 
   const verticalTabs: Array<{ id: BusinessVerticalType; label: string; icon: React.ReactNode }> = [
-    { id: 'supermarket', label: 'Supermarket', icon: <ShoppingCart className="w-3.5 h-3.5" /> },
-    { id: 'pharmacy', label: 'Pharmacy', icon: <Pill className="w-3.5 h-3.5" /> },
-    { id: 'boutique', label: 'Boutique', icon: <Shirt className="w-3.5 h-3.5" /> },
+    { id: 'supermarket', label: 'Supermarkets', icon: <ShoppingCart className="w-3.5 h-3.5" /> },
+    { id: 'pharmacy', label: 'Pharmacies', icon: <Pill className="w-3.5 h-3.5" /> },
+    { id: 'boutique', label: 'Boutiques', icon: <Shirt className="w-3.5 h-3.5" /> },
     { id: 'phones_and_gadgets', label: 'Phones & Gadgets', icon: <Smartphone className="w-3.5 h-3.5" /> },
     { id: 'homeware', label: 'Homeware', icon: <Package className="w-3.5 h-3.5" /> },
+    { id: 'qsr_eatery', label: 'QSRs & Eateries', icon: <UtensilsCrossed className="w-3.5 h-3.5" /> },
   ];
 
   return (
@@ -138,7 +140,14 @@ export const LandingPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => navigateTo('/app/dashboard/settings/branches', 'branches_hub')}
+              onClick={() => scrollToSection('pricing')}
+              className="hover:text-slate-900 transition cursor-pointer"
+            >
+              Pricing (₦15k–₦25k)
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('/app/dashboard/branches', 'branches_hub')}
               className="hover:text-emerald-700 text-emerald-600 transition cursor-pointer"
             >
               Branch Manager Hub
@@ -692,7 +701,161 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* E. FINAL CONVERSION SECTION */}
+      {/* E. TRANSPARENT NAIRA PRICING SECTION (#pricing) */}
+      <section id="pricing" className="py-16 border-b border-[#E2E8F0] bg-[#F8FAFC]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+          <div className="max-w-3xl space-y-3">
+            <span className="inline-block text-xs font-mono font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-white text-slate-800 border border-[#E2E8F0]">
+              Transparent Naira SaaS Pricing • BYOT Compatible
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight">
+              Unlimited Cashier Logins. Bring Your Own POS Terminal (BYOT).
+            </h2>
+            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+              Every plan includes unlimited cashier and supervisor accounts, existing Moniepoint/OPay/Paystack physical POS terminal pairing, and offline-first sync.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+            {/* Tier 1: Starter */}
+            <div className="p-6 rounded-2xl bg-white border border-[#E2E8F0] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-1 rounded bg-slate-100 text-slate-800 border border-[#E2E8F0]">
+                    STARTER TIER
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500">Single Counter / Store</span>
+                </div>
+                <div>
+                  <div className="text-3xl font-mono font-extrabold text-[#0F172A] tabular-nums">
+                    ₦15,000<span className="text-sm font-normal text-slate-500">/mo</span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Ideal for single-location pharmacies, boutiques, or neighborhood supermarkets.
+                  </p>
+                </div>
+                <ul className="space-y-2.5 text-xs text-slate-700 font-medium pt-2 border-t border-[#E2E8F0]">
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span><strong>Unlimited Cashier Logins</strong> &amp; Shift Sessions</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span><strong>Bring Your Own POS Terminal (BYOT)</strong></span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Multi-Vertical Catalog &amp; Bulk CSV Import</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>POS Expired Item Lockout &amp; IMEI Capture</span>
+                  </li>
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDeployClick(previewVertical)}
+                className="w-full py-3 px-4 rounded-xl bg-[#F8FAFC] hover:bg-slate-100 text-slate-900 border border-[#E2E8F0] font-bold text-xs transition cursor-pointer"
+              >
+                Start with Starter (₦15,000/mo)
+              </button>
+            </div>
+
+            {/* Tier 2: Growth */}
+            <div className="p-6 rounded-2xl bg-[#0F172A] text-white border border-slate-800 flex flex-col justify-between space-y-6 shadow-lg">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    GROWTH TIER • MOST POPULAR
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400">1–2 Branches</span>
+                </div>
+                <div>
+                  <div className="text-3xl font-mono font-extrabold text-white tabular-nums">
+                    ₦20,000<span className="text-sm font-normal text-slate-400">/mo per branch</span>
+                  </div>
+                  <p className="text-xs text-slate-300 mt-1">
+                    Full loyalty &amp; gift card engine, shift bank vault binding, and branch manager controls.
+                  </p>
+                </div>
+                <ul className="space-y-2.5 text-xs text-slate-200 font-medium pt-2 border-t border-slate-800">
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span><strong>Unlimited Cashier Logins</strong> &amp; Supervisor PINs</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span><strong>Bring Your Own POS Terminal (BYOT)</strong></span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Points-Based Loyalty &amp; Branded Gift Cards</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>60-Day Expiry Clearance WhatsApp Campaigns</span>
+                  </li>
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDeployClick(previewVertical)}
+                className="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition cursor-pointer"
+              >
+                Deploy Growth (₦20,000/mo per branch)
+              </button>
+            </div>
+
+            {/* Tier 3: Enterprise */}
+            <div className="p-6 rounded-2xl bg-white border border-[#E2E8F0] flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                    ENTERPRISE TIER
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500">3+ Branches</span>
+                </div>
+                <div>
+                  <div className="text-3xl font-mono font-extrabold text-[#0F172A] tabular-nums">
+                    ₦25,000<span className="text-sm font-normal text-slate-500">/mo per branch</span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    For 3+ branches requiring isolated branch inventory, AI Autopilot Sentinel &amp; inter-branch transfers.
+                  </p>
+                </div>
+                <ul className="space-y-2.5 text-xs text-slate-700 font-medium pt-2 border-t border-[#E2E8F0]">
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span><strong>Unlimited Cashier Logins</strong> Across 3+ Branches</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span><strong>Bring Your Own POS Terminal (BYOT)</strong></span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Isolated Branch Inventory &amp; SKU Performance</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>24/7 AI Autopilot Sentinel &amp; Variance Audits</span>
+                  </li>
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDeployClick(previewVertical)}
+                className="w-full py-3 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-bold text-xs transition cursor-pointer"
+              >
+                Deploy Enterprise (₦25,000/mo per branch)
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* F. FINAL CONVERSION SECTION */}
       <section className="py-16 bg-[#0F172A] text-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-slate-800 border border-slate-700 text-emerald-400 text-xs font-mono font-bold uppercase">

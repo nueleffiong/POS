@@ -25,7 +25,8 @@ export const organizations = pgTable('organizations', {
   id: uuid('id').defaultRandom().primaryKey(),
   businessName: text('business_name').notNull(),
   countryCode: varchar('country_code', { length: 3 }).default('NGA').notNull(),
-  subscriptionTier: text('subscription_tier').default('Enterprise').notNull(),
+  businessType: text('business_type').default('supermarket').notNull(),
+  subscriptionTier: text('subscription_tier').default('enterprise').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -37,7 +38,11 @@ export const branches = pgTable('branches', {
     .notNull(),
   branchName: text('branch_name').notNull(),
   locationAddress: text('location_address').notNull(),
+  managerName: text('manager_name').default('Unassigned Manager').notNull(),
+  managerPhone: text('manager_phone').default('+234 800 000 0000').notNull(),
+  managerEmail: text('manager_email').default('manager@paysyncos.africa').notNull(),
   whatsappAlertNumber: text('whatsapp_alert_number').notNull(),
+  isActive: boolean('is_active').default(true).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -150,6 +155,8 @@ export const inventoryItems = pgTable('inventory_items', {
   branchId: uuid('branch_id')
     .references(() => branches.id, { onDelete: 'cascade' })
     .notNull(),
+  brandId: uuid('brand_id').references(() => brandTypes.id, { onDelete: 'set null' }),
+  categoryId: uuid('category_id').references(() => productCategories.id, { onDelete: 'set null' }),
   skuCode: text('sku_code').notNull().unique(),
   itemName: text('item_name').notNull(),
   category: text('category').notNull(),
@@ -158,7 +165,13 @@ export const inventoryItems = pgTable('inventory_items', {
   sellingPrice: numeric('selling_price', { precision: 14, scale: 2 }).notNull(),
   stockQuantity: numeric('stock_quantity', { precision: 14, scale: 2 }).default('0').notNull(),
   businessType: text('business_type').default('supermarket').notNull(),
-  variantMeta: text('variant_meta'), // e.g., dosage/expiry for pharmacy, size/color for boutique, IMEI/warranty for gadgets
+  batchNumber: text('batch_number'),
+  expiryDate: text('expiry_date'),
+  requiresSerialTracking: boolean('requires_serial_tracking').default(false).notNull(),
+  variantMetadata: jsonb('variant_metadata'),
+  variantMeta: text('variant_meta'),
+  totalUnitsSold: numeric('total_units_sold', { precision: 14, scale: 2 }).default('0').notNull(),
+  totalRevenueGenerated: numeric('total_revenue_generated', { precision: 14, scale: 2 }).default('0').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -187,6 +200,23 @@ export const invoices = pgTable(
     check('invoices_status_check', sql`${table.status} IN ('pending', 'paid', 'voided')`),
   ]
 );
+
+// 6b. invoice_line_items (Binds Scanned Gadget IMEI/Serial Numbers to Customer Receipts)
+export const invoiceLineItems = pgTable('invoice_line_items', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  invoiceId: uuid('invoice_id')
+    .references(() => invoices.id, { onDelete: 'cascade' })
+    .notNull(),
+  inventoryItemId: uuid('inventory_item_id').references(() => inventoryItems.id, {
+    onDelete: 'set null',
+  }),
+  itemName: text('item_name').notNull(),
+  quantity: numeric('quantity', { precision: 14, scale: 2 }).default('1').notNull(),
+  unitPrice: numeric('unit_price', { precision: 14, scale: 2 }).notNull(),
+  lineTotal: numeric('line_total', { precision: 14, scale: 2 }).notNull(),
+  serialOrImeiNumber: text('serial_or_imei_number'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
 // 7. payment_legs
 export const paymentLegs = pgTable(
@@ -231,52 +261,7 @@ export const merchantSettlementAccounts = pgTable('merchant_settlement_accounts'
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-// 9. virtual_accounts (Master Aggregator Routing Pool)
-export const virtualAccounts = pgTable('virtual_accounts', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  businessId: uuid('business_id')
-    .references(() => organizations.id, { onDelete: 'cascade' })
-    .notNull(),
-  branchId: uuid('branch_id')
-    .references(() => branches.id, { onDelete: 'cascade' })
-    .notNull(),
-  terminalId: uuid('terminal_id').unique(),
-  provider: text('provider').notNull(), // 'moniepoint', 'paystack', 'opay', 'squad'
-  accountNumber: text('account_number').notNull().unique(),
-  accountName: text('account_name'),
-  isActive: boolean('is_active').default(true).notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
-
-// 10. incoming_transfers (The Live Alert Ledger with Double-Claim Protection)
-export const incomingTransfers = pgTable(
-  'incoming_transfers',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    branchId: uuid('branch_id')
-      .references(() => branches.id, { onDelete: 'cascade' })
-      .notNull(),
-    terminalId: uuid('terminal_id'),
-    sessionId: varchar('session_id', { length: 50 }).notNull().unique(), // Strict double-claim protection
-    amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
-    senderName: text('sender_name').notNull(),
-    senderBank: text('sender_bank').notNull(),
-    destinationAccount: text('destination_account').notNull(),
-    status: text('status').default('unclaimed').notNull(),
-    claimedByCashierId: uuid('claimed_by_cashier_id').references(() => users.id, { onDelete: 'set null' }),
-    claimedAt: timestamp('claimed_at', { withTimezone: true }),
-    rawPayload: jsonb('raw_payload'),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => [
-    check(
-      'incoming_transfers_status_check',
-      sql`${table.status} IN ('unclaimed', 'processing', 'claimed', 'flagged')`
-    ),
-  ]
-);
-
-// 11. customers
+// 9. customers
 export const customers = pgTable('customers', {
   id: uuid('id').defaultRandom().primaryKey(),
   orgId: uuid('org_id')
@@ -292,7 +277,7 @@ export const customers = pgTable('customers', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-// 12. loyalty_campaigns
+// 10. loyalty_campaigns
 export const loyaltyCampaigns = pgTable(
   'loyalty_campaigns',
   {
@@ -320,7 +305,7 @@ export const loyaltyCampaigns = pgTable(
   ]
 );
 
-// 13. gift_cards
+// 11. gift_cards
 export const giftCards = pgTable('gift_cards', {
   id: uuid('id').defaultRandom().primaryKey(),
   orgId: uuid('org_id')
@@ -334,7 +319,7 @@ export const giftCards = pgTable('gift_cards', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-// 14. ai_autopilot_insights
+// 12. ai_autopilot_insights
 export const aiAutopilotInsights = pgTable(
   'ai_autopilot_insights',
   {
@@ -356,12 +341,48 @@ export const aiAutopilotInsights = pgTable(
   ]
 );
 
+// Legacy table definitions retained solely for non-interactive drizzle-kit schema diffing
+export const virtualAccounts = pgTable('virtual_accounts', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  businessId: uuid('business_id')
+    .references(() => organizations.id, { onDelete: 'cascade' })
+    .notNull(),
+  branchId: uuid('branch_id')
+    .references(() => branches.id, { onDelete: 'cascade' })
+    .notNull(),
+  terminalId: uuid('terminal_id').unique(),
+  provider: text('provider').notNull(),
+  accountNumber: text('account_number').notNull().unique(),
+  accountName: text('account_name'),
+  isActive: boolean('is_active').default(true).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const incomingTransfers = pgTable('incoming_transfers', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  branchId: uuid('branch_id')
+    .references(() => branches.id, { onDelete: 'cascade' })
+    .notNull(),
+  terminalId: uuid('terminal_id'),
+  sessionId: varchar('session_id', { length: 50 }).notNull().unique(),
+  amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+  senderName: text('sender_name').notNull(),
+  senderBank: text('sender_bank').notNull(),
+  destinationAccount: text('destination_account').notNull(),
+  status: text('status').default('unclaimed').notNull(),
+  claimedByCashierId: uuid('claimed_by_cashier_id').references(() => users.id, { onDelete: 'set null' }),
+  claimedAt: timestamp('claimed_at', { withTimezone: true }),
+  rawPayload: jsonb('raw_payload'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 // Relations
 export const organizationsRelations = relations(organizations, ({ many }) => ({
   branches: many(branches),
-  virtualAccounts: many(virtualAccounts),
   settlementAccounts: many(merchantSettlementAccounts),
   registeredBankAccounts: many(registeredBankAccounts),
+  productCategories: many(productCategories),
+  brandTypes: many(brandTypes),
   customers: many(customers),
   loyaltyCampaigns: many(loyaltyCampaigns),
   giftCards: many(giftCards),
@@ -376,17 +397,15 @@ export const branchesRelations = relations(branches, ({ one, many }) => ({
   roles: many(usersRoles),
   shifts: many(shiftSessions),
   products: many(products),
+  inventoryItems: many(inventoryItems),
   invoices: many(invoices),
-  virtualAccounts: many(virtualAccounts),
   settlementAccounts: many(merchantSettlementAccounts),
-  transfers: many(incomingTransfers),
 }));
 
 export const usersRelations = relations(users, ({ many }) => ({
   roles: many(usersRoles),
   shifts: many(shiftSessions),
   invoices: many(invoices),
-  claimedTransfers: many(incomingTransfers),
 }));
 
 export const invoicesRelations = relations(invoices, ({ one, many }) => ({
@@ -399,38 +418,23 @@ export const invoicesRelations = relations(invoices, ({ one, many }) => ({
     references: [users.id],
   }),
   paymentLegs: many(paymentLegs),
+  lineItems: many(invoiceLineItems),
+}));
+
+export const invoiceLineItemsRelations = relations(invoiceLineItems, ({ one }) => ({
+  invoice: one(invoices, {
+    fields: [invoiceLineItems.invoiceId],
+    references: [invoices.id],
+  }),
+  inventoryItem: one(inventoryItems, {
+    fields: [invoiceLineItems.inventoryItemId],
+    references: [inventoryItems.id],
+  }),
 }));
 
 export const paymentLegsRelations = relations(paymentLegs, ({ one }) => ({
   invoice: one(invoices, {
     fields: [paymentLegs.invoiceId],
     references: [invoices.id],
-  }),
-}));
-
-export const virtualAccountsRelations = relations(virtualAccounts, ({ one, many }) => ({
-  organization: one(organizations, {
-    fields: [virtualAccounts.businessId],
-    references: [organizations.id],
-  }),
-  branch: one(branches, {
-    fields: [virtualAccounts.branchId],
-    references: [branches.id],
-  }),
-  transfers: many(incomingTransfers),
-}));
-
-export const incomingTransfersRelations = relations(incomingTransfers, ({ one }) => ({
-  branch: one(branches, {
-    fields: [incomingTransfers.branchId],
-    references: [branches.id],
-  }),
-  virtualAccount: one(virtualAccounts, {
-    fields: [incomingTransfers.destinationAccount],
-    references: [virtualAccounts.accountNumber],
-  }),
-  claimedByCashier: one(users, {
-    fields: [incomingTransfers.claimedByCashierId],
-    references: [users.id],
   }),
 }));

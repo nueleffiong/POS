@@ -49,8 +49,19 @@ import {
   BulkImportOptions,
   DuplicateSkuMode,
 } from '../utils/barcodeLogic';
-import { BUSINESS_VERTICAL_CONFIGS, computeBranchInventoryPerformance } from '../utils/multiVerticalLogic';
+import {
+  BUSINESS_VERTICAL_CONFIGS,
+  computeBranchInventoryPerformance,
+  isProductExpired,
+  isProductNearExpiry,
+  getDaysUntilExpiry,
+} from '../utils/multiVerticalLogic';
 import { BusinessVerticalType } from '../types/paysync';
+import { useUniversalScanner } from '../services/barcodeScannerEngine';
+import {
+  generateStoreEan13Barcode,
+  generateVerticalCode128,
+} from '../utils/barcodeGenerator';
 
 export const InventoryModule: React.FC = () => {
   const {
@@ -74,6 +85,11 @@ export const InventoryModule: React.FC = () => {
     businessVertical,
     setBusinessVertical,
     navigateTo,
+    customCategories,
+    customBrands,
+    addCustomCategory,
+    addCustomBrand,
+    launchExpiryClearanceCampaign,
   } = usePaySync();
 
   // Search & Filters
@@ -84,19 +100,25 @@ export const InventoryModule: React.FC = () => {
   const [transferError, setTransferError] = useState<string | null>(null);
   const searchBarRef = useRef<HTMLInputElement | null>(null);
 
-  // Modals
+  // Modals & Drawers
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [brandCategoryDrawerOpen, setBrandCategoryDrawerOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newBrandName, setNewBrandName] = useState('');
 
   const [grnModalOpen, setGrnModalOpen] = useState(false);
   const [adjustmentModalOpen, setAdjustmentModalOpen] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'catalog' | 'csv_import' | 'transfers' | 'grn' | 'adjustments'>('catalog');
+  const [activeTab, setActiveTab] = useState<
+    'catalog' | 'sku_performance' | 'csv_import' | 'transfers' | 'grn' | 'adjustments'
+  >('catalog');
 
   // Module 11: Barcode & Rapid SKU Modals + Inline CSV Accounting Sync State
   const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const [printLabelModalProduct, setPrintLabelModalProduct] = useState<Product | null>(null);
+  const [barcodeStudioOpen, setBarcodeStudioOpen] = useState(false);
   const [bulkImportModalOpen, setBulkImportModalOpen] = useState(false);
   const [csvImportFeedback, setCsvImportFeedback] = useState<string | null>(null);
   const [inlineCsvText, setInlineCsvText] = useState<string>(() => ACCOUNTING_CSV_PRESETS.accounting_erp.content);
@@ -206,6 +228,32 @@ export const InventoryModule: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
+
+  // Universal Barcode Scanner Listener for Inventory (/app/dashboard/inventory)
+  useUniversalScanner({
+    scope: 'inventory',
+    enabled: true,
+    onScan: (scannedCode, event) => {
+      if (productModalOpen) {
+        setProductForm((prev) => ({
+          ...prev,
+          barcode: scannedCode,
+          sku: prev.sku || scannedCode,
+        }));
+        setCsvImportFeedback(
+          `✓ Hardware Scanner populated Barcode/SKU "${scannedCode}" (${event.symbology}) in Product Form.`
+        );
+        setTimeout(() => setCsvImportFeedback(null), 4000);
+      } else {
+        setSearchQuery(scannedCode);
+        setActiveTab('catalog');
+        setCsvImportFeedback(
+          `✓ Hardware Scanner filtered inventory by "${scannedCode}" (${event.symbology}).`
+        );
+        setTimeout(() => setCsvImportFeedback(null), 4000);
+      }
+    },
+  });
 
   const handleOpenAddProduct = () => {
     setEditingProduct(null);
@@ -491,14 +539,43 @@ export const InventoryModule: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Prominent Top Branch Filter Switcher Dropdown */}
+          <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-2.5 py-1.5">
+            <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+            <span className="text-[11px] font-bold text-slate-600">Branch:</span>
+            <select
+              aria-label="Filter Inventory by Specific Branch"
+              value={activeBranchId}
+              onChange={(e) => setActiveBranchId(e.target.value)}
+              className="text-xs font-extrabold text-slate-900 bg-transparent focus:outline-none cursor-pointer"
+            >
+              <option value="all">🌐 All Branches (Consolidated)</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  📍 {b.name} ({b.code})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Brand & Category Manager Drawer Trigger */}
+          <button
+            type="button"
+            onClick={() => setBrandCategoryDrawerOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+          >
+            <Layers className="w-4 h-4 text-indigo-600" />
+            <span>Brands & Categories</span>
+          </button>
+
           {/* Open Branch & CSV Hub Button */}
           <button
             type="button"
-            onClick={() => navigateTo('/app/dashboard/settings/branches', 'branches_hub')}
+            onClick={() => navigateTo('/app/dashboard/branches', 'branches_hub')}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
           >
             <MapPin className="w-4 h-4 text-blue-600" />
-            <span>Branches & Managers Setup</span>
+            <span>Branches & Managers</span>
           </button>
 
           {/* Inter-Branch Transfer Button */}
@@ -570,6 +647,20 @@ export const InventoryModule: React.FC = () => {
           >
             <Upload className="w-4 h-4 text-emerald-700" />
             <span>Bulk Import CSV</span>
+          </button>
+
+          {/* Print Barcode Labels Studio Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setPrintLabelModalProduct(null);
+              setBarcodeStudioOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#0F172A] hover:bg-slate-800 text-white border border-[#0F172A] rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            title="Open Barcode Label Studio & Price Tag Sticker Generator"
+          >
+            <Printer className="w-4 h-4 text-emerald-400" />
+            <span>Print Barcode Labels</span>
           </button>
 
           {/* Add Product Button */}
@@ -709,31 +800,36 @@ export const InventoryModule: React.FC = () => {
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
           <div className="text-xs text-amber-700 font-semibold uppercase flex items-center gap-1">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-            <span>Low Stock Warnings</span>
+            <span>Near-Expiry (&lt;60d) &amp; Low Stock</span>
           </div>
           <div className="text-xl font-black text-amber-600 font-mono tabular-nums mt-1">
-            {lowStockCount} <span className="text-xs font-normal text-slate-500">SKUs</span>
+            {branchPerf.nearExpiryCount} <span className="text-xs font-normal text-slate-500">Near-Expiry</span> •{' '}
+            <span className="text-rose-600">{branchPerf.expiredCount} Expired</span>
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Below branch reorder threshold</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">
+            {lowStockCount} SKUs below reorder threshold
+          </div>
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
           <div className="text-xs text-blue-700 font-semibold uppercase flex items-center gap-1">
             <TrendingUp className="w-3.5 h-3.5 text-blue-500" />
-            <span>Top Velocity SKUs</span>
+            <span>Top Revenue SKUs</span>
           </div>
           <div className="text-xs font-bold text-slate-900 mt-1.5 space-y-1">
-            {fastMovingRows.slice(0, 2).map((fast) => (
-              <div key={fast.product.id} className="flex items-center justify-between text-[11px]">
-                <span className="truncate max-w-[140px]">{fast.product.name}</span>
-                <span className="font-mono font-bold text-emerald-700">{fast.marginPercent}% margin</span>
+            {branchPerf.topPerformingByRevenue.slice(0, 2).map((top) => (
+              <div key={top.product.id} className="flex items-center justify-between text-[11px]">
+                <span className="truncate max-w-[130px]">{top.product.name}</span>
+                <span className="font-mono font-bold text-emerald-700">
+                  {formatNaira(top.revenueGenerated)}
+                </span>
               </div>
             ))}
           </div>
         </div>
       </div>
 
-      {/* Navigation Tabs (Master Catalog vs CSV Bulk Import vs Inter-Branch Transfers vs GRN Ledger vs Shrinkage Logs) */}
+      {/* Navigation Tabs (Master Catalog vs SKU Performance vs CSV Bulk Import vs Inter-Branch Transfers vs GRN Ledger vs Shrinkage Logs) */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto scrollbar-none">
         <button
           type="button"
@@ -748,6 +844,24 @@ export const InventoryModule: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setActiveTab('sku_performance')}
+          className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 shrink-0 ${
+            activeTab === 'sku_performance'
+              ? 'bg-[#0F172A] text-white shadow-xs'
+              : 'bg-white text-slate-800 hover:bg-slate-100 border border-[#E2E8F0]'
+          }`}
+        >
+          <TrendingUp className="w-4 h-4 text-emerald-500" />
+          <span>SKU Performance &amp; Expiry Sub-Tab</span>
+          {branchPerf.nearExpiryCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded bg-amber-500 text-slate-950 font-mono text-[10px] font-black">
+              {branchPerf.nearExpiryCount} EXP
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('csv_import')}
           className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 shrink-0 ${
             activeTab === 'csv_import'
@@ -756,7 +870,7 @@ export const InventoryModule: React.FC = () => {
           }`}
         >
           <FileSpreadsheet className="w-4 h-4" />
-          <span>CSV Bulk Import & Accounting Sync</span>
+          <span>CSV Bulk Import &amp; Accounting Sync</span>
         </button>
 
         <button
@@ -789,9 +903,177 @@ export const InventoryModule: React.FC = () => {
           }`}
         >
           <RotateCcw className="w-4 h-4" />
-          <span>Shrinkage & Audit Trail ({stockAdjustments.length})</span>
+          <span>Shrinkage &amp; Audit Trail ({stockAdjustments.length})</span>
         </button>
       </div>
+
+      {/* SUB-TAB: BRANCH SKU PERFORMANCE & NEAR-EXPIRY KPIs */}
+      {activeTab === 'sku_performance' && (
+        <div className="space-y-5">
+          {/* Branch Switcher Header inside SKU Performance */}
+          <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-900">
+                Isolated Branch SKU Performance &amp; Near-Expiry Telemetry ({activeBranchId === 'all' ? 'All Branches' : activeBranch.name})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Real-time ranking of Top Performing SKUs by Revenue, Fastest Moving Units, Dead/Slow Stock, and Near-Expiry Batches (&lt;60 days)
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {branches.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setActiveBranchId(b.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    activeBranchId === b.id
+                      ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                      : 'bg-[#F8FAFC] text-slate-700 border-[#E2E8F0] hover:bg-slate-100'
+                  }`}
+                >
+                  {b.name.split(' (')[0]}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setActiveBranchId('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  activeBranchId === 'all'
+                    ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                    : 'bg-[#F8FAFC] text-slate-700 border-[#E2E8F0] hover:bg-slate-100'
+                }`}
+              >
+                All Branches
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* 1. Top Performing SKUs by Revenue */}
+            <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                  1. Top Performing SKUs by Revenue
+                </h3>
+                <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                  TOTAL REVENUE GENERATED
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100 text-xs">
+                {branchPerf.topPerformingByRevenue.map((row, idx) => (
+                  <div key={row.product.id} className="py-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-slate-900">
+                        #{idx + 1} {row.product.name}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        {row.product.sku} • {row.unitsSold} units sold • Margin: {row.marginPercent}%
+                      </div>
+                    </div>
+                    <div className="font-mono font-black text-slate-900 tabular-nums">
+                      {formatNaira(row.revenueGenerated)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 2. Fastest Moving Units */}
+            <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                  2. Fastest Moving Units (Velocity)
+                </h3>
+                <span className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                  UNITS SOLD
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100 text-xs">
+                {branchPerf.fastestMovingByUnits.map((row, idx) => (
+                  <div key={row.product.id} className="py-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-slate-900">
+                        #{idx + 1} {row.product.name}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        Branch Stock Remaining: {row.branchQty} {row.product.unit}
+                      </div>
+                    </div>
+                    <div className="font-mono font-black text-blue-700 tabular-nums">
+                      {row.unitsSold.toLocaleString()} {row.product.unit} sold
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. Dead / Slow Stock */}
+            <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+                  3. Dead / Slow Moving Stock
+                </h3>
+                <span className="text-[10px] font-mono font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                  CAPITAL TIED UP
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100 text-xs">
+                {branchPerf.deadSlowStockSkus.map((row) => (
+                  <div key={row.product.id} className="py-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-slate-900">{row.product.name}</div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        Only {row.unitsSold} sold • {row.branchQty} in shelf stock
+                      </div>
+                    </div>
+                    <div className="font-mono font-bold text-amber-700 tabular-nums">
+                      {formatNaira(row.capitalTiedUp)} tied
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 4. Near-Expiry Alert Count (< 60 Days) & Expired Batches */}
+            <div className="bg-white rounded-xl border border-amber-300 p-4 space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                  4. Near-Expiry Alert Count (&lt;60 Days): {branchPerf.nearExpiryCount} Batches
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => launchExpiryClearanceCampaign()}
+                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer"
+                >
+                  Launch 15% Clearance Campaign
+                </button>
+              </div>
+              <div className="divide-y divide-slate-100 text-xs">
+                {branchPerf.nearExpirySkus.map((row) => (
+                  <div key={row.product.id} className="py-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-slate-900">{row.product.name}</div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        Batch: {row.product.batchNumber || 'BATCH-01'} • Exp: {row.product.expiryDate}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+                        row.isExpired
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-amber-100 text-amber-900 border border-amber-300'
+                      }`}
+                    >
+                      {row.isExpired ? 'EXPIRED - LOCKED' : `Expires in ${row.daysLeft}d`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: MASTER CATALOG TABLE */}
       {activeTab === 'catalog' && (
@@ -1058,13 +1340,28 @@ export const InventoryModule: React.FC = () => {
 
                   return (
                     <tr key={prod.id} className="hover:bg-slate-50 transition">
-                      {/* 1. SKU */}
+                      {/* 1. SKU & 1-Click Auto-Generate Barcode */}
                       <td className="py-3 px-4 font-mono">
                         <div className="font-bold text-slate-900">{prod.sku}</div>
-                        <div className="text-[10px] text-slate-400">{prod.barcode}</div>
+                        <div className="text-[10px] text-slate-500">{prod.barcode || 'No Barcode'}</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newEan = generateStoreEan13Barcode({
+                              storePrefix: 204,
+                              branchId: activeBranchId,
+                            });
+                            updateProduct(prod.id, { barcode: newEan });
+                          }}
+                          className="mt-1 inline-flex items-center gap-1 text-[10px] font-sans font-bold text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
+                          title="Auto-Generate valid 13-digit EAN-13 Store Barcode (200-299 prefix + Modulo-10 Checksum)"
+                        >
+                          <Sparkles className="w-2.5 h-2.5" />
+                          <span>Auto-Generate Barcode</span>
+                        </button>
                       </td>
 
-                      {/* 2. Product Name */}
+                      {/* 2. Product Name, Batch/Expiry & Serial Badges */}
                       <td className="py-3 px-4">
                         <div className="font-bold text-slate-900">{prod.name}</div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
@@ -1073,7 +1370,29 @@ export const InventoryModule: React.FC = () => {
                               {prod.variantMeta}
                             </span>
                           )}
-                          <span className="text-[10px] text-slate-400">{prod.supplier}</span>
+                          {prod.batchNumber && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                              {prod.batchNumber}
+                            </span>
+                          )}
+                          {prod.requiresSerialTracking && (
+                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
+                              IMEI / SERIAL TRACKED
+                            </span>
+                          )}
+                          {isProductExpired(prod.expiryDate) ? (
+                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-rose-600 text-white">
+                              EXPIRED - LOCKED ({prod.expiryDate})
+                            </span>
+                          ) : isProductNearExpiry(prod.expiryDate, 60) ? (
+                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                              NEAR EXPIRY: {prod.expiryDate} ({getDaysUntilExpiry(prod.expiryDate)}d)
+                            </span>
+                          ) : prod.expiryDate ? (
+                            <span className="text-[10px] font-mono text-slate-400">
+                              Exp: {prod.expiryDate}
+                            </span>
+                          ) : null}
                         </div>
                       </td>
 
@@ -1795,31 +2114,53 @@ export const InventoryModule: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">SKU Code</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-semibold text-slate-700">SKU Code (Code-128)</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const code128 = generateVerticalCode128({
+                          vertical: businessVertical,
+                          productName: productForm.name,
+                          category: productForm.category,
+                        });
+                        setProductForm({ ...productForm, sku: code128 });
+                      }}
+                      className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold hover:underline cursor-pointer flex items-center gap-0.5"
+                      title="Generate high-density Code-128 alphanumeric SKU based on vertical"
+                    >
+                      <Sparkles className="w-2.5 h-2.5" />
+                      <span>Auto Code-128</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     required
                     value={productForm.sku}
                     onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })}
+                    placeholder="e.g. BTQ-NVY-XL-084 or PHM-AMX-500"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono uppercase"
                   />
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="font-semibold text-slate-700">Barcode (EAN-13)</label>
+                    <label className="font-semibold text-slate-700">Barcode (EAN-13 / Code-128)</label>
                     <button
                       type="button"
                       onClick={() => {
-                        const newEan = generateEAN13Barcode('615');
+                        const newEan = generateStoreEan13Barcode({
+                          storePrefix: 204,
+                          branchId: activeBranchId,
+                        });
                         setProductForm({ ...productForm, barcode: newEan });
                       }}
                       className="text-[10px] text-blue-600 hover:text-blue-800 font-bold hover:underline cursor-pointer flex items-center gap-0.5"
-                      title="Generate official 13-digit Nigerian EAN-13 Barcode (615 prefix)"
+                      title="Generate 13-digit store EAN-13 barcode (200–299 internal prefix + Modulo-10 Checksum)"
                     >
                       <Sparkles className="w-2.5 h-2.5" />
-                      <span>Auto-Generate SKU Barcode</span>
+                      <span>Auto-Generate Barcode</span>
                     </button>
                   </div>
                   <div className="flex gap-1.5">
@@ -1827,7 +2168,7 @@ export const InventoryModule: React.FC = () => {
                       type="text"
                       value={productForm.barcode}
                       onChange={(e) => setProductForm({ ...productForm, barcode: e.target.value })}
-                      placeholder="6151234567890"
+                      placeholder="2040112345674"
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono"
                     />
                     <button
@@ -1837,7 +2178,7 @@ export const InventoryModule: React.FC = () => {
                       title="Scan manufacturer packaging barcode with device camera"
                     >
                       <Camera className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Scan Barcode</span>
+                      <span>Scan</span>
                     </button>
                   </div>
                 </div>
@@ -2402,12 +2743,31 @@ export const InventoryModule: React.FC = () => {
         title="Scan Manufacturer Packaging Barcode"
       />
 
-      {/* Module 11: Thermal Barcode Sticker Print Modal (58mm / 80mm) */}
+      {/* Module 11: Barcode Label Studio & Price Tag Sticker Generator Modal */}
       <PrintBarcodeLabelModal
-        isOpen={!!printLabelModalProduct}
-        onClose={() => setPrintLabelModalProduct(null)}
+        isOpen={barcodeStudioOpen || !!printLabelModalProduct}
+        onClose={() => {
+          setBarcodeStudioOpen(false);
+          setPrintLabelModalProduct(null);
+        }}
         product={printLabelModalProduct}
-        storeName={activeBranchId === 'all' ? 'PaySync Retail Supermarket' : activeBranch.name}
+        allProducts={filteredProducts}
+        storeName={
+          activeBranchId === 'all'
+            ? 'PAYSYNC RETAIL & HOSPITALITY - HQ'
+            : activeBranch.name.toUpperCase()
+        }
+        activeBranchId={activeBranchId}
+        activeVertical={businessVertical}
+        onAutoAssignBarcode={(productId, newBarcode, newSku) => {
+          const target = products.find((p) => p.id === productId);
+          if (target) {
+            updateProduct(target.id, {
+              barcode: newBarcode,
+              sku: newSku || target.sku,
+            });
+          }
+        }}
       />
 
       {/* Module 11: Bulk CSV / Excel Spreadsheet SKU Importer */}
@@ -2419,6 +2779,120 @@ export const InventoryModule: React.FC = () => {
         activeBranchId={activeBranchId}
         existingProducts={products}
       />
+
+      {/* Brand & Category Manager Drawer */}
+      {brandCategoryDrawerOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex justify-end">
+          <div className="bg-white w-full max-w-md h-full border-l border-[#E2E8F0] p-6 flex flex-col justify-between overflow-y-auto shadow-2xl">
+            <div className="space-y-5">
+              <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Brand &amp; Category Manager Drawer
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Tables: <code className="font-mono">product_categories</code> &amp;{' '}
+                    <code className="font-mono">brand_types</code>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBrandCategoryDrawerOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Create Custom Product Category */}
+              <div className="space-y-2.5">
+                <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                  Product Categories ({customCategories.length})
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="e.g. Clinical Diagnostics or Bridal Silk"
+                    className="flex-1 px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (newCategoryName.trim()) {
+                        addCustomCategory(newCategoryName.trim());
+                        setNewCategoryName('');
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    + Add Category
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {customCategories.map((cat) => (
+                    <span
+                      key={cat}
+                      className="text-[11px] font-mono px-2.5 py-1 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] text-slate-800 font-semibold"
+                    >
+                      {cat}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Create Custom Brand Type */}
+              <div className="space-y-2.5 pt-3 border-t border-[#E2E8F0]">
+                <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                  Brand Types ({customBrands.length})
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newBrandName}
+                    onChange={(e) => setNewBrandName(e.target.value)}
+                    placeholder="e.g. Samsung Nigeria or Emzor Pharma"
+                    className="flex-1 px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (newBrandName.trim()) {
+                        addCustomBrand(newBrandName.trim());
+                        setNewBrandName('');
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    + Add Brand
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {customBrands.map((br) => (
+                    <span
+                      key={br}
+                      className="text-[11px] font-mono px-2.5 py-1 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] text-slate-800 font-semibold"
+                    >
+                      {br}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[#E2E8F0] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setBrandCategoryDrawerOpen(false)}
+                className="px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-bold cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

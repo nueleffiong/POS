@@ -12,10 +12,6 @@ import {
   createShiftSessionRecord,
   closeShiftSessionRecord,
   createInvoiceWithPaymentLeg,
-  claimIncomingTransferAtomic,
-  flagIncomingTransferRecord,
-  bindVirtualAccountRecord,
-  createIncomingTransferRecord,
   getRegisteredBankAccountsRecord,
   createRegisteredBankAccountRecord,
   toggleRegisteredBankAccountActiveRecord,
@@ -63,10 +59,6 @@ async function startServer() {
 
     socket.on('subscribe:branch', (branchId: string) => {
       socket.join(`branch:${branchId}`);
-    });
-
-    socket.on('subscribe:terminal', (terminalId: string) => {
-      socket.join(`terminal:${terminalId}`);
     });
   });
 
@@ -133,7 +125,7 @@ async function startServer() {
     }
   });
 
-  // 5. Record POS Invoice & Verified Payment Leg
+  // 5. Record POS Invoice & Verified Payment Leg + Line Items (with Serial/IMEI binding)
   app.post('/api/invoices', async (req, res) => {
     try {
       const {
@@ -146,6 +138,7 @@ async function startServer() {
         provider,
         referenceOrRrn,
         verified,
+        lineItems,
       } = req.body;
 
       const normalizedOrderType: 'retail' | 'dine_in' | 'takeaway' =
@@ -172,6 +165,7 @@ async function startServer() {
         provider: provider || 'Moniepoint Terminal #1',
         referenceOrRrn: referenceOrRrn || `REF-${Date.now()}`,
         verified: verified !== false,
+        lineItems,
       });
 
       res.json(created);
@@ -398,7 +392,7 @@ async function startServer() {
 
   app.post('/api/branches', async (req, res) => {
     try {
-      const { orgId, branchName, locationAddress, managerName, managerPhone, isActive } = req.body;
+      const { orgId, branchName, locationAddress, managerName, managerPhone, managerEmail, isActive } = req.body;
       if (!branchName || !locationAddress || !managerName || !managerPhone) {
         return res.status(400).json({
           error: 'Branch name, location address, manager name, and manager phone are required',
@@ -410,6 +404,7 @@ async function startServer() {
         locationAddress,
         managerName,
         managerPhone,
+        managerEmail,
         isActive,
       });
       res.json({ success: true, branch: created });
@@ -422,12 +417,13 @@ async function startServer() {
   app.patch('/api/branches/:id', async (req, res) => {
     try {
       const { id } = req.params;
-      const { branchName, locationAddress, managerName, managerPhone, isActive } = req.body;
+      const { branchName, locationAddress, managerName, managerPhone, managerEmail, isActive } = req.body;
       const updated = await updateBranchRecord(id, {
         branchName,
         locationAddress,
         managerName,
         managerPhone,
+        managerEmail,
         isActive,
       });
       res.json({ success: true, branch: updated });
@@ -503,133 +499,6 @@ async function startServer() {
     }
   });
 
-  // Legacy / Compatible Endpoints
-  app.post('/api/transfers/claim', async (req, res) => {
-    try {
-      const { transferId, cashierId, cashierName } = req.body;
-      if (!transferId) {
-        return res.status(400).json({ error: 'Transfer ID is required' });
-      }
-
-      const claimResult = await claimIncomingTransferAtomic({
-        transferId,
-        cashierId: cashierId || '33333333-3333-4333-8333-333333333303',
-      });
-
-      if (!claimResult.success) {
-        return res.status(409).json({
-          success: false,
-          error: claimResult.error,
-          claimedBy: claimResult.claimedBy,
-          claimedAt: claimResult.claimedAt,
-        });
-      }
-
-      io.emit('transfer:claimed', {
-        transfer: claimResult.transfer,
-        claimedByCashierName: cashierName || 'Floor Cashier',
-      });
-
-      res.json({
-        success: true,
-        transfer: claimResult.transfer,
-      });
-    } catch (error: any) {
-      console.error('Error claiming transfer:', error);
-      res.status(500).json({ error: error.message || 'Failed to claim transfer' });
-    }
-  });
-
-  app.post('/api/transfers/flag', async (req, res) => {
-    try {
-      const { transferId, status, reason } = req.body;
-      if (!transferId) {
-        return res.status(400).json({ error: 'Transfer ID is required' });
-      }
-
-      const updated = await flagIncomingTransferRecord({
-        transferId,
-        status: status === 'unclaimed' ? 'unclaimed' : 'flagged',
-        reason,
-      });
-
-      io.emit('transfer:flagged', {
-        transfer: updated,
-        reason,
-      });
-
-      res.json({ success: true, transfer: updated });
-    } catch (error: any) {
-      console.error('Error flagging transfer:', error);
-      res.status(500).json({ error: error.message || 'Failed to flag transfer' });
-    }
-  });
-
-  app.post('/api/transfers/simulate-webhook', async (req, res) => {
-    try {
-      const {
-        branchId,
-        terminalId,
-        destinationAccount,
-        amount,
-        senderName,
-        senderBank,
-        rawPayload,
-      } = req.body;
-
-      const randomSuffix = Math.floor(10000000 + Math.random() * 90000000);
-      const generatedSessionId = `000013261110${String(Date.now()).slice(-8)}${randomSuffix}`;
-
-      const created = await createIncomingTransferRecord({
-        branchId: branchId || '22222222-2222-4222-8222-222222222201',
-        terminalId: terminalId || '99999999-9999-9999-9999-999999999901',
-        sessionId: generatedSessionId,
-        amount: String(amount || '25907.50'),
-        senderName: senderName || 'CHIBUZO OKAFOR',
-        senderBank: senderBank || 'GTBank NIP Instant',
-        destinationAccount: destinationAccount || '8129384910',
-        rawPayload: rawPayload || {
-          channel: 'nip_transfer',
-          network_latency_ms: 180,
-          hash_verified: true,
-        },
-      });
-
-      if (created) {
-        io.to(`branch:${created.branch_id}`).emit('transfer:new', created);
-        if (created.terminal_id) {
-          io.to(`terminal:${created.terminal_id}`).emit('transfer:new', created);
-        }
-        io.to('ledger:global').emit('transfer:new', created);
-      }
-
-      res.json({ success: true, transfer: created });
-    } catch (error: any) {
-      console.error('Error simulating incoming webhook:', error);
-      res.status(500).json({ error: error.message || 'Failed to simulate transfer' });
-    }
-  });
-
-  app.post('/api/virtual-accounts/bind', async (req, res) => {
-    try {
-      const { virtualAccountId, terminalId } = req.body;
-      if (!virtualAccountId) {
-        return res.status(400).json({ error: 'virtualAccountId is required' });
-      }
-
-      const updated = await bindVirtualAccountRecord({
-        virtualAccountId,
-        terminalId: terminalId || null,
-      });
-
-      io.emit('terminal:bound', { virtualAccount: updated });
-      res.json({ success: true, virtualAccount: updated });
-    } catch (error: any) {
-      console.error('Error binding virtual account:', error);
-      res.status(500).json({ error: error.message || 'Failed to bind virtual account' });
-    }
-  });
-
   app.get('/api/settlement-accounts', async (req, res) => {
     try {
       const branchId = req.query.branchId as string | undefined;
@@ -688,6 +557,71 @@ async function startServer() {
     } catch (error: any) {
       console.error('Error deleting settlement account:', error);
       res.status(500).json({ error: error.message || 'Failed to delete account' });
+    }
+  });
+
+  // Lightweight Connectivity Heartbeat Ping for Dual-Layer Offline Detection
+  app.get('/api/ping', (_req, res) => {
+    res.json({ ok: true, timestamp: Date.now(), service: 'PaySyncOS_Cloud_Vault' });
+  });
+
+  // Idempotent FIFO Outbox Replay Endpoint
+  const processedClientTxIds = new Set<string>();
+  app.post('/api/offline-sync/replay', async (req, res) => {
+    try {
+      const { client_tx_id, sync_token_short, invoice_payload, line_items_payload } = req.body || {};
+      if (!client_tx_id) {
+        return res.status(400).json({ error: 'client_tx_id is required for idempotent replay' });
+      }
+
+      if (processedClientTxIds.has(client_tx_id)) {
+        return res.json({
+          success: true,
+          idempotentDuplicate: true,
+          client_tx_id,
+          sync_token_short,
+          status: 'synced',
+        });
+      }
+
+      processedClientTxIds.add(client_tx_id);
+
+      if (invoice_payload) {
+        try {
+          await createInvoiceWithPaymentLeg({
+            branchId: invoice_payload.branch_id || '22222222-2222-4222-8222-222222222201',
+            cashierId: invoice_payload.cashier_id || '33333333-3333-4333-8333-333333333303',
+            invoiceNumber: invoice_payload.receipt_number || `SYNC-${Date.now()}`,
+            totalGrossAmount: String(invoice_payload.total_amount || 0),
+            orderType: 'retail',
+            paymentMethod: invoice_payload.payment_method === 'cash' ? 'cash' : 'bank_transfer',
+            provider: invoice_payload.assigned_bank_name || 'Offline Vault Sync',
+            referenceOrRrn: client_tx_id,
+            verified: true,
+            lineItems: Array.isArray(line_items_payload)
+              ? line_items_payload.map((li: any) => ({
+                  itemName: String(li.item_name || 'POS Item'),
+                  quantity: Number(li.quantity || 1),
+                  unitPrice: Number(li.unit_price || 0),
+                  lineTotal: Number(li.line_total || 0),
+                  serialOrImeiNumber: li.serial_or_imei_number,
+                }))
+              : [],
+          });
+        } catch {
+          // Non-blocking DB write
+        }
+      }
+
+      res.json({
+        success: true,
+        idempotentDuplicate: false,
+        client_tx_id,
+        sync_token_short,
+        status: 'synced',
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Offline replay failed' });
     }
   });
 

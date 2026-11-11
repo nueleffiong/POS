@@ -48,6 +48,7 @@ import {
 import {
   BUSINESS_VERTICAL_CONFIGS,
   parseInventoryCsvContent,
+  isProductExpired,
 } from '../utils/multiVerticalLogic';
 import {
   COUNTRY_PROFILES,
@@ -149,6 +150,11 @@ import {
   orderToOfflineSyncItem,
   reconcileOfflineBatchWithNibss,
 } from '../utils/offlineSyncLogic';
+import {
+  offlineSyncEngine,
+  generateClientTxId,
+  formatShortSyncToken,
+} from '../services/offlineSyncEngine';
 import { signInWithPopup } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase';
 import { io, Socket } from 'socket.io-client';
@@ -243,7 +249,7 @@ interface PaySyncContextType {
 
   // Cart & Cashier POS
   cart: CartItem[];
-  addToCart: (product: Product, unitType?: 'single' | 'carton') => void;
+  addToCart: (product: Product, unitType?: 'single' | 'carton', serialOrImeiNumber?: string) => void;
   updateCartQuantity: (productId: string, delta: number) => void;
   removeFromCart: (productId: string) => void;
   clearCart: () => void;
@@ -308,6 +314,7 @@ interface PaySyncContextType {
   aiAutopilotInsights: AIAutopilotInsight[];
   markAIInsightRead: (id: string) => Promise<void>;
   runLiveAIAutopilotScan: () => Promise<number>;
+  launchExpiryClearanceCampaign: (insightId?: string) => Promise<void>;
   lastMultichannelNotification: {
     smsDispatched: boolean;
     emailDispatched: boolean;
@@ -378,6 +385,7 @@ interface PaySyncContextType {
     address: string;
     managerName: string;
     managerPhone: string;
+    managerEmail?: string;
     dailyTarget?: number;
     terminalsCount?: number;
     type?: string;
@@ -389,6 +397,7 @@ interface PaySyncContextType {
       address?: string;
       managerName?: string;
       managerPhone?: string;
+      managerEmail?: string;
       isActive?: boolean;
       dailyTarget?: number;
       terminalsCount?: number;
@@ -552,7 +561,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (window.location.pathname === '/app/dashboard/settings/terminals') {
         return 'terminals_hub';
       }
-      if (window.location.pathname === '/app/dashboard/settings/hardware-payments') {
+      if (
+        window.location.pathname === '/app/dashboard/settings/hardware' ||
+        window.location.pathname === '/app/dashboard/settings/hardware-payments'
+      ) {
         return 'hardware_hub';
       }
       if (window.location.pathname === '/app/dashboard/settings/regional-setup') {
@@ -593,13 +605,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path === '/app/login' ||
         path === '/app/signup' ||
         path === '/app/forgot-password' ||
+        path === '/app/dashboard/branches' ||
+        path === '/app/dashboard/settings/business-profile' ||
         path === '/app/dashboard/settings/branches' ||
         path === '/app/dashboard/inventory' ||
         path === '/app/dashboard/shifts' ||
         path === '/app/dashboard/campaigns' ||
         path === '/app/dashboard/ai-sentinel' ||
         path === '/app/dashboard/settings/bank-accounts' ||
-        path === '/app/dashboard/settings/hardware-payments' ||
+        path === '/app/dashboard/settings/hardware' ||
         path === '/app/dashboard/settings/regional-setup' ||
         path === '/app/dashboard/settings/team-roles' ||
         path === '/app/pos' ||
@@ -642,8 +656,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCurrentRoute(route);
     if (module) {
       setActiveModule(module);
-    } else if (route === '/app/dashboard/settings/branches') {
+    } else if (route === '/app/dashboard/branches' || route === '/app/dashboard/settings/branches') {
       setActiveModule('branches_hub');
+    } else if (route === '/app/dashboard/settings/business-profile') {
+      setActiveModule('business_profile');
     } else if (route === '/app/dashboard/inventory') {
       setActiveModule('inventory');
     } else if (route === '/app/dashboard/shifts') {
@@ -652,13 +668,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveModule('campaigns_hub');
     } else if (route === '/app/dashboard/ai-sentinel') {
       setActiveModule('ai_sentinel');
-    } else if (route === '/app/dashboard/ledger-stream') {
-      setActiveModule('ledger_stream');
     } else if (route === '/app/dashboard/settings/bank-accounts') {
       setActiveModule('bank_accounts');
-    } else if (route === '/app/dashboard/settings/terminals') {
-      setActiveModule('terminals_hub');
-    } else if (route === '/app/dashboard/settings/hardware-payments') {
+    } else if (
+      route === '/app/dashboard/settings/hardware' ||
+      route === '/app/dashboard/settings/hardware-payments'
+    ) {
       setActiveModule('hardware_hub');
     } else if (route === '/app/dashboard/settings/regional-setup') {
       setActiveModule('regional_setup');
@@ -679,6 +694,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/signup',
           '/app/forgot-password',
           '/app/dashboard',
+          '/app/dashboard/branches',
+          '/app/dashboard/settings/business-profile',
           '/app/dashboard/settings/branches',
           '/app/dashboard/inventory',
           '/app/dashboard/shifts',
@@ -686,14 +703,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/dashboard/ai-sentinel',
           '/app/pos',
           '/app/dashboard/settings/bank-accounts',
-          '/app/dashboard/settings/hardware-payments',
+          '/app/dashboard/settings/hardware',
           '/app/dashboard/settings/regional-setup',
           '/app/dashboard/settings/team-roles',
         ].includes(path)
       ) {
         setCurrentRouteState(path);
-        if (path === '/app/dashboard/settings/branches') {
+        if (path === '/app/dashboard/branches' || path === '/app/dashboard/settings/branches') {
           setActiveModule('branches_hub');
+        } else if (path === '/app/dashboard/settings/business-profile') {
+          setActiveModule('business_profile');
         } else if (path === '/app/dashboard/inventory') {
           setActiveModule('inventory');
         } else if (path === '/app/dashboard/shifts') {
@@ -704,7 +723,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setActiveModule('ai_sentinel');
         } else if (path === '/app/dashboard/settings/bank-accounts') {
           setActiveModule('bank_accounts');
-        } else if (path === '/app/dashboard/settings/hardware-payments') {
+        } else if (path === '/app/dashboard/settings/hardware') {
           setActiveModule('hardware_hub');
         } else if (path === '/app/dashboard/settings/regional-setup') {
           setActiveModule('regional_setup');
@@ -946,6 +965,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     address: string;
     managerName: string;
     managerPhone: string;
+    managerEmail?: string;
     dailyTarget?: number;
     terminalsCount?: number;
     type?: string;
@@ -955,6 +975,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 18) || `br-${Date.now()}`;
+    const cleanEmail =
+      input.managerEmail?.trim() ||
+      `${input.managerName.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@paysyncos.africa`;
     const newBranch: Branch = {
       id: cleanId,
       name: input.name.trim(),
@@ -963,6 +986,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       phone: input.managerPhone.trim(),
       managerName: input.managerName.trim(),
       managerPhone: input.managerPhone.trim(),
+      managerEmail: cleanEmail,
       isActive: true,
       type: input.type || `${BUSINESS_VERTICAL_CONFIGS[businessVertical].label} Branch`,
       terminalsCount: input.terminalsCount ?? 2,
@@ -981,6 +1005,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           locationAddress: newBranch.address,
           managerName: newBranch.managerName,
           managerPhone: newBranch.managerPhone,
+          managerEmail: newBranch.managerEmail,
           isActive: true,
         }),
       });
@@ -999,6 +1024,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       address?: string;
       managerName?: string;
       managerPhone?: string;
+      managerEmail?: string;
       isActive?: boolean;
       dailyTarget?: number;
       terminalsCount?: number;
@@ -1009,6 +1035,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (b.id !== branchId) return b;
         const nextManagerName = updates.managerName ?? b.managerName;
         const nextManagerPhone = updates.managerPhone ?? b.managerPhone ?? b.phone;
+        const nextManagerEmail = updates.managerEmail ?? b.managerEmail ?? 'manager@paysyncos.africa';
         return {
           ...b,
           name: updates.name ?? b.name,
@@ -1016,6 +1043,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           phone: nextManagerPhone,
           managerName: nextManagerName,
           managerPhone: nextManagerPhone,
+          managerEmail: nextManagerEmail,
           isActive: updates.isActive ?? b.isActive,
           dailyTarget: updates.dailyTarget ?? b.dailyTarget,
           terminalsCount: updates.terminalsCount ?? b.terminalsCount,
@@ -1031,6 +1059,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           locationAddress: updates.address,
           managerName: updates.managerName,
           managerPhone: updates.managerPhone,
+          managerEmail: updates.managerEmail,
           isActive: updates.isActive,
         }),
       });
@@ -1893,20 +1922,45 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // Cart Operations
-  const addToCart = (product: Product, unitType: 'single' | 'carton' = 'single') => {
+  const addToCart = (
+    product: Product,
+    unitType: 'single' | 'carton' = 'single',
+    serialOrImeiNumber?: string
+  ) => {
+    if (isProductExpired(product.expiryDate)) {
+      setSyncToast(`EXPIRED - LOCKED: "${product.name}" (Exp: ${product.expiryDate}) cannot be added to POS cart.`);
+      speakAlert(`Warning. ${product.name} is expired and locked from sale.`);
+      setTimeout(() => setSyncToast(null), 4000);
+      return;
+    }
     setCart((prev) => {
       const targetUnit = unitType || 'single';
+      const cleanSerial = serialOrImeiNumber?.trim() || undefined;
+      // If item has a specific IMEI/Serial number, keep it as a distinct serialized line item or match same serial
       const existing = prev.find(
-        (item) => item.product.id === product.id && (item.unitType || 'single') === targetUnit
+        (item) =>
+          item.product.id === product.id &&
+          (item.unitType || 'single') === targetUnit &&
+          (item.serialOrImeiNumber || undefined) === cleanSerial
       );
       if (existing) {
         return prev.map((item) =>
-          item.product.id === product.id && (item.unitType || 'single') === targetUnit
+          item.product.id === product.id &&
+          (item.unitType || 'single') === targetUnit &&
+          (item.serialOrImeiNumber || undefined) === cleanSerial
             ? { ...item, quantity: item.quantity + 1 }
             : item
         );
       }
-      return [...prev, { product, quantity: 1, unitType: targetUnit }];
+      return [
+        ...prev,
+        {
+          product,
+          quantity: 1,
+          unitType: targetUnit,
+          ...(cleanSerial ? { serialOrImeiNumber: cleanSerial } : {}),
+        },
+      ];
     });
   };
 
@@ -1933,6 +1987,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // CHECKOUT COMPLETION (REACTIVE ACROSS ALL MODULES!)
   const completeCheckout = (newOrder: Order) => {
+    const shiftIdForTx = activeShiftSession?.id || 'shift-01';
+    const generatedClientTxId =
+      newOrder.clientTxId ||
+      generateClientTxId(activeBranchId, shiftIdForTx, newOrder.createdAt || Date.now());
+    const generatedSyncToken =
+      newOrder.syncTokenShort || formatShortSyncToken(generatedClientTxId);
+
     const finalizedOrder: Order = {
       ...newOrder,
       orderType: newOrder.orderType || activeOrderType,
@@ -1942,14 +2003,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...(isOffline
         ? {
             isOffline: true,
-            offlineReference: `OFFLINE-SY-${Math.floor(1000 + Math.random() * 9000)}`,
+            clientTxId: generatedClientTxId,
+            syncTokenShort: generatedSyncToken,
+            offlineReference: generatedSyncToken,
           }
         : {}),
     };
 
     if (!isOffline) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
       fetch('/api/invoices', {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
@@ -1962,18 +2028,48 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           provider: finalizedOrder.senderBank || finalizedOrder.paymentMethod,
           referenceOrRrn: finalizedOrder.rrn || finalizedOrder.sessionId || `REF-${Date.now()}`,
           verified: true,
+          lineItems: finalizedOrder.items.map((item) => ({
+            itemName: item.product.name,
+            quantity: item.quantity,
+            unitPrice: item.product.sellingPrice,
+            lineTotal: item.product.sellingPrice * item.quantity,
+            serialOrImeiNumber: item.serialOrImeiNumber,
+          })),
         }),
-      }).catch(() => {});
+      })
+        .then(() => clearTimeout(timeoutId))
+        .catch(() => {
+          clearTimeout(timeoutId);
+          // Network request failed or timed out (>3000ms) -> route to IndexedDB offline_outbox_queue
+          offlineSyncEngine.enqueueOfflineTransaction(
+            {
+              ...finalizedOrder,
+              isOffline: true,
+              clientTxId: generatedClientTxId,
+              syncTokenShort: generatedSyncToken,
+              offlineReference: generatedSyncToken,
+            },
+            {
+              branchId: activeBranchId,
+              branchName: activeBranch.name,
+              shiftId: shiftIdForTx,
+              cashierId: currentUser?.id || 'stf-1',
+            }
+          );
+        });
     }
 
-    // 1. DEDUCT STOCK FROM INVENTORY IN REAL TIME
+    // 1. DEDUCT STOCK FROM INVENTORY IN REAL TIME (ALLOW NEGATIVE VARIANCE WHEN OFFLINE)
     setProducts((prev) =>
       prev.map((prod) => {
         const cartMatch = finalizedOrder.items.find((item) => item.product.id === prod.id);
         if (cartMatch) {
+          const nextStock = isOffline
+            ? prod.stock - cartMatch.quantity
+            : Math.max(0, prod.stock - cartMatch.quantity);
           return {
             ...prod,
-            stock: Math.max(0, prod.stock - cartMatch.quantity),
+            stock: nextStock,
           };
         }
         return prod;
@@ -2077,7 +2173,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const syncItem = orderToOfflineSyncItem(finalizedOrder, activeBranchId, activeBranch.name, 'pending_sync');
       setOfflineSyncQueue((prev) => [syncItem, ...prev]);
       enqueueOfflineOrder(finalizedOrder, activeBranchId);
-      speakAlert(`Offline sale stored locally. Reference ${finalizedOrder.offlineReference}`);
+      offlineSyncEngine.enqueueOfflineTransaction(finalizedOrder, {
+        branchId: activeBranchId,
+        branchName: activeBranch.name,
+        shiftId: shiftIdForTx,
+        cashierId: currentUser?.id || 'stf-1',
+      });
+      speakAlert(`Offline sale stored in Local Vault. Sync Token ${finalizedOrder.syncTokenShort}`);
     } else {
       setOrders((prev) => [finalizedOrder, ...prev]);
     }
@@ -3451,6 +3553,23 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return newInsights.length;
   };
 
+  const launchExpiryClearanceCampaign = async (insightId?: string): Promise<void> => {
+    await createLoyaltyCampaign({
+      campaignName: 'Near-Expiry Batch 15% Clearance Flash Sale (WhatsApp/SMS)',
+      campaignType: 'discount_tier',
+      budgetAllocated: 200000,
+      rewardValue: 15,
+    });
+    if (insightId) {
+      await markAIInsightRead(insightId);
+    }
+    setSyncToast(
+      '✓ 15% Clearance Discount Campaign launched & broadcasted via WhatsApp/SMS to 1,420 active shoppers!'
+    );
+    speakAlert('15 percent clearance discount campaign launched via WhatsApp and SMS.');
+    setTimeout(() => setSyncToast(null), 4500);
+  };
+
   const confirmInstantPosPayment = async (params: {
     paymentMethod: PaymentMethod;
     redeemLoyaltyPoints?: boolean;
@@ -3611,6 +3730,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       terminalId: terminalLabel,
       terminalIdentifier: terminalLabel,
       shiftBankAccountLabel: shiftAccountLabel,
+      assignedBankName: shiftBank?.bankName || 'Moniepoint MFB',
+      assignedBankAccountNumber: shiftBank?.accountNumber || '8093829104',
       webhookReference: `POS_CONFIRMED_${Date.now().toString().slice(-6)}`,
       sessionId: generateSessionId(),
       rrn: generateRRN(),
@@ -3627,6 +3748,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       loyaltyPointsEarned: pointsEarned,
       loyaltyPointsRedeemed: pointsRedeemed,
       loyaltyDiscountAmount: loyaltyDiscountNaira,
+      customerLoyaltyBalanceAfter: newPointsBalance,
       giftCardCodeRedeemed: appliedGiftCardCode,
       giftCardAmountDeducted: giftCardDeductionNaira,
       multichannelAlertsSent: ['sms', 'email', 'whatsapp'],
@@ -3676,7 +3798,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setTenants((prev) => prev.map((t) => (t.id === id ? { ...t, subscriptionTier: plan, status: 'Active' } : t)));
   };
 
-  // OFFLINE TOGGLE & FLUSH SYNC (MODULE 10)
+  // OFFLINE TOGGLE & FLUSH SYNC (MODULE 10 + PaySyncOS_LocalVault_v1 IndexedDB Outbox)
   const syncOfflineQueueWithNibss = async (): Promise<number> => {
     const syncTime = Date.now();
     const { updatedQueue, newlySyncedItems, syncedValue, syncedCount } =
@@ -3689,7 +3811,28 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await markOfflineOrderSynced(item.id);
     }
 
-    if (newlySyncedItems.length > 0) {
+    // Replay IndexedDB `offline_outbox_queue` in strict chronological FIFO order with idempotency
+    const vaultReplay = await offlineSyncEngine.replayOutboxQueueFifo({
+      onSentinelAlert: (insight) => {
+        const newInsight: AIAutopilotInsight = {
+          ...insight,
+          id: `ai-var-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          createdAt: Date.now(),
+        };
+        setAiAutopilotInsights((prev) => [newInsight, ...prev]);
+      },
+      onOrderSynced: (rec) => {
+        setOrders((prev) => {
+          if (prev.some((o) => o.id === rec.full_order_snapshot.id)) return prev;
+          return [rec.full_order_snapshot, ...prev];
+        });
+      },
+    });
+
+    const totalReconciledCount = Math.max(syncedCount, vaultReplay.syncedCount);
+    const totalReconciledValue = Math.max(syncedValue, vaultReplay.syncedAmountNaira);
+
+    if (newlySyncedItems.length > 0 || vaultReplay.syncedCount > 0) {
       const syncedOrders = newlySyncedItems.map((i) => i.orderData);
       setOrders((prev) => {
         const existingIds = new Set(prev.map((o) => o.id));
@@ -3727,16 +3870,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       setLedgerEntries((prev) => [...newLedgerEntries, ...prev]);
       setOfflineQueue([]);
-      const msg = `Synced ${syncedCount} local-first transactions (${formatNaira(syncedValue)}) with NIBSS Switch.`;
+      const msg = `Synced ${totalReconciledCount} local-first transactions (${formatNaira(totalReconciledValue)}) with Cloud & NIBSS Switch.`;
       setSyncToast(msg);
-      speakAlert(`All ${syncedCount} offline transactions synchronized with NIBSS.`);
+      speakAlert(`All ${totalReconciledCount} offline transactions synchronized.`);
       setTimeout(() => setSyncToast(null), 4500);
     } else {
-      setSyncToast('Local IndexedDB queue is already 100% synchronized with NIBSS.');
+      setSyncToast('Local IndexedDB Vault is already 100% synchronized with Cloud.');
       setTimeout(() => setSyncToast(null), 3500);
     }
 
-    return syncedCount;
+    return totalReconciledCount;
   };
 
   const syncSingleOfflineItem = async (id: string): Promise<void> => {
@@ -3823,9 +3966,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const toggleOffline = async () => {
     if (!isOffline) {
       setIsOffline(true);
-      speakAlert('Offline Mode enabled. Sales will be saved to local queue.');
+      offlineSyncEngine.setManualOfflineMode(true);
+      offlineSyncEngine.snapshotBranchVaultState({
+        branchId: activeBranchId,
+        products,
+        shiftSession: activeShiftSession,
+        registeredBankAccounts,
+        customers,
+      });
+      speakAlert('Offline Mode enabled. Local IndexedDB Vault active.');
     } else {
       setIsOffline(false);
+      offlineSyncEngine.setManualOfflineMode(false);
       await syncOfflineQueueWithNibss();
     }
   };
@@ -4286,6 +4438,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         aiAutopilotInsights,
         markAIInsightRead,
         runLiveAIAutopilotScan,
+        launchExpiryClearanceCampaign,
         lastMultichannelNotification,
         confirmInstantPosPayment,
         ledgerEntries,

@@ -3,10 +3,14 @@ import { usePaySync } from '../context/PaySyncContext';
 import { BusinessVerticalType, PaymentMethod, Product } from '../types/paysync';
 import { formatNaira } from '../utils/reconciliation';
 import { matchProductByBarcode, playScannerBeep } from '../utils/barcodeLogic';
-import { BUSINESS_VERTICAL_CONFIGS } from '../utils/multiVerticalLogic';
+import {
+  BUSINESS_VERTICAL_CONFIGS,
+  isProductExpired,
+  isProductNearExpiry,
+  getDaysUntilExpiry,
+  validateSerialOrImei,
+} from '../utils/multiVerticalLogic';
 import { CheckoutModal } from './CheckoutModal';
-import { ThermalReceiptModal } from './ThermalReceiptModal';
-import { TransferListenerDrawer } from './TransferListenerDrawer';
 import { CameraBarcodeScannerModal } from './CameraBarcodeScannerModal';
 import {
   Search,
@@ -15,27 +19,27 @@ import {
   Trash2,
   Plus,
   Minus,
-  CreditCard,
-  Building2,
-  Banknote,
-  Split,
   ShieldCheck,
-  Radio,
-  WifiOff,
   Package,
-  Layers,
-  ArrowRight,
   Camera,
   Zap,
   CheckCircle,
-  Volume2,
   Coins,
   LogOut,
-  Clock,
   Lock,
   AlertCircle,
+  QrCode,
+  X,
+  Printer,
+  RefreshCw,
+  Download,
+  Wifi,
 } from 'lucide-react';
 import { calculateShiftDiscrepancy } from '../utils/rbacLogic';
+import { useUniversalScanner, playHardwareScannerBeep } from '../services/barcodeScannerEngine';
+import { useThermalPrinter } from '../services/thermalPrinterEngine';
+import { useOfflineSyncManager, offlineSyncEngine } from '../services/offlineSyncEngine';
+import { OfflineOutboxDrawer } from './OfflineOutboxDrawer';
 
 export const CashierModule: React.FC = () => {
   const {
@@ -90,7 +94,37 @@ export const CashierModule: React.FC = () => {
     businessVertical,
     setBusinessVertical,
     customCategories,
+    navigateTo,
+    toggleOffline,
+    syncOfflineQueueWithNibss,
   } = usePaySync();
+
+  // Offline-First IndexedDB Vault & Outbox Queue Hook
+  const { outboxRecords, vaultHealth, exportOfflineBackup } = useOfflineSyncManager();
+  const [isOutboxDrawerOpen, setIsOutboxDrawerOpen] = useState(false);
+
+  // Snapshot active branch catalog & shift state into IndexedDB upon shift start and every 5 minutes
+  useEffect(() => {
+    offlineSyncEngine.snapshotBranchVaultState({
+      branchId: activeBranchId,
+      products,
+      shiftSession: activeShiftSession,
+      registeredBankAccounts,
+      customers,
+    });
+    const interval = window.setInterval(() => {
+      if (!isOffline) {
+        offlineSyncEngine.snapshotBranchVaultState({
+          branchId: activeBranchId,
+          products,
+          shiftSession: activeShiftSession,
+          registeredBankAccounts,
+          customers,
+        });
+      }
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(interval);
+  }, [activeBranchId, products, activeShiftSession, registeredBankAccounts, customers, isOffline]);
 
   // POS Customer Lookup, Loyalty Points Redemption & Gift Card State
   const [customerPhoneSearch, setCustomerPhoneSearch] = useState<string>('');
@@ -108,10 +142,24 @@ export const CashierModule: React.FC = () => {
 
   // Module 11: Barcode Scanner & Continuous Fast-Scan State
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
+  const [isImeiCameraScannerOpen, setIsImeiCameraScannerOpen] = useState(false);
   const [continuousScanMode, setContinuousScanMode] = useState(false);
   const [continuousScanCount, setContinuousScanCount] = useState(0);
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Mandatory 15-Digit IMEI / Appliance Serial Capture Modal State
+  const [serialModalProduct, setSerialModalProduct] = useState<Product | null>(null);
+  const [serialInput, setSerialInput] = useState<string>('');
+  const [serialError, setSerialError] = useState<string | null>(null);
+
+  // Universal Thermal Printer Hook
+  const {
+    config: printerConfig,
+    deviceState: printerState,
+    kickCashDrawer,
+    printOrderReceipt,
+  } = useThermalPrinter();
 
   const [isShiftInitModalOpen, setIsShiftInitModalOpen] = useState(
     () => !activeShiftSession || activeShiftSession.status !== 'active'
@@ -127,6 +175,43 @@ export const CashierModule: React.FC = () => {
       setIsShiftInitModalOpen(true);
     }
   }, [activeShiftSession]);
+
+  const handleProductAddRequest = (prod: Product) => {
+    if (isProductExpired(prod.expiryDate)) {
+      playScannerBeep('error');
+      setBarcodeFeedback(
+        `❌ EXPIRED - LOCKED: "${prod.name}" (Exp: ${prod.expiryDate}) cannot be added to cart.`
+      );
+      setTimeout(() => setBarcodeFeedback(null), 4000);
+      return;
+    }
+    if (prod.requiresSerialTracking) {
+      setSerialModalProduct(prod);
+      setSerialInput('');
+      setSerialError(null);
+      return;
+    }
+    addToCart(prod, 'single');
+  };
+
+  const handleConfirmSerialCapture = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!serialModalProduct) return;
+    const check = validateSerialOrImei(serialInput);
+    if (!check.valid) {
+      setSerialError(check.error || 'Valid 15-digit IMEI or Serial Number required.');
+      return;
+    }
+    addToCart(serialModalProduct, 'single', check.normalized);
+    playScannerBeep('success');
+    setBarcodeFeedback(
+      `✓ Serial Bound: ${serialModalProduct.name} [IMEI/SN: ${check.normalized}]`
+    );
+    setTimeout(() => setBarcodeFeedback(null), 3500);
+    setSerialModalProduct(null);
+    setSerialInput('');
+    setSerialError(null);
+  };
 
   // Supervisor Security Override Handlers
   const handleClearCartRequest = () => {
@@ -220,6 +305,22 @@ export const CashierModule: React.FC = () => {
     const matched = matchProductByBarcode(products, cleanCode);
 
     if (matched) {
+      if (isProductExpired(matched.expiryDate)) {
+        playScannerBeep('error');
+        setBarcodeFeedback(
+          `❌ EXPIRED - LOCKED: ${matched.name} (Exp: ${matched.expiryDate}) is blocked from POS sale.`
+        );
+        setBarcodeInput('');
+        setTimeout(() => setBarcodeFeedback(null), 4000);
+        return;
+      }
+      if (matched.requiresSerialTracking) {
+        setSerialModalProduct(matched);
+        setSerialInput('');
+        setSerialError(null);
+        setBarcodeInput('');
+        return;
+      }
       addToCart(matched, 'single');
       playScannerBeep('success');
       setContinuousScanCount((prev) => prev + 1);
@@ -249,8 +350,126 @@ export const CashierModule: React.FC = () => {
     processBarcodeScan(barcodeInput);
   };
 
+  // Universal Barcode Scanner Hook (HID Wedge, Serial/BT, Camera)
+  const { lastScan: universalLastScan, triggerSimulatedScan } = useUniversalScanner({
+    scope: serialModalProduct ? 'imei_modal' : 'pos',
+    enabled: true,
+    onScan: (scannedCode) => {
+      // 1. If the IMEI / Serial Capture Modal is open -> populate the 15-digit IMEI/Serial field and auto-confirm
+      if (serialModalProduct) {
+        setSerialInput(scannedCode);
+        const check = validateSerialOrImei(scannedCode);
+        if (check.valid) {
+          addToCart(serialModalProduct, 'single', check.normalized);
+          playHardwareScannerBeep('confirm', true);
+          setBarcodeFeedback(
+            `✓ Hardware IMEI Scan Bound: ${serialModalProduct.name} [IMEI/SN: ${check.normalized}]`
+          );
+          setTimeout(() => setBarcodeFeedback(null), 3500);
+          setSerialModalProduct(null);
+          setSerialInput('');
+          setSerialError(null);
+          setIsImeiCameraScannerOpen(false);
+        } else {
+          setSerialError(check.error || 'Scanned code is not a valid 8-20 char IMEI/Serial.');
+        }
+        return;
+      }
+
+      // 2. Otherwise on /app/pos -> look up sku_code or barcode, check expiry guardrails, and add to cart
+      processBarcodeScan(scannedCode);
+    },
+  });
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+      {/* POS Topbar Live Hardware Status Badges (/app/pos) */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 bg-[#0A0F1D] text-white px-3.5 py-2 rounded-xl border border-slate-800">
+        {/* Scanner Badge */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 text-xs font-bold hover:bg-emerald-900 transition cursor-pointer"
+            title="Configure Universal Barcode Scanner (HID / WebSerial / Camera)"
+          >
+            <Barcode className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Scanner: Ready (USB/HID + Camera)</span>
+          </button>
+
+          {universalLastScan && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-300">
+              <span className="text-slate-400">Last Scan:</span>
+              <strong className="text-emerald-400">{universalLastScan.code}</strong>
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                {universalLastScan.symbology}
+              </span>
+            </span>
+          )}
+        </div>
+
+        {/* Printer Badge, Network & Sync Status Pill + 1-Click Reconnect / Kick Drawer Action */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* POS Topbar Network & Sync Status Pill */}
+          <button
+            type="button"
+            onClick={() => setIsOutboxDrawerOpen(true)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono font-bold transition cursor-pointer ${
+              vaultHealth.syncingProgress
+                ? 'bg-blue-950/90 border-blue-500/50 text-blue-300 hover:bg-blue-900'
+                : isOffline
+                ? 'bg-amber-950/90 border-amber-500/50 text-amber-300 hover:bg-amber-900'
+                : 'bg-emerald-950/90 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900'
+            }`}
+            title="Inspect IndexedDB Local Vault & Offline Outbox Queue"
+          >
+            {vaultHealth.syncingProgress ? (
+              <span>
+                ↻ Syncing Outbox ({vaultHealth.syncingProgress.current}/
+                {vaultHealth.syncingProgress.total})...
+              </span>
+            ) : isOffline ? (
+              <span>
+                ⚡ Offline Mode (Local Vault Active) · {vaultHealth.pendingOutboxCount} Sales Queued (
+                {formatNaira(vaultHealth.pendingOutboxTotalNaira)})
+              </span>
+            ) : (
+              <span>
+                ● Cloud Connected · {vaultHealth.pendingOutboxCount} Queued
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-950/90 border border-blue-500/40 text-blue-300 text-xs font-bold hover:bg-blue-900 transition cursor-pointer"
+            title="Open Thermal Printer Setup & ESC/POS Diagnostics"
+          >
+            <Printer className="w-3.5 h-3.5 text-blue-400" />
+            <span>
+              {printerConfig.connectionMode === 'system_print'
+                ? `Fallback: System Print (${printerConfig.paperWidth})`
+                : `Printer: Connected (${printerConfig.paperWidth} USB / BT)`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await kickCashDrawer();
+              setBarcodeFeedback(`✓ ${res.message}`);
+              setTimeout(() => setBarcodeFeedback(null), 3500);
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-mono font-bold transition cursor-pointer"
+            title="Send RJ11 Cash Drawer Kick Pulse (0x1B, 0x70, 0x00, 0x19, 0xFA)"
+          >
+            <Zap className="w-3.5 h-3.5 text-amber-400" />
+            <span>Reconnect / Kick Drawer</span>
+          </button>
+        </div>
+      </div>
+
       {/* Top Banner / Cashier Status */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
         <div className="flex items-center gap-3">
@@ -554,30 +773,40 @@ export const CashierModule: React.FC = () => {
             {filteredProducts.map((prod) => {
               const isLowStock = prod.stock <= prod.reorderLevel;
               const isOutOfStock = prod.stock === 0;
+              const isExpired = isProductExpired(prod.expiryDate);
+              const isNearExp = isProductNearExpiry(prod.expiryDate, 60);
 
               return (
                 <div
                   key={prod.id}
                   className={`bg-white rounded-xl p-3.5 border transition-all flex flex-col justify-between ${
-                    isOutOfStock
-                      ? 'border-slate-200 opacity-60'
-                      : 'border-slate-200 hover:border-blue-400 hover:shadow-sm'
+                    isExpired
+                      ? 'border-rose-300 bg-rose-50/30'
+                      : isOutOfStock
+                        ? 'border-slate-200 opacity-60'
+                        : 'border-slate-200 hover:border-blue-400 hover:shadow-sm'
                   }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-1 mb-1">
                       <span className="text-[10px] font-mono text-slate-400 uppercase">{prod.sku}</span>
-                      <span
-                        className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
-                          isOutOfStock
-                            ? 'bg-rose-100 text-rose-700'
-                            : isLowStock
-                            ? 'bg-amber-100 text-amber-700'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {isOutOfStock ? 'OUT' : `${prod.stock} in stock`}
-                      </span>
+                      {isExpired ? (
+                        <span className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-rose-600 text-white uppercase">
+                          EXPIRED - LOCKED
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                            isOutOfStock
+                              ? 'bg-rose-100 text-rose-700'
+                              : isLowStock
+                                ? 'bg-amber-100 text-amber-700'
+                                : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {isOutOfStock ? 'OUT' : `${prod.stock} in stock`}
+                        </span>
+                      )}
                     </div>
 
                     <h4 className="text-xs font-bold text-slate-900 line-clamp-2 leading-snug">{prod.name}</h4>
@@ -586,6 +815,16 @@ export const CashierModule: React.FC = () => {
                       {prod.brand && (
                         <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
                           {prod.brand}
+                        </span>
+                      )}
+                      {prod.requiresSerialTracking && (
+                        <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
+                          IMEI / SERIAL
+                        </span>
+                      )}
+                      {isNearExp && !isExpired && (
+                        <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                          EXP: {getDaysUntilExpiry(prod.expiryDate)}d
                         </span>
                       )}
                     </div>
@@ -601,15 +840,29 @@ export const CashierModule: React.FC = () => {
                       {formatAmount(prod.price)}
                     </span>
 
-                    <button
-                      type="button"
-                      disabled={isOutOfStock}
-                      onClick={() => addToCart(prod, 'single')}
-                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 text-white disabled:text-slate-400 text-xs font-bold rounded-md transition flex items-center gap-1 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add</span>
-                    </button>
+                    {isExpired ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="px-2 py-1 bg-rose-100 text-rose-700 border border-rose-300 text-[10px] font-mono font-extrabold rounded-md cursor-not-allowed"
+                      >
+                        LOCKED
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isOutOfStock}
+                        onClick={() => handleProductAddRequest(prod)}
+                        className={`px-2.5 py-1 disabled:bg-slate-200 text-white disabled:text-slate-400 text-xs font-bold rounded-md transition flex items-center gap-1 cursor-pointer ${
+                          prod.requiresSerialTracking
+                            ? 'bg-indigo-600 hover:bg-indigo-700'
+                            : 'bg-blue-600 hover:bg-blue-700'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{prod.requiresSerialTracking ? 'IMEI / Add' : 'Add'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -684,9 +937,9 @@ export const CashierModule: React.FC = () => {
                   </p>
                 </div>
               ) : (
-                cart.map((item) => (
+                cart.map((item, idx) => (
                   <div
-                    key={`${item.product.id}-${item.unitType || 'single'}`}
+                    key={`${item.product.id}-${item.unitType || 'single'}-${item.serialOrImeiNumber || idx}`}
                     className="p-3 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="flex-1 min-w-0">
@@ -694,6 +947,12 @@ export const CashierModule: React.FC = () => {
                       <div className="text-[11px] text-slate-500 tabular-nums">
                         {formatAmount(item.product.price)} x {item.quantity}
                       </div>
+                      {item.serialOrImeiNumber && (
+                        <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 text-emerald-300 font-mono font-bold text-[10px]">
+                          <QrCode className="w-3 h-3" />
+                          <span>IMEI/SN: {item.serialOrImeiNumber}</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Quantity Selector */}
@@ -973,18 +1232,26 @@ export const CashierModule: React.FC = () => {
                   type="button"
                   disabled={cart.length === 0 || !activeShiftSession || activeShiftSession.status !== 'active'}
                   onClick={async () => {
-                    await confirmInstantPosPayment({
+                    const completedOrder = await confirmInstantPosPayment({
                       paymentMethod: instantPaymentChannel,
                       redeemLoyaltyPoints,
                       giftCardCode: giftCardCodeInput,
                     });
+                    if (completedOrder && printerConfig.autoPrintOnConfirm) {
+                      await printOrderReceipt(completedOrder, {
+                        storeName: 'PAYSYNCOS RETAIL & HOSPITALITY',
+                        branchName: activeBranch.name,
+                        branchAddress: activeBranch.address,
+                        triggerBrowserPrintFallback: false,
+                      });
+                    }
                     setRedeemLoyaltyPoints(false);
                     setGiftCardCodeInput('');
                   }}
                   className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 disabled:text-slate-400 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
                 >
                   <CheckCircle className="w-4 h-4" />
-                  <span>Confirm Payment & Unlock ESC/POS Receipt</span>
+                  <span>Confirm Payment &amp; Unlock ESC/POS Receipt</span>
                 </button>
               </div>
 
@@ -1052,42 +1319,104 @@ export const CashierModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Slide-out Transfer Listener Drawer */}
-      {isListenerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40 backdrop-blur-xs">
-          <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
-                <h3 className="font-bold text-xs uppercase tracking-wider">Live Transfer Listener Shield</h3>
+      {/* Mandatory 15-Digit IMEI / Serial Number Capture Modal */}
+      {serialModalProduct && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0">
+                  <QrCode className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-indigo-100 text-indigo-900">
+                    ANTI-SWAP SERIAL GUARDRAIL
+                  </span>
+                  <h3 className="text-sm font-extrabold text-slate-900 mt-1">
+                    Mandatory IMEI / Serial Number Capture
+                  </h3>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setIsListenerOpen(false)}
-                className="text-slate-400 hover:text-white text-xs font-bold px-2 py-1 rounded bg-slate-800"
+                onClick={() => setSerialModalProduct(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
               >
-                Close
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto">
-              <TransferListenerDrawer
-                transfers={transfers as any}
-                activeCartTotal={cartTotal}
-                hasActiveCart={cart.length > 0}
-                onLinkTransferToCart={(t) => {
-                  linkTransferToCart(t as any);
-                  setIsListenerOpen(false);
-                }}
-                onClaimTransferAtomic={async (t) => {
-                  const res = await claimIncomingTransfer(t.id);
-                  if (res.success) {
-                    setIsListenerOpen(false);
-                  }
-                }}
-                onRefreshFeed={() => simulateIncomingWebhook()}
-              />
+            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs space-y-1">
+              <div className="font-extrabold text-slate-900">{serialModalProduct.name}</div>
+              <div className="font-mono text-[11px] text-slate-500">
+                SKU: {serialModalProduct.sku} • Price: {formatAmount(serialModalProduct.price)}
+              </div>
             </div>
+
+            {serialError && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
+                {serialError}
+              </div>
+            )}
+
+            <form onSubmit={handleConfirmSerialCapture} className="space-y-3 text-xs">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                  <label className="font-bold text-slate-700">
+                    Scan or Enter 15-Digit IMEI / Appliance Serial *
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsImeiCameraScannerOpen(true)}
+                      className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Camera className="w-3 h-3" />
+                      <span>Camera Scan</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const randomImei = `35892010${Math.floor(1000000 + Math.random() * 9000000)}`;
+                        triggerSimulatedScan(randomImei, 'hid_wedge');
+                      }}
+                      className="text-[11px] font-mono font-bold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
+                    >
+                      Simulate 15-Digit IMEI Scan
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={serialInput}
+                  onChange={(e) => setSerialInput(e.target.value)}
+                  placeholder="e.g. 358920104829104 or SN-LUM-2026-9941"
+                  className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-sm font-bold text-slate-900 tracking-wider"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Hardware HID laser scan or Camera Scan auto-populates and confirms this 15-digit IMEI, binding it to <code className="font-mono">invoice_line_items</code>.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+                <button
+                  type="button"
+                  onClick={() => setSerialModalProduct(null)}
+                  className="px-4 py-2 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 border border-[#E2E8F0] font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white font-bold cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Bind IMEI &amp; Add to Cart</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -1120,6 +1449,33 @@ export const CashierModule: React.FC = () => {
         onToggleContinuous={(enabled) => setContinuousScanMode(enabled)}
         sampleProducts={products}
         title="Cashier POS Camera Barcode Scanner"
+        mode="product"
+      />
+
+      {/* Camera Scanner Modal specifically for 15-Digit IMEI / Serial Capture */}
+      <CameraBarcodeScannerModal
+        isOpen={isImeiCameraScannerOpen}
+        onClose={() => setIsImeiCameraScannerOpen(false)}
+        onScan={(code) => {
+          setSerialInput(code);
+          if (serialModalProduct) {
+            const check = validateSerialOrImei(code);
+            if (check.valid) {
+              addToCart(serialModalProduct, 'single', check.normalized);
+              setBarcodeFeedback(
+                `✓ Camera IMEI Bound: ${serialModalProduct.name} [IMEI/SN: ${check.normalized}]`
+              );
+              setTimeout(() => setBarcodeFeedback(null), 3500);
+              setSerialModalProduct(null);
+              setSerialInput('');
+              setSerialError(null);
+            }
+          }
+          setIsImeiCameraScannerOpen(false);
+        }}
+        continuousMode={false}
+        title="Scan 15-Digit IMEI / Serial Barcode via Camera"
+        mode="imei"
       />
 
       {/* Module 15: Mandatory Shift Initialization Modal */}
@@ -1335,6 +1691,67 @@ export const CashierModule: React.FC = () => {
                     />
                   </div>
 
+                  {/* Shift Close Guardrail when offline_outbox_queue has unsynced invoices */}
+                  {(vaultHealth.pendingOutboxCount > 0 || offlineQueue.length > 0) && (
+                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5 text-xs">
+                      <div className="flex items-start gap-2 text-amber-950">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-extrabold">
+                            Shift Close Guardrail: {Math.max(vaultHealth.pendingOutboxCount, offlineQueue.length)} Unsynced Offline Sale(s) in Local Outbox ({formatNaira(vaultHealth.pendingOutboxTotalNaira)})
+                          </div>
+                          <p className="text-[11px] text-amber-800 mt-0.5">
+                            Your <code className="font-mono">offline_outbox_queue</code> contains un-synced transactions. Choose a safe resolution before closing your shift:
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (isOffline) {
+                              toggleOffline();
+                            } else {
+                              await syncOfflineQueueWithNibss();
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-left flex items-center justify-between gap-2 cursor-pointer transition"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <Wifi className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              Option A: Connect to mobile hotspot / internet now to sync{' '}
+                              {Math.max(vaultHealth.pendingOutboxCount, offlineQueue.length)} pending sales before closing shift
+                            </span>
+                          </span>
+                          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            exportOfflineBackup(activeShiftSession, 'json');
+                            exportOfflineBackup(activeShiftSession, 'csv');
+                            endCashierShift(
+                              counted,
+                              `${closeNotes ? closeNotes + ' | ' : ''}[OFFLINE BACKUP EXPORTED (.JSON/.CSV)]`
+                            );
+                            setIsCloseShiftModalOpen(false);
+                          }}
+                          className="w-full px-3 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-amber-300 border border-slate-700 font-bold text-left flex items-center justify-between gap-2 cursor-pointer transition"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <Download className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                            <span>
+                              Option B: Export Encrypted Offline Shift Backup (.json / .csv) &amp; Close Shift Locally
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 border-t border-slate-100">
                     <button
                       type="button"
@@ -1376,6 +1793,33 @@ export const CashierModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Slide-Over Offline Outbox Inspector Drawer */}
+      <OfflineOutboxDrawer
+        isOpen={isOutboxDrawerOpen}
+        onClose={() => setIsOutboxDrawerOpen(false)}
+        isOffline={isOffline}
+        outboxRecords={outboxRecords}
+        vaultHealth={vaultHealth}
+        activeShiftSession={activeShiftSession}
+        onSyncNow={async () => {
+          await syncOfflineQueueWithNibss();
+        }}
+        onRefreshSnapshot={async () => {
+          await offlineSyncEngine.snapshotBranchVaultState({
+            branchId: activeBranchId,
+            products,
+            shiftSession: activeShiftSession,
+            registeredBankAccounts,
+            customers,
+          });
+        }}
+        onExportBackup={(fmt) => exportOfflineBackup(activeShiftSession, fmt)}
+        onReprintReceipt={(ord) => {
+          setReceiptModalOrder(ord);
+          printOrderReceipt(ord);
+        }}
+      />
 
       {/* Active Shift Logout Warning Prompt Modal */}
       {isLogoutPromptOpen && (
