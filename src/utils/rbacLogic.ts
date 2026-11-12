@@ -85,12 +85,46 @@ export const ROLE_CONFIGURATIONS: Record<StaffRole, RoleConfig> = {
   },
   owner: {
     role: 'owner',
-    title: 'Business Owner / Super Admin',
-    badge: 'Owner / Root Admin',
+    title: 'Business Owner / Merchant Admin',
+    badge: 'Merchant Owner',
     badgeBg: 'bg-purple-500/10 border-purple-500/20 text-purple-300',
     badgeText: 'text-purple-300',
     description: 'Global multi-branch visibility, consolidated P&L, payment gateways, and executive AI CFO.',
-    summary: 'Unrestricted root authority across all stores, payment gateway credentials, staff roles, and margins.',
+    summary: 'Unrestricted merchant authority across all store branches, payment accounts, staff roles, and margins.',
+    permissions: [
+      'pos_checkout',
+      'view_catalog',
+      'open_cash_drawer',
+      'view_pnl',
+      'view_net_margins',
+      'view_cost_prices',
+      'configure_payment_gateways',
+      'manage_staff_roles',
+      'view_all_cashier_shifts',
+      'supervisor_void_discount_override',
+      'manage_branch_inventory',
+      'manage_global_settings',
+      'access_ai_copilot_cfo',
+    ],
+  },
+  sales_agent: {
+    role: 'sales_agent',
+    title: 'Field Sales & Referral Partner',
+    badge: 'Sales Agent',
+    badgeBg: 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300',
+    badgeText: 'text-emerald-300',
+    description: 'Field store scouting, live merchant demos, and partner commission tracking.',
+    summary: 'Partner Portal access to log field store leads, view converted merchants, and track weekly Friday Naira payouts.',
+    permissions: ['view_catalog'],
+  },
+  paysyncos_internal_admin: {
+    role: 'paysyncos_internal_admin',
+    title: 'PaySyncOS Internal Super Admin',
+    badge: 'Internal Admin',
+    badgeBg: 'bg-amber-500/10 border-amber-500/20 text-amber-300',
+    badgeText: 'text-amber-300',
+    description: 'Platform-wide tenant oversight, global SaaS billing, and sales agent Friday batch payouts.',
+    summary: 'Exclusive internal PaySyncOS platform operations and partner commission settlement.',
     permissions: [
       'pos_checkout',
       'view_catalog',
@@ -126,16 +160,62 @@ export function canAccessRoute(
   route: AppRoute
 ): { allowed: boolean; redirectTo: AppRoute; reason?: string } {
   // Public/Auth routes are universally accessible
-  if (['/', '/app/login', '/app/signup', '/app/forgot-password'].includes(route)) {
+  if (
+    [
+      '/',
+      '/register',
+      '/onboarding',
+      '/app/login',
+      '/app/signup',
+      '/app/forgot-password',
+      '/app/billing',
+      '/app/dashboard/settings/billing',
+    ].includes(route)
+  ) {
     return { allowed: true, redirectTo: route };
   }
 
-  // POS route is open to cashier, supervisor, manager, owner
+  // Sales Agent Portal Isolation: /app/agent/* strictly requires sales_agent or paysyncos_internal_admin
+  if (
+    route === '/app/agent' ||
+    route === '/app/agent/dashboard' ||
+    route === '/app/agent/leads' ||
+    route === '/app/agent/earnings'
+  ) {
+    if (role === 'sales_agent' || role === 'paysyncos_internal_admin') {
+      return { allowed: true, redirectTo: route };
+    }
+    return {
+      allowed: false,
+      redirectTo: '/app/dashboard',
+      reason:
+        '403 Forbidden — Access Restricted: The Sales Agent Portal is strictly isolated to authenticated Sales Agents and PaySyncOS Internal Super Admins.',
+    };
+  }
+
+  // Super Admin Isolation: /app/admin and /app/dashboard/admin/agents strictly require paysyncos_internal_admin
+  if (
+    route === '/app/admin' ||
+    route === '/app/admin/merchants' ||
+    route === '/app/admin/pricing-manager' ||
+    route === '/app/dashboard/admin/agents'
+  ) {
+    if (role === 'paysyncos_internal_admin') {
+      return { allowed: true, redirectTo: route };
+    }
+    return {
+      allowed: false,
+      redirectTo: '/app/dashboard',
+      reason: '404 Not Found — Restricted to PaySyncOS Internal Super Admins.',
+    };
+  }
+
+  // POS route is open to cashier, supervisor, manager, owner, paysyncos_internal_admin
   if (route === '/app/pos') {
     return { allowed: true, redirectTo: '/app/pos' };
   }
 
-  // General dashboard requires non-cashier roles (supervisor, manager, owner)
+  // General dashboard requires non-cashier roles
   if (route === '/app/dashboard') {
     if (role === 'cashier') {
       return {
@@ -152,7 +232,7 @@ export function canAccessRoute(
     route === '/app/dashboard/settings/hardware-payments' ||
     route === '/app/dashboard/settings/regional-setup'
   ) {
-    if (role === 'owner') {
+    if (role === 'owner' || role === 'paysyncos_internal_admin') {
       return { allowed: true, redirectTo: route };
     }
     return {
@@ -164,7 +244,12 @@ export function canAccessRoute(
 
   // Live Bank Alert Ledger Stream requires Owner, Branch Manager, or Supervisor
   if (route === '/app/dashboard/ledger-stream') {
-    if (role === 'owner' || role === 'manager' || role === 'supervisor') {
+    if (
+      role === 'owner' ||
+      role === 'manager' ||
+      role === 'supervisor' ||
+      role === 'paysyncos_internal_admin'
+    ) {
       return { allowed: true, redirectTo: route };
     }
     return {
@@ -190,6 +275,7 @@ export function canAccessRoute(
     if (
       role === 'owner' ||
       role === 'manager' ||
+      role === 'paysyncos_internal_admin' ||
       ((route === '/app/dashboard/shifts' ||
         route === '/app/dashboard/inventory' ||
         route === '/app/dashboard/settings/hardware') &&
@@ -206,7 +292,12 @@ export function canAccessRoute(
 
   // Team Roles & Staff Management require Owner or Branch Manager
   if (route === '/app/dashboard/settings/team-roles') {
-    if (role === 'owner' || role === 'manager' || role === 'supervisor') {
+    if (
+      role === 'owner' ||
+      role === 'manager' ||
+      role === 'supervisor' ||
+      role === 'paysyncos_internal_admin'
+    ) {
       return { allowed: true, redirectTo: route };
     }
     return {
@@ -226,8 +317,47 @@ export function canAccessModule(
   role: StaffRole,
   module: ActiveModule
 ): { allowed: boolean; fallbackModule: ActiveModule; reason?: string } {
-  if (module === 'landing' || module === 'cashier') {
+  if (
+    module === 'landing' ||
+    module === 'onboarding' ||
+    module === 'cashier' ||
+    module === 'billing'
+  ) {
     return { allowed: true, fallbackModule: module };
+  }
+
+  // Sales Agent Portal Isolation: Strictly restricted to sales_agent and paysyncos_internal_admin
+  if (module === 'agent_portal') {
+    if (role === 'sales_agent' || role === 'paysyncos_internal_admin') {
+      return { allowed: true, fallbackModule: module };
+    }
+    return {
+      allowed: false,
+      fallbackModule: 'owner',
+      reason:
+        '403 Forbidden — Access Restricted: The Sales Agent Portal is strictly isolated to authenticated Sales Agents and PaySyncOS Internal Super Admins.',
+    };
+  }
+
+  // Super Admin Isolation: Only paysyncos_internal_admin can access superadmin, admin_agents, or admin
+  if (module === 'superadmin' || module === 'admin_agents' || module === 'admin') {
+    if (role === 'paysyncos_internal_admin') {
+      return { allowed: true, fallbackModule: module };
+    }
+    return {
+      allowed: false,
+      fallbackModule: 'owner',
+      reason: '404 Not Found — Super Admin tools and agent payout approvals are isolated to PaySyncOS internal administrators.',
+    };
+  }
+
+  // Sales Agents are strictly isolated to agent_portal, landing, cashier (demo)
+  if (role === 'sales_agent') {
+    return {
+      allowed: false,
+      fallbackModule: 'agent_portal',
+      reason: 'Sales Agent role is restricted to Field Partner Portal.',
+    };
   }
 
   // Cashiers are restricted strictly to Cashier POS
@@ -257,11 +387,10 @@ export function canAccessModule(
     ) {
       return { allowed: true, fallbackModule: module };
     }
-    // Block Bookkeeping, Owner P&L, Payment Gateways, and Super Admin
     return {
       allowed: false,
       fallbackModule: 'cashier',
-      reason: 'Global financial statements, payment gateway keys, and SaaS settings require Owner privileges.',
+      reason: 'Global financial statements and SaaS settings require Owner privileges.',
     };
   }
 
@@ -276,7 +405,7 @@ export function canAccessModule(
     };
   }
 
-  // Owner has access to all modules
+  // Standard Owner has access to all merchant modules (excluding Super Admin and Sales Agent Portal)
   return { allowed: true, fallbackModule: module };
 }
 
@@ -284,6 +413,9 @@ export function canAccessModule(
  * Filter visible navigation items based on user role
  */
 export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
+  if (role === 'sales_agent') {
+    return ['agent_portal', 'landing'];
+  }
   if (role === 'cashier') {
     return ['cashier', 'landing'];
   }
@@ -310,7 +442,30 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
   if (role === 'stock_manager') {
     return ['inventory', 'hardware_hub', 'cashier', 'landing'];
   }
-  // Owner / Superadmin
+  if (role === 'paysyncos_internal_admin') {
+    return [
+      'cashier',
+      'branches_hub',
+      'business_profile',
+      'inventory',
+      'shifts_hub',
+      'bank_accounts',
+      'campaigns_hub',
+      'ai_sentinel',
+      'hardware_hub',
+      'business_wizard',
+      'bookkeeping',
+      'owner',
+      'team_roles',
+      'billing',
+      'agent_portal',
+      'admin_agents',
+      'superadmin',
+      'copilot',
+      'landing',
+    ];
+  }
+  // Standard Merchant Owner (Super Admin & Sales Agent Portal completely hidden)
   return [
     'cashier',
     'branches_hub',

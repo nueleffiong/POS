@@ -17,21 +17,53 @@ import {
   FileText,
   AlertCircle,
   Store,
+  Lock,
 } from 'lucide-react';
 import { formatNaira } from '../utils/reconciliation';
 import { SUBSCRIPTION_PLANS } from '../utils/billingAndSecurity';
 import { SaaSInvoice, SubscriptionTier } from '../types/paysync';
-import { speakAlert } from '../utils/speech';
+import { isSubscriptionActiveOrTrial } from '../utils/routeAndTierGuardLogic';
 
 export const SaaSBillingModule: React.FC = () => {
   const {
     subscription,
+    updateSubscriptionState,
+    subscriptionGuardBanner,
+    setSubscriptionGuardBanner,
     saasInvoices,
     renewWithMonnifyTransfer,
     renewWithCard,
     currentTenant,
     currentUser,
+    salesAgents,
+    capturedReferralCode,
+    setCapturedReferralCode,
+    triggerReferralCommission,
+    navigateTo,
+    publishedPlans,
   } = usePaySync();
+
+  const litePublished = publishedPlans?.find((p) => p.id === 'lite');
+  const proPublished = publishedPlans?.find((p) => p.id === 'pro');
+  const enterprisePublished = publishedPlans?.find((p) => p.id === 'enterprise');
+
+  const litePrice = litePublished?.monthlyPriceNgn ?? 6500;
+  const proPrice = proPublished?.monthlyPriceNgn ?? 15000;
+  const enterprisePrice = enterprisePublished?.monthlyPriceNgn ?? 45000;
+
+  const getTierMonthlyPrice = (tier: SubscriptionTier): number => {
+    if (tier === 'Starter') return litePrice;
+    if (tier === 'Growth') return proPrice;
+    if (tier === 'Enterprise') return enterprisePrice;
+    return 6500;
+  };
+
+  const [billingReferralCode, setBillingReferralCode] = useState(
+    capturedReferralCode || 'AGENT-LEKKI-04'
+  );
+  const [lastTriggeredCommissionBanner, setLastTriggeredCommissionBanner] = useState<string | null>(
+    null
+  );
 
   // Renew / Upgrade Modal State
   const [isRenewModalOpen, setIsRenewModalOpen] = useState(false);
@@ -55,6 +87,33 @@ export const SaaSBillingModule: React.FC = () => {
 
   // Invoice Receipt Modal
   const [viewingInvoice, setViewingInvoice] = useState<SaaSInvoice | null>(null);
+
+  useEffect(() => {
+    if (capturedReferralCode) {
+      setBillingReferralCode(capturedReferralCode);
+    }
+  }, [capturedReferralCode]);
+
+  const handleInstantPartnerCheckout = async (params: {
+    planLabel: string;
+    revenueType: 'month_1_saas' | 'csv_setup_fee';
+    grossAmount: number;
+  }) => {
+    const code = (billingReferralCode || 'AGENT-LEKKI-04').trim().toUpperCase();
+    setCapturedReferralCode(code);
+    const comm = await triggerReferralCommission({
+      referralCode: code,
+      storeName: currentTenant.businessName,
+      subscriptionTierLabel: params.planLabel,
+      revenueType: params.revenueType,
+      grossAmount: params.grossAmount,
+    });
+    if (comm) {
+      setLastTriggeredCommissionBanner(
+        `Commission Recorded: ₦${comm.commissionEarned.toLocaleString()} (50% of ₦${params.grossAmount.toLocaleString()}) credited to ${code} with status Pending 7-Day Hold.`
+      );
+    }
+  };
 
   // Timer countdown
   useEffect(() => {
@@ -111,31 +170,206 @@ export const SaaSBillingModule: React.FC = () => {
     Math.ceil((subscription.expiresAt - Date.now()) / (1000 * 60 * 60 * 24))
   );
 
+  const isSubActive = isSubscriptionActiveOrTrial({
+    status: subscription.status,
+    expiresAt: subscription.expiresAt,
+  });
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {/* ProtectedRoute Subscription Guard Banner */}
+      {(subscriptionGuardBanner || !isSubActive) && (
+        <div
+          role="alert"
+          className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs"
+        >
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
+              <Lock className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-mono font-bold uppercase tracking-wider text-amber-800">
+                Subscription Route Guard Active
+              </div>
+              <p className="text-sm font-bold text-slate-900 mt-0.5">
+                {subscriptionGuardBanner ||
+                  'An active subscription or trial is required to unlock your branch dashboard and POS counter.'}
+              </p>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Activate your 14-Day Free Trial or choose a plan below to restore full POS & branch access immediately.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                updateSubscriptionState({
+                  tier: 'Growth',
+                  status: 'trial',
+                  monthlyPrice: 15000,
+                  expiresAt: Date.now() + 14 * 24 * 60 * 60 * 1000,
+                });
+                setSubscriptionGuardBanner(null);
+                navigateTo('/app/pos', 'cashier');
+              }}
+              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
+            >
+              Start 14-Day Free Trial
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsRenewModalOpen(true)}
+              className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer"
+            >
+              Select Plan
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Banner */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-xs flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">SaaS Subscription & Billing</h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>{subscription.status === 'active' ? 'Account Active' : 'Expiring Soon'}</span>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-xs font-bold border flex items-center gap-1 ${
+                isSubActive
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border-rose-200'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isSubActive ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+                }`}
+              />
+              <span>
+                {subscription.status === 'trial'
+                  ? '14-Day Free Trial Active'
+                  : isSubActive
+                  ? 'Account Active'
+                  : 'Subscription Expired — Locked'}
+              </span>
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Manage your store's POS terminal licenses, automated bank switches, and Monnify/OPay billing.
+            Manage your store's POS terminal licenses, Lite/Pro tier entitlements, and Monnify/OPay billing.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setIsRenewModalOpen(true)}
-          className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md shadow-blue-500/20 transition cursor-pointer"
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>Renew or Upgrade Subscription</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigateTo('/onboarding', 'onboarding')}
+            className="px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-bold transition cursor-pointer"
+          >
+            Launch Onboarding Wizard
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsRenewModalOpen(true)}
+            className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md shadow-blue-500/20 transition cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Renew or Upgrade Subscription</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Tier & Route Guard Quick Switcher Bar */}
+      <div className="bg-white rounded-xl border border-[#E2E8F0] p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs">
+          <span className="font-bold text-slate-900">Tier & Guardrail Mode:</span>{' '}
+          <span className="text-slate-500">
+            Test Lite Plan restrictions (1 branch, 2 cashiers, 300 SKUs), Pro Multi-Vertical unlock, or Expired Route Guard redirect.
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              updateSubscriptionState({
+                tier: 'Starter',
+                status: 'active',
+                monthlyPrice: litePrice,
+                branchesIncluded: litePublished?.maxBranchesAllowed ?? 1,
+                terminalsIncluded: litePublished?.maxCashierLogins ?? 2,
+                expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
+              });
+              setSubscriptionGuardBanner(null);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+              subscription.tier === 'Starter' && isSubActive
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-[#F8FAFC] text-slate-700 border-[#E2E8F0] hover:bg-slate-100'
+            }`}
+          >
+            Lite Plan ({formatNaira(litePrice)}/mo)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              updateSubscriptionState({
+                tier: 'Growth',
+                status: 'active',
+                monthlyPrice: proPrice,
+                branchesIncluded: proPublished?.maxBranchesAllowed ?? 3,
+                terminalsIncluded: proPublished?.maxCashierLogins ?? 10,
+                expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
+              });
+              setSubscriptionGuardBanner(null);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+              subscription.tier === 'Growth' && subscription.status === 'active' && isSubActive
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'bg-[#F8FAFC] text-slate-700 border-[#E2E8F0] hover:bg-slate-100'
+            }`}
+          >
+            Pro Plan ({formatNaira(proPrice)}/mo)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              updateSubscriptionState({
+                tier: 'Enterprise',
+                status: 'active',
+                monthlyPrice: enterprisePrice,
+                branchesIncluded: enterprisePublished?.maxBranchesAllowed ?? 99,
+                terminalsIncluded: enterprisePublished?.maxCashierLogins ?? 50,
+                expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
+              });
+              setSubscriptionGuardBanner(null);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+              subscription.tier === 'Enterprise' && isSubActive
+                ? 'bg-emerald-700 text-white border-emerald-700'
+                : 'bg-[#F8FAFC] text-slate-700 border-[#E2E8F0] hover:bg-slate-100'
+            }`}
+          >
+            Enterprise ({formatNaira(enterprisePrice)}/mo)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              updateSubscriptionState({
+                status: 'expired',
+                expiresAt: Date.now() - 24 * 60 * 60 * 1000,
+              });
+              setSubscriptionGuardBanner(
+                'An active subscription or trial is required to unlock your branch dashboard and POS counter.'
+              );
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+              !isSubActive
+                ? 'bg-rose-600 text-white border-rose-600'
+                : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+            }`}
+          >
+            Simulate Unsubscribed / Expired
+          </button>
+        </div>
       </div>
 
       {/* Subscription Plan Status Card */}
@@ -239,6 +473,105 @@ export const SaaSBillingModule: React.FC = () => {
           <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-[11px] text-slate-600">
             <strong>Need Enterprise custom invoice?</strong> Pay directly via corporate wire to PaySync Technologies CBN account.
           </div>
+        </div>
+      </div>
+
+      {/* Partner Referral Code Attribution & Instant Commission Checkout */}
+      <div className="bg-white rounded-2xl border border-[#E2E8F0] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3">
+          <div>
+            <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-blue-600">
+              Partner Referral Attribution • Subscription Billing
+            </div>
+            <h3 className="text-base font-bold text-slate-900">
+              Referred By Sales Agent / Partner Code & White-Glove Add-Ons
+            </h3>
+            <p className="text-xs text-slate-500">
+              Entering an authorized field agent code automatically applies partner onboarding benefits and links your store to the assigned partner rep.
+            </p>
+          </div>
+        </div>
+
+        {lastTriggeredCommissionBanner && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 font-bold flex items-center justify-between gap-2">
+            <span>{lastTriggeredCommissionBanner}</span>
+            <span className="font-mono text-[10px] uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+              Pending 7-Day Hold
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 items-end">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Referral / Agent Code
+            </label>
+            <input
+              type="text"
+              aria-label="Billing Referral Agent Code"
+              value={billingReferralCode}
+              onChange={(e) => {
+                const v = e.target.value.toUpperCase();
+                setBillingReferralCode(v);
+                setCapturedReferralCode(v);
+              }}
+              placeholder="AGENT-LEKKI-04"
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 font-mono text-xs font-bold uppercase"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              handleInstantPartnerCheckout({
+                planLabel: `Lite Plan (${formatNaira(litePrice)})`,
+                revenueType: 'month_1_saas',
+                grossAmount: litePrice,
+              })
+            }
+            className="p-2.5 rounded-lg border border-[#E2E8F0] hover:border-blue-400 bg-slate-50 hover:bg-blue-50/40 text-left transition cursor-pointer"
+          >
+            <div className="text-xs font-bold text-slate-900">Pay Lite Plan ({formatNaira(litePrice)})</div>
+            <div className="text-[11px] font-mono text-emerald-700 font-semibold">
+              Triggers 50% ({formatNaira(litePrice * 0.5)}) Rep Commission
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              handleInstantPartnerCheckout({
+                planLabel: `Pro Plan (${formatNaira(proPrice)})`,
+                revenueType: 'month_1_saas',
+                grossAmount: proPrice,
+              })
+            }
+            className="p-2.5 rounded-lg border border-blue-300 bg-blue-50/60 hover:bg-blue-100/70 text-left transition cursor-pointer"
+          >
+            <div className="text-xs font-bold text-blue-950">Pay Pro Plan ({formatNaira(proPrice)})</div>
+            <div className="text-[11px] font-mono text-blue-700 font-bold">
+              Triggers 50% ({formatNaira(proPrice * 0.5)}) Rep Commission
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              handleInstantPartnerCheckout({
+                planLabel: 'White-Glove CSV Setup Fee',
+                revenueType: 'csv_setup_fee',
+                grossAmount: 20000,
+              })
+            }
+            className="p-2.5 rounded-lg border border-emerald-300 bg-emerald-50/60 hover:bg-emerald-100/70 text-left transition cursor-pointer"
+          >
+            <div className="text-xs font-bold text-emerald-950">
+              Pay White-Glove CSV Setup (₦20,000)
+            </div>
+            <div className="text-[11px] font-mono text-emerald-700 font-bold">
+              Triggers 50% (₦10,000) Rep Commission
+            </div>
+          </button>
         </div>
       </div>
 
@@ -362,7 +695,7 @@ export const SaaSBillingModule: React.FC = () => {
                         )}
                         <div className="font-bold text-slate-900 text-xs">{plan.name}</div>
                         <div className="text-sm font-mono font-black text-blue-600 tabular-nums mt-1">
-                          {formatNaira(plan.monthlyPrice)}
+                          {formatNaira(getTierMonthlyPrice(tierKey))}
                           <span className="text-[10px] text-slate-400 font-normal"> /mo</span>
                         </div>
                         <div className="text-[11px] text-slate-500 mt-2 space-y-0.5">

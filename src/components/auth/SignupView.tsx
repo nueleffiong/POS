@@ -16,16 +16,33 @@ import {
 } from 'lucide-react';
 
 export const SignupView: React.FC = () => {
-  const { signup, navigateTo } = usePaySync();
+  const { signup, navigateTo, capturedReferralCode, setCapturedReferralCode, salesAgents } = usePaySync();
   const [fullName, setFullName] = useState('');
   const [storeName, setStoreName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [branchLocation, setBranchLocation] = useState('Ikeja, Lagos');
+  const [referralCodeInput, setReferralCodeInput] = useState(capturedReferralCode || '');
   const [showPassword, setShowPassword] = useState(false);
   const [termsAgreed, setTermsAgreed] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlRef = params.get('ref') || params.get('referral');
+    if (urlRef && urlRef.trim()) {
+      const normalized = urlRef.trim().toUpperCase();
+      setReferralCodeInput(normalized);
+      setCapturedReferralCode(normalized);
+    } else if (capturedReferralCode) {
+      setReferralCodeInput(capturedReferralCode);
+    }
+  }, [capturedReferralCode, setCapturedReferralCode]);
+
+  const matchedAgent = salesAgents.find(
+    (ag) => ag.referralCode.toUpperCase() === referralCodeInput.trim().toUpperCase()
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,6 +53,10 @@ export const SignupView: React.FC = () => {
     if (!termsAgreed) {
       setError('Please accept the PaySync service and NIBSS data switch terms');
       return;
+    }
+
+    if (referralCodeInput.trim()) {
+      setCapturedReferralCode(referralCodeInput.trim().toUpperCase());
     }
 
     signup({
@@ -221,6 +242,40 @@ export const SignupView: React.FC = () => {
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+            </div>
+
+            {/* Partner Referral / Agent Code (Auto-Filled from ?ref=CODE) */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-[#E2E8F0] space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-bold text-slate-700">
+                  Referral / Agent Code (Optional)
+                </label>
+                {matchedAgent ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold">
+                    <CheckCircle className="w-3 h-3 text-emerald-600" />
+                    <span>Partner Verified: {matchedAgent.fullName}</span>
+                  </span>
+                ) : referralCodeInput.trim() ? (
+                  <span className="text-[10px] font-mono font-semibold text-blue-600">
+                    Code Applied
+                  </span>
+                ) : null}
+              </div>
+              <input
+                type="text"
+                aria-label="Referral / Agent Code"
+                value={referralCodeInput}
+                onChange={(e) => {
+                  const val = e.target.value.toUpperCase();
+                  setReferralCodeInput(val);
+                  setCapturedReferralCode(val);
+                }}
+                placeholder="e.g. AGENT-LEKKI-04"
+                className="block w-full px-3 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded-lg border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              />
+              <p className="text-[10px] text-slate-500">
+                Auto-populated when you open a partner link (<code className="font-mono">?ref=AGENT-LEKKI-04</code>).
+              </p>
             </div>
 
             {/* Terms checkbox */}

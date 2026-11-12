@@ -386,7 +386,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                 MODULE 9 • PAYMENT RAILS & HARDWARE HUB
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-slate-800 text-emerald-400 border border-slate-700">
-                /app/dashboard/settings/hardware-payments
+                Hardware & Payment Settings
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -806,7 +806,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                       {handshakeBannerMessage}
                     </div>
                     <div className="text-[11px] text-emerald-700 mt-0.5 font-mono">
-                      Endpoint: /api/v1/webhooks/monnify • HMAC-SHA512 Handshake Latency: 112ms • Status: 200 OK
+                      Gateway Switch Verified • HMAC-SHA512 Handshake Latency: 112ms • Status: 200 OK
                     </div>
                   </div>
                 </div>
@@ -1331,7 +1331,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                     BACKEND WEBHOOK & IDEMPOTENCY ENGINE
                   </span>
                   <span className="text-[11px] font-mono text-emerald-400">
-                    POST /api/v1/webhooks/{'monnify, opay, squad'}
+                    Monnify, OPay & Squad Settlement Verification
                   </span>
                 </div>
                 <h2 className="text-base font-black text-white mt-0.5">

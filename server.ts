@@ -35,6 +35,12 @@ import {
   createProductCategoryRecord,
   createBrandTypeRecord,
   bulkUpsertInventoryItemsRecord,
+  getSalesAgentPortalSnapshot,
+  createOrUpdateSalesAgentRecord,
+  updateSalesAgentBankDetailsRecord,
+  createAgentLeadLogRecord,
+  createAgentCommissionRecord,
+  markAgentCommissionsPaidRecord,
 } from './src/db/users.ts';
 
 dotenv.config();
@@ -622,6 +628,71 @@ async function startServer() {
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Offline replay failed' });
+    }
+  });
+
+  // Sales Agent & Referral Partner Portal API Endpoints
+  app.get('/api/agents/snapshot', async (_req, res) => {
+    try {
+      const snapshot = await getSalesAgentPortalSnapshot();
+      res.json({ success: true, ...snapshot });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to load sales agents snapshot' });
+    }
+  });
+
+  app.post('/api/agents', async (req, res) => {
+    try {
+      const agent = await createOrUpdateSalesAgentRecord(req.body || {});
+      io.to('ledger:global').emit('agent:updated', agent);
+      res.json({ success: true, agent });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to save sales agent' });
+    }
+  });
+
+  app.patch('/api/agents/:id/bank', async (req, res) => {
+    try {
+      const updated = await updateSalesAgentBankDetailsRecord({
+        agentId: req.params.id,
+        bankName: req.body?.bankName || '',
+        accountNumber: req.body?.accountNumber || '',
+        accountName: req.body?.accountName || '',
+        tier: req.body?.tier,
+      });
+      res.json({ success: true, agent: updated });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to update agent bank details' });
+    }
+  });
+
+  app.post('/api/agents/leads', async (req, res) => {
+    try {
+      const lead = await createAgentLeadLogRecord(req.body || {});
+      io.to('ledger:global').emit('agent:lead_logged', lead);
+      res.json({ success: true, lead });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to log field lead' });
+    }
+  });
+
+  app.post('/api/agents/commissions', async (req, res) => {
+    try {
+      const commission = await createAgentCommissionRecord(req.body || {});
+      io.to('ledger:global').emit('agent:commission_created', commission);
+      res.json({ success: true, commission });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to record agent commission' });
+    }
+  });
+
+  app.post('/api/agents/commissions/payout-batch', async (req, res) => {
+    try {
+      const updated = await markAgentCommissionsPaidRecord(req.body?.commissionIds);
+      io.to('ledger:global').emit('agent:payout_processed', updated);
+      res.json({ success: true, updated });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to process batch payout' });
     }
   });
 

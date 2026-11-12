@@ -34,12 +34,21 @@ import {
   RefreshCw,
   Download,
   Wifi,
+  PauseCircle,
+  Clock,
+  Globe,
 } from 'lucide-react';
 import { calculateShiftDiscrepancy } from '../utils/rbacLogic';
 import { useUniversalScanner, playHardwareScannerBeep } from '../services/barcodeScannerEngine';
 import { useThermalPrinter } from '../services/thermalPrinterEngine';
 import { useOfflineSyncManager, offlineSyncEngine } from '../services/offlineSyncEngine';
 import { OfflineOutboxDrawer } from './OfflineOutboxDrawer';
+import { ParkOrderModal, ParkedOrdersDrawer } from './ParkedOrdersDrawer';
+import {
+  formatCurrency,
+  ForeignTenderCurrencyCode,
+  calculateForeignTenderConversion,
+} from '../utils/currency';
 
 export const CashierModule: React.FC = () => {
   const {
@@ -97,11 +106,18 @@ export const CashierModule: React.FC = () => {
     navigateTo,
     toggleOffline,
     syncOfflineQueueWithNibss,
+    parkedOrders,
+    setIsQueueDrawerOpen,
+    activeCurrency,
+    exchangeRates,
   } = usePaySync();
 
   // Offline-First IndexedDB Vault & Outbox Queue Hook
   const { outboxRecords, vaultHealth, exportOfflineBackup } = useOfflineSyncManager();
   const [isOutboxDrawerOpen, setIsOutboxDrawerOpen] = useState(false);
+  const [isParkOrderModalOpen, setIsParkOrderModalOpen] = useState(false);
+  const [selectedForeignTender, setSelectedForeignTender] = useState<ForeignTenderCurrencyCode | 'LOCAL'>('LOCAL');
+  const [customFxRateInput, setCustomFxRateInput] = useState<string>('');
 
   // Snapshot active branch catalog & shift state into IndexedDB upon shift start and every 5 minutes
   useEffect(() => {
@@ -382,11 +398,11 @@ export const CashierModule: React.FC = () => {
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+    <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-4 -mt-2 sm:-mt-1 space-y-3">
       {/* POS Topbar Live Hardware Status Badges (/app/pos) */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 bg-[#0A0F1D] text-white px-3.5 py-2 rounded-xl border border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0A0F1D] text-white px-3 py-1.5 rounded-xl border border-slate-800 shadow-xs">
         {/* Scanner Badge */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
@@ -398,7 +414,7 @@ export const CashierModule: React.FC = () => {
           </button>
 
           {universalLastScan && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-300">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-300">
               <span className="text-slate-400">Last Scan:</span>
               <strong className="text-emerald-400">{universalLastScan.code}</strong>
               <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
@@ -408,8 +424,19 @@ export const CashierModule: React.FC = () => {
           )}
         </div>
 
-        {/* Printer Badge, Network & Sync Status Pill + 1-Click Reconnect / Kick Drawer Action */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Printer Badge, Network & Sync Status Pill + Active Queue (X) + 1-Click Reconnect / Kick Drawer Action */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* High-Visibility POS Top-Bar Live Queue Indicator */}
+          <button
+            type="button"
+            onClick={() => setIsQueueDrawerOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-mono font-extrabold transition cursor-pointer shadow-xs"
+            title="View and recall held customer carts in the POS Multi-Customer Queue"
+          >
+            <Clock className="w-3.5 h-3.5 text-slate-950 shrink-0" />
+            <span>Active Queue ({parkedOrders.length})</span>
+          </button>
+
           {/* POS Topbar Network & Sync Status Pill */}
           <button
             type="button"
@@ -471,7 +498,7 @@ export const CashierModule: React.FC = () => {
       </div>
 
       {/* Top Banner / Cashier Status */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold">
             01
@@ -497,8 +524,8 @@ export const CashierModule: React.FC = () => {
                 <span className="text-[10px] font-semibold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full flex items-center gap-1.5 border border-emerald-300">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   <span>
-                    Active Shift: {activeShiftSession.cashierName} (Float: ₦
-                    {activeShiftSession.startingFloat.toLocaleString()})
+                    Active Shift: {activeShiftSession.cashierName} (Float:{' '}
+                    {formatAmount(activeShiftSession.startingFloat)})
                   </span>
                 </span>
               ) : (
@@ -525,11 +552,11 @@ export const CashierModule: React.FC = () => {
                 <span className="ml-2 font-medium text-slate-700 font-sans">
                   • Shift Cash:{' '}
                   <strong className="text-emerald-600 font-mono">
-                    +₦{activeShiftSession.totalCashSales.toLocaleString()}
+                    +{formatAmount(activeShiftSession.totalCashSales)}
                   </strong>{' '}
                   | Expected in Drawer:{' '}
                   <strong className="text-slate-900 font-mono">
-                    ₦{(activeShiftSession.startingFloat + activeShiftSession.totalCashSales).toLocaleString()}
+                    {formatAmount(activeShiftSession.startingFloat + activeShiftSession.totalCashSales)}
                   </strong>
                 </span>
               )}
@@ -870,29 +897,40 @@ export const CashierModule: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Column: Active Cart & Checkout Shield (5 cols) */}
-        <div className={`lg:col-span-5 space-y-4 ${mobilePosPane === 'catalog' ? 'hidden lg:block' : 'block'}`}>
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        {/* Right Column: Active Cart & Checkout Shield (5 cols, sticky on lg) */}
+        <div className={`lg:col-span-5 space-y-4 lg:sticky lg:top-32 ${mobilePosPane === 'catalog' ? 'hidden lg:block' : 'block'}`}>
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
             {/* Cart Header */}
-            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShoppingCart className="w-4 h-4 text-blue-400" />
-                <span className="font-bold text-xs uppercase tracking-wider">Active POS Cart</span>
-                <span className="bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full tabular-nums">
+            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShoppingCart className="w-4 h-4 text-blue-400 shrink-0" />
+                <span className="font-bold text-xs uppercase tracking-wider truncate">Active POS Cart</span>
+                <span className="bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full tabular-nums shrink-0">
                   {cart.reduce((s, i) => s + i.quantity, 0)}
                 </span>
               </div>
-              {cart.length > 0 && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={handleClearCartRequest}
-                  className="text-slate-400 hover:text-rose-600 text-xs flex items-center gap-1 transition px-2 py-0.5 rounded hover:bg-rose-50 cursor-pointer"
-                  title="Requires Supervisor 4-digit PIN authorization"
+                  onClick={() => setIsQueueDrawerOpen(true)}
+                  className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-[11px] font-mono font-bold flex items-center gap-1 transition cursor-pointer"
+                  title="Open Parked Orders Queue Drawer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Void Cart (PIN)</span>
+                  <Clock className="w-3 h-3 text-amber-400" />
+                  <span>Queue ({parkedOrders.length})</span>
                 </button>
-              )}
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearCartRequest}
+                    className="text-slate-400 hover:text-rose-400 text-xs flex items-center gap-1 transition px-2 py-0.5 rounded hover:bg-rose-950/50 cursor-pointer"
+                    title="Requires Supervisor 4-digit PIN authorization"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Void Cart (PIN)</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Multi-Industry Order Type Mode Switcher (Retail | Dine-In | Takeaway) */}
@@ -925,9 +963,9 @@ export const CashierModule: React.FC = () => {
             </div>
 
             {/* Cart Items List */}
-            <div className="p-4 max-h-[340px] overflow-y-auto space-y-3">
+            <div className="p-4 max-h-[300px] sm:max-h-[340px] overflow-y-auto space-y-2.5">
               {cart.length === 0 ? (
-                <div className="py-12 text-center space-y-2">
+                <div className="py-10 text-center space-y-2">
                   <div className="w-12 h-12 bg-slate-100 text-slate-400 rounded-full flex items-center justify-center mx-auto">
                     <ShoppingCart className="w-6 h-6" />
                   </div>
@@ -1145,21 +1183,116 @@ export const CashierModule: React.FC = () => {
                 </div>
               </div>
 
-              {/* Total Amount Due */}
-              <div className="pt-2 border-t border-slate-300 flex items-baseline justify-between">
-                <div>
-                  <span className="text-sm font-black text-slate-900 uppercase">Amount Due:</span>
-                  {currentUser?.role !== 'cashier' ? (
-                    <p className="text-[10px] text-slate-400">Est. Profit: {formatAmount(cartTotal - cartCogs)}</p>
-                  ) : (
-                    <p className="text-[10px] text-slate-400">
-                      {activeShiftSession?.terminalIdentifier || 'Moniepoint Terminal #1'} • Cashier Shift
-                    </p>
-                  )}
+              {/* Total Amount Due & Multi-Currency Foreign Tender Quote */}
+              <div className="pt-2 border-t border-slate-300 space-y-2">
+                <div className="flex items-baseline justify-between">
+                  <div>
+                    <span className="text-sm font-black text-slate-900 uppercase">Amount Due:</span>
+                    {currentUser?.role !== 'cashier' ? (
+                      <p className="text-[10px] text-slate-400">Est. Profit: {formatAmount(cartTotal - cartCogs)}</p>
+                    ) : (
+                      <p className="text-[10px] text-slate-400">
+                        {activeShiftSession?.terminalIdentifier || 'Moniepoint Terminal #1'} • Cashier Shift
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-2xl font-black text-blue-700 tabular-nums font-mono">
+                    {formatAmount(cartTotal)}
+                  </span>
                 </div>
-                <span className="text-2xl font-black text-blue-700 tabular-nums font-mono">
-                  {formatAmount(cartTotal)}
-                </span>
+
+                {/* Multi-Currency Foreign Tender Selector Bar */}
+                <div className="p-2.5 rounded-lg bg-white border border-[#E2E8F0] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1">
+                      <Globe className="w-3 h-3 text-blue-600" />
+                      <span>Multi-Currency Tender / FX Quote:</span>
+                    </span>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {(['LOCAL', 'USD', 'EUR', 'GBP', 'KES', 'ZAR', 'GHS', 'USDT'] as const).map(
+                        (curr) => {
+                          if (curr === activeCurrency) return null;
+                          const isSelected = selectedForeignTender === curr;
+                          return (
+                            <button
+                              key={curr}
+                              type="button"
+                              onClick={() => {
+                                setSelectedForeignTender(curr);
+                                setCustomFxRateInput('');
+                              }}
+                              className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border transition cursor-pointer ${
+                                isSelected
+                                  ? 'bg-blue-600 text-white border-blue-600'
+                                  : 'bg-[#F8FAFC] text-slate-600 border-[#E2E8F0] hover:bg-slate-100'
+                              }`}
+                            >
+                              {curr === 'LOCAL' ? `${activeCurrency} (Base)` : curr}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                  </div>
+
+                  {selectedForeignTender !== 'LOCAL' && (() => {
+                    const customRateNum = Number(customFxRateInput);
+                    const fxQuote = calculateForeignTenderConversion({
+                      billTotalInBase: cartTotal,
+                      baseCurrency: activeCurrency,
+                      tenderCurrency: selectedForeignTender,
+                      tenderAmountReceived: 0,
+                      customRateBasePerUnitTender: customRateNum > 0 ? customRateNum : undefined,
+                      ratesPerUsd: exchangeRates,
+                    });
+                    return (
+                      <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div className="font-mono text-slate-700">
+                          <span>FX Rate: </span>
+                          <strong>
+                            1 {selectedForeignTender} = {formatCurrency(fxQuote.effectiveExchangeRate, activeCurrency)}
+                          </strong>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="any"
+                            value={customFxRateInput}
+                            onChange={(e) => setCustomFxRateInput(e.target.value)}
+                            placeholder={`Override Rate (${fxQuote.effectiveExchangeRate})`}
+                            aria-label="Custom FX Exchange Rate"
+                            className="w-32 px-2 py-0.5 text-[10px] font-mono border border-[#E2E8F0] rounded bg-[#F8FAFC]"
+                          />
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono font-bold tabular-nums">
+                            Due: {formatCurrency(fxQuote.requiredTenderAmount, selectedForeignTender)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Distinct Park Order (Hold Cart) Action Button + View Queue Button */}
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={cart.length === 0}
+                    onClick={() => setIsParkOrderModalOpen(true)}
+                    className="py-2.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:bg-slate-200 disabled:text-slate-400 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer shadow-2xs"
+                  >
+                    <PauseCircle className="w-4 h-4 shrink-0" />
+                    <span>Park Order (Hold)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsQueueDrawerOpen(true)}
+                    className="py-2.5 px-3 rounded-lg bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer font-mono"
+                  >
+                    <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>Active Queue ({parkedOrders.length})</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1322,7 +1455,7 @@ export const CashierModule: React.FC = () => {
       {/* Mandatory 15-Digit IMEI / Serial Number Capture Modal */}
       {serialModalProduct && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full p-6 shadow-2xl space-y-4">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0">
@@ -1481,7 +1614,7 @@ export const CashierModule: React.FC = () => {
       {/* Module 15: Mandatory Shift Initialization Modal */}
       {isShiftInitModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in fade-in zoom-in-95 duration-200">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 space-y-4 animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
@@ -1588,7 +1721,7 @@ export const CashierModule: React.FC = () => {
       {/* Module 15: Shift Closing & Physical Cash Reconciliation Modal */}
       {isCloseShiftModalOpen && activeShiftSession && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in fade-in zoom-in-95 duration-200">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 space-y-4 animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold">
@@ -1885,6 +2018,14 @@ export const CashierModule: React.FC = () => {
           </div>
         </div>
       )}
+      {/* POS Multi-Customer Queue: Park Order Modal & Parked Orders Slide-Over Drawer */}
+      <ParkOrderModal
+        isOpen={isParkOrderModalOpen}
+        onClose={() => setIsParkOrderModalOpen(false)}
+        redeemLoyaltyPoints={redeemLoyaltyPoints}
+        giftCardCode={giftCardCodeInput}
+      />
+      <ParkedOrdersDrawer />
     </div>
   );
 };

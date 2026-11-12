@@ -136,7 +136,7 @@ export const PWAInstallButton: React.FC = () => {
                 <div className="rounded-xl bg-[#F8FAFC] p-3.5 border border-[#E2E8F0] space-y-1.5 font-mono text-[11px] text-slate-700">
                   <div>• Chrome / Edge Address Bar: Click the &quot;Install PaySyncOS&quot; icon</div>
                   <div>• Local Vault DB: PaySyncOS_LocalVault_v1 (IndexedDB)</div>
-                  <div>• Service Worker: Stale-While-Revalidate (/sw.js Active)</div>
+                  <div>• Service Worker: Stale-While-Revalidate (Offline Cache Active)</div>
                 </div>
               </div>
             )}

@@ -1392,6 +1392,36 @@ export const STAFF_ROLE_TEMPLATES: Record<StaffRole, StaffRoleDefinition> = {
     requiresPin: true,
     canOverrideSupervisor: true,
   },
+  paysyncos_internal_admin: {
+    role: 'paysyncos_internal_admin',
+    title: 'PaySyncOS Internal Super Admin',
+    description: 'Platform-level administrator with access to global SaaS billing telemetry and weekly sales agent payout approvals.',
+    badgeBg: 'bg-slate-900 border-slate-700 text-amber-300',
+    badgeText: 'Internal Super Admin',
+    permissions: [
+      'Global SaaS tenant billing & MRR oversight',
+      'Sales Agent network & Friday batch payout settlement',
+      'All Owner, Manager, Supervisor & Cashier capabilities',
+    ],
+    requiresPin: true,
+    canOverrideSupervisor: true,
+  },
+  sales_agent: {
+    role: 'sales_agent',
+    title: 'Field Sales & Referral Partner',
+    description: 'Field agent with personalized referral attribution code, store scouting logbook, and weekly Naira commission tracking.',
+    badgeBg: 'bg-emerald-50 border-emerald-300 text-emerald-800',
+    badgeText: 'Sales Partner',
+    permissions: [
+      'Log on-site merchant store visits and manager contacts',
+      'Share unique referral codes (e.g. AGENT-LEKKI-04)',
+      'Track 50% Month 1 SaaS & CSV setup commissions',
+      'Manage settlement bank details for weekly Friday payouts',
+      'Isolated from merchant store dashboards and financial ledgers',
+    ],
+    requiresPin: false,
+    canOverrideSupervisor: false,
+  },
 };
 
 export const INITIAL_STAFF: StaffMember[] = [

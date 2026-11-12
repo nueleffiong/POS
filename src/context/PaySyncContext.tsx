@@ -51,6 +51,21 @@ import {
   isProductExpired,
 } from '../utils/multiVerticalLogic';
 import {
+  validateInternalSuperAdminLogin,
+  authenticateFieldAgentCredentials,
+} from '../utils/superAdminCommandLogic';
+import {
+  PublishedSubscriptionPlan,
+  DynamicPlanId,
+  PlanFeatureFlags,
+  DEFAULT_PUBLISHED_SUBSCRIPTION_PLANS,
+  PUBLISHED_PLANS_STORAGE_KEY,
+  updateDraftSubscriptionPlan,
+  applySuperAdminMerchantTierChange,
+  applySuperAdminMerchantDetailsUpdate,
+  SuperAdminTierChangeInput,
+} from '../utils/pricingPublisherAndTierAdminLogic';
+import {
   COUNTRY_PROFILES,
   CountryProfile,
   RegionalTaxConfig,
@@ -61,6 +76,16 @@ import {
   calculateRegionalCartTotals,
   calculateAdapterFee,
 } from '../utils/paymentAdapters';
+import {
+  ParkedOrder,
+  PARKED_ORDERS_STORAGE_KEY,
+  ForeignTenderCurrencyCode,
+  DEFAULT_EXCHANGE_RATES_MAP,
+  getCrossExchangeRate,
+  createParkedOrder,
+  recallParkedOrderFromQueue,
+  discardParkedOrderWithPin,
+} from '../utils/currency';
 import {
   INITIAL_PRODUCTS,
   INITIAL_SUPPLIERS,
@@ -158,6 +183,22 @@ import {
 import { signInWithPopup } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase';
 import { io, Socket } from 'socket.io-client';
+import {
+  SalesAgentRecord,
+  AgentLeadLogRecord,
+  AgentCommissionRecord,
+  SalesAgentTier,
+  CommissionRevenueType,
+  AgentDemoStatus,
+  INITIAL_SALES_AGENTS,
+  INITIAL_AGENT_LEADS,
+  INITIAL_AGENT_COMMISSIONS,
+  REFERRAL_SESSION_STORAGE_KEY,
+  REFERRED_AGENT_ID_STORAGE_KEY,
+  extractReferralCodeFromUrl,
+  calculateAgentCommission,
+  approveAndMarkCommissionsPaid,
+} from '../utils/salesAgentLogic';
 
 interface PaySyncContextType {
   // Portal & App Routing
@@ -169,7 +210,18 @@ interface PaySyncContextType {
   currentUser: AuthUser | null;
   setCurrentUser: (user: AuthUser | null) => void;
   isAuthenticated: boolean;
-  login: (credentials: { emailOrPhone: string; password: string }) => boolean;
+  login: (credentials: {
+    emailOrPhone: string;
+    password: string;
+    destination?: 'dashboard' | 'pos';
+  }) => boolean;
+  loginAsInternalSuperAdmin: (
+    email: string,
+    password: string
+  ) => { success: boolean; error?: string };
+  loginAsSalesAgent: (emailOrCode: string, password?: string) => SalesAgentRecord | null;
+  authenticatedAgentId: string | null;
+  setAuthenticatedAgentId: (id: string | null) => void;
   signup: (merchantData: {
     fullName: string;
     storeName: string;
@@ -177,10 +229,13 @@ interface PaySyncContextType {
     email: string;
     password: string;
     branchLocation: string;
+    referralCode?: string;
   }) => void;
   logout: () => void;
   resetPassword: (emailOrPhone: string, newPassword: string) => boolean;
-  loginWithDemoAccount: (role: 'owner' | 'supervisor' | 'cashier') => void;
+  loginWithDemoAccount: (
+    role: 'owner' | 'supervisor' | 'cashier' | 'paysyncos_internal_admin'
+  ) => void;
   firebaseIdToken: string | null;
   loginWithGooglePopup: () => Promise<boolean>;
   activeOrderType: 'retail' | 'dine_in' | 'takeaway';
@@ -215,18 +270,94 @@ interface PaySyncContextType {
   }) => void;
   closeSupervisorModal: () => void;
 
-  // SaaS Subscription Billing
+  // SaaS Subscription Billing & Guardrails
   subscription: SubscriptionDetails;
+  updateSubscriptionState: (updates: Partial<SubscriptionDetails>) => void;
+  subscriptionGuardBanner: string | null;
+  setSubscriptionGuardBanner: (msg: string | null) => void;
   saasInvoices: SaaSInvoice[];
-  renewWithMonnifyTransfer: (tier: SubscriptionTier) => void;
+  renewWithMonnifyTransfer: (tier: SubscriptionTier, referralCodeOverride?: string) => void;
   renewWithCard: (
     tier: SubscriptionTier,
-    cardDetails: { cardNumber: string; expiry: string; cvv: string; cardholderName: string }
+    cardDetails: { cardNumber: string; expiry: string; cvv: string; cardholderName: string },
+    referralCodeOverride?: string
   ) => void;
+  demoBookings: Array<{
+    id: string;
+    fullName: string;
+    businessName: string;
+    phoneNumber: string;
+    branchesCount: string;
+    preferredDateTime: string;
+    createdAt: string;
+  }>;
+  bookLiveDemo: (booking: {
+    fullName: string;
+    businessName: string;
+    phoneNumber: string;
+    branchesCount: string;
+    preferredDateTime: string;
+  }) => void;
+
+  // Sales Agent & Referral Partner Portal
+  salesAgents: SalesAgentRecord[];
+  activeAgentId: string;
+  setActiveAgentId: (id: string) => void;
+  activeSalesAgent: SalesAgentRecord;
+  agentLeadLogs: AgentLeadLogRecord[];
+  agentCommissions: AgentCommissionRecord[];
+  capturedReferralCode: string;
+  setCapturedReferralCode: (code: string) => void;
+  logFieldAgentLead: (lead: {
+    agentId?: string;
+    storeName: string;
+    businessType: BusinessVerticalType | string;
+    contactPerson: string;
+    phoneNumber: string;
+    address: string;
+    demoStatus: AgentDemoStatus;
+    notes: string;
+    storePhotoUrl?: string;
+  }) => Promise<AgentLeadLogRecord>;
+  updateAgentBankDetails: (params: {
+    agentId: string;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    tier?: SalesAgentTier;
+  }) => Promise<void>;
+  registerNewSalesAgent: (params: {
+    fullName: string;
+    phoneNumber: string;
+    email: string;
+    referralCode: string;
+    tier: SalesAgentTier;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+  }) => Promise<SalesAgentRecord>;
+  triggerReferralCommission: (params: {
+    referralCode?: string;
+    storeName?: string;
+    subscriptionTierLabel: string;
+    revenueType: CommissionRevenueType;
+    grossAmount: number;
+  }) => Promise<AgentCommissionRecord | null>;
+  approveBatchAgentPayouts: (commissionIds?: string[]) => Promise<number>;
 
   // Navigation
   activeModule: ActiveModule;
   setActiveModule: (module: ActiveModule) => void;
+
+  // Dynamic Subscription Plans & Pricing Publisher
+  publishedPlans: PublishedSubscriptionPlan[];
+  publishSubscriptionPlans: (updatedPlans: PublishedSubscriptionPlan[]) => Promise<boolean>;
+  updateDraftPlanInMemory: (
+    planId: DynamicPlanId,
+    updates: Partial<Omit<PublishedSubscriptionPlan, 'id' | 'featureFlags'>> & {
+      featureFlags?: Partial<PlanFeatureFlags>;
+    }
+  ) => void;
 
   // Tenant / Business Context
   currentTenant: TenantMerchant;
@@ -235,6 +366,12 @@ interface PaySyncContextType {
   addTenant: (tenantData: Partial<TenantMerchant>) => void;
   updateTenantStatus: (id: string, status: TenantMerchant['status']) => void;
   extendTenantSubscription: (id: string, plan: TenantMerchant['subscriptionTier']) => void;
+  superAdminChangeMerchantTier: (merchantId: string, change: SuperAdminTierChangeInput) => void;
+  superAdminUpdateMerchantDetails: (
+    merchantId: string,
+    updates: Parameters<typeof applySuperAdminMerchantDetailsUpdate>[1]
+  ) => void;
+  superAdminDeleteMerchant: (merchantId: string) => void;
 
   // Products & Inventory
   products: Product[];
@@ -247,7 +384,7 @@ interface PaySyncContextType {
   purchaseOrders: PurchaseOrderGRN[];
   stockAdjustments: StockAdjustment[];
 
-  // Cart & Cashier POS
+  // Cart & Cashier POS + Multi-Customer Queue (Park & Recall Orders)
   cart: CartItem[];
   addToCart: (product: Product, unitType?: 'single' | 'carton', serialOrImeiNumber?: string) => void;
   updateCartQuantity: (productId: string, delta: number) => void;
@@ -259,6 +396,20 @@ interface PaySyncContextType {
   cartVat: number;
   cartTotal: number;
   cartCogs: number;
+  parkedOrders: ParkedOrder[];
+  isQueueDrawerOpen: boolean;
+  setIsQueueDrawerOpen: (open: boolean) => void;
+  parkCurrentCart: (params?: {
+    queueTag?: string;
+    notes?: string;
+    redeemLoyaltyPoints?: boolean;
+    giftCardCode?: string;
+  }) => ParkedOrder | null;
+  recallParkedOrder: (parkedOrderId: string) => ParkedOrder | null;
+  discardParkedOrder: (
+    parkedOrderId: string,
+    managerPin: string
+  ) => { success: boolean; error?: string };
 
   // Checkout & Transactions
   orders: Order[];
@@ -364,6 +515,7 @@ interface PaySyncContextType {
   syncSingleOfflineItem: (id: string) => Promise<void>;
   simulateOfflineQueuedTransaction: (paymentMethod?: PaymentMethod) => void;
   syncToast: string | null;
+  dismissSyncToast: () => void;
 
   // Modals & Drawers
   onboardingModalOpen: boolean;
@@ -510,6 +662,12 @@ interface PaySyncContextType {
   countryProfile: CountryProfile;
   regionalTax: RegionalTaxConfig;
   setCountryProfile: (country: CountryCode) => void;
+  exchangeRates: Record<ForeignTenderCurrencyCode, number>;
+  updateExchangeRate: (currency: ForeignTenderCurrencyCode, ratePerUsd: number) => void;
+  getExchangeRateForTender: (
+    tenderCurrency: ForeignTenderCurrencyCode,
+    customOverrideRate?: number
+  ) => number;
   activeAdapters: PaymentAdapter[];
   togglePaymentAdapter: (adapterId: string, enabled: boolean) => void;
   paymentAdapterSettings: Record<string, PaymentAdapterSettings>;
@@ -573,10 +731,31 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (window.location.pathname === '/app/dashboard/settings/team-roles') {
         return 'team_roles';
       }
+      if (window.location.pathname === '/onboarding') {
+        return 'onboarding';
+      }
+      if (window.location.pathname === '/app/admin') {
+        return 'superadmin';
+      }
+      if (window.location.pathname.startsWith('/app/agent')) {
+        return 'agent_portal';
+      }
+      if (window.location.pathname === '/app/dashboard/admin/agents') {
+        return 'admin_agents';
+      }
+      if (
+        window.location.pathname === '/app/billing' ||
+        window.location.pathname === '/app/dashboard/settings/billing'
+      ) {
+        return 'billing';
+      }
       if (window.location.pathname.startsWith('/app/dashboard')) {
         return 'shifts_hub';
       }
-      if (window.location.pathname === '/app/pos') {
+      if (
+        window.location.pathname === '/app/pos' ||
+        window.location.pathname === '/app/pos/queue'
+      ) {
         return 'cashier';
       }
       if (window.location.pathname === '/') {
@@ -585,6 +764,74 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     return 'landing';
   });
+
+  // SaaS Subscription Billing & Guard Banner
+  const [publishedPlans, setPublishedPlans] = useState<PublishedSubscriptionPlan[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem(PUBLISHED_PLANS_STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed;
+          }
+        }
+      } catch {}
+    }
+    return DEFAULT_PUBLISHED_SUBSCRIPTION_PLANS;
+  });
+
+  const [subscription, setSubscription] = useState<SubscriptionDetails>(INITIAL_SUBSCRIPTION);
+  const [subscriptionGuardBanner, setSubscriptionGuardBanner] = useState<string | null>(null);
+  const [saasInvoices, setSaasInvoices] = useState<SaaSInvoice[]>(INITIAL_SAAS_INVOICES);
+  const [demoBookings, setDemoBookings] = useState<
+    Array<{
+      id: string;
+      fullName: string;
+      businessName: string;
+      phoneNumber: string;
+      branchesCount: string;
+      preferredDateTime: string;
+      createdAt: string;
+    }>
+  >([]);
+
+  const updateSubscriptionState = (updates: Partial<SubscriptionDetails>) => {
+    setSubscription((prev) => {
+      const nextTier = updates.tier || prev.tier;
+      const plan = SUBSCRIPTION_PLANS[nextTier];
+      const next = {
+        ...prev,
+        ...updates,
+        monthlyPrice: updates.monthlyPrice ?? plan.monthlyPrice,
+        terminalsIncluded: updates.terminalsIncluded ?? plan.terminalsIncluded,
+        branchesIncluded: updates.branchesIncluded ?? plan.branchesIncluded,
+      };
+      if (next.status === 'active' || next.status === 'trial') {
+        setSubscriptionGuardBanner(null);
+      }
+      return next;
+    });
+  };
+
+  const bookLiveDemo = (booking: {
+    fullName: string;
+    businessName: string;
+    phoneNumber: string;
+    branchesCount: string;
+    preferredDateTime: string;
+  }) => {
+    const newEntry = {
+      id: `demo-${Date.now()}`,
+      ...booking,
+      createdAt: new Date().toISOString(),
+    };
+    setDemoBookings((prev) => [newEntry, ...prev]);
+    setSyncToast(
+      `Demo booked for ${booking.businessName}! Internal retail success team notified via WhatsApp.`
+    );
+    setTimeout(() => setSyncToast(null), 4000);
+  };
 
   const setActiveModule = (mod: ActiveModule) => {
     if (currentUser?.role === 'cashier') {
@@ -602,9 +849,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (typeof window !== 'undefined') {
       const path = window.location.pathname;
       if (
+        path === '/login' ||
+        path === '/admin/login' ||
+        path === '/register' ||
+        path === '/onboarding' ||
         path === '/app/login' ||
         path === '/app/signup' ||
         path === '/app/forgot-password' ||
+        path === '/app/billing' ||
+        path === '/app/admin' ||
+        path === '/app/agent' ||
+        path === '/app/agent/dashboard' ||
+        path === '/app/agent/leads' ||
+        path === '/app/agent/earnings' ||
+        path === '/app/dashboard/admin/agents' ||
+        path === '/app/dashboard/settings/billing' ||
         path === '/app/dashboard/branches' ||
         path === '/app/dashboard/settings/business-profile' ||
         path === '/app/dashboard/settings/branches' ||
@@ -656,6 +915,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCurrentRoute(route);
     if (module) {
       setActiveModule(module);
+    } else if (route === '/onboarding') {
+      setActiveModule('onboarding');
+    } else if (route === '/app/admin') {
+      setActiveModule('superadmin');
     } else if (route === '/app/dashboard/branches' || route === '/app/dashboard/settings/branches') {
       setActiveModule('branches_hub');
     } else if (route === '/app/dashboard/settings/business-profile') {
@@ -679,8 +942,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveModule('regional_setup');
     } else if (route === '/app/dashboard/settings/team-roles') {
       setActiveModule('team_roles');
-    } else if (route === '/app/pos') {
+    } else if (route === '/app/billing' || route === '/app/dashboard/settings/billing') {
+      setActiveModule('billing');
+    } else if (route === '/app/dashboard/admin/agents') {
+      setActiveModule('admin_agents');
+    } else if (route.startsWith('/app/agent')) {
+      setActiveModule('agent_portal');
+    } else if (route === '/app/pos' || route === '/app/pos/queue') {
       setActiveModule('cashier');
+      if (route === '/app/pos/queue') {
+        setIsQueueDrawerOpen(true);
+      }
     }
   };
 
@@ -690,9 +962,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (
         [
           '/',
+          '/login',
+          '/admin/login',
+          '/register',
+          '/onboarding',
           '/app/login',
           '/app/signup',
           '/app/forgot-password',
+          '/app/billing',
+          '/app/admin',
+          '/app/agent',
+          '/app/agent/dashboard',
+          '/app/agent/leads',
+          '/app/agent/earnings',
+          '/app/dashboard/admin/agents',
+          '/app/dashboard/settings/billing',
           '/app/dashboard',
           '/app/dashboard/branches',
           '/app/dashboard/settings/business-profile',
@@ -702,6 +986,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/dashboard/campaigns',
           '/app/dashboard/ai-sentinel',
           '/app/pos',
+          '/app/pos/queue',
           '/app/dashboard/settings/bank-accounts',
           '/app/dashboard/settings/hardware',
           '/app/dashboard/settings/regional-setup',
@@ -709,7 +994,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ].includes(path)
       ) {
         setCurrentRouteState(path);
-        if (path === '/app/dashboard/branches' || path === '/app/dashboard/settings/branches') {
+        if (path === '/onboarding') {
+          setActiveModule('onboarding');
+        } else if (path === '/app/admin') {
+          setActiveModule('superadmin');
+        } else if (path === '/app/dashboard/branches' || path === '/app/dashboard/settings/branches') {
           setActiveModule('branches_hub');
         } else if (path === '/app/dashboard/settings/business-profile') {
           setActiveModule('business_profile');
@@ -729,8 +1018,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setActiveModule('regional_setup');
         } else if (path === '/app/dashboard/settings/team-roles') {
           setActiveModule('team_roles');
-        } else if (path === '/app/pos') {
+        } else if (path === '/app/billing' || path === '/app/dashboard/settings/billing') {
+          setActiveModule('billing');
+        } else if (path === '/app/dashboard/admin/agents') {
+          setActiveModule('admin_agents');
+        } else if (path.startsWith('/app/agent')) {
+          setActiveModule('agent_portal');
+        } else if (path === '/app/pos' || path === '/app/pos/queue') {
           setActiveModule('cashier');
+          if (path === '/app/pos/queue') {
+            setIsQueueDrawerOpen(true);
+          }
         }
       }
     };
@@ -754,9 +1052,121 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     onCancel: () => void;
   } | null>(null);
 
-  // SaaS Subscription Billing
-  const [subscription, setSubscription] = useState<SubscriptionDetails>(INITIAL_SUBSCRIPTION);
-  const [saasInvoices, setSaasInvoices] = useState<SaaSInvoice[]>(INITIAL_SAAS_INVOICES);
+  // Sales Agent & Referral Partner Portal State
+  const [salesAgents, setSalesAgents] = useState<SalesAgentRecord[]>(INITIAL_SALES_AGENTS);
+  const [activeAgentId, setActiveAgentId] = useState<string>(INITIAL_SALES_AGENTS[0].id);
+  const [authenticatedAgentId, setAuthenticatedAgentId] = useState<string | null>(null);
+  const [agentLeadLogs, setAgentLeadLogs] = useState<AgentLeadLogRecord[]>(INITIAL_AGENT_LEADS);
+  const [agentCommissions, setAgentCommissions] = useState<AgentCommissionRecord[]>(
+    INITIAL_AGENT_COMMISSIONS
+  );
+  const [capturedReferralCode, setCapturedReferralCodeState] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const fromUrl = extractReferralCodeFromUrl(window.location.search);
+      if (fromUrl) {
+        try {
+          sessionStorage.setItem(REFERRAL_SESSION_STORAGE_KEY, fromUrl);
+        } catch {}
+        return fromUrl;
+      }
+      try {
+        return sessionStorage.getItem(REFERRAL_SESSION_STORAGE_KEY) || 'AGENT-LEKKI-04';
+      } catch {}
+    }
+    return 'AGENT-LEKKI-04';
+  });
+
+  const setCapturedReferralCode = (code: string) => {
+    const clean = code.trim().toUpperCase();
+    setCapturedReferralCodeState(clean);
+    if (typeof window !== 'undefined') {
+      try {
+        if (clean) {
+          sessionStorage.setItem(REFERRAL_SESSION_STORAGE_KEY, clean);
+        } else {
+          sessionStorage.removeItem(REFERRAL_SESSION_STORAGE_KEY);
+        }
+      } catch {}
+    }
+  };
+
+  const activeSalesAgent =
+    salesAgents.find((a) => a.id === activeAgentId) || salesAgents[0] || INITIAL_SALES_AGENTS[0];
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const fromUrl = extractReferralCodeFromUrl(window.location.search);
+    if (fromUrl) {
+      setCapturedReferralCode(fromUrl);
+    }
+
+    fetch('/api/agents/snapshot')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !data.success) return;
+        if (Array.isArray(data.agents) && data.agents.length > 0) {
+          setSalesAgents(
+            data.agents.map((a: any) => ({
+              id: a.id,
+              userId: a.userId || a.user_id || null,
+              fullName: a.fullName || a.full_name || 'Field Agent',
+              phoneNumber: a.phoneNumber || a.phone_number || '',
+              email: a.email || '',
+              referralCode: a.referralCode || a.referral_code || 'AGENT-LEKKI-04',
+              tier: a.tier || 'scout',
+              bankName: a.bankName || a.bank_name || 'Moniepoint MFB',
+              accountNumber: a.accountNumber || a.account_number || '8140928371',
+              accountName: a.accountName || a.account_name || 'PAYSYNC AGENT',
+              isActive: a.isActive ?? a.is_active ?? true,
+              createdAt: a.createdAt || a.created_at || new Date().toISOString(),
+            }))
+          );
+        }
+        if (Array.isArray(data.leads) && data.leads.length > 0) {
+          setAgentLeadLogs(
+            data.leads.map((l: any) => ({
+              id: l.id,
+              agentId: l.agentId || l.agent_id,
+              storeName: l.storeName || l.store_name,
+              businessType: l.businessType || l.business_type || 'supermarket',
+              contactPerson: l.contactPerson || l.contact_person || 'Store Manager',
+              phoneNumber: l.phoneNumber || l.phone_number || '',
+              address: l.address || '',
+              demoStatus: l.demoStatus || l.demo_status || 'visited',
+              notes: l.notes || '',
+              storePhotoUrl: l.storePhotoUrl || l.store_photo_url || '/icon.svg',
+              createdAt: l.createdAt || l.created_at || new Date().toISOString(),
+            }))
+          );
+        }
+        if (Array.isArray(data.commissions) && data.commissions.length > 0) {
+          setAgentCommissions((prev) => {
+            const dbMapped: AgentCommissionRecord[] = data.commissions.map((c: any) => ({
+              id: c.id,
+              agentId: c.agentId || c.agent_id,
+              orgId: c.orgId || c.org_id,
+              storeName:
+                prev.find((p) => p.id === c.id)?.storeName ||
+                c.subscriptionTier ||
+                c.subscription_tier ||
+                'Referred Store',
+              subscriptionTier: c.subscriptionTier || c.subscription_tier || 'Pro Plan',
+              revenueType: c.revenueType || c.revenue_type || 'month_1_saas',
+              grossAmount: Number(c.grossAmount ?? c.gross_amount ?? 15000),
+              commissionPercentage: Number(
+                c.commissionPercentage ?? c.commission_percentage ?? 50
+              ),
+              commissionEarned: Number(c.commissionEarned ?? c.commission_earned ?? 7500),
+              payoutStatus: c.payoutStatus || c.payout_status || 'pending_7day_hold',
+              paidAt: c.paidAt || c.paid_at || null,
+              createdAt: c.createdAt || c.created_at || new Date().toISOString(),
+            }));
+            return dbMapped;
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Inventory & Stock
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
@@ -1769,6 +2179,39 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const activeCurrency = countryProfile.currency;
   const regionalTax = countryProfile.tax;
 
+  const [exchangeRates, setExchangeRates] = useState<Record<ForeignTenderCurrencyCode, number>>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('paysyncos_exchange_rates_v1');
+        if (saved) {
+          return { ...DEFAULT_EXCHANGE_RATES_MAP, ...JSON.parse(saved) };
+        }
+      } catch {}
+    }
+    return DEFAULT_EXCHANGE_RATES_MAP;
+  });
+
+  const updateExchangeRate = (currency: ForeignTenderCurrencyCode, ratePerUsd: number) => {
+    if (typeof ratePerUsd !== 'number' || ratePerUsd <= 0) return;
+    setExchangeRates((prev) => {
+      const next = { ...prev, [currency]: ratePerUsd };
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('paysyncos_exchange_rates_v1', JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+    setSyncToast(`✓ Updated FX Reference Rate for ${currency}: 1 USD = ${ratePerUsd.toLocaleString()} ${currency}`);
+  };
+
+  const getExchangeRateForTender = (
+    tenderCurrency: ForeignTenderCurrencyCode,
+    customOverrideRate?: number
+  ): number => {
+    return getCrossExchangeRate(activeCurrency, tenderCurrency, exchangeRates, customOverrideRate);
+  };
+
   const [paymentAdapterSettings, setPaymentAdapterSettings] = useState<Record<string, PaymentAdapterSettings>>(() => {
     const initialSettings: Record<string, PaymentAdapterSettings> = {};
     ALL_PAYMENT_ADAPTERS.forEach((adapter) => {
@@ -1795,6 +2238,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const setCountryProfile = (country: CountryCode) => {
     setSelectedCountry(country);
     const profile = COUNTRY_PROFILES[country];
+    setCurrentTenant((prev) => ({
+      ...prev,
+      baseCurrency: profile.currency,
+      countryCode: profile.iso3Code || country,
+    }));
     setSyncToast(
       `Switched merchant profile to ${profile.flag} ${profile.name} (${profile.currency} ${profile.symbol}) • ${profile.tax.name} ${profile.tax.ratePercent}%`
     );
@@ -1984,6 +2432,175 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const clearCart = () => setCart([]);
   const toggleVat = () => setIsVatApplied((prev) => !prev);
+
+  // POS Multi-Customer Queue (Park & Recall Orders / "Tabs")
+  const [isQueueDrawerOpen, setIsQueueDrawerOpen] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.location.pathname === '/app/pos/queue'
+  );
+
+  const [parkedOrders, setParkedOrders] = useState<ParkedOrder[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem(PARKED_ORDERS_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+    }
+    return [
+      createParkedOrder({
+        queueTag: 'Customer #3 - Red Jacket',
+        items: [
+          { product: INITIAL_PRODUCTS[2], quantity: 2, unitType: 'single' },
+          { product: INITIAL_PRODUCTS[4], quantity: 1, unitType: 'single' },
+        ],
+        subtotal: INITIAL_PRODUCTS[2].price * 2 + INITIAL_PRODUCTS[4].price,
+        vatAmount: Math.round((INITIAL_PRODUCTS[2].price * 2 + INITIAL_PRODUCTS[4].price) * 0.075),
+        totalAmount: Math.round((INITIAL_PRODUCTS[2].price * 2 + INITIAL_PRODUCTS[4].price) * 1.075),
+        isVatApplied: true,
+        orderType: 'retail',
+        baseCurrency: 'NGN',
+        branchId: 'ikeja',
+        cashierName: 'Blessing Okon',
+        notes: 'Went back to aisle 4 to pick olive oil',
+        now: Date.now() - 1000 * 60 * 6,
+      }),
+      createParkedOrder({
+        queueTag: 'Table 4 - Family Dine-In',
+        items: [
+          { product: INITIAL_PRODUCTS[1], quantity: 3, unitType: 'single' },
+        ],
+        subtotal: INITIAL_PRODUCTS[1].price * 3,
+        vatAmount: Math.round(INITIAL_PRODUCTS[1].price * 3 * 0.075),
+        totalAmount: Math.round(INITIAL_PRODUCTS[1].price * 3 * 1.075),
+        isVatApplied: true,
+        orderType: 'dine_in',
+        baseCurrency: 'NGN',
+        branchId: 'ikeja',
+        cashierName: 'Blessing Okon',
+        notes: 'Waiting for card holder to arrive',
+        now: Date.now() - 1000 * 60 * 14,
+      }),
+    ];
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(PARKED_ORDERS_STORAGE_KEY, JSON.stringify(parkedOrders));
+      } catch {}
+    }
+  }, [parkedOrders]);
+
+  const parkCurrentCart = (params?: {
+    queueTag?: string;
+    notes?: string;
+    redeemLoyaltyPoints?: boolean;
+    giftCardCode?: string;
+  }): ParkedOrder | null => {
+    if (cart.length === 0) {
+      setSyncToast('Cannot park an empty cart. Add at least 1 item first.');
+      return null;
+    }
+
+    const parked = createParkedOrder({
+      queueTag: params?.queueTag,
+      notes: params?.notes,
+      items: cart,
+      subtotal: cartSubtotal,
+      vatAmount: cartVat,
+      totalAmount: cartTotal,
+      isVatApplied,
+      orderType: activeOrderType,
+      customerId: selectedPosCustomer?.id,
+      customerName: selectedPosCustomer?.fullName,
+      customerPhone: selectedPosCustomer?.phoneNumber,
+      redeemLoyaltyPoints: params?.redeemLoyaltyPoints,
+      giftCardCode: params?.giftCardCode,
+      baseCurrency: activeCurrency,
+      branchId: activeBranchId,
+      cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon',
+    });
+
+    setParkedOrders((prev) => [parked, ...prev]);
+    setCart([]);
+    setSelectedPosCustomer(null);
+    setSyncToast(
+      `✓ Order Parked: "${parked.queueTag}" (${parked.itemCount} items • ${formatCurrency(
+        parked.totalAmount,
+        activeCurrency
+      )}) saved to queue.`
+    );
+    speakAlert(`Order parked for ${parked.queueTag}. Register cleared for next customer.`);
+    return parked;
+  };
+
+  const recallParkedOrder = (parkedOrderId: string): ParkedOrder | null => {
+    const { recalledOrder, remainingQueue } = recallParkedOrderFromQueue(
+      parkedOrders,
+      parkedOrderId
+    );
+    if (!recalledOrder) {
+      setSyncToast('Parked order not found in active queue.');
+      return null;
+    }
+
+    setParkedOrders(remainingQueue);
+    setCart(recalledOrder.items);
+    setIsVatApplied(recalledOrder.isVatApplied);
+    setActiveOrderType(recalledOrder.orderType);
+
+    if (recalledOrder.customerId) {
+      const matchedCustomer =
+        customers.find((c) => c.id === recalledOrder.customerId) || null;
+      setSelectedPosCustomer(matchedCustomer);
+    } else {
+      setSelectedPosCustomer(null);
+    }
+
+    setIsQueueDrawerOpen(false);
+    setSyncToast(
+      `✓ Recalled Order: "${recalledOrder.queueTag}" (${recalledOrder.itemCount} items) restored to active POS register.`
+    );
+    speakAlert(`Order recalled for ${recalledOrder.queueTag}.`);
+    return recalledOrder;
+  };
+
+  const discardParkedOrder = (
+    parkedOrderId: string,
+    managerPin: string
+  ): { success: boolean; error?: string } => {
+    const validStaffPins = staffMembers
+      .filter((s) => s.role === 'owner' || s.role === 'manager' || s.role === 'supervisor')
+      .map((s) => s.pin);
+    const allValidPins = Array.from(new Set([...validStaffPins, '4829', '1234', '9012']));
+
+    const result = discardParkedOrderWithPin(
+      parkedOrders,
+      parkedOrderId,
+      managerPin,
+      allValidPins
+    );
+
+    if (!result.success || !result.discardedOrder) {
+      return { success: false, error: result.error };
+    }
+
+    setParkedOrders(result.remainingQueue);
+    logSecurityAction({
+      actionType: 'cart_void',
+      authorizedBy: 'Manager PIN Verified',
+      cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon',
+      branchName: activeBranch.name,
+      details: `Discarded parked queue order "${result.discardedOrder.queueTag}" (${result.discardedOrder.itemCount} items)`,
+      amount: result.discardedOrder.totalAmount,
+    });
+    setSyncToast(
+      `✓ Discarded Parked Order: "${result.discardedOrder.queueTag}" removed with Manager PIN.`
+    );
+    return { success: true };
+  };
 
   // CHECKOUT COMPLETION (REACTIVE ACROSS ALL MODULES!)
   const completeCheckout = (newOrder: Order) => {
@@ -3798,6 +4415,112 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setTenants((prev) => prev.map((t) => (t.id === id ? { ...t, subscriptionTier: plan, status: 'Active' } : t)));
   };
 
+  // SUPER ADMIN MERCHANT SUBSCRIPTION & TIER MANAGEMENT
+  const superAdminChangeMerchantTier = (
+    merchantId: string,
+    change: SuperAdminTierChangeInput
+  ) => {
+    const target = tenants.find((t) => t.id === merchantId);
+    if (!target) return;
+
+    const { updatedTenant, syncedSubscriptionPatch } = applySuperAdminMerchantTierChange(
+      target,
+      change,
+      publishedPlans
+    );
+
+    setTenants((prev) => prev.map((t) => (t.id === merchantId ? updatedTenant : t)));
+
+    // If changing tier for the current active organization, synchronize billing state immediately
+    if (currentTenant.id === merchantId) {
+      setCurrentTenant(updatedTenant);
+      updateSubscriptionState(syncedSubscriptionPatch);
+    }
+
+    setSyncToast(
+      `Merchant ${updatedTenant.businessName} updated: Tier is now ${updatedTenant.subscriptionTier} (${updatedTenant.status}).`
+    );
+    speakAlert(`Merchant tier updated for ${updatedTenant.businessName}.`);
+  };
+
+  const superAdminUpdateMerchantDetails = (
+    merchantId: string,
+    updates: Parameters<typeof applySuperAdminMerchantDetailsUpdate>[1]
+  ) => {
+    const target = tenants.find((t) => t.id === merchantId);
+    if (!target) return;
+
+    const updated = applySuperAdminMerchantDetailsUpdate(target, updates);
+    setTenants((prev) => prev.map((t) => (t.id === merchantId ? updated : t)));
+
+    if (currentTenant.id === merchantId) {
+      setCurrentTenant(updated);
+    }
+
+    setSyncToast(`Store profile updated for ${updated.businessName}.`);
+  };
+
+  const superAdminDeleteMerchant = (merchantId: string) => {
+    const target = tenants.find((t) => t.id === merchantId);
+    if (!target) return;
+
+    setTenants((prev) => prev.filter((t) => t.id !== merchantId));
+    if (currentTenant.id === merchantId) {
+      const fallback = tenants.find((t) => t.id !== merchantId) || tenants[0];
+      if (fallback) setCurrentTenant(fallback);
+    }
+
+    setSyncToast(`Organization ${target.businessName} deactivated/deleted from platform.`);
+    speakAlert(`Merchant ${target.businessName} removed.`);
+  };
+
+  // DYNAMIC TIER PLAN PUBLISHING TOOL (SUPER ADMIN -> LIVE SYNC)
+  const updateDraftPlanInMemory = (
+    planId: DynamicPlanId,
+    updates: Partial<Omit<PublishedSubscriptionPlan, 'id' | 'featureFlags'>> & {
+      featureFlags?: Partial<PlanFeatureFlags>;
+    }
+  ) => {
+    setPublishedPlans((prev) => updateDraftSubscriptionPlan(prev, planId, updates));
+  };
+
+  const publishSubscriptionPlans = async (
+    updatedPlans: PublishedSubscriptionPlan[]
+  ): Promise<boolean> => {
+    setPublishedPlans(updatedPlans);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(PUBLISHED_PLANS_STORAGE_KEY, JSON.stringify(updatedPlans));
+      } catch {}
+    }
+
+    // Immediately synchronize the active merchant's subscription billing if on the matching tier
+    const activeTierPlan = updatedPlans.find(
+      (p) => p.tierKey === subscription.tier
+    );
+    if (activeTierPlan) {
+      setSubscription((prev) => ({
+        ...prev,
+        monthlyPrice: activeTierPlan.monthlyPriceNgn,
+        branchesIncluded: activeTierPlan.maxBranchesAllowed,
+        terminalsIncluded: activeTierPlan.maxCashierLogins,
+      }));
+    }
+
+    // Persist to server / Supabase endpoint if available
+    try {
+      await fetch('/api/admin/subscription-plans/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plans: updatedPlans }),
+      }).catch(() => {});
+    } catch {}
+
+    setSyncToast('Live Pricing Published! Landing page & in-app billing updated instantly.');
+    speakAlert('Subscription plans published to live platform.');
+    return true;
+  };
+
   // OFFLINE TOGGLE & FLUSH SYNC (MODULE 10 + PaySyncOS_LocalVault_v1 IndexedDB Outbox)
   const syncOfflineQueueWithNibss = async (): Promise<number> => {
     const syncTime = Date.now();
@@ -4065,7 +4788,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // AUTHENTICATION & SESSION HANDLERS
-  const login = (credentials: { emailOrPhone: string; password: string }): boolean => {
+  const login = (credentials: {
+    emailOrPhone: string;
+    password: string;
+    destination?: 'dashboard' | 'pos';
+  }): boolean => {
     const query = credentials.emailOrPhone.trim().toLowerCase();
     const matched = staffMembers.find(
       (s) => s.email.toLowerCase() === query || s.phone.includes(query)
@@ -4084,7 +4811,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       : {
           id: 'stf-custom',
-          name: 'Store Manager',
+          name: 'Chief Emeka Okafor',
           role: 'owner',
           email: credentials.emailOrPhone,
           phone: '08012345678',
@@ -4094,10 +4821,71 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         };
 
     setCurrentUser(user);
+    setAuthenticatedAgentId(null);
     setIsAuthenticated(true);
-    navigateTo('/app/dashboard', 'cashier');
+    if (user.role === 'cashier' || credentials.destination === 'pos') {
+      navigateTo('/app/pos', 'cashier');
+    } else {
+      navigateTo('/app/dashboard', 'owner');
+    }
     speakAlert(`Welcome back, ${user.name}`);
     return true;
+  };
+
+  const loginAsInternalSuperAdmin = (
+    email: string,
+    _password: string
+  ): { success: boolean; error?: string } => {
+    const validation = validateInternalSuperAdminLogin(email);
+    if (!validation.allowed) {
+      return {
+        success: false,
+        error:
+          validation.errorMessage ||
+          'Team Portal login is strictly restricted to internal @paysyncos.com staff emails.',
+      };
+    }
+
+    setCurrentUser({
+      id: 'stf-internal-admin',
+      name: 'PaySyncOS Internal Admin',
+      role: 'paysyncos_internal_admin',
+      email: validation.normalizedEmail,
+      phone: '08090001111',
+      storeName: 'PaySyncOS Platform HQ',
+      branchId: 'ikeja',
+      branchName: 'Platform Operations HQ',
+    });
+    setAuthenticatedAgentId(null);
+    setIsAuthenticated(true);
+    navigateTo('/app/admin', 'superadmin');
+    speakAlert('Authenticated as PaySyncOS Internal Super Admin.');
+    return { success: true };
+  };
+
+  const loginAsSalesAgent = (
+    emailOrCode: string,
+    _password?: string
+  ): SalesAgentRecord | null => {
+    const matchedAgent = authenticateFieldAgentCredentials(emailOrCode, salesAgents);
+    if (!matchedAgent) return null;
+
+    setActiveAgentId(matchedAgent.id);
+    setAuthenticatedAgentId(matchedAgent.id);
+    setCurrentUser({
+      id: `agent-usr-${matchedAgent.id}`,
+      name: matchedAgent.fullName,
+      role: 'sales_agent',
+      email: matchedAgent.email,
+      phone: matchedAgent.phoneNumber,
+      storeName: 'PaySyncOS Partner Network',
+      branchId: 'ikeja',
+      branchName: `Field Rep (${matchedAgent.referralCode})`,
+    });
+    setIsAuthenticated(true);
+    navigateTo('/app/agent/dashboard', 'agent_portal');
+    speakAlert(`Signed in as Field Sales Partner ${matchedAgent.fullName}.`);
+    return matchedAgent;
   };
 
   const signup = (merchantData: {
@@ -4107,6 +4895,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     email: string;
     password: string;
     branchLocation: string;
+    referralCode?: string;
   }) => {
     const newTenant: TenantMerchant = {
       id: `ten-${Date.now()}`,
@@ -4126,6 +4915,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     addTenant(newTenant);
     setCurrentTenant(newTenant);
 
+    const effectiveRef = (merchantData.referralCode || capturedReferralCode || '').trim().toUpperCase();
+    if (effectiveRef) {
+      setCapturedReferralCode(effectiveRef);
+      const matchedAgent = salesAgents.find(
+        (a) => a.referralCode.toUpperCase() === effectiveRef
+      );
+      if (matchedAgent && typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem(REFERRED_AGENT_ID_STORAGE_KEY, matchedAgent.id);
+        } catch {}
+      }
+    }
+
     const newUser: AuthUser = {
       id: `stf-owner-${Date.now()}`,
       name: merchantData.fullName,
@@ -4138,8 +4940,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     setCurrentUser(newUser);
     setIsAuthenticated(true);
-    navigateTo('/app/dashboard', 'cashier');
-    speakAlert(`Merchant registration successful! Welcome to PaySync POS, ${merchantData.fullName}`);
+    // Automatically start 14-Day Full-Access Free Trial and redirect to Onboarding Wizard (/onboarding)
+    setSubscription({
+      tier: 'Growth',
+      status: 'trial',
+      expiresAt: Date.now() + 14 * 24 * 60 * 60 * 1000,
+      monthlyPrice: 15000,
+      terminalsIncluded: 6,
+      branchesIncluded: 5,
+      autoRenew: true,
+    });
+    setSubscriptionGuardBanner(null);
+    navigateTo('/onboarding', 'onboarding');
+    speakAlert(`14-Day Free Trial activated! Welcome to PaySyncOS, ${merchantData.fullName}`);
   };
 
   const logout = () => {
@@ -4155,8 +4968,40 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return true;
   };
 
-  const loginWithDemoAccount = (role: 'owner' | 'supervisor' | 'cashier') => {
-    if (role === 'owner') {
+  const loginWithDemoAccount = (
+    role: 'owner' | 'supervisor' | 'cashier' | 'sales_agent' | 'paysyncos_internal_admin'
+  ) => {
+    if (role === 'paysyncos_internal_admin') {
+      setCurrentUser({
+        id: 'stf-internal-admin',
+        name: 'PaySyncOS Internal Admin',
+        role: 'paysyncos_internal_admin',
+        email: 'admin@paysyncos.africa',
+        phone: '08090001111',
+        storeName: 'PaySyncOS Platform HQ',
+        branchId: 'ikeja',
+        branchName: 'Platform Operations HQ',
+      });
+      setIsAuthenticated(true);
+      navigateTo('/app/admin', 'superadmin');
+      speakAlert('Authenticated as PaySyncOS Internal Super Admin.');
+    } else if (role === 'sales_agent') {
+      setCurrentUser({
+        id: 'agent-usr-77777777-7777-4777-8777-777777777701',
+        name: 'Tunde Bakare',
+        role: 'sales_agent',
+        email: 'tunde.bakare@paysyncos.africa',
+        phone: '+234 803 441 9082',
+        storeName: 'PaySyncOS Partner Network',
+        branchId: 'ikeja',
+        branchName: 'Field Rep (AGENT-LEKKI-04)',
+      });
+      setActiveAgentId('77777777-7777-4777-8777-777777777701');
+      setAuthenticatedAgentId('77777777-7777-4777-8777-777777777701');
+      setIsAuthenticated(true);
+      navigateTo('/app/agent/dashboard', 'agent_portal');
+      speakAlert('Logged in as Field Sales Partner: Tunde Bakare');
+    } else if (role === 'owner') {
       setCurrentUser({
         id: 'stf-4',
         name: 'Chief Emeka Okafor',
@@ -4284,8 +5129,261 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSupervisorModalState(null);
   };
 
+  // SALES AGENT & PARTNER PORTAL HANDLERS
+  const logFieldAgentLead = async (lead: {
+    agentId?: string;
+    storeName: string;
+    businessType: BusinessVerticalType | string;
+    contactPerson: string;
+    phoneNumber: string;
+    address: string;
+    demoStatus: AgentDemoStatus;
+    notes: string;
+    storePhotoUrl?: string;
+  }): Promise<AgentLeadLogRecord> => {
+    const resolvedAgentId = lead.agentId || activeAgentId || INITIAL_SALES_AGENTS[0].id;
+    const optimisticLead: AgentLeadLogRecord = {
+      id: `lead-${Date.now()}`,
+      agentId: resolvedAgentId,
+      storeName: lead.storeName.trim(),
+      businessType: lead.businessType,
+      contactPerson: lead.contactPerson.trim(),
+      phoneNumber: lead.phoneNumber.trim(),
+      address: lead.address.trim(),
+      demoStatus: lead.demoStatus,
+      notes: lead.notes.trim(),
+      storePhotoUrl: lead.storePhotoUrl || '/icon.svg',
+      createdAt: new Date().toISOString(),
+    };
+
+    setAgentLeadLogs((prev) => [optimisticLead, ...prev]);
+
+    try {
+      const res = await fetch('/api/agents/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agentId: resolvedAgentId,
+          storeName: optimisticLead.storeName,
+          businessType: optimisticLead.businessType,
+          contactPerson: optimisticLead.contactPerson,
+          phoneNumber: optimisticLead.phoneNumber,
+          address: optimisticLead.address,
+          demoStatus: optimisticLead.demoStatus,
+          notes: optimisticLead.notes,
+          storePhotoUrl: optimisticLead.storePhotoUrl,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.lead?.id) {
+          setAgentLeadLogs((prev) =>
+            prev.map((l) => (l.id === optimisticLead.id ? { ...l, id: data.lead.id } : l))
+          );
+        }
+      }
+    } catch {}
+
+    setSyncToast(`Field lead "${optimisticLead.storeName}" logged to agent pipeline.`);
+    setTimeout(() => setSyncToast(null), 3500);
+    return optimisticLead;
+  };
+
+  const updateAgentBankDetails = async (params: {
+    agentId: string;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    tier?: SalesAgentTier;
+  }) => {
+    setSalesAgents((prev) =>
+      prev.map((a) =>
+        a.id === params.agentId
+          ? {
+              ...a,
+              bankName: params.bankName.trim(),
+              accountNumber: params.accountNumber.trim().slice(0, 10),
+              accountName: params.accountName.trim().toUpperCase(),
+              tier: params.tier || a.tier,
+            }
+          : a
+      )
+    );
+
+    try {
+      await fetch(`/api/agents/${params.agentId}/bank`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+    } catch {}
+
+    setSyncToast('Friday commission payout bank account updated.');
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  const registerNewSalesAgent = async (params: {
+    fullName: string;
+    phoneNumber: string;
+    email: string;
+    referralCode: string;
+    tier: SalesAgentTier;
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+  }): Promise<SalesAgentRecord> => {
+    const cleanRef = params.referralCode.trim().toUpperCase().slice(0, 20);
+    const optimisticAgent: SalesAgentRecord = {
+      id: `agent-${Date.now()}`,
+      userId: null,
+      fullName: params.fullName.trim(),
+      phoneNumber: params.phoneNumber.trim(),
+      email: params.email.trim(),
+      referralCode: cleanRef,
+      tier: params.tier,
+      bankName: params.bankName.trim(),
+      accountNumber: params.accountNumber.trim().slice(0, 10),
+      accountName: params.accountName.trim().toUpperCase(),
+      isActive: true,
+      sevenDayRetentionRate: 100,
+      createdAt: new Date().toISOString(),
+    };
+
+    setSalesAgents((prev) => [optimisticAgent, ...prev]);
+
+    try {
+      const res = await fetch('/api/agents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.agent?.id) {
+          setSalesAgents((prev) =>
+            prev.map((a) => (a.id === optimisticAgent.id ? { ...a, id: data.agent.id } : a))
+          );
+        }
+      }
+    } catch {}
+
+    setSyncToast(`Partner agent ${optimisticAgent.fullName} (${cleanRef}) registered.`);
+    setTimeout(() => setSyncToast(null), 3500);
+    return optimisticAgent;
+  };
+
+  const triggerReferralCommission = async (params: {
+    referralCode?: string;
+    storeName?: string;
+    subscriptionTierLabel: string;
+    revenueType: CommissionRevenueType;
+    grossAmount: number;
+  }): Promise<AgentCommissionRecord | null> => {
+    const codeToMatch = (params.referralCode || capturedReferralCode || 'AGENT-LEKKI-04')
+      .trim()
+      .toUpperCase();
+    const matchedAgent =
+      salesAgents.find((a) => a.referralCode.toUpperCase() === codeToMatch) ||
+      salesAgents[0] ||
+      INITIAL_SALES_AGENTS[0];
+
+    if (!matchedAgent) return null;
+
+    if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.setItem(REFERRED_AGENT_ID_STORAGE_KEY, matchedAgent.id);
+      } catch {}
+    }
+
+    const calc = calculateAgentCommission({
+      grossAmount: params.grossAmount,
+      revenueType: params.revenueType,
+      agentTier: matchedAgent.tier,
+    });
+
+    const newComm: AgentCommissionRecord = {
+      id: `comm-${Date.now()}`,
+      agentId: matchedAgent.id,
+      orgId: '11111111-1111-4111-8111-111111111111',
+      storeName: params.storeName || currentTenant.businessName,
+      subscriptionTier: params.subscriptionTierLabel,
+      revenueType: params.revenueType,
+      grossAmount: calc.grossAmount,
+      commissionPercentage: calc.commissionPercentage,
+      commissionEarned: calc.commissionEarned,
+      payoutStatus: 'pending_7day_hold',
+      paidAt: null,
+      createdAt: new Date().toISOString(),
+    };
+
+    setAgentCommissions((prev) => [newComm, ...prev]);
+
+    try {
+      const res = await fetch('/api/agents/commissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agentId: matchedAgent.id,
+          orgId: '11111111-1111-4111-8111-111111111111',
+          subscriptionTier: params.subscriptionTierLabel,
+          revenueType: params.revenueType,
+          grossAmount: calc.grossAmount,
+          commissionPercentage: calc.commissionPercentage,
+          commissionEarned: calc.commissionEarned,
+          payoutStatus: 'pending_7day_hold',
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.commission?.id) {
+          setAgentCommissions((prev) =>
+            prev.map((c) => (c.id === newComm.id ? { ...c, id: data.commission.id } : c))
+          );
+        }
+      }
+    } catch {}
+
+    setSyncToast(
+      `Referral commission of ₦${calc.commissionEarned.toLocaleString()} credited to ${matchedAgent.referralCode} (Pending 7-Day Hold).`
+    );
+    setTimeout(() => setSyncToast(null), 4000);
+    return newComm;
+  };
+
+  const approveBatchAgentPayouts = async (commissionIds?: string[]): Promise<number> => {
+    const nowIso = new Date().toISOString();
+    let clearedCount = 0;
+
+    setAgentCommissions((prev) => {
+      const targetSet =
+        commissionIds && commissionIds.length > 0 ? new Set(commissionIds) : null;
+      for (const c of prev) {
+        const isTargeted = targetSet ? targetSet.has(c.id) : true;
+        if (
+          isTargeted &&
+          (c.payoutStatus === 'pending_7day_hold' || c.payoutStatus === 'approved_ready')
+        ) {
+          clearedCount++;
+        }
+      }
+      return approveAndMarkCommissionsPaid(prev, commissionIds, nowIso);
+    });
+
+    try {
+      await fetch('/api/agents/commissions/payout-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ commissionIds }),
+      });
+    } catch {}
+
+    setSyncToast(`Approved & marked ${clearedCount} agent commission payout(s) as Paid Out.`);
+    setTimeout(() => setSyncToast(null), 4000);
+    return clearedCount;
+  };
+
   // SAAS BILLING ACTIONS
-  const renewWithMonnifyTransfer = (tier: SubscriptionTier) => {
+  const renewWithMonnifyTransfer = (tier: SubscriptionTier, referralCodeOverride?: string) => {
     const plan = SUBSCRIPTION_PLANS[tier];
     const { newExpiry } = calculateSubscriptionExtension(subscription.expiresAt, 30);
     setSubscription((prev) => ({
@@ -4313,12 +5411,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     setSaasInvoices((prev) => [newInvoice, ...prev]);
+
+    const refToUse = (referralCodeOverride ?? capturedReferralCode).trim();
+    if (refToUse) {
+      triggerReferralCommission({
+        referralCode: refToUse,
+        storeName: currentTenant.businessName,
+        subscriptionTierLabel: `${tier} Plan (₦${plan.monthlyPrice.toLocaleString()})`,
+        revenueType: 'month_1_saas',
+        grossAmount: plan.monthlyPrice,
+      });
+    }
+
     speakAlert(`Subscription renewed successfully via Monnify Transfer! ${tier} plan extended by 30 days.`);
   };
 
   const renewWithCard = (
     tier: SubscriptionTier,
-    cardDetails: { cardNumber: string; expiry: string; cvv: string; cardholderName: string }
+    cardDetails: { cardNumber: string; expiry: string; cvv: string; cardholderName: string },
+    referralCodeOverride?: string
   ) => {
     const plan = SUBSCRIPTION_PLANS[tier];
     const { newExpiry } = calculateSubscriptionExtension(subscription.expiresAt, 30);
@@ -4347,6 +5458,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     setSaasInvoices((prev) => [newInvoice, ...prev]);
+
+    const refToUse = (referralCodeOverride ?? capturedReferralCode).trim();
+    if (refToUse) {
+      triggerReferralCommission({
+        referralCode: refToUse,
+        storeName: currentTenant.businessName,
+        subscriptionTierLabel: `${tier} Plan (₦${plan.monthlyPrice.toLocaleString()})`,
+        revenueType: 'month_1_saas',
+        grossAmount: plan.monthlyPrice,
+      });
+    }
+
     speakAlert(`Card payment of ${formatNaira(plan.monthlyPrice)} successful via OPay gateway! ${tier} plan extended.`);
   };
 
@@ -4360,6 +5483,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setCurrentUser,
         isAuthenticated,
         login,
+        loginAsInternalSuperAdmin,
+        loginAsSalesAgent,
+        authenticatedAgentId,
+        setAuthenticatedAgentId,
         signup,
         logout,
         resetPassword,
@@ -4375,9 +5502,27 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         requestSupervisorAuthorization,
         closeSupervisorModal,
         subscription,
+        updateSubscriptionState,
+        subscriptionGuardBanner,
+        setSubscriptionGuardBanner,
         saasInvoices,
         renewWithMonnifyTransfer,
         renewWithCard,
+        demoBookings,
+        bookLiveDemo,
+        salesAgents,
+        activeAgentId,
+        setActiveAgentId,
+        activeSalesAgent,
+        agentLeadLogs,
+        agentCommissions,
+        capturedReferralCode,
+        setCapturedReferralCode,
+        logFieldAgentLead,
+        updateAgentBankDetails,
+        registerNewSalesAgent,
+        triggerReferralCommission,
+        approveBatchAgentPayouts,
         activeModule,
         setActiveModule,
         currentTenant,
@@ -4386,6 +5531,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addTenant,
         updateTenantStatus,
         extendTenantSubscription,
+        superAdminChangeMerchantTier,
+        superAdminUpdateMerchantDetails,
+        superAdminDeleteMerchant,
+        publishedPlans,
+        publishSubscriptionPlans,
+        updateDraftPlanInMemory,
         products,
         addProduct,
         updateProduct,
@@ -4406,6 +5557,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         cartVat,
         cartTotal,
         cartCogs,
+        parkedOrders,
+        isQueueDrawerOpen,
+        setIsQueueDrawerOpen,
+        parkCurrentCart,
+        recallParkedOrder,
+        discardParkedOrder,
         orders,
         completeCheckout,
         transfers,
@@ -4462,6 +5619,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         syncSingleOfflineItem,
         simulateOfflineQueuedTransaction,
         syncToast,
+        dismissSyncToast: () => setSyncToast(null),
         onboardingModalOpen,
         setOnboardingModalOpen,
         receiptModalOrder,
@@ -4523,6 +5681,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         countryProfile,
         regionalTax,
         setCountryProfile,
+        exchangeRates,
+        updateExchangeRate,
+        getExchangeRateForTender,
         activeAdapters,
         togglePaymentAdapter,
         paymentAdapterSettings,

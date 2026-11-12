@@ -1,6 +1,6 @@
 {
   "name": "SettleFlow Nigeria - Retail POS & Payment Reconciliation",
-  "description": "Production-grade Nigerian retail POS and payment reconciliation platform with instant Moniepoint POS push, OPay POS, live NIBSS transfer listener, and net-settlement auditing.",
+  "description": "Protect your store from stock shrinkage and transfer fraud. PaySyncOS powers supermarkets, pharmacies, boutiques, and QSRs with shift bank tracking, offline PWA POS, and offline expiry guardrails.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

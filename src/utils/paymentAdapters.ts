@@ -3,18 +3,21 @@
  * Supports: Nigeria (NG), Kenya (KE), Ghana (GH), and Global (GLOBAL)
  */
 
-export type CountryCode = 'NG' | 'KE' | 'GH' | 'GLOBAL';
-export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'USD';
+import { formatCurrency as formatDynamicCurrency } from './currency';
+
+export type CountryCode = 'NG' | 'KE' | 'GH' | 'ZA' | 'UK' | 'EU' | 'GLOBAL';
+export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'ZAR' | 'USD' | 'EUR' | 'GBP';
 
 export interface RegionalTaxConfig {
-  name: string; // e.g. "FIRS VAT", "KRA VAT", "GRA VAT", "Sales Tax"
-  ratePercent: number; // e.g. 7.5, 16.0, 15.0, 8.25
+  name: string; // e.g. "FIRS VAT", "KRA VAT", "GRA VAT", "SARS VAT", "HMRC VAT", "EU VAT", "Sales Tax"
+  ratePercent: number; // e.g. 7.5, 16.0, 15.0, 15.0, 20.0, 19.0, 8.25
   regulator: string;
   isInclusive: boolean;
 }
 
 export interface CountryProfile {
   code: CountryCode;
+  iso3Code?: string; // e.g. 'NGA', 'KEN', 'GHA', 'ZAF', 'GBR', 'EUR', 'USA'
   name: string;
   currency: CurrencyCode;
   symbol: string;
@@ -29,6 +32,7 @@ export interface CountryProfile {
 export const COUNTRY_PROFILES: Record<CountryCode, CountryProfile> = {
   NG: {
     code: 'NG',
+    iso3Code: 'NGA',
     name: 'Nigeria',
     currency: 'NGN',
     symbol: '₦',
@@ -53,6 +57,7 @@ export const COUNTRY_PROFILES: Record<CountryCode, CountryProfile> = {
   },
   KE: {
     code: 'KE',
+    iso3Code: 'KEN',
     name: 'Kenya',
     currency: 'KES',
     symbol: 'KSh',
@@ -70,6 +75,7 @@ export const COUNTRY_PROFILES: Record<CountryCode, CountryProfile> = {
   },
   GH: {
     code: 'GH',
+    iso3Code: 'GHA',
     name: 'Ghana',
     currency: 'GHS',
     symbol: 'GH₵',
@@ -85,12 +91,67 @@ export const COUNTRY_PROFILES: Record<CountryCode, CountryProfile> = {
     },
     defaultAdapters: ['mtn_momo', 'telecel_cash', 'ghipss_instant', 'cash'],
   },
+  ZA: {
+    code: 'ZA',
+    iso3Code: 'ZAF',
+    name: 'South Africa',
+    currency: 'ZAR',
+    symbol: 'R',
+    flag: '🇿🇦',
+    phonePrefix: '+27',
+    phonePlaceholder: '0821234567',
+    locale: 'en-ZA',
+    tax: {
+      name: 'SARS VAT',
+      ratePercent: 15.0,
+      regulator: 'South African Revenue Service (SARS)',
+      isInclusive: false,
+    },
+    defaultAdapters: ['stripe_card', 'wire_ach', 'cash'],
+  },
+  UK: {
+    code: 'UK',
+    iso3Code: 'GBR',
+    name: 'United Kingdom',
+    currency: 'GBP',
+    symbol: '£',
+    flag: '🇬🇧',
+    phonePrefix: '+44',
+    phonePlaceholder: '7700900077',
+    locale: 'en-GB',
+    tax: {
+      name: 'HMRC VAT',
+      ratePercent: 20.0,
+      regulator: 'HM Revenue & Customs (UK)',
+      isInclusive: false,
+    },
+    defaultAdapters: ['stripe_card', 'wire_ach', 'cash'],
+  },
+  EU: {
+    code: 'EU',
+    iso3Code: 'EUR',
+    name: 'European Union (Euro)',
+    currency: 'EUR',
+    symbol: '€',
+    flag: '🇪🇺',
+    phonePrefix: '+353',
+    phonePlaceholder: '851234567',
+    locale: 'en-IE',
+    tax: {
+      name: 'EU VAT',
+      ratePercent: 19.0,
+      regulator: 'European Union Tax Directorate',
+      isInclusive: false,
+    },
+    defaultAdapters: ['stripe_card', 'wire_ach', 'cash'],
+  },
   GLOBAL: {
     code: 'GLOBAL',
+    iso3Code: 'USA',
     name: 'Global / US Dollar',
     currency: 'USD',
     symbol: '$',
-    flag: '🌐',
+    flag: '🇺🇸',
     phonePrefix: '+1',
     phonePlaceholder: '2025550143',
     locale: 'en-US',
@@ -106,35 +167,14 @@ export const COUNTRY_PROFILES: Record<CountryCode, CountryProfile> = {
 
 /**
  * Universal Currency Formatter
- * Supports NGN, KES, GHS, and USD with clean decimal or integer display
+ * Supports NGN, KES, GHS, ZAR, USD, EUR, and GBP via Intl.NumberFormat
  */
 export function formatCurrency(
   amount: number,
   currency: CurrencyCode = 'NGN',
   locale?: string
 ): string {
-  if (typeof amount !== 'number' || isNaN(amount)) {
-    const symbol =
-      currency === 'NGN' ? '₦' : currency === 'KES' ? 'KSh ' : currency === 'GHS' ? 'GH₵' : '$';
-    return `${symbol}0`;
-  }
-
-  const profile = Object.values(COUNTRY_PROFILES).find((p) => p.currency === currency);
-  const resolvedLocale = locale || profile?.locale || 'en-US';
-  const symbol = profile ? profile.symbol : currency === 'USD' ? '$' : '₦';
-
-  // For USD and GHS, show 2 decimal places if there are cents; for NGN/KES integer rounding is typical in POS
-  const needsDecimals = currency === 'USD' || currency === 'GHS' || amount % 1 !== 0;
-
-  const formattedNumber = Math.abs(amount).toLocaleString(resolvedLocale, {
-    minimumFractionDigits: needsDecimals ? 2 : 0,
-    maximumFractionDigits: needsDecimals ? 2 : 0,
-  });
-
-  const sign = amount < 0 ? '-' : '';
-  const prefix = symbol.endsWith(' ') ? symbol : `${symbol} `;
-
-  return `${sign}${prefix.trim()}${currency === 'KES' ? ' ' : ''}${formattedNumber}`;
+  return formatDynamicCurrency(amount, currency, locale);
 }
 
 /**
@@ -700,11 +740,17 @@ export function getAdaptersForCountry(countryCode: CountryCode): PaymentAdapter[
   const profile = COUNTRY_PROFILES[countryCode];
   if (!profile) return [UNIVERSAL_CASH_ADAPTER];
 
+  const isGlobalRailCountry =
+    countryCode === 'GLOBAL' || countryCode === 'ZA' || countryCode === 'UK' || countryCode === 'EU';
+
   return ALL_PAYMENT_ADAPTERS.filter(
-    (a) => a.countryCode === countryCode || a.countryCode === 'ALL'
+    (a) =>
+      a.countryCode === countryCode ||
+      a.countryCode === 'ALL' ||
+      (isGlobalRailCountry && a.countryCode === 'GLOBAL')
   ).map((adapter) => {
-    // If it's universal cash, bind its currency to the country's currency
-    if (adapter.id === 'cash') {
+    // Bind currency to the active country's currency
+    if (adapter.id === 'cash' || isGlobalRailCountry) {
       return { ...adapter, currency: profile.currency };
     }
     return adapter;

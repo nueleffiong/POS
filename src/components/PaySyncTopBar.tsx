@@ -34,8 +34,11 @@ import {
   Menu,
   X,
   Printer,
+  Lock,
+  Compass,
 } from 'lucide-react';
 import { canAccessModule } from '../utils/rbacLogic';
+import { getTierFeatureEntitlements } from '../utils/routeAndTierGuardLogic';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export const PaySyncTopBar: React.FC = () => {
@@ -63,10 +66,15 @@ export const PaySyncTopBar: React.FC = () => {
     activeShiftSession,
     aiAutopilotInsights,
     businessVertical,
+    subscription,
+    parkedOrders,
+    setIsQueueDrawerOpen,
+    formatAmount,
   } = usePaySync();
 
+  const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
+
   const [audioActive, setAudioActiveState] = React.useState<boolean>(getAudioEnabled());
-  const [tenantDropdownOpen, setTenantDropdownOpen] = React.useState<boolean>(false);
   const [branchDropdownOpen, setBranchDropdownOpen] = React.useState<boolean>(false);
   const [userDropdownOpen, setUserDropdownOpen] = React.useState<boolean>(false);
   const [countryDropdownOpen, setCountryDropdownOpen] = React.useState<boolean>(false);
@@ -142,6 +150,7 @@ export const PaySyncTopBar: React.FC = () => {
     { id: 'team_roles', label: 'Team Roles & RBAC', shortLabel: 'Team', icon: <Users className="w-4 h-4 text-indigo-400" /> },
     { id: 'regional_setup', label: 'Regional Setup', shortLabel: 'Region', icon: <Globe className="w-4 h-4 text-emerald-400" /> },
     { id: 'billing', label: 'SaaS Billing', shortLabel: 'Billing', icon: <CreditCard className="w-4 h-4 text-emerald-400" /> },
+    { id: 'agent_portal', label: 'Sales Agent Portal', shortLabel: 'Agents', icon: <Users className="w-4 h-4 text-emerald-400" /> },
     { id: 'copilot', label: 'AI Copilot', shortLabel: 'Copilot', icon: <Bot className="w-4 h-4 text-blue-400" /> },
     { id: 'superadmin', label: 'SaaS Super Admin', shortLabel: 'Admin', icon: <ShieldAlert className="w-4 h-4 text-amber-400" /> },
   ];
@@ -175,6 +184,12 @@ export const PaySyncTopBar: React.FC = () => {
       navigateTo('/app/dashboard/settings/regional-setup', 'regional_setup');
     } else if (moduleId === 'team_roles') {
       navigateTo('/app/dashboard/settings/team-roles', 'team_roles');
+    } else if (moduleId === 'billing') {
+      navigateTo('/app/dashboard/settings/billing', 'billing');
+    } else if (moduleId === 'agent_portal') {
+      navigateTo('/app/agent/dashboard', 'agent_portal');
+    } else if (moduleId === 'admin_agents') {
+      navigateTo('/app/dashboard/admin/agents', 'admin_agents');
     } else if (moduleId === 'cashier') {
       navigateTo('/app/pos', 'cashier');
     } else if (moduleId === 'landing') {
@@ -187,60 +202,280 @@ export const PaySyncTopBar: React.FC = () => {
   return (
     <>
       <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-800 text-white shadow-md">
-        {/* Top Banner: Active Vertical, Branch Manager & Fast Action Controls */}
-        <div className="bg-slate-950 px-3 sm:px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80">
-          {/* Left: Active Store Vertical & Branch Manager in Charge */}
-          <div className="flex items-center gap-2 sm:gap-3 overflow-x-auto py-0.5 scrollbar-none text-[11px] max-w-full">
+        {/* Tier 1: Platform Command & Global Context Bar */}
+        <div className="bg-slate-950 px-3 sm:px-4 lg:px-6 py-2 text-xs flex items-center justify-between gap-3 border-b border-slate-800/80 w-full">
+          {/* Left: Brand Logo, Branch Switcher, Country Selector & Context Badges */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            {/* Brand Logo */}
+            <div
+              onClick={() => setActiveModule('landing')}
+              className="flex items-center gap-1.5 sm:gap-2 cursor-pointer hover:opacity-90 transition shrink-0"
+            >
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center font-extrabold text-white text-sm sm:text-base shadow-md shrink-0">
+                ₦
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="font-extrabold tracking-tight text-sm sm:text-base text-white">PaySync</span>
+                <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-400 px-1 py-0.2 rounded border border-blue-500/30">
+                  OS
+                </span>
+              </div>
+            </div>
+
+            {/* Persistent Branch Switcher Dropdown */}
+            <div className="relative min-w-0 shrink-0">
+              <button
+                type="button"
+                onClick={() => setBranchDropdownOpen(!branchDropdownOpen)}
+                className="flex items-center gap-1 sm:gap-1.5 bg-slate-800/90 hover:bg-slate-800 text-white text-xs font-semibold px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-slate-600 transition shadow-xs cursor-pointer max-w-full"
+                title="Switch active branch context"
+              >
+                <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span className="font-bold text-slate-100 max-w-[80px] sm:max-w-[140px] truncate">
+                  {activeBranchId === 'all' ? 'All Branches' : activeBranch.name.split(' (')[0]}
+                </span>
+                <span className="hidden md:inline text-[10px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 font-mono font-medium border border-blue-500/30 shrink-0">
+                  {activeBranchId === 'all' ? 'Consolidated' : activeBranch.code}
+                </span>
+                <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+              </button>
+
+              {branchDropdownOpen && (
+                <div className="absolute left-0 mt-1.5 w-72 sm:w-84 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 text-xs divide-y divide-slate-800">
+                  <div className="px-3 py-2 text-[10px] uppercase font-bold tracking-wider text-slate-400 flex items-center justify-between">
+                    <span>Switch Active Store Branch</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBranchDropdownOpen(false);
+                        navigateTo('/app/dashboard/settings/branches', 'branches_hub');
+                      }}
+                      className="text-blue-400 hover:text-blue-300 font-bold cursor-pointer"
+                    >
+                      + Add / Edit Branches
+                    </button>
+                  </div>
+
+                  <div className="py-1 max-h-72 overflow-y-auto">
+                    {!tierEntitlements.allowMultiBranchSwitching && (
+                      <div className="px-3 py-2 bg-amber-950/60 border-b border-amber-500/30 text-[11px] text-amber-300 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1 font-semibold">
+                          <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+                          <span>Lite Plan: 1 Branch Limit</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBranchDropdownOpen(false);
+                            navigateTo('/app/billing', 'billing');
+                          }}
+                          className="text-[10px] font-mono font-bold underline text-amber-200 hover:text-white cursor-pointer"
+                        >
+                          Upgrade to Pro →
+                        </button>
+                      </div>
+                    )}
+                    {branches.map((b, idx) => {
+                      const isSelected = activeBranchId === b.id;
+                      const isLockedByLiteTier = !tierEntitlements.allowMultiBranchSwitching && idx > 0;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            if (isLockedByLiteTier) {
+                              setBranchDropdownOpen(false);
+                              navigateTo('/app/billing', 'billing');
+                              return;
+                            }
+                            setActiveBranchId(b.id);
+                            setBranchDropdownOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2.5 flex items-start justify-between hover:bg-slate-800/80 transition cursor-pointer ${
+                            isSelected ? 'bg-blue-600/20 text-blue-300 font-bold' : 'text-slate-200'
+                          } ${isLockedByLiteTier ? 'opacity-60' : ''}`}
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-sm">📍</span>
+                              <span className="font-semibold text-white">{b.name}</span>
+                              {isLockedByLiteTier && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-mono uppercase">
+                                  <Lock className="w-2.5 h-2.5" /> Pro
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400 pl-4">{b.address}</div>
+                            <div className="text-[10px] text-blue-300 pl-4 font-medium">
+                              Manager: <strong>{b.managerName || 'Assigned'}</strong>
+                            </div>
+                          </div>
+                          {isSelected && <Check className="w-4 h-4 text-blue-400 shrink-0 mt-1" />}
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!tierEntitlements.allowMultiBranchSwitching) {
+                          setBranchDropdownOpen(false);
+                          navigateTo('/app/billing', 'billing');
+                          return;
+                        }
+                        setActiveBranchId('all');
+                        setBranchDropdownOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2.5 flex items-start justify-between hover:bg-slate-800/80 transition border-t border-slate-800 cursor-pointer ${
+                        activeBranchId === 'all' ? 'bg-blue-600/20 text-blue-300 font-bold' : 'text-slate-200'
+                      } ${!tierEntitlements.allowMultiBranchSwitching ? 'opacity-60' : ''}`}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <Globe className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span className="font-semibold text-white">🌐 All Branches (Consolidated)</span>
+                          {!tierEntitlements.allowMultiBranchSwitching && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-mono uppercase">
+                              <Lock className="w-2.5 h-2.5" /> Pro
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {activeBranchId === 'all' && <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-1" />}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Persistent Country / Regional Currency Switcher Dropdown */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setCountryDropdownOpen(!countryDropdownOpen)}
+                className="flex items-center gap-1.5 bg-slate-800/90 hover:bg-slate-800 text-white text-xs font-semibold px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-slate-600 transition shadow-xs cursor-pointer"
+                title="Switch Country Profile & Regional Payment Rails"
+              >
+                <span className="text-sm">{countryProfile.flag}</span>
+                <span className="font-bold text-slate-100 hidden sm:inline">{countryProfile.code}</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-mono font-medium border border-emerald-500/30 shrink-0">
+                  {countryProfile.symbol} {countryProfile.currency}
+                </span>
+                <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+              </button>
+
+              {countryDropdownOpen && (
+                <div className="absolute left-0 mt-1.5 w-76 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 text-xs divide-y divide-slate-800">
+                  <div className="px-3 py-2 text-[10px] uppercase font-bold tracking-wider text-slate-400 flex items-center justify-between">
+                    <span>Merchant Country & Tax Profile</span>
+                    <span className="text-emerald-400 font-mono text-[9px] uppercase">Multi-Region</span>
+                  </div>
+                  <div className="py-1">
+                    {(Object.keys(COUNTRY_PROFILES) as CountryCode[]).map((code) => {
+                      const profile = COUNTRY_PROFILES[code];
+                      const isSelected = selectedCountry === code;
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => {
+                            setCountryProfile(code);
+                            setCountryDropdownOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-800/80 transition cursor-pointer ${
+                            isSelected ? 'bg-emerald-600/20 text-emerald-300 font-bold' : 'text-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-base">{profile.flag}</span>
+                            <span className="font-semibold text-white">{profile.name}</span>
+                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-mono border border-slate-700">
+                              {profile.currency} ({profile.symbol})
+                            </span>
+                          </div>
+                          {isSelected && <Check className="w-4 h-4 text-emerald-400 shrink-0 ml-2" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Business Vertical Pill (hidden on narrow/standard screens to prevent crowding) */}
             <button
               type="button"
               onClick={() => navigateTo('/app/dashboard/settings/business-profile', 'business_profile')}
-              className="inline-flex items-center gap-1.5 bg-blue-950/90 border border-blue-500/40 px-2.5 py-0.5 rounded text-blue-300 font-bold shrink-0 cursor-pointer hover:bg-blue-900 transition"
+              className="hidden 2xl:inline-flex items-center gap-1.5 bg-blue-950/90 border border-blue-500/40 px-2.5 py-1 rounded-lg text-blue-300 font-bold shrink-0 cursor-pointer hover:bg-blue-900 transition"
               title="Switch Business Vertical or Configure Store Profile"
             >
-              <Building2 className="w-3 h-3 text-blue-400" />
+              <Building2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
               <span>{BUSINESS_VERTICAL_CONFIGS[businessVertical].label}</span>
             </button>
 
-            <div className="hidden sm:inline-flex items-center gap-1.5 bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 rounded text-slate-300 shrink-0">
-              <UserCheck className="w-3 h-3 text-emerald-400" />
+            {/* Branch Manager Badge (hidden on compact screens) */}
+            <div className="hidden 2xl:inline-flex items-center gap-1.5 bg-slate-900/90 border border-slate-800 px-2.5 py-1 rounded-lg text-slate-300 shrink-0 text-[11px]">
+              <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="text-slate-400">Manager:</span>
-              <span className="font-semibold text-white">
+              <span className="font-semibold text-white truncate max-w-[110px]">
                 {activeBranchId === 'all'
                   ? 'All Branch Managers'
                   : activeBranch.managerName || 'Assigned Manager'}
               </span>
-              {activeBranchId !== 'all' && activeBranch.managerPhone && (
-                <span className="text-slate-400 font-mono text-[10px] hidden md:inline">
-                  ({activeBranch.managerPhone})
-                </span>
-              )}
             </div>
           </div>
 
-          {/* Right: Shift Float & Network Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Right: Shift Float, Network Resilience, Profile & Mobile Controls */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 justify-end">
+            {/* POS Active Queue (Parked Orders) Indicator */}
+            <button
+              type="button"
+              onClick={() => {
+                navigateTo('/app/pos/queue', 'cashier');
+                setIsQueueDrawerOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/90 hover:bg-amber-900 border border-amber-500/50 text-amber-300 text-[11px] font-bold transition cursor-pointer font-mono tabular-nums shrink-0"
+              title="Open Parked Orders Queue Drawer (/app/pos/queue)"
+            >
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+              <span>Active Queue ({parkedOrders.length})</span>
+            </button>
+
             {/* Active Drawer Shift Status Pill */}
             {activeShiftSession && activeShiftSession.status === 'active' && (
               <button
                 type="button"
                 onClick={() => navigateTo('/app/pos', 'cashier')}
-                className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-900 transition cursor-pointer font-mono tabular-nums"
+                className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-900 transition cursor-pointer font-mono tabular-nums"
                 title="Active till drawer float initialized. Click to view POS till."
               >
-                <Coins className="w-3 h-3 text-emerald-400" />
-                <span>Float: ₦{activeShiftSession.startingFloat.toLocaleString()}</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <Coins className="w-3 h-3 text-emerald-400 shrink-0" />
+                <span>Float: {formatAmount(activeShiftSession.startingFloat)}</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
               </button>
             )}
 
+            {/* Onboarding Setup Wizard Button */}
+            <button
+              type="button"
+              onClick={() => navigateTo('/onboarding', 'onboarding')}
+              className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold transition cursor-pointer"
+              title="Open 4-Step Store Setup & Guided Tour Wizard"
+            >
+              <Compass className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+              <span>Setup Wizard</span>
+            </button>
+
             {/* Installable PWA Button */}
-            <PWAInstallButton />
+            <div className="hidden sm:block">
+              <PWAInstallButton />
+            </div>
 
             {/* Offline Mode Switch */}
             <button
               type="button"
               onClick={toggleOffline}
-              className={`flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md border transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
                 isOffline
                   ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30 ring-1 ring-amber-400/40'
                   : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
@@ -249,17 +484,17 @@ export const PaySyncTopBar: React.FC = () => {
             >
               {isOffline ? (
                 <>
-                  <WifiOff className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                  <WifiOff className="w-3.5 h-3.5 text-amber-400 animate-pulse shrink-0" />
                   <span className="hidden md:inline">Offline Sync</span>
                   {offlineQueue.length > 0 && (
-                    <span className="bg-amber-500 text-black text-[10px] px-1.5 py-0.2 rounded font-bold">
+                    <span className="bg-amber-500 text-black text-[10px] px-1.5 py-0.2 rounded font-bold shrink-0">
                       {offlineQueue.length}
                     </span>
                   )}
                 </>
               ) : (
                 <>
-                  <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+                  <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   <span className="hidden sm:inline">Online</span>
                 </>
               )}
@@ -269,87 +504,45 @@ export const PaySyncTopBar: React.FC = () => {
             <button
               type="button"
               onClick={toggleAudio}
-              className="hidden sm:flex items-center gap-1 text-[11px] text-slate-300 hover:text-white px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 transition cursor-pointer"
+              className="hidden xl:inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-white px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 transition cursor-pointer"
               title={audioActive ? 'Voice alerts active' : 'Voice alerts muted'}
             >
               {audioActive ? (
-                <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               ) : (
-                <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                <VolumeX className="w-3.5 h-3.5 text-rose-400 shrink-0" />
               )}
-              <span className="hidden md:inline">{audioActive ? 'Voice ON' : 'Voice OFF'}</span>
+              <span className="hidden 2xl:inline">{audioActive ? 'Voice ON' : 'Voice OFF'}</span>
             </button>
 
-            {/* Tenant Switcher Dropdown (Desktop) */}
-            <div className="relative hidden md:block">
-              <button
-                type="button"
-                onClick={() => setTenantDropdownOpen(!tenantDropdownOpen)}
-                className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium px-2.5 py-1 rounded border border-slate-700 transition cursor-pointer"
-              >
-                <span className="w-2 h-2 rounded-full bg-blue-400" />
-                <span className="max-w-[130px] truncate">{currentTenant.businessName}</span>
-                <ChevronDown className="w-3 h-3 text-slate-400" />
-              </button>
-
-              {tenantDropdownOpen && (
-                <div className="absolute right-0 mt-1 w-64 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl py-1 z-50 text-xs">
-                  <div className="px-3 py-1.5 border-b border-slate-800 text-[10px] uppercase font-bold text-slate-400">
-                    Switch Active Merchant Store
-                  </div>
-                  {tenants.map((tenant) => (
-                    <button
-                      key={tenant.id}
-                      type="button"
-                      onClick={() => {
-                        setCurrentTenant(tenant);
-                        setTenantDropdownOpen(false);
-                      }}
-                      className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-800 transition ${
-                        currentTenant.id === tenant.id ? 'bg-blue-600/20 text-blue-300 font-semibold' : 'text-slate-300'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-medium text-white">{tenant.businessName}</div>
-                        <div className="text-[10px] text-slate-400">{tenant.location}</div>
-                      </div>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                        {tenant.subscriptionTier}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             {/* User Role Switcher Dropdown */}
-            <div className="relative">
+            <div className="relative shrink-0">
               {isAuthenticated && currentUser ? (
                 <button
                   type="button"
                   onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                  className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium px-2 py-1 rounded border border-slate-700 transition cursor-pointer"
+                  className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-slate-700 transition cursor-pointer"
                 >
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span className="max-w-[90px] sm:max-w-[120px] truncate">{currentUser.name}</span>
-                  <span className="text-[9px] uppercase px-1 rounded bg-blue-600/30 text-blue-300 font-bold border border-blue-500/30">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="max-w-[75px] sm:max-w-[110px] truncate font-semibold">{currentUser.name}</span>
+                  <span className="text-[9px] uppercase px-1.5 py-0.2 rounded bg-blue-600/30 text-blue-300 font-bold border border-blue-500/30 shrink-0">
                     {currentUser.role}
                   </span>
-                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                  <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => navigateTo('/app/login')}
-                  className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-2.5 py-1 rounded transition cursor-pointer"
+                  className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
+                  <LogIn className="w-3.5 h-3.5 shrink-0" />
                   <span>Sign In</span>
                 </button>
               )}
 
               {userDropdownOpen && isAuthenticated && (
-                <div className="absolute right-0 mt-1 w-60 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl py-1 z-50 text-xs">
+                <div className="absolute right-0 mt-1.5 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1 z-50 text-xs">
                   <div className="px-3 py-1.5 border-b border-slate-800 text-[10px] uppercase font-bold text-slate-400">
                     Switch Active Role (RBAC Testing)
                   </div>
@@ -395,6 +588,34 @@ export const PaySyncTopBar: React.FC = () => {
                     </div>
                     <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">Cashier</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loginWithDemoAccount('sales_agent' as any);
+                      setUserDropdownOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-slate-800 flex items-center justify-between text-slate-200 cursor-pointer border-t border-slate-800/80"
+                  >
+                    <div>
+                      <div className="font-semibold text-emerald-300">Tunde Bakare</div>
+                      <div className="text-[10px] text-slate-400">Sales Agent • AGENT-LEKKI-04</div>
+                    </div>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">Agent</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loginWithDemoAccount('paysyncos_internal_admin');
+                      setUserDropdownOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-slate-800 flex items-center justify-between text-slate-200 cursor-pointer border-t border-slate-800/80"
+                  >
+                    <div>
+                      <div className="font-semibold text-amber-300">PaySyncOS Internal Admin</div>
+                      <div className="text-[10px] text-slate-400">Platform Super Admin Only</div>
+                    </div>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-600 text-white font-bold">Super Admin</span>
+                  </button>
                   <div className="border-t border-slate-800 mt-1 pt-1">
                     <button
                       type="button"
@@ -411,213 +632,54 @@ export const PaySyncTopBar: React.FC = () => {
                 </div>
               )}
             </div>
-          </div>
-        </div>
 
-        {/* Main Workspace Navigation Row */}
-        <div className="px-3 sm:px-4 py-2 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Left Section: Brand Logo & Branch Selector */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <div
-              onClick={() => setActiveModule('landing')}
-              className="flex items-center gap-2 cursor-pointer hover:opacity-90 transition shrink-0"
+            {/* Mobile & Tablet Modules Drawer Toggle (< lg) */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label="Toggle navigation menu"
+              className="lg:hidden flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold border border-slate-700 cursor-pointer shrink-0"
             >
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center font-extrabold text-white text-base shadow-md">
-                ₦
-              </div>
-              <div>
-                <div className="flex items-center gap-1">
-                  <span className="font-extrabold tracking-tight text-sm sm:text-base text-white">PaySync</span>
-                  <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-400 px-1.5 py-0.2 rounded border border-blue-500/30">
-                    OS
-                  </span>
-                </div>
-                <p className="text-[10px] text-slate-400 leading-none hidden sm:block">
-                  Multi-Vertical Retail & Hospitality OS
-                </p>
-              </div>
-            </div>
-
-            {/* Persistent Branch Switcher Dropdown */}
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => setBranchDropdownOpen(!branchDropdownOpen)}
-                className="flex items-center gap-1.5 bg-slate-800/90 hover:bg-slate-800 text-white text-xs font-semibold px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-slate-600 transition shadow-xs cursor-pointer"
-                title="Switch active branch context"
-              >
-                <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                <span className="font-bold text-slate-100 max-w-[90px] sm:max-w-[150px] truncate">
-                  {activeBranchId === 'all' ? 'All Branches' : activeBranch.name.split(' (')[0]}
-                </span>
-                <span className="hidden md:inline text-[10px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 font-mono font-medium border border-blue-500/30 shrink-0">
-                  {activeBranchId === 'all' ? 'Consolidated' : activeBranch.code}
-                </span>
-                <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
-              </button>
-
-              {branchDropdownOpen && (
-                <div className="absolute left-0 mt-1.5 w-72 sm:w-84 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 text-xs divide-y divide-slate-800">
-                  <div className="px-3 py-2 text-[10px] uppercase font-bold tracking-wider text-slate-400 flex items-center justify-between">
-                    <span>Switch Active Store Branch</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBranchDropdownOpen(false);
-                        navigateTo('/app/dashboard/settings/branches', 'branches_hub');
-                      }}
-                      className="text-blue-400 hover:text-blue-300 font-bold cursor-pointer"
-                    >
-                      + Add / Edit Branches
-                    </button>
-                  </div>
-
-                  <div className="py-1 max-h-72 overflow-y-auto">
-                    {branches.map((b) => {
-                      const isSelected = activeBranchId === b.id;
-                      return (
-                        <button
-                          key={b.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveBranchId(b.id);
-                            setBranchDropdownOpen(false);
-                          }}
-                          className={`w-full text-left px-3 py-2.5 flex items-start justify-between hover:bg-slate-800/80 transition cursor-pointer ${
-                            isSelected ? 'bg-blue-600/20 text-blue-300 font-bold' : 'text-slate-200'
-                          }`}
-                        >
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-sm">📍</span>
-                              <span className="font-semibold text-white">{b.name}</span>
-                            </div>
-                            <div className="text-[11px] text-slate-400 pl-4">{b.address}</div>
-                            <div className="text-[10px] text-blue-300 pl-4 font-medium">
-                              Manager: <strong>{b.managerName || 'Assigned'}</strong>
-                            </div>
-                          </div>
-                          {isSelected && <Check className="w-4 h-4 text-blue-400 shrink-0 mt-1" />}
-                        </button>
-                      );
-                    })}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveBranchId('all');
-                        setBranchDropdownOpen(false);
-                      }}
-                      className={`w-full text-left px-3 py-2.5 flex items-start justify-between hover:bg-slate-800/80 transition border-t border-slate-800 cursor-pointer ${
-                        activeBranchId === 'all' ? 'bg-blue-600/20 text-blue-300 font-bold' : 'text-slate-200'
-                      }`}
-                    >
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <Globe className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                          <span className="font-semibold text-white">🌐 All Branches (Consolidated)</span>
-                        </div>
-                      </div>
-                      {activeBranchId === 'all' && <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-1" />}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Country Switcher (Desktop) */}
-            <div className="relative hidden xl:block">
-              <button
-                type="button"
-                onClick={() => setCountryDropdownOpen(!countryDropdownOpen)}
-                className="flex items-center gap-1.5 bg-slate-800/90 hover:bg-slate-800 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-slate-600 transition shadow-xs cursor-pointer"
-                title="Switch Country Profile & Regional Payment Rails"
-              >
-                <span className="text-sm">{countryProfile.flag}</span>
-                <span className="font-bold text-slate-100">{countryProfile.code}</span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-mono font-medium border border-emerald-500/30 shrink-0">
-                  {countryProfile.symbol} {countryProfile.currency}
-                </span>
-                <ChevronDown className="w-3 h-3 text-slate-400" />
-              </button>
-
-              {countryDropdownOpen && (
-                <div className="absolute left-0 mt-1.5 w-76 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 text-xs divide-y divide-slate-800">
-                  <div className="px-3 py-2 text-[10px] uppercase font-bold tracking-wider text-slate-400 flex items-center justify-between">
-                    <span>Merchant Country & Tax Profile</span>
-                    <span className="text-emerald-400 font-mono text-[9px] uppercase">Multi-Region</span>
-                  </div>
-                  <div className="py-1">
-                    {(Object.keys(COUNTRY_PROFILES) as CountryCode[]).map((code) => {
-                      const profile = COUNTRY_PROFILES[code];
-                      const isSelected = selectedCountry === code;
-                      return (
-                        <button
-                          key={code}
-                          type="button"
-                          onClick={() => {
-                            setCountryProfile(code);
-                            setCountryDropdownOpen(false);
-                          }}
-                          className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-800/80 transition cursor-pointer ${
-                            isSelected ? 'bg-emerald-600/20 text-emerald-300 font-bold' : 'text-slate-200'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <span className="text-base">{profile.flag}</span>
-                            <span className="font-semibold text-white">{profile.name}</span>
-                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-mono border border-slate-700">
-                              {profile.currency} ({profile.symbol})
-                            </span>
-                          </div>
-                          {isSelected && <Check className="w-4 h-4 text-emerald-400 shrink-0 ml-2" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+              {mobileMenuOpen ? <X className="w-3.5 h-3.5 text-rose-400 shrink-0" /> : <Menu className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+              <span>Modules</span>
+            </button>
           </div>
-
-          {/* Desktop RBAC-Scoped Module Selector Pills (lg+) */}
-          <nav className="hidden lg:flex flex-1 min-w-0 items-center gap-1 overflow-x-auto py-1 scrollbar-none">
-            {visibleNavItems.map((item) => {
-              const isActive = activeModule === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleModuleNavigation(item.id)}
-                  className={`relative flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                  {item.badge !== undefined && (
-                    <span className="bg-rose-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full animate-pulse">
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Mobile & Tablet Menu Button (< lg) */}
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            aria-label="Toggle navigation menu"
-            className="lg:hidden flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold border border-slate-700 cursor-pointer shrink-0"
-          >
-            {mobileMenuOpen ? <X className="w-4 h-4 text-rose-400" /> : <Menu className="w-4 h-4 text-emerald-400" />}
-            <span>Modules</span>
-          </button>
         </div>
+
+        {/* Tier 2: Dedicated Desktop Module Navigation Ribbon (Desktop / Tablet lg+) */}
+        <nav
+          aria-label="Desktop Primary Navigation Ribbon"
+          className="hidden lg:flex items-center gap-2 px-3 sm:px-4 lg:px-6 py-2 bg-slate-900 border-b border-slate-800 text-white overflow-x-auto scrollbar-none w-full"
+        >
+          {visibleNavItems.map((item) => {
+            const isActive = activeModule === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleModuleNavigation(item.id)}
+                className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-blue-600 text-white shadow-xs font-bold'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                }`}
+              >
+                <span className="shrink-0">{item.icon}</span>
+                <span className="truncate">{item.label}</span>
+                {item.id === 'ai_sentinel' && !tierEntitlements.allowAiSentinel && (
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-mono uppercase shrink-0">
+                    <Lock className="w-2.5 h-2.5" /> Pro
+                  </span>
+                )}
+                {item.badge !== undefined && tierEntitlements.allowAiSentinel && (
+                  <span className="bg-rose-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full animate-pulse shrink-0">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
         {/* Mobile & Tablet Slide-Down Module Drawer (< lg) */}
         {mobileMenuOpen && (

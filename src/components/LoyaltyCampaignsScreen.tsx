@@ -98,9 +98,9 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
     .reduce((s, g) => s + g.currentBalance, 0);
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 pb-20">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 pb-28">
       {/* Header */}
-      <div className="bg-white border-b border-[#E2E8F0] px-6 py-4 sticky top-14 z-30">
+      <div className="relative bg-white border-b border-[#E2E8F0] px-4 sm:px-6 py-4">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
@@ -499,9 +499,9 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
             {/* Active Gift Cards Grid */}
             <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-3">
               <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
-                <h3 className="text-sm font-bold text-slate-900">Issued Gift Cards & Vouchers</h3>
+                <h3 className="text-sm font-bold text-slate-900">Issued Gift Cards &amp; Vouchers</h3>
                 <span className="text-[11px] font-mono text-slate-500">
-                  Redeemable at `/app/pos`
+                  Redeemable at Cashier POS Counter
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

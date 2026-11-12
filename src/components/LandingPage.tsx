@@ -27,20 +27,79 @@ import {
   Zap,
   Menu,
   X,
+  ChevronDown,
+  HelpCircle,
+  Lock,
+  LogIn,
+  Briefcase,
 } from 'lucide-react';
+import { SEOHead } from './SEOHead';
+import { PAYSYNCOS_FAQ_ITEMS } from '../utils/seoAndFaqSchema';
+import { formatNaira } from '../utils/reconciliation';
 
 export const LandingPage: React.FC = () => {
-  const { navigateTo, setBusinessVertical, businessVertical } = usePaySync();
+  const {
+    navigateTo,
+    setBusinessVertical,
+    businessVertical,
+    bookLiveDemo,
+    login,
+    loginAsSalesAgent,
+    loginWithDemoAccount,
+    publishedPlans,
+  } = usePaySync();
   const [previewVertical, setPreviewVertical] = useState<BusinessVerticalType>(businessVertical || 'supermarket');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [openFaqIndices, setOpenFaqIndices] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
+
+  // Sign-In Modal State
+  const [signInModalOpen, setSignInModalOpen] = useState(false);
+  const [signInTab, setSignInTab] = useState<'merchant' | 'agent'>('merchant');
+  const [signInEmail, setSignInEmail] = useState('accounts@ekomegasupermarket.ng');
+  const [signInPassword, setSignInPassword] = useState('password123');
+  const [signInDestination, setSignInDestination] = useState<'dashboard' | 'pos'>('dashboard');
+  const [signInError, setSignInError] = useState<string | null>(null);
+
+  // Demo Booking Modal & Form State
+  const [demoModalOpen, setDemoModalOpen] = useState(false);
+  const [demoFullName, setDemoFullName] = useState('');
+  const [demoStoreName, setDemoStoreName] = useState('');
+  const [demoPhone, setDemoPhone] = useState('');
+  const [demoBranchesCount, setDemoBranchesCount] = useState<'1' | '2–5' | '6+'>('2–5');
+  const [demoDateTime, setDemoDateTime] = useState('Tomorrow at 11:00 AM WAT');
+  const [demoBookedSuccess, setDemoBookedSuccess] = useState(false);
 
   const activeVerticalConfig = BUSINESS_VERTICAL_CONFIGS[previewVertical];
+
+  const toggleFaqIndex = (idx: number) => {
+    setOpenFaqIndices((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+    );
+  };
 
   const handleDeployClick = (selectedVertical?: BusinessVerticalType) => {
     if (selectedVertical) {
       setBusinessVertical(selectedVertical);
     }
-    navigateTo('/app/dashboard/branches', 'branches_hub');
+    navigateTo('/register');
+  };
+
+  const handleOpenDemoModal = () => {
+    setDemoBookedSuccess(false);
+    setDemoModalOpen(true);
+  };
+
+  const handleSubmitDemoBooking = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!demoFullName.trim() || !demoStoreName.trim() || !demoPhone.trim()) return;
+    bookLiveDemo({
+      fullName: demoFullName.trim(),
+      businessName: demoStoreName.trim(),
+      phoneNumber: demoPhone.trim(),
+      branchesCount: demoBranchesCount,
+      preferredDateTime: demoDateTime.trim() || 'Tomorrow at 11:00 AM WAT',
+    });
+    setDemoBookedSuccess(true);
   };
 
   const scrollToSection = (id: string) => {
@@ -59,8 +118,89 @@ export const LandingPage: React.FC = () => {
     { id: 'qsr_eatery', label: 'QSRs & Eateries', icon: <UtensilsCrossed className="w-3.5 h-3.5" /> },
   ];
 
+  // Dynamic Tier Plans synchronized from Supabase / Super Admin Pricing Manager
+  const litePlan = publishedPlans?.find((p) => p.id === 'lite') || {
+    id: 'lite',
+    tierKey: 'Starter' as const,
+    planName: 'Lite Plan (Starter)',
+    badgeText: 'LITE PLAN (STARTER)',
+    monthlyPriceNgn: 6500,
+    annualPriceNgn: 65000,
+    description: 'Ideal for single-branch neighborhood stores with up to 2 cashier logins and 300 SKUs.',
+    maxBranchesAllowed: 1,
+    maxCashierLogins: 2,
+    maxSkus: 300,
+    featureFlags: {
+      has_expiry_guardrails: false,
+      has_imei_tracking: false,
+      has_ai_sentinel: false,
+      has_multi_branch: false,
+    },
+    featuresList: [
+      '1 Branch & 2 Cashier Logins',
+      'Up to 300 SKUs & Bulk CSV Import',
+      'Bring Your Own POS Terminal (BYOT)',
+      '58mm/80mm Thermal Receipt Printing',
+    ],
+    updatedAtIso: '2026-11-11T00:00:00.000Z',
+  };
+
+  const proPlan = publishedPlans?.find((p) => p.id === 'pro') || {
+    id: 'pro',
+    tierKey: 'Growth' as const,
+    planName: 'Pro Plan',
+    badgeText: 'PRO PLAN • MOST POPULAR',
+    monthlyPriceNgn: 15000,
+    annualPriceNgn: 150000,
+    description: 'Unlocks multi-vertical inventory guardrails, AI Sentinel, and multi-branch switching.',
+    maxBranchesAllowed: 3,
+    maxCashierLogins: 10,
+    maxSkus: 5000,
+    featureFlags: {
+      has_expiry_guardrails: true,
+      has_imei_tracking: true,
+      has_ai_sentinel: true,
+      has_multi_branch: true,
+    },
+    featuresList: [
+      'Expiry Lockouts, IMEI Capture & Recipe BOM',
+      'AI Autopilot Sentinel & Anomaly Watchtower',
+      'Multi-Branch Switching & Isolated Branch SKUs',
+      'Points-Based Loyalty & Branded Gift Cards',
+    ],
+    popular: true,
+    updatedAtIso: '2026-11-11T00:00:00.000Z',
+  };
+
+  const enterprisePlan = publishedPlans?.find((p) => p.id === 'enterprise') || {
+    id: 'enterprise',
+    tierKey: 'Enterprise' as const,
+    planName: 'Enterprise Plan',
+    badgeText: 'ENTERPRISE TIER',
+    monthlyPriceNgn: 45000,
+    annualPriceNgn: 450000,
+    description: 'For retail chains requiring unlimited branches, white-glove CSV onboarding, and dedicated SLA.',
+    maxBranchesAllowed: 999,
+    maxCashierLogins: 999,
+    maxSkus: 99999,
+    featureFlags: {
+      has_expiry_guardrails: true,
+      has_imei_tracking: true,
+      has_ai_sentinel: true,
+      has_multi_branch: true,
+    },
+    featuresList: [
+      'Unlimited Branches & Cashiers',
+      'Full Multi-Vertical Guardrails (IMEI, Expiry, BOM)',
+      '24/7 AI Autopilot Sentinel & Variance Audits',
+      'Dedicated Retail Success & CSV Migration Engineer',
+    ],
+    updatedAtIso: '2026-11-11T00:00:00.000Z',
+  };
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] font-sans antialiased selection:bg-emerald-600 selection:text-white">
+      <SEOHead />
       {/* Top Global Telemetry Bar */}
       <div className="h-9 bg-[#0A0F1D] text-slate-300 border-b border-slate-800 px-4 flex items-center justify-between text-[11px] font-mono overflow-x-auto whitespace-nowrap">
         <div className="flex items-center gap-4">
@@ -83,7 +223,7 @@ export const LandingPage: React.FC = () => {
             onClick={() => navigateTo('/app/pos', 'cashier')}
             className="text-slate-300 hover:text-white underline cursor-pointer"
           >
-            Cashier POS (/app/pos)
+            Launch Cashier POS
           </button>
           <span className="text-slate-600">|</span>
           <button
@@ -91,7 +231,7 @@ export const LandingPage: React.FC = () => {
             onClick={() => navigateTo('/app/dashboard/settings/branches', 'branches_hub')}
             className="text-emerald-400 hover:text-emerald-300 font-bold cursor-pointer"
           >
-            Branch & Store Hub →
+            Branch &amp; Store Hub →
           </button>
         </div>
       </div>
@@ -143,7 +283,14 @@ export const LandingPage: React.FC = () => {
               onClick={() => scrollToSection('pricing')}
               className="hover:text-slate-900 transition cursor-pointer"
             >
-              Pricing (₦15k–₦25k)
+              Pricing (₦6.5k–₦45k)
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('faq')}
+              className="hover:text-slate-900 transition cursor-pointer"
+            >
+              FAQs
             </button>
             <button
               type="button"
@@ -157,18 +304,29 @@ export const LandingPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => navigateTo('/app/pos', 'cashier')}
-              className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition cursor-pointer hidden sm:inline-flex items-center gap-1.5"
+              onClick={() => {
+                setSignInError(null);
+                setSignInModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-900 text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
             >
-              <ShoppingCart className="w-3.5 h-3.5 text-slate-600" />
-              <span>Open Cashier POS</span>
+              <LogIn className="w-3.5 h-3.5 text-blue-600" />
+              <span>Sign In</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenDemoModal}
+              className="px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-bold transition cursor-pointer hidden sm:inline-flex items-center gap-1.5"
+            >
+              <Phone className="w-3.5 h-3.5 text-blue-700" />
+              <span>Book a Team Demo</span>
             </button>
             <button
               type="button"
               onClick={() => handleDeployClick()}
               className="px-3.5 sm:px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
             >
-              <span>Deploy PaySyncOS Free</span>
+              <span>Start 14-Day Free Trial</span>
               <ArrowRight className="w-3.5 h-3.5 text-emerald-400" />
             </button>
             <button
@@ -259,15 +417,16 @@ export const LandingPage: React.FC = () => {
                   onClick={() => handleDeployClick(previewVertical)}
                   className="px-6 py-3.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-sm font-bold transition cursor-pointer inline-flex items-center gap-2 shadow-sm"
                 >
-                  <span>Deploy PaySyncOS Free</span>
+                  <span>Start 14-Day Free Trial</span>
                   <ArrowRight className="w-4 h-4 text-emerald-400" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => scrollToSection('features')}
-                  className="px-5 py-3.5 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-[#E2E8F0] text-sm font-bold transition cursor-pointer inline-flex items-center gap-2"
+                  onClick={handleOpenDemoModal}
+                  className="px-5 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition cursor-pointer inline-flex items-center gap-2 shadow-xs"
                 >
-                  <span>Explore Architecture</span>
+                  <Phone className="w-4 h-4" />
+                  <span>Book a Team Demo</span>
                 </button>
                 <button
                   type="button"
@@ -717,93 +876,79 @@ export const LandingPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
-            {/* Tier 1: Starter */}
+            {/* Tier 1: Lite Plan */}
             <div className="p-6 rounded-2xl bg-white border border-[#E2E8F0] flex flex-col justify-between space-y-6">
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-1 rounded bg-slate-100 text-slate-800 border border-[#E2E8F0]">
-                    STARTER TIER
+                    {litePlan.planName.toUpperCase()}
                   </span>
-                  <span className="text-[11px] font-mono text-slate-500">Single Counter / Store</span>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    {litePlan.maxBranchesAllowed} Branch • {litePlan.maxSkus} SKUs
+                  </span>
                 </div>
                 <div>
                   <div className="text-3xl font-mono font-extrabold text-[#0F172A] tabular-nums">
-                    ₦15,000<span className="text-sm font-normal text-slate-500">/mo</span>
+                    {formatNaira(litePlan.monthlyPriceNgn)}
+                    <span className="text-sm font-normal text-slate-500">/mo</span>
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    Ideal for single-location pharmacies, boutiques, or neighborhood supermarkets.
+                    {litePlan.description}
                   </p>
                 </div>
                 <ul className="space-y-2.5 text-xs text-slate-700 font-medium pt-2 border-t border-[#E2E8F0]">
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span><strong>Unlimited Cashier Logins</strong> &amp; Shift Sessions</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span><strong>Bring Your Own POS Terminal (BYOT)</strong></span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Multi-Vertical Catalog &amp; Bulk CSV Import</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>POS Expired Item Lockout &amp; IMEI Capture</span>
-                  </li>
+                  {litePlan.featuresList.map((feature, idx) => (
+                    <li key={idx} className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>{feature}</span>
+                    </li>
+                  ))}
                 </ul>
               </div>
               <button
                 type="button"
-                onClick={() => handleDeployClick(previewVertical)}
+                onClick={() => navigateTo('/register')}
                 className="w-full py-3 px-4 rounded-xl bg-[#F8FAFC] hover:bg-slate-100 text-slate-900 border border-[#E2E8F0] font-bold text-xs transition cursor-pointer"
               >
-                Start with Starter (₦15,000/mo)
+                Start 14-Day Free Trial (Lite {formatNaira(litePlan.monthlyPriceNgn)}/mo)
               </button>
             </div>
 
-            {/* Tier 2: Growth */}
+            {/* Tier 2: Pro Plan */}
             <div className="p-6 rounded-2xl bg-[#0F172A] text-white border border-slate-800 flex flex-col justify-between space-y-6 shadow-lg">
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                    GROWTH TIER • MOST POPULAR
+                    {proPlan.planName.toUpperCase()} • MOST POPULAR
                   </span>
-                  <span className="text-[11px] font-mono text-slate-400">1–2 Branches</span>
+                  <span className="text-[11px] font-mono text-slate-400">
+                    Up to {proPlan.maxBranchesAllowed} Branches
+                  </span>
                 </div>
                 <div>
                   <div className="text-3xl font-mono font-extrabold text-white tabular-nums">
-                    ₦20,000<span className="text-sm font-normal text-slate-400">/mo per branch</span>
+                    {formatNaira(proPlan.monthlyPriceNgn)}
+                    <span className="text-sm font-normal text-slate-400">/mo</span>
                   </div>
                   <p className="text-xs text-slate-300 mt-1">
-                    Full loyalty &amp; gift card engine, shift bank vault binding, and branch manager controls.
+                    {proPlan.description}
                   </p>
                 </div>
                 <ul className="space-y-2.5 text-xs text-slate-200 font-medium pt-2 border-t border-slate-800">
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Unlimited Cashier Logins</strong> &amp; Supervisor PINs</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span><strong>Bring Your Own POS Terminal (BYOT)</strong></span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Points-Based Loyalty &amp; Branded Gift Cards</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>60-Day Expiry Clearance WhatsApp Campaigns</span>
-                  </li>
+                  {proPlan.featuresList.map((feature, idx) => (
+                    <li key={idx} className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{feature}</span>
+                    </li>
+                  ))}
                 </ul>
               </div>
               <button
                 type="button"
-                onClick={() => handleDeployClick(previewVertical)}
+                onClick={() => navigateTo('/register')}
                 className="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition cursor-pointer"
               >
-                Deploy Growth (₦20,000/mo per branch)
+                Start 14-Day Free Trial (Pro {formatNaira(proPlan.monthlyPriceNgn)}/mo)
               </button>
             </div>
 
@@ -812,51 +957,134 @@ export const LandingPage: React.FC = () => {
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200">
-                    ENTERPRISE TIER
+                    {enterprisePlan.planName.toUpperCase()}
                   </span>
-                  <span className="text-[11px] font-mono text-slate-500">3+ Branches</span>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    {enterprisePlan.maxBranchesAllowed > 50 ? 'Unlimited Branches' : `Up to ${enterprisePlan.maxBranchesAllowed} Branches`}
+                  </span>
                 </div>
                 <div>
                   <div className="text-3xl font-mono font-extrabold text-[#0F172A] tabular-nums">
-                    ₦25,000<span className="text-sm font-normal text-slate-500">/mo per branch</span>
+                    {formatNaira(enterprisePlan.monthlyPriceNgn)}
+                    <span className="text-sm font-normal text-slate-500">/mo</span>
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    For 3+ branches requiring isolated branch inventory, AI Autopilot Sentinel &amp; inter-branch transfers.
+                    {enterprisePlan.description}
                   </p>
                 </div>
                 <ul className="space-y-2.5 text-xs text-slate-700 font-medium pt-2 border-t border-[#E2E8F0]">
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span><strong>Unlimited Cashier Logins</strong> Across 3+ Branches</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span><strong>Bring Your Own POS Terminal (BYOT)</strong></span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Isolated Branch Inventory &amp; SKU Performance</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>24/7 AI Autopilot Sentinel &amp; Variance Audits</span>
-                  </li>
+                  {enterprisePlan.featuresList.map((feature, idx) => (
+                    <li key={idx} className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>{feature}</span>
+                    </li>
+                  ))}
                 </ul>
               </div>
               <button
                 type="button"
-                onClick={() => handleDeployClick(previewVertical)}
+                onClick={() => handleOpenDemoModal()}
                 className="w-full py-3 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-bold text-xs transition cursor-pointer"
               >
-                Deploy Enterprise (₦25,000/mo per branch)
+                Book Enterprise Demo ({formatNaira(enterprisePlan.monthlyPriceNgn)}/mo)
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* F. FINAL CONVERSION SECTION */}
-      <section className="py-16 bg-[#0F172A] text-white">
+      {/* F. FREQUENTLY ASKED QUESTIONS (AEO & SEO KNOWLEDGE BASE) */}
+      <section
+        id="faq"
+        aria-labelledby="faq-heading"
+        className="py-16 border-b border-[#E2E8F0] bg-white"
+      >
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-2.5 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-slate-100 text-slate-800 border border-[#E2E8F0]">
+                <HelpCircle className="w-3.5 h-3.5 text-blue-600" />
+                <span>Frequently Asked Questions • Retail &amp; Hospitality OS</span>
+              </div>
+              <h2
+                id="faq-heading"
+                className="text-2xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight"
+              >
+                Everything Store Owners Ask Before Deploying PaySyncOS
+              </h2>
+              <p className="text-sm text-slate-600">
+                Direct answers on BYOT POS hardware compatibility, offline PWA resilience, shift bank reconciliation, and multi-branch inventory protection.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenFaqIndices(
+                    openFaqIndices.length === PAYSYNCOS_FAQ_ITEMS.length
+                      ? [0]
+                      : PAYSYNCOS_FAQ_ITEMS.map((_, i) => i)
+                  )
+                }
+                className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-800 text-xs font-bold transition cursor-pointer"
+              >
+                {openFaqIndices.length === PAYSYNCOS_FAQ_ITEMS.length
+                  ? 'Collapse FAQs'
+                  : 'Expand All 7 FAQs'}
+              </button>
+            </div>
+          </div>
+
+          <dl className="space-y-3">
+            {PAYSYNCOS_FAQ_ITEMS.map((item, idx) => {
+              const isOpen = openFaqIndices.includes(idx);
+              return (
+                <div
+                  key={item.question}
+                  className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] overflow-hidden transition"
+                >
+                  <dt>
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => toggleFaqIndex(idx)}
+                      className="w-full px-5 py-4 text-left flex items-center justify-between gap-4 hover:bg-slate-100/70 transition cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-slate-600 shrink-0">
+                          Q{idx + 1}
+                        </span>
+                        <span className="text-sm sm:text-base font-bold text-[#0F172A]">
+                          {item.question}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="hidden sm:inline-block text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-emerald-700">
+                          {item.category}
+                        </span>
+                        <ChevronDown
+                          className={`w-4 h-4 text-slate-500 transition-transform ${
+                            isOpen ? 'rotate-180 text-slate-900' : ''
+                          }`}
+                        />
+                      </div>
+                    </button>
+                  </dt>
+                  {isOpen && (
+                    <dd className="px-5 pb-4 pt-1 border-t border-[#E2E8F0] bg-white text-xs sm:text-sm text-slate-700 leading-relaxed">
+                      {item.answer}
+                    </dd>
+                  )}
+                </div>
+              );
+            })}
+          </dl>
+        </div>
+      </section>
+
+      {/* G. FINAL CONVERSION & FOOTER DEMO CTA SECTION */}
+      <footer className="py-16 bg-[#0F172A] text-white border-t border-slate-800">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-slate-800 border border-slate-700 text-emerald-400 text-xs font-mono font-bold uppercase">
             <span>Multi-Branch • Multi-Vertical • Physical POS Ready</span>
@@ -873,8 +1101,16 @@ export const LandingPage: React.FC = () => {
               onClick={() => handleDeployClick()}
               className="px-7 py-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm transition cursor-pointer inline-flex items-center gap-2 shadow-lg"
             >
-              <span>Launch Your Store OS</span>
+              <span>Start 14-Day Free Trial</span>
               <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenDemoModal}
+              className="px-6 py-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm transition cursor-pointer inline-flex items-center gap-2 shadow-md"
+            >
+              <Phone className="w-4 h-4" />
+              <span>Book a Team Demo</span>
             </button>
             <button
               type="button"
@@ -885,8 +1121,378 @@ export const LandingPage: React.FC = () => {
               <span>Test Cashier POS Workspace</span>
             </button>
           </div>
+
+          {/* Discreet Sub-Footer with Merchant Sign-In, Sales Agent Portal, and Team Portal (/admin/login) */}
+          <div className="pt-8 mt-8 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
+            <div>
+              © {new Date().getFullYear()} PaySyncOS Retail &amp; Hospitality Technologies. All rights reserved.
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => navigateTo('/login')}
+                className="text-slate-400 hover:text-white transition cursor-pointer"
+              >
+                Merchant Sign In
+              </button>
+              <span className="text-slate-700">•</span>
+              <button
+                type="button"
+                onClick={() => navigateTo('/app/agent/dashboard', 'agent_portal')}
+                className="text-slate-400 hover:text-white transition cursor-pointer"
+              >
+                Sales Partner Portal
+              </button>
+              <span className="text-slate-700">•</span>
+              <button
+                type="button"
+                onClick={() => navigateTo('/admin/login')}
+                className="inline-flex items-center gap-1.5 text-slate-400 hover:text-amber-300 transition cursor-pointer font-mono text-[11px]"
+                title="PaySyncOS Internal Team & Super Admin Portal"
+              >
+                <Lock className="w-3 h-3" />
+                <span>Team Portal</span>
+              </button>
+            </div>
+          </div>
         </div>
-      </section>
+      </footer>
+
+      {/* MERCHANT & PARTNER SIGN-IN MODAL */}
+      {signInModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-5 bg-[#0F172A] text-white flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-mono font-bold uppercase text-emerald-400">
+                  PaySyncOS Authentication
+                </span>
+                <h3 className="text-base font-bold mt-0.5">Sign In to Your Store or Partner Account</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSignInModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs">
+              {/* Merchant vs Field Sales Agent Switcher */}
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignInTab('merchant');
+                    setSignInEmail('accounts@ekomegasupermarket.ng');
+                    setSignInError(null);
+                  }}
+                  className={`py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    signInTab === 'merchant'
+                      ? 'bg-[#0F172A] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Store className="w-3.5 h-3.5" />
+                  <span>Merchant / Cashier</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignInTab('agent');
+                    setSignInEmail('AGENT-LEKKI-04');
+                    setSignInError(null);
+                  }}
+                  className={`py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    signInTab === 'agent'
+                      ? 'bg-[#0F172A] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5" />
+                  <span>Field Sales Agent</span>
+                </button>
+              </div>
+
+              {signInError && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                  {signInError}
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSignInError(null);
+                  if (signInTab === 'agent') {
+                    const matched = loginAsSalesAgent(signInEmail, signInPassword);
+                    if (!matched) {
+                      setSignInError(
+                        'Agent not found. Try AGENT-LEKKI-04, AGENT-ABUJA-09, or AGENT-PHC-12.'
+                      );
+                      return;
+                    }
+                    setSignInModalOpen(false);
+                  } else {
+                    login({
+                      emailOrPhone: signInEmail,
+                      password: signInPassword,
+                      destination: signInDestination,
+                    });
+                    setSignInModalOpen(false);
+                  }
+                }}
+                className="space-y-3.5"
+              >
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {signInTab === 'agent' ? 'Agent Email or Referral Code *' : 'Email Address *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={signInEmail}
+                    onChange={(e) => setSignInEmail(e.target.value)}
+                    placeholder={
+                      signInTab === 'agent'
+                        ? 'e.g. AGENT-LEKKI-04'
+                        : 'e.g. accounts@ekomegasupermarket.ng'
+                    }
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Password *</label>
+                  <input
+                    type="password"
+                    required
+                    value={signInPassword}
+                    onChange={(e) => setSignInPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                {signInTab === 'merchant' && (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Open After Sign-In
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSignInDestination('dashboard')}
+                        className={`py-2 px-3 rounded-lg border font-bold transition cursor-pointer ${
+                          signInDestination === 'dashboard'
+                            ? 'bg-blue-50 border-blue-500 text-blue-900'
+                            : 'bg-[#F8FAFC] border-[#E2E8F0] text-slate-600'
+                        }`}
+                      >
+                        Branch Dashboard
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSignInDestination('pos')}
+                        className={`py-2 px-3 rounded-lg border font-bold transition cursor-pointer ${
+                          signInDestination === 'pos'
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                            : 'bg-[#F8FAFC] border-[#E2E8F0] text-slate-600'
+                        }`}
+                      >
+                        POS Counter
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <span>
+                    {signInTab === 'agent'
+                      ? 'Sign In to Personal Agent Portal'
+                      : signInDestination === 'pos'
+                      ? 'Sign In & Open POS Counter'
+                      : 'Sign In to Branch Dashboard'}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </form>
+
+              <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between text-[11px] text-slate-500">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignInModalOpen(false);
+                    navigateTo('/login');
+                  }}
+                  className="font-bold text-blue-600 hover:text-blue-800 cursor-pointer"
+                >
+                  Open Full Sign-In Page →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignInModalOpen(false);
+                    navigateTo('/register');
+                  }}
+                  className="font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Create Merchant Account
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* LIVE TEAM DEMO BOOKING MODAL */}
+      {demoModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-5 bg-[#0F172A] text-white flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-mono font-bold uppercase text-emerald-400">
+                  Retail Success Engineering
+                </span>
+                <h3 className="text-base font-bold mt-0.5">Book a Live Team Demo</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDemoModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {demoBookedSuccess ? (
+              <div className="p-6 text-center space-y-4">
+                <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <h4 className="text-base font-bold text-slate-900">
+                  Demo Booked! Our retail success team will call you on WhatsApp within 2 hours
+                </h4>
+                <p className="text-xs text-slate-600">
+                  We have notified our field onboarding specialists for <strong>{demoStoreName}</strong> ({demoBranchesCount} branch{demoBranchesCount === '1' ? '' : 'es'}) scheduled for <strong>{demoDateTime}</strong>.
+                </p>
+                <div className="pt-2 flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDemoModalOpen(false)}
+                    className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    Close Window
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDemoModalOpen(false);
+                      navigateTo('/register');
+                    }}
+                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Start 14-Day Free Trial Now →
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitDemoBooking} className="p-6 space-y-4 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Your Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={demoFullName}
+                    onChange={(e) => setDemoFullName(e.target.value)}
+                    placeholder="e.g. Chief Emeka Okafor"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Business / Store Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={demoStoreName}
+                    onChange={(e) => setDemoStoreName(e.target.value)}
+                    placeholder="e.g. MedPlus & Care Pharmacy"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Phone Number (WhatsApp) *
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      value={demoPhone}
+                      onChange={(e) => setDemoPhone(e.target.value)}
+                      placeholder="0803 123 4567"
+                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Number of Branches *
+                    </label>
+                    <select
+                      value={demoBranchesCount}
+                      onChange={(e) => setDemoBranchesCount(e.target.value as '1' | '2–5' | '6+')}
+                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold"
+                    >
+                      <option value="1">1 Branch</option>
+                      <option value="2–5">2–5 Branches</option>
+                      <option value="6+">6+ Branches</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Preferred Demo Date &amp; Time *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={demoDateTime}
+                    onChange={(e) => setDemoDateTime(e.target.value)}
+                    placeholder="e.g. Tomorrow at 11:00 AM WAT"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="pt-2 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDemoModalOpen(false)}
+                    className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-slate-600 font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
+                  >
+                    Confirm Live Demo Booking
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

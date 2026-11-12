@@ -9,6 +9,12 @@ import {
   generateVirtualAccountNumber,
 } from '../utils/reconciliation';
 import { calculateAdapterFee, findPaymentAdapter } from '../utils/paymentAdapters';
+import {
+  formatCurrency,
+  ForeignTenderCurrencyCode,
+  calculateForeignTenderConversion,
+  getCrossExchangeRate,
+} from '../utils/currency';
 import { speakAlert } from '../utils/speech';
 import {
   X,
@@ -67,6 +73,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     selectedCountry,
     settlementAccounts,
     activeBranchId,
+    exchangeRates,
   } = usePaySync();
 
   const activeSettlementAccount =
@@ -132,8 +139,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     rrn: generateRRN(),
   });
 
-  // Flow E: Cash Payment state
+  // Flow E: Cash & Multi-Currency Foreign Tender Payment state
   const [tenderedCash, setTenderedCash] = useState<number>(totalAmount);
+  const [tenderCurrency, setTenderCurrency] = useState<ForeignTenderCurrencyCode>(activeCurrency);
+  const [customFxRate, setCustomFxRate] = useState<number>(() =>
+    getCrossExchangeRate(activeCurrency, activeCurrency, exchangeRates)
+  );
 
   // Flow F: Split Payment Engine state
   const [splitLegs, setSplitLegs] = useState<SplitLeg[]>([
@@ -404,7 +415,30 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     onPaymentSuccess(completedOrder);
   };
 
-  // --- Handlers for Cash Flow F ---
+  // --- Handlers for Cash & Multi-Currency Foreign Tender Flow F ---
+  const isForeignTender = tenderCurrency !== activeCurrency;
+  const fxCalculation = calculateForeignTenderConversion({
+    billTotalInBase: totalAmount,
+    baseCurrency: activeCurrency,
+    tenderCurrency,
+    tenderAmountReceived: tenderedCash,
+    customRateBasePerUnitTender: isForeignTender && customFxRate > 0 ? customFxRate : undefined,
+    ratesPerUsd: exchangeRates,
+  });
+
+  const handleSelectTenderCurrency = (nextCurr: ForeignTenderCurrencyCode) => {
+    setTenderCurrency(nextCurr);
+    if (nextCurr === activeCurrency) {
+      setCustomFxRate(1);
+      setTenderedCash(totalAmount);
+    } else {
+      const rate = getCrossExchangeRate(activeCurrency, nextCurr, exchangeRates);
+      setCustomFxRate(rate);
+      const req = rate > 0 ? Math.ceil((totalAmount / rate) * 100) / 100 : totalAmount;
+      setTenderedCash(req);
+    }
+  };
+
   const handleCompleteCash = () => {
     const completedOrder: Order = {
       id: `ord-${Date.now().toString().slice(-6)}`,
@@ -422,9 +456,26 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       posFee: 0,
       netSettlement: totalAmount,
       auditFlag: 'cash_override',
+      currency: activeCurrency,
+      ...(isForeignTender
+        ? {
+            foreignTenderCurrency: tenderCurrency,
+            foreignTenderAmount: tenderedCash,
+            exchangeRateApplied: fxCalculation.effectiveExchangeRate,
+            foreignTenderChangeLocal: fxCalculation.changeDueInBaseCurrency,
+            webhookReference: `FX_${tenderCurrency}_${tenderedCash}_AT_${fxCalculation.effectiveExchangeRate}`,
+          }
+        : {}),
     };
 
-    speakAlert(`Cash sale completed. ${formatAmount(totalAmount)} recorded in register.`);
+    speakAlert(
+      isForeignTender
+        ? `Foreign currency sale completed. Received ${formatCurrency(
+            tenderedCash,
+            tenderCurrency
+          )}, recorded ${formatAmount(totalAmount)} in local ledger.`
+        : `Cash sale completed. ${formatAmount(totalAmount)} recorded in register.`
+    );
     onPaymentSuccess(completedOrder);
   };
 
@@ -1023,60 +1074,147 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           )}
 
-          {/* FLOW F: Physical Cash Payment */}
+          {/* FLOW F: Physical Cash & Multi-Currency Foreign Tender Payment */}
           {method === 'cash' && (
             <div className="space-y-5">
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 font-medium">Bill Total:</span>
-                  <span className="font-extrabold text-slate-900 text-base tabular-nums">
+                  <span className="text-slate-500 font-medium">
+                    Ledger Bill Total ({activeCurrency}):
+                  </span>
+                  <span className="font-extrabold text-slate-900 text-base font-mono tabular-nums">
                     {formatAmount(totalAmount)}
                   </span>
                 </div>
 
+                {/* Multi-Currency Tender Currency Switcher */}
+                <div className="p-3 rounded-lg bg-white border border-[#E2E8F0] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-700">
+                      Accept Tender Currency (Local Cash, Foreign FX, or Stablecoin):
+                    </span>
+                    <span className="text-[10px] font-mono font-bold text-blue-600 uppercase">
+                      Multi-Currency Engine
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      ['NGN', 'USD', 'EUR', 'GBP', 'KES', 'ZAR', 'GHS', 'USDT', 'USDC'] as ForeignTenderCurrencyCode[]
+                    ).map((curr) => {
+                      const isSelected = tenderCurrency === curr;
+                      return (
+                        <button
+                          key={curr}
+                          type="button"
+                          onClick={() => handleSelectTenderCurrency(curr)}
+                          className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold border transition cursor-pointer ${
+                            isSelected
+                              ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                              : 'bg-[#F8FAFC] text-slate-700 border-[#E2E8F0] hover:bg-slate-100'
+                          }`}
+                        >
+                          {curr === activeCurrency ? `${curr} (Base)` : curr}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {isForeignTender && (
+                    <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          Exchange Rate (1 {tenderCurrency} in {activeCurrency}):
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={customFxRate}
+                          onChange={(e) => setCustomFxRate(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-[#F8FAFC] text-slate-900"
+                        />
+                      </div>
+                      <div className="flex flex-col justify-end">
+                        <div className="p-2 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-blue-800">
+                            Required in {tenderCurrency}:
+                          </span>
+                          <span className="font-mono font-black text-blue-950 text-xs tabular-nums">
+                            {formatCurrency(fxCalculation.requiredTenderAmount, tenderCurrency)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Cash Tendered by Customer ({countryProfile.symbol}):
+                    Amount Tendered by Customer ({tenderCurrency}):
                   </label>
                   <input
                     type="number"
+                    step="any"
                     value={tenderedCash}
                     onChange={(e) => setTenderedCash(Number(e.target.value))}
                     className="w-full px-3 py-2 text-lg font-bold font-mono border border-slate-300 rounded-lg text-slate-900 tabular-nums focus:ring-2 focus:ring-blue-500"
                   />
+                  {isForeignTender && (
+                    <p className="text-[11px] font-mono text-slate-500 mt-1">
+                      Local Ledger Equivalent:{' '}
+                      <strong className="text-slate-900">
+                        {formatAmount(fxCalculation.equivalentInBaseCurrency)}
+                      </strong>{' '}
+                      (@ 1 {tenderCurrency} = {formatAmount(fxCalculation.effectiveExchangeRate)})
+                    </p>
+                  )}
                 </div>
 
                 {/* Quick denomination pills */}
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {[
-                    totalAmount,
-                    Math.ceil(totalAmount / 500) * 500,
-                    Math.ceil(totalAmount / 1000) * 1000,
-                    5000,
-                    10000,
-                  ].map((preset, i) => (
+                  {(isForeignTender
+                    ? [
+                        fxCalculation.requiredTenderAmount,
+                        Math.ceil(fxCalculation.requiredTenderAmount / 10) * 10,
+                        Math.ceil(fxCalculation.requiredTenderAmount / 50) * 50,
+                        100,
+                        500,
+                      ]
+                    : [
+                        totalAmount,
+                        Math.ceil(totalAmount / 500) * 500,
+                        Math.ceil(totalAmount / 1000) * 1000,
+                        5000,
+                        10000,
+                      ]
+                  ).map((preset, i) => (
                     <button
                       key={i}
                       type="button"
                       onClick={() => setTenderedCash(preset)}
-                      className="px-2.5 py-1 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-100 rounded-md tabular-nums cursor-pointer"
+                      className="px-2.5 py-1 text-xs font-semibold font-mono bg-white border border-slate-300 hover:bg-slate-100 rounded-md tabular-nums cursor-pointer"
                     >
-                      {formatAmount(preset)}
+                      {formatCurrency(preset, tenderCurrency)}
                     </button>
                   ))}
                 </div>
 
                 {/* Change calculation */}
                 <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-600">Change Due to Customer:</span>
+                  <span className="text-xs font-bold text-slate-600">
+                    Change Due to Customer ({activeCurrency} Drawer):
+                  </span>
                   <span
-                    className={`text-base font-extrabold tabular-nums ${
-                      tenderedCash >= totalAmount ? 'text-emerald-700' : 'text-rose-600'
+                    className={`text-base font-extrabold font-mono tabular-nums ${
+                      fxCalculation.isSufficient ? 'text-emerald-700' : 'text-rose-600'
                     }`}
                   >
-                    {tenderedCash >= totalAmount
-                      ? formatAmount(tenderedCash - totalAmount)
-                      : `Short by ${formatAmount(totalAmount - tenderedCash)}`}
+                    {fxCalculation.isSufficient
+                      ? `${formatAmount(fxCalculation.changeDueInBaseCurrency)}${
+                          isForeignTender
+                            ? ` (${formatCurrency(fxCalculation.changeDueInTenderCurrency, tenderCurrency)})`
+                            : ''
+                        }`
+                      : `Short by ${formatAmount(fxCalculation.shortfallInBaseCurrency)}`}
                   </span>
                 </div>
               </div>
@@ -1084,15 +1222,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <button
                 type="button"
                 onClick={handleCompleteCash}
-                disabled={tenderedCash < totalAmount}
+                disabled={!fxCalculation.isSufficient}
                 className={`w-full py-3.5 px-4 font-bold text-sm rounded-xl transition-all shadow-md flex items-center justify-center gap-2 ${
-                  tenderedCash >= totalAmount
+                  fxCalculation.isSufficient
                     ? 'bg-slate-900 hover:bg-slate-800 text-white cursor-pointer active:scale-95'
                     : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                 }`}
               >
                 <CheckCircle className="w-4 h-4" />
-                <span>Confirm Cash Received ({formatAmount(totalAmount)})</span>
+                <span>
+                  {isForeignTender
+                    ? `Confirm ${formatCurrency(tenderedCash, tenderCurrency)} Received (Ledger: ${formatAmount(
+                        totalAmount
+                      )})`
+                    : `Confirm Cash Received (${formatAmount(totalAmount)})`}
+                </span>
               </button>
             </div>
           )}

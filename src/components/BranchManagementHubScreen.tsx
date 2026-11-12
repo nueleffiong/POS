@@ -285,8 +285,8 @@ export const BranchManagementHubScreen: React.FC = () => {
             <span className="text-slate-300">•</span>
             <span className="font-mono uppercase text-[11px] font-bold text-emerald-700">
               {isBusinessProfileFocused
-                ? '/app/dashboard/settings/business-profile'
-                : '/app/dashboard/branches'}
+                ? 'Business Profile Settings'
+                : 'Branch Directory Settings'}
             </span>
             <span
               className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded border ${activeVerticalConfig.badgeColor}`}
@@ -345,7 +345,7 @@ export const BranchManagementHubScreen: React.FC = () => {
             }`}
           >
             <Building2 className="w-3.5 h-3.5 text-blue-400" />
-            <span>Branch Management CRUD Hub (/app/dashboard/branches)</span>
+            <span>Branch Management CRUD Hub</span>
           </button>
           <button
             type="button"
@@ -357,7 +357,7 @@ export const BranchManagementHubScreen: React.FC = () => {
             }`}
           >
             <Layers className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Business Type & Vertical Setup (/app/dashboard/settings/business-profile)</span>
+            <span>Business Type & Vertical Setup</span>
           </button>
         </div>
 
@@ -374,20 +374,20 @@ export const BranchManagementHubScreen: React.FC = () => {
                   : 'bg-[#F8FAFC] text-slate-500 border-[#E2E8F0]'
               }`}
             >
-              {tier}
+              {tier === 'starter' ? 'Lite (Starter)' : tier === 'growth' ? 'Pro (Growth)' : 'Enterprise'}
             </button>
           ))}
         </div>
       </div>
 
-      {/* SECTION 1: BUSINESS TYPE & VERTICAL SETUP (/app/dashboard/settings/business-profile) */}
+      {/* SECTION 1: BUSINESS TYPE & VERTICAL SETUP */}
       <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
           <div>
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-emerald-600" />
               <h2 className="text-sm font-extrabold text-slate-900">
-                1. Business Type & Vertical Setup Engine (`/app/dashboard/settings/business-profile`)
+                1. Business Type & Vertical Setup Engine
               </h2>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">

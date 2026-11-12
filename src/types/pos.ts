@@ -76,6 +76,10 @@ export interface Order {
   countryCode?: string;
   taxRatePercent?: number;
   paymentAdapterId?: string;
+  foreignTenderCurrency?: string;
+  foreignTenderAmount?: number;
+  exchangeRateApplied?: number;
+  foreignTenderChangeLocal?: number;
 }
 
 export interface IncomingTransfer {

@@ -24,10 +24,26 @@ export const users = pgTable('users', {
 export const organizations = pgTable('organizations', {
   id: uuid('id').defaultRandom().primaryKey(),
   businessName: text('business_name').notNull(),
+  baseCurrency: varchar('base_currency', { length: 3 }).default('NGN').notNull(),
   countryCode: varchar('country_code', { length: 3 }).default('NGA').notNull(),
+  exchangeRates: jsonb('exchange_rates'),
   businessType: text('business_type').default('supermarket').notNull(),
   subscriptionTier: text('subscription_tier').default('enterprise').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 1b. exchange_rates (Global Multi-Currency Reference Table)
+export const exchangeRates = pgTable('exchange_rates', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  orgId: uuid('org_id').references(() => organizations.id, { onDelete: 'cascade' }),
+  baseCurrency: varchar('base_currency', { length: 3 }).default('NGN').notNull(),
+  targetCurrency: varchar('target_currency', { length: 4 }).notNull(),
+  rateInBasePerUnitTarget: numeric('rate_in_base_per_unit_target', {
+    precision: 16,
+    scale: 6,
+  }).notNull(),
+  source: text('source').default('live_market').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 // 2. branches
@@ -438,3 +454,112 @@ export const paymentLegsRelations = relations(paymentLegs, ({ one }) => ({
     references: [invoices.id],
   }),
 }));
+
+// 13. sales_agents (Sales Agent & Referral Partner Portal)
+export const salesAgents = pgTable(
+  'sales_agents',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    fullName: text('full_name').notNull(),
+    phoneNumber: text('phone_number').notNull().unique(),
+    email: text('email'),
+    referralCode: varchar('referral_code', { length: 20 }).notNull().unique(),
+    tier: text('tier').default('scout').notNull(),
+    bankName: text('bank_name'),
+    accountNumber: varchar('account_number', { length: 10 }),
+    accountName: text('account_name'),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      'sales_agents_tier_check',
+      sql`${table.tier} IN ('scout', 'closer', 'channel_partner')`
+    ),
+  ]
+);
+
+// 14. agent_lead_logs (Field Scouting & Demos)
+export const agentLeadLogs = pgTable(
+  'agent_lead_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    agentId: uuid('agent_id')
+      .references(() => salesAgents.id, { onDelete: 'cascade' })
+      .notNull(),
+    storeName: text('store_name').notNull(),
+    businessType: text('business_type').notNull(),
+    contactPerson: text('contact_person').notNull(),
+    phoneNumber: text('phone_number').notNull(),
+    address: text('address').notNull(),
+    demoStatus: text('demo_status').default('visited').notNull(),
+    notes: text('notes'),
+    storePhotoUrl: text('store_photo_url'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      'agent_lead_logs_demo_status_check',
+      sql`${table.demoStatus} IN ('visited', 'demo_completed', 'csv_collected', 'converted_paid', 'rejected')`
+    ),
+  ]
+);
+
+// 15. agent_commissions (Ledger & Payout Tracking)
+export const agentCommissions = pgTable(
+  'agent_commissions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    agentId: uuid('agent_id')
+      .references(() => salesAgents.id, { onDelete: 'cascade' })
+      .notNull(),
+    orgId: uuid('org_id').references(() => organizations.id, { onDelete: 'set null' }),
+    subscriptionTier: text('subscription_tier').notNull(),
+    revenueType: text('revenue_type').notNull(),
+    grossAmount: numeric('gross_amount', { precision: 12, scale: 2 }).notNull(),
+    commissionPercentage: numeric('commission_percentage', { precision: 5, scale: 2 }).notNull(),
+    commissionEarned: numeric('commission_earned', { precision: 12, scale: 2 }).notNull(),
+    payoutStatus: text('payout_status').default('pending_7day_hold').notNull(),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      'agent_commissions_revenue_type_check',
+      sql`${table.revenueType} IN ('month_1_saas', 'month_2_renewal', 'csv_setup_fee', 'hardware_kit')`
+    ),
+    check(
+      'agent_commissions_payout_status_check',
+      sql`${table.payoutStatus} IN ('pending_7day_hold', 'approved_ready', 'paid_out', 'clawback')`
+    ),
+  ]
+);
+
+export const salesAgentsRelations = relations(salesAgents, ({ one, many }) => ({
+  user: one(users, {
+    fields: [salesAgents.userId],
+    references: [users.id],
+  }),
+  leadLogs: many(agentLeadLogs),
+  commissions: many(agentCommissions),
+}));
+
+export const agentLeadLogsRelations = relations(agentLeadLogs, ({ one }) => ({
+  agent: one(salesAgents, {
+    fields: [agentLeadLogs.agentId],
+    references: [salesAgents.id],
+  }),
+}));
+
+export const agentCommissionsRelations = relations(agentCommissions, ({ one }) => ({
+  agent: one(salesAgents, {
+    fields: [agentCommissions.agentId],
+    references: [salesAgents.id],
+  }),
+  organization: one(organizations, {
+    fields: [agentCommissions.orgId],
+    references: [organizations.id],
+  }),
+}));
+

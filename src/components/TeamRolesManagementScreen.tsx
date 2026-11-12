@@ -435,7 +435,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
               </div>
               <h3 className="font-bold text-white text-base mt-2">Cashier / Floor Staff</h3>
               <p className="text-xs text-slate-300 mt-1">
-                Access exclusively restricted to the active POS checkout screen (<code className="text-indigo-300">/app/pos</code>),
+                Access exclusively restricted to the active Cashier POS checkout screen,
                 barcode scanner, and local drawer transactions.
               </p>
             </div>

@@ -18,6 +18,9 @@ import {
   loyaltyCampaigns,
   giftCards,
   aiAutopilotInsights,
+  salesAgents,
+  agentLeadLogs,
+  agentCommissions,
 } from './schema.ts';
 import { eq, desc } from 'drizzle-orm';
 
@@ -944,3 +947,186 @@ export async function bulkUpsertInventoryItemsRecord(input: {
     throw new Error('Failed to import inventory items: ' + error.message, { cause: error });
   }
 }
+
+/**
+ * SALES AGENTS, FIELD LEAD LOGS & COMMISSIONS CRUD
+ */
+export async function getSalesAgentPortalSnapshot() {
+  try {
+    const [agentsRes, leadsRes, commsRes] = await Promise.all([
+      db.select().from(salesAgents).orderBy(desc(salesAgents.createdAt)),
+      db.select().from(agentLeadLogs).orderBy(desc(agentLeadLogs.createdAt)),
+      db.select().from(agentCommissions).orderBy(desc(agentCommissions.createdAt)),
+    ]);
+    return {
+      agents: agentsRes,
+      leads: leadsRes,
+      commissions: commsRes,
+    };
+  } catch (error) {
+    console.error('Failed to load sales agent portal snapshot:', error);
+    return { agents: [], leads: [], commissions: [] };
+  }
+}
+
+export async function createOrUpdateSalesAgentRecord(input: {
+  id?: string;
+  fullName: string;
+  phoneNumber: string;
+  email?: string;
+  referralCode: string;
+  tier?: 'scout' | 'closer' | 'channel_partner';
+  bankName?: string;
+  accountNumber?: string;
+  accountName?: string;
+}) {
+  const safeTier =
+    input.tier === 'closer' || input.tier === 'channel_partner' ? input.tier : 'scout';
+  const res = await pool.query(
+    `INSERT INTO sales_agents (full_name, phone_number, email, referral_code, tier, bank_name, account_number, account_name, is_active)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
+     ON CONFLICT (referral_code) DO UPDATE SET
+       full_name = EXCLUDED.full_name,
+       phone_number = EXCLUDED.phone_number,
+       email = COALESCE(EXCLUDED.email, sales_agents.email),
+       tier = EXCLUDED.tier,
+       bank_name = COALESCE(EXCLUDED.bank_name, sales_agents.bank_name),
+       account_number = COALESCE(EXCLUDED.account_number, sales_agents.account_number),
+       account_name = COALESCE(EXCLUDED.account_name, sales_agents.account_name)
+     RETURNING *`,
+    [
+      input.fullName.trim(),
+      input.phoneNumber.trim(),
+      input.email?.trim() || null,
+      input.referralCode.trim().toUpperCase().slice(0, 20),
+      safeTier,
+      input.bankName?.trim() || null,
+      input.accountNumber?.trim().slice(0, 10) || null,
+      input.accountName?.trim() || null,
+    ]
+  );
+  return res.rows[0];
+}
+
+export async function updateSalesAgentBankDetailsRecord(input: {
+  agentId: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  tier?: 'scout' | 'closer' | 'channel_partner';
+}) {
+  if (!UUID_REGEX.test(input.agentId)) {
+    return null;
+  }
+  const res = await pool.query(
+    `UPDATE sales_agents
+     SET bank_name = $2,
+         account_number = $3,
+         account_name = $4,
+         tier = COALESCE($5, tier)
+     WHERE id = $1
+     RETURNING *`,
+    [
+      input.agentId,
+      input.bankName.trim(),
+      input.accountNumber.trim().slice(0, 10),
+      input.accountName.trim().toUpperCase(),
+      input.tier || null,
+    ]
+  );
+  return res.rows[0];
+}
+
+export async function createAgentLeadLogRecord(input: {
+  agentId: string;
+  storeName: string;
+  businessType: string;
+  contactPerson: string;
+  phoneNumber: string;
+  address: string;
+  demoStatus: string;
+  notes?: string;
+  storePhotoUrl?: string;
+}) {
+  const safeAgentId = UUID_REGEX.test(input.agentId)
+    ? input.agentId
+    : '77777777-7777-4777-8777-777777777701';
+  const validStatuses = ['visited', 'demo_completed', 'csv_collected', 'converted_paid', 'rejected'];
+  const safeStatus = validStatuses.includes(input.demoStatus) ? input.demoStatus : 'visited';
+
+  const res = await pool.query(
+    `INSERT INTO agent_lead_logs (agent_id, store_name, business_type, contact_person, phone_number, address, demo_status, notes, store_photo_url)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     RETURNING *`,
+    [
+      safeAgentId,
+      input.storeName.trim(),
+      input.businessType.trim(),
+      input.contactPerson.trim(),
+      input.phoneNumber.trim(),
+      input.address.trim(),
+      safeStatus,
+      input.notes?.trim() || '',
+      input.storePhotoUrl || '/icon.svg',
+    ]
+  );
+  return res.rows[0];
+}
+
+export async function createAgentCommissionRecord(input: {
+  agentId: string;
+  orgId?: string;
+  subscriptionTier: string;
+  revenueType: 'month_1_saas' | 'month_2_renewal' | 'csv_setup_fee' | 'hardware_kit';
+  grossAmount: number;
+  commissionPercentage: number;
+  commissionEarned: number;
+  payoutStatus?: 'pending_7day_hold' | 'approved_ready' | 'paid_out' | 'clawback';
+}) {
+  const safeAgentId = UUID_REGEX.test(input.agentId)
+    ? input.agentId
+    : '77777777-7777-4777-8777-777777777701';
+  const safeOrgId = toSafeOrgUUID(input.orgId);
+  const safePayoutStatus = input.payoutStatus || 'pending_7day_hold';
+
+  const res = await pool.query(
+    `INSERT INTO agent_commissions (agent_id, org_id, subscription_tier, revenue_type, gross_amount, commission_percentage, commission_earned, payout_status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     RETURNING *`,
+    [
+      safeAgentId,
+      safeOrgId,
+      input.subscriptionTier,
+      input.revenueType,
+      Number(input.grossAmount) || 0,
+      Number(input.commissionPercentage) || 50,
+      Number(input.commissionEarned) || 0,
+      safePayoutStatus,
+    ]
+  );
+  return res.rows[0];
+}
+
+export async function markAgentCommissionsPaidRecord(commissionIds?: string[]) {
+  if (commissionIds && commissionIds.length > 0) {
+    const validIds = commissionIds.filter((id) => UUID_REGEX.test(id));
+    if (validIds.length > 0) {
+      const res = await pool.query(
+        `UPDATE agent_commissions
+         SET payout_status = 'paid_out', paid_at = NOW()
+         WHERE id = ANY($1::uuid[]) AND payout_status IN ('pending_7day_hold', 'approved_ready')
+         RETURNING *`,
+        [validIds]
+      );
+      return res.rows;
+    }
+  }
+  const res = await pool.query(
+    `UPDATE agent_commissions
+     SET payout_status = 'paid_out', paid_at = NOW()
+     WHERE payout_status IN ('pending_7day_hold', 'approved_ready')
+     RETURNING *`
+  );
+  return res.rows;
+}
+

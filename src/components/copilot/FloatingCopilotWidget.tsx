@@ -35,7 +35,7 @@ export const FloatingCopilotWidget: React.FC = () => {
   return (
     <>
       {/* Floating Trigger Button */}
-      <div className="fixed bottom-16 lg:bottom-4 left-3 lg:left-4 z-30">
+      <div className="fixed bottom-20 right-4 z-40">
         {!isOpen && (
           <button
             type="button"

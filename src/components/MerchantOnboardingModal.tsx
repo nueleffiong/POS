@@ -4,7 +4,14 @@ import { X, CheckCircle, Store, MapPin, Smartphone, ArrowRight, ShieldCheck } fr
 import { speakAlert } from '../utils/speech';
 
 export const MerchantOnboardingModal: React.FC = () => {
-  const { onboardingModalOpen, setOnboardingModalOpen, addTenant, setActiveModule } = usePaySync();
+  const {
+    onboardingModalOpen,
+    setOnboardingModalOpen,
+    addTenant,
+    setActiveModule,
+    capturedReferralCode,
+    setCapturedReferralCode,
+  } = usePaySync();
 
   const [formData, setFormData] = useState({
     businessName: '',
@@ -204,6 +211,18 @@ export const MerchantOnboardingModal: React.FC = () => {
                     <option value="Enterprise">Enterprise (₦45,000/mo)</option>
                   </select>
                 </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Referral / Agent Code (Auto-Applied if Referred)
+                </label>
+                <input
+                  type="text"
+                  value={capturedReferralCode}
+                  onChange={(e) => setCapturedReferralCode(e.target.value.toUpperCase())}
+                  placeholder="e.g., AGENT-LEKKI-04"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono font-bold uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
               </div>
             </div>
 

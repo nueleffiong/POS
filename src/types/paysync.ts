@@ -10,11 +10,20 @@ export type BusinessVerticalType =
 export type AppRoute =
   | '/'
   | '/landing'
+  | '/login'
+  | '/admin/login'
+  | '/register'
+  | '/onboarding'
   | '/app/login'
   | '/app/signup'
   | '/app/forgot-password'
+  | '/app/billing'
+  | '/app/admin'
+  | '/app/admin/merchants'
+  | '/app/admin/pricing-manager'
   | '/app/dashboard'
   | '/app/pos'
+  | '/app/pos/queue'
   | '/app/dashboard/inventory'
   | '/app/dashboard/shifts'
   | '/app/dashboard/campaigns'
@@ -25,13 +34,20 @@ export type AppRoute =
   | '/app/dashboard/settings/bank-accounts'
   | '/app/dashboard/settings/regional-setup'
   | '/app/dashboard/settings/team-roles'
+  | '/app/dashboard/settings/billing'
   | '/app/dashboard/ledger-stream'
   | '/app/dashboard/settings/terminals'
   | '/app/dashboard/settings/hardware'
-  | '/app/dashboard/settings/hardware-payments';
+  | '/app/dashboard/settings/hardware-payments'
+  | '/app/agent'
+  | '/app/agent/dashboard'
+  | '/app/agent/leads'
+  | '/app/agent/earnings'
+  | '/app/dashboard/admin/agents';
 
 export type ActiveModule =
   | 'landing'
+  | 'onboarding'
   | 'cashier'
   | 'inventory'
   | 'bookkeeping'
@@ -50,6 +66,8 @@ export type ActiveModule =
   | 'team_roles'
   | 'billing'
   | 'copilot'
+  | 'agent_portal'
+  | 'admin_agents'
   | 'admin'
   | 'superadmin';
 
@@ -178,7 +196,7 @@ export interface SaaSInvoice {
 
 export interface SubscriptionDetails {
   tier: SubscriptionTier;
-  status: 'active' | 'expiring' | 'past_due';
+  status: 'active' | 'trial' | 'expiring' | 'past_due' | 'expired';
   expiresAt: number;
   monthlyPrice: number;
   terminalsIncluded: number;
@@ -222,7 +240,14 @@ export interface Branch {
   accentColor: string;
 }
 
-export type StaffRole = 'cashier' | 'supervisor' | 'manager' | 'stock_manager' | 'owner';
+export type StaffRole =
+  | 'cashier'
+  | 'supervisor'
+  | 'manager'
+  | 'stock_manager'
+  | 'owner'
+  | 'sales_agent'
+  | 'paysyncos_internal_admin';
 
 export interface StaffRoleDefinition {
   role: StaffRole;
@@ -368,8 +393,8 @@ export interface CartItem {
   serialOrImeiNumber?: string;
 }
 
-export type CountryCode = 'NG' | 'KE' | 'GH' | 'GLOBAL';
-export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'USD';
+export type CountryCode = 'NG' | 'KE' | 'GH' | 'ZA' | 'UK' | 'EU' | 'GLOBAL';
+export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'ZAR' | 'USD' | 'EUR' | 'GBP';
 
 export type PaymentMethod =
   | 'moniepoint_pos'
@@ -446,10 +471,14 @@ export interface Order {
   syncTokenShort?: string;
   auditFlag?: 'normal' | 'unmatched_transfer' | 'cash_override' | 'delayed_reversal';
   currency?: CurrencyCode;
-  countryCode?: CountryCode;
+  countryCode?: CountryCode | string;
   paymentAdapterId?: string;
   taxRatePercent?: number;
   orderType?: 'retail' | 'dine_in' | 'takeaway';
+  foreignTenderCurrency?: string;
+  foreignTenderAmount?: number;
+  exchangeRateApplied?: number;
+  foreignTenderChangeLocal?: number;
 }
 
 export interface VirtualAccount {
@@ -626,10 +655,16 @@ export interface TenantMerchant {
   state: string;
   ownerName: string;
   ownerPhone: string;
+  ownerEmail?: string;
+  baseCurrency?: CurrencyCode;
+  countryCode?: string;
   subscriptionTier: 'Starter' | 'Growth' | 'Enterprise';
+  isFreeTrialPlan?: boolean;
+  branchesCount?: number;
+  renewalDate?: string;
   terminalsCount: number;
   monthlyGmv: number;
-  status: 'Active' | 'Trial' | 'Past Due';
+  status: 'Active' | 'Trial' | 'Past Due' | 'Suspended';
   joinedDate: string;
   moniepointBound: boolean;
   opayBound: boolean;

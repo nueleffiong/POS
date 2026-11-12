@@ -112,9 +112,9 @@ export const MerchantBankAccountsScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 pb-20">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 pb-28">
       {/* Top Structural Header */}
-      <div className="bg-white border-b border-[#E2E8F0] px-6 py-4 sticky top-14 z-30">
+      <div className="relative bg-white border-b border-[#E2E8F0] px-4 sm:px-6 py-4">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">

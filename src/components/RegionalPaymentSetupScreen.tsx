@@ -245,7 +245,7 @@ export const RegionalPaymentSetupScreen: React.FC = () => {
 
         <div className="flex items-center gap-2">
           <span className="px-2.5 py-1 rounded-full text-[11px] font-mono bg-slate-900 text-emerald-400 border border-slate-700">
-            /app/dashboard/settings/regional-setup
+            Regional &amp; Currency Settings
           </span>
           <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
             📍 {activeBranch.name}
