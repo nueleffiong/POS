@@ -695,7 +695,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Navigation & Routing
   const [activeModule, setActiveModuleState] = useState<ActiveModule>(() => {
     if (typeof window !== 'undefined') {
-      if (window.location.pathname === '/app/dashboard/settings/branches') {
+      if (
+        window.location.pathname === '/app/dashboard/branches' ||
+        window.location.pathname === '/app/dashboard/settings/branches'
+      ) {
         return 'branches_hub';
       }
       if (window.location.pathname === '/app/dashboard/inventory') {
@@ -748,6 +751,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         window.location.pathname === '/app/dashboard/settings/billing'
       ) {
         return 'billing';
+      }
+      if (window.location.pathname === '/app/dashboard/settings/storefront') {
+        return 'storefront_settings';
+      }
+      if (window.location.pathname.startsWith('/store/')) {
+        return 'public_storefront';
       }
       if (window.location.pathname.startsWith('/app/dashboard')) {
         return 'shifts_hub';
@@ -876,7 +885,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path === '/app/dashboard/settings/regional-setup' ||
         path === '/app/dashboard/settings/team-roles' ||
         path === '/app/pos' ||
-        path.startsWith('/app')
+        path.startsWith('/app') ||
+        path.startsWith('/store/')
       ) {
         return path as AppRoute;
       }
@@ -946,6 +956,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveModule('billing');
     } else if (route === '/app/dashboard/admin/agents') {
       setActiveModule('admin_agents');
+    } else if (route === '/app/dashboard/settings/storefront') {
+      setActiveModule('storefront_settings');
+    } else if (route.startsWith('/store/')) {
+      setActiveModule('public_storefront');
     } else if (route.startsWith('/app/agent')) {
       setActiveModule('agent_portal');
     } else if (route === '/app/pos' || route === '/app/pos/queue') {

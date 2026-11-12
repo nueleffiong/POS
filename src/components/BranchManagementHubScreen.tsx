@@ -33,6 +33,12 @@ import {
   X,
 } from 'lucide-react';
 
+import {
+  evaluateBranchCreationGuard,
+  LITE_BRANCH_RESTRICTION_MESSAGE,
+} from '../utils/liteTierAndStorefrontLogic';
+import { Lock } from 'lucide-react';
+
 export const BranchManagementHubScreen: React.FC = () => {
   const {
     branches,
@@ -52,7 +58,12 @@ export const BranchManagementHubScreen: React.FC = () => {
     customBrands,
     addCustomCategory,
     addCustomBrand,
+    subscription,
+    updateSubscriptionState,
   } = usePaySync();
+
+  const isLiteTier = subscription.tier === 'Starter';
+  const branchGuard = evaluateBranchCreationGuard(subscription.tier, branches.length);
 
   // Branch Create / Edit Form State (inline + modal)
   const [branchModalOpen, setBranchModalOpen] = useState(false);
@@ -70,9 +81,6 @@ export const BranchManagementHubScreen: React.FC = () => {
 
   // Branch Delete Guardrail Modal State
   const [branchToDelete, setBranchToDelete] = useState<Branch | null>(null);
-
-  // Subscription Tier Selector State
-  const [subscriptionTier, setSubscriptionTier] = useState<'starter' | 'growth' | 'enterprise'>('enterprise');
 
   // Business Vertical & CSV Bulk Setup Wizard State
   const [storeNameInput, setStoreNameInput] = useState(currentTenant.businessName);
@@ -102,6 +110,10 @@ export const BranchManagementHubScreen: React.FC = () => {
   };
 
   const openAddBranchModal = () => {
+    if (!branchGuard.allowed) {
+      setFormError(LITE_BRANCH_RESTRICTION_MESSAGE);
+      return;
+    }
     resetBranchForm();
     setBranchModalOpen(true);
   };
@@ -140,6 +152,11 @@ export const BranchManagementHubScreen: React.FC = () => {
     e.preventDefault();
     setFormError(null);
     setFormSuccess(null);
+
+    if (!editingBranchId && !branchGuard.allowed) {
+      setFormError(LITE_BRANCH_RESTRICTION_MESSAGE);
+      return;
+    }
 
     const validation = validateBranchFormInput({
       branchName,
@@ -305,13 +322,41 @@ export const BranchManagementHubScreen: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {branchGuard.allowed ? (
+            <button
+              type="button"
+              onClick={openAddBranchModal}
+              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ Add New Branch</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                updateSubscriptionState({
+                  tier: 'Growth',
+                  status: 'active',
+                  monthlyPrice: 15000,
+                  branchesIncluded: 5,
+                  terminalsIncluded: 15,
+                })
+              }
+              title={LITE_BRANCH_RESTRICTION_MESSAGE}
+              className="px-3.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <Lock className="w-3.5 h-3.5 text-amber-600" />
+              <span>Add Branch Locked (Lite Plan — 1 Outlet Max)</span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={openAddBranchModal}
-            className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+            onClick={() => navigateTo('/app/dashboard/settings/storefront', 'storefront_settings')}
+            className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>+ Add New Branch</span>
+            <Store className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Mini-Storefront</span>
           </button>
           <button
             type="button"
@@ -331,6 +376,39 @@ export const BranchManagementHubScreen: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Lite Tier Single Outlet Restriction & Upgrade Prompt Banner */}
+      {isLiteTier && (
+        <div className="bg-amber-50/90 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="text-xs text-amber-950 space-y-0.5">
+              <div className="font-extrabold">
+                Lite Plan Single-Outlet Mode Active (1 Branch / Outlet • 300 SKUs Max)
+              </div>
+              <p className="text-amber-900 font-medium">
+                {LITE_BRANCH_RESTRICTION_MESSAGE}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              updateSubscriptionState({
+                tier: 'Growth',
+                status: 'active',
+                monthlyPrice: 15000,
+                branchesIncluded: 5,
+                terminalsIncluded: 15,
+              })
+            }
+            className="px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-extrabold shrink-0 cursor-pointer transition inline-flex items-center gap-1.5"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>Upgrade to Pro Plan (₦15,000/mo)</span>
+          </button>
+        </div>
+      )}
 
       {/* Route Sub-Navigation Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-[#E2E8F0] p-3">
@@ -363,18 +441,34 @@ export const BranchManagementHubScreen: React.FC = () => {
 
         <div className="flex items-center gap-2 text-xs">
           <span className="text-slate-500 font-semibold">Subscription Tier:</span>
-          {(['starter', 'growth', 'enterprise'] as const).map((tier) => (
+          {(
+            [
+              { id: 'Starter', label: 'Lite (₦6.5k/mo)' },
+              { id: 'Growth', label: 'Pro (₦15k/mo)' },
+              { id: 'Enterprise', label: 'Enterprise' },
+            ] as const
+          ).map((t) => (
             <button
-              key={tier}
+              key={t.id}
               type="button"
-              onClick={() => setSubscriptionTier(tier)}
+              onClick={() => {
+                updateSubscriptionState({
+                  tier: t.id,
+                  status: 'active',
+                  monthlyPrice: t.id === 'Starter' ? 6500 : t.id === 'Growth' ? 15000 : 45000,
+                  branchesIncluded: t.id === 'Starter' ? 1 : t.id === 'Growth' ? 5 : 999,
+                });
+                if (t.id === 'Starter' && activeBranchId === 'all') {
+                  setActiveBranchId(branches[0]?.id || 'ikeja');
+                }
+              }}
               className={`px-2.5 py-1 rounded-md font-mono text-[11px] uppercase font-bold border transition cursor-pointer ${
-                subscriptionTier === tier
+                subscription.tier === t.id
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                   : 'bg-[#F8FAFC] text-slate-500 border-[#E2E8F0]'
               }`}
             >
-              {tier === 'starter' ? 'Lite (Starter)' : tier === 'growth' ? 'Pro (Growth)' : 'Enterprise'}
+              {t.label}
             </button>
           ))}
         </div>
@@ -661,14 +755,24 @@ export const BranchManagementHubScreen: React.FC = () => {
 
             <button
               type="submit"
-              className="w-full py-2.5 px-4 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-2"
+              disabled={!editingBranchId && !branchGuard.allowed}
+              className="w-full py-2.5 px-4 rounded-lg bg-[#0F172A] hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-600 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-2"
             >
-              <Plus className="w-4 h-4 text-emerald-400" />
-              <span>
-                {editingBranchId
-                  ? 'Save Branch & Manager Updates'
-                  : 'Create Branch & Assign Manager'}
-              </span>
+              {!editingBranchId && !branchGuard.allowed ? (
+                <>
+                  <Lock className="w-4 h-4 text-amber-600" />
+                  <span>{LITE_BRANCH_RESTRICTION_MESSAGE}</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4 text-emerald-400" />
+                  <span>
+                    {editingBranchId
+                      ? 'Save Branch & Manager Updates'
+                      : 'Create Branch & Assign Manager'}
+                  </span>
+                </>
+              )}
             </button>
           </form>
         </div>
@@ -678,24 +782,28 @@ export const BranchManagementHubScreen: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
             <div>
               <h2 className="text-sm font-extrabold text-slate-900">
-                Company Branches & Assigned Managers ({branches.length})
+                Company Branches & Assigned Managers ({isLiteTier ? '1 Active Outlet — Lite Plan' : branches.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Update manager details, toggle Active/Inactive status, or delete branches with confirmation guardrails
+                {isLiteTier
+                  ? LITE_BRANCH_RESTRICTION_MESSAGE
+                  : 'Update manager details, toggle Active/Inactive status, or delete branches with confirmation guardrails'}
               </p>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                {branches.filter((b) => b.isActive !== false).length} ACTIVE
+                {isLiteTier ? '1 OUTLET MAX' : `${branches.filter((b) => b.isActive !== false).length} ACTIVE`}
               </span>
-              <button
-                type="button"
-                onClick={openAddBranchModal}
-                className="px-3 py-1.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
-              >
-                <Plus className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Add Branch Modal</span>
-              </button>
+              {branchGuard.allowed && (
+                <button
+                  type="button"
+                  onClick={openAddBranchModal}
+                  className="px-3 py-1.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Add Branch Modal</span>
+                </button>
+              )}
             </div>
           </div>
 

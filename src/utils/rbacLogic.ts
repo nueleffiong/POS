@@ -321,7 +321,8 @@ export function canAccessModule(
     module === 'landing' ||
     module === 'onboarding' ||
     module === 'cashier' ||
-    module === 'billing'
+    module === 'billing' ||
+    module === 'public_storefront'
   ) {
     return { allowed: true, fallbackModule: module };
   }
@@ -373,6 +374,7 @@ export function canAccessModule(
   if (role === 'supervisor' || role === 'manager') {
     if (
       module === 'inventory' ||
+      module === 'storefront_settings' ||
       module === 'team_roles' ||
       module === 'copilot' ||
       module === 'shifts_hub' ||

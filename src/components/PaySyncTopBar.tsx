@@ -67,12 +67,14 @@ export const PaySyncTopBar: React.FC = () => {
     aiAutopilotInsights,
     businessVertical,
     subscription,
+    updateSubscriptionState,
     parkedOrders,
     setIsQueueDrawerOpen,
     formatAmount,
   } = usePaySync();
 
   const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
+  const isLiteTier = subscription.tier === 'Starter';
 
   const [audioActive, setAudioActiveState] = React.useState<boolean>(getAudioEnabled());
   const [branchDropdownOpen, setBranchDropdownOpen] = React.useState<boolean>(false);
@@ -115,6 +117,12 @@ export const PaySyncTopBar: React.FC = () => {
       icon: <Package className="w-4 h-4 text-emerald-400" />,
     },
     {
+      id: 'storefront_settings',
+      label: 'Mini-Storefront',
+      shortLabel: 'Storefront',
+      icon: <Store className="w-4 h-4 text-emerald-400" />,
+    },
+    {
       id: 'hardware_hub',
       label: 'Hardware & Peripherals',
       shortLabel: 'Hardware',
@@ -155,8 +163,9 @@ export const PaySyncTopBar: React.FC = () => {
     { id: 'superadmin', label: 'SaaS Super Admin', shortLabel: 'Admin', icon: <ShieldAlert className="w-4 h-4 text-amber-400" /> },
   ];
 
-  // RBAC filtered navigation: Floor Cashiers only see Cashier POS and Public Portal
+  // RBAC + Lite Tier filtered navigation: Hide AI Autopilot Sentinel on Lite Tier
   const visibleNavItems = navItems.filter((item) => {
+    if (isLiteTier && item.id === 'ai_sentinel') return false;
     if (!currentUser) return item.id === 'landing' || item.id === 'cashier';
     const access = canAccessModule(currentUser.role, item.id);
     return access.allowed;
@@ -170,6 +179,8 @@ export const PaySyncTopBar: React.FC = () => {
       navigateTo('/app/dashboard/settings/business-profile', 'business_profile');
     } else if (moduleId === 'inventory') {
       navigateTo('/app/dashboard/inventory', 'inventory');
+    } else if (moduleId === 'storefront_settings') {
+      navigateTo('/app/dashboard/settings/storefront', 'storefront_settings');
     } else if (moduleId === 'hardware_hub') {
       navigateTo('/app/dashboard/settings/hardware', 'hardware_hub');
     } else if (moduleId === 'shifts_hub') {
@@ -425,8 +436,34 @@ export const PaySyncTopBar: React.FC = () => {
             </div>
           </div>
 
-          {/* Right: Shift Float, Network Resilience, Profile & Mobile Controls */}
+          {/* Right: Plan Tier Switcher, Shift Float, Network Resilience, Profile & Mobile Controls */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 justify-end">
+            {/* Quick Plan Tier Toggle (Lite ₦6.5k vs Pro ₦15k) */}
+            <button
+              type="button"
+              onClick={() => {
+                const nextTier = isLiteTier ? 'Growth' : 'Starter';
+                updateSubscriptionState({
+                  tier: nextTier,
+                  status: 'active',
+                  monthlyPrice: nextTier === 'Starter' ? 6500 : 15000,
+                  branchesIncluded: nextTier === 'Starter' ? 1 : 5,
+                  terminalsIncluded: nextTier === 'Starter' ? 2 : 15,
+                });
+                if (nextTier === 'Starter' && activeBranchId === 'all') {
+                  setActiveBranchId(branches[0]?.id || 'ikeja');
+                }
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-mono font-bold transition cursor-pointer shrink-0 ${
+                isLiteTier
+                  ? 'bg-emerald-950/90 hover:bg-emerald-900 border-emerald-500/50 text-emerald-300'
+                  : 'bg-blue-950/90 hover:bg-blue-900 border-blue-500/50 text-blue-300'
+              }`}
+              title="Click to switch between Lite Plan (₦6,500/mo — 1 Outlet, 300 SKUs) and Pro Plan (₦15,000/mo)"
+            >
+              <span>{isLiteTier ? 'Plan: Lite ₦6.5k' : 'Plan: Pro ₦15k'}</span>
+            </button>
+
             {/* POS Active Queue (Parked Orders) Indicator */}
             <button
               type="button"
@@ -446,7 +483,7 @@ export const PaySyncTopBar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigateTo('/app/pos', 'cashier')}
-                className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-900 transition cursor-pointer font-mono tabular-nums"
+                className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold hover:bg-emerald-900 transition cursor-pointer font-mono tabular-nums"
                 title="Active till drawer float initialized. Click to view POS till."
               >
                 <Coins className="w-3 h-3 text-emerald-400 shrink-0" />
@@ -467,7 +504,7 @@ export const PaySyncTopBar: React.FC = () => {
             </button>
 
             {/* Installable PWA Button */}
-            <div className="hidden sm:block">
+            <div className="hidden 2xl:block">
               <PWAInstallButton />
             </div>
 

@@ -880,6 +880,8 @@ export async function bulkUpsertInventoryItemsRecord(input: {
     expiryDate?: string;
     requiresSerialTracking?: boolean;
     variantMeta?: string;
+    imageUrl?: string;
+    image_url?: string;
   }>;
 }) {
   try {
@@ -900,10 +902,11 @@ export async function bulkUpsertInventoryItemsRecord(input: {
       const expiry = item.expiryDate || null;
       const serialTracked = Boolean(item.requiresSerialTracking);
       const meta = item.variantMeta || '';
+      const imgUrl = item.imageUrl || item.image_url || null;
 
       const res = await pool.query(
-        `INSERT INTO inventory_items (branch_id, sku_code, item_name, category, brand, cost_price, selling_price, stock_quantity, business_type, batch_number, expiry_date, requires_serial_tracking, variant_meta)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        `INSERT INTO inventory_items (branch_id, sku_code, item_name, category, brand, cost_price, selling_price, stock_quantity, business_type, batch_number, expiry_date, requires_serial_tracking, variant_meta, image_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (sku_code) DO UPDATE SET
            branch_id = EXCLUDED.branch_id,
            item_name = EXCLUDED.item_name,
@@ -916,9 +919,10 @@ export async function bulkUpsertInventoryItemsRecord(input: {
            batch_number = COALESCE(EXCLUDED.batch_number, inventory_items.batch_number),
            expiry_date = COALESCE(EXCLUDED.expiry_date, inventory_items.expiry_date),
            requires_serial_tracking = EXCLUDED.requires_serial_tracking,
-           variant_meta = EXCLUDED.variant_meta
+           variant_meta = EXCLUDED.variant_meta,
+           image_url = COALESCE(EXCLUDED.image_url, inventory_items.image_url)
          RETURNING *`,
-        [safeBranchId, sku, name, cat, brand, cost, selling, qty, businessType, batch, expiry, serialTracked, meta]
+        [safeBranchId, sku, name, cat, brand, cost, selling, qty, businessType, batch, expiry, serialTracked, meta, imgUrl]
       );
       insertedItems.push(res.rows[0]);
 

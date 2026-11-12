@@ -183,6 +183,7 @@ export const inventoryItems = pgTable('inventory_items', {
   businessType: text('business_type').default('supermarket').notNull(),
   batchNumber: text('batch_number'),
   expiryDate: text('expiry_date'),
+  imageUrl: text('image_url'),
   requiresSerialTracking: boolean('requires_serial_tracking').default(false).notNull(),
   variantMetadata: jsonb('variant_metadata'),
   variantMeta: text('variant_meta'),

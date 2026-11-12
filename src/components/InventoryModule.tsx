@@ -40,6 +40,8 @@ import { calculateMarginHealth } from '../utils/aiCopilotLogic';
 import { CameraBarcodeScannerModal } from './CameraBarcodeScannerModal';
 import { PrintBarcodeLabelModal } from './PrintBarcodeLabelModal';
 import { BulkCSVImportModal } from './BulkCSVImportModal';
+import { ProductImageUpload } from './ProductImageUpload';
+import { getProductDisplayImageUrl } from '../utils/imageStorage';
 import {
   generateEAN13Barcode,
   playScannerBeep,
@@ -62,6 +64,13 @@ import {
   generateStoreEan13Barcode,
   generateVerticalCode128,
 } from '../utils/barcodeGenerator';
+
+import {
+  evaluateSkuCapacityGuard,
+  getPublicStorefrontDomainUrl,
+  LITE_BRANCH_RESTRICTION_MESSAGE,
+} from '../utils/liteTierAndStorefrontLogic';
+import { Lock, Store, ExternalLink } from 'lucide-react';
 
 export const InventoryModule: React.FC = () => {
   const {
@@ -90,7 +99,13 @@ export const InventoryModule: React.FC = () => {
     addCustomCategory,
     addCustomBrand,
     launchExpiryClearanceCampaign,
+    subscription,
+    updateSubscriptionState,
+    currentTenant,
   } = usePaySync();
+
+  const isLiteTier = subscription.tier === 'Starter';
+  const skuCapacity = evaluateSkuCapacityGuard(subscription.tier, products.length, 1);
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -149,6 +164,7 @@ export const InventoryModule: React.FC = () => {
     unit: 'Pieces',
     expiryDate: '2027-12-31',
     supplier: suppliers[0]?.name || 'Dufil Prima Foods Plc',
+    imageUrl: '',
   });
 
   // GRN Form State
@@ -256,6 +272,10 @@ export const InventoryModule: React.FC = () => {
   });
 
   const handleOpenAddProduct = () => {
+    if (!skuCapacity.allowed) {
+      setCsvImportFeedback(skuCapacity.upgradeMessage);
+      return;
+    }
     setEditingProduct(null);
     setProductForm({
       name: '',
@@ -269,6 +289,7 @@ export const InventoryModule: React.FC = () => {
       unit: 'Pieces',
       expiryDate: '2027-12-31',
       supplier: suppliers[0]?.name || 'Dufil Prima Foods Plc',
+      imageUrl: '',
     });
     setProductModalOpen(true);
   };
@@ -412,17 +433,25 @@ export const InventoryModule: React.FC = () => {
       unit: prod.unit,
       expiryDate: prod.expiryDate || '2027-12-31',
       supplier: prod.supplier || suppliers[0]?.name,
+      imageUrl: prod.imageUrl || prod.image_url || '',
     });
     setProductModalOpen(true);
   };
 
   const handleSaveProduct = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingProduct && !skuCapacity.allowed) {
+      setCsvImportFeedback(skuCapacity.upgradeMessage);
+      setProductModalOpen(false);
+      return;
+    }
     const productPayload = {
       ...productForm,
       category: productForm.category as any,
       sellingPrice: productForm.price,
       price: productForm.price,
+      imageUrl: productForm.imageUrl,
+      image_url: productForm.imageUrl,
     };
     if (editingProduct) {
       updateProduct(editingProduct.id, productPayload);
@@ -542,21 +571,37 @@ export const InventoryModule: React.FC = () => {
           {/* Prominent Top Branch Filter Switcher Dropdown */}
           <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-2.5 py-1.5">
             <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-            <span className="text-[11px] font-bold text-slate-600">Branch:</span>
-            <select
-              aria-label="Filter Inventory by Specific Branch"
-              value={activeBranchId}
-              onChange={(e) => setActiveBranchId(e.target.value)}
-              className="text-xs font-extrabold text-slate-900 bg-transparent focus:outline-none cursor-pointer"
-            >
-              <option value="all">🌐 All Branches (Consolidated)</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  📍 {b.name} ({b.code})
-                </option>
-              ))}
-            </select>
+            <span className="text-[11px] font-bold text-slate-600">Outlet:</span>
+            {isLiteTier ? (
+              <span className="text-xs font-extrabold text-slate-900">
+                📍 {branches[0]?.name || activeBranch.name} (Single Outlet — Lite Plan)
+              </span>
+            ) : (
+              <select
+                aria-label="Filter Inventory by Specific Branch"
+                value={activeBranchId}
+                onChange={(e) => setActiveBranchId(e.target.value)}
+                className="text-xs font-extrabold text-slate-900 bg-transparent focus:outline-none cursor-pointer"
+              >
+                <option value="all">🌐 All Branches (Consolidated)</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    📍 {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
+
+          {/* Public Mini-Storefront Publisher Button */}
+          <button
+            type="button"
+            onClick={() => navigateTo('/app/dashboard/settings/storefront', 'storefront_settings')}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+          >
+            <Store className="w-4 h-4 text-emerald-700" />
+            <span>Mini-Storefront ({products.length}/{skuCapacity.maxSkus})</span>
+          </button>
 
           {/* Brand & Category Manager Drawer Trigger */}
           <button
@@ -578,23 +623,25 @@ export const InventoryModule: React.FC = () => {
             <span>Branches & Managers</span>
           </button>
 
-          {/* Inter-Branch Transfer Button */}
-          <button
-            type="button"
-            onClick={() => {
-              setTransferError(null);
-              setTransferForm((prev) => ({
-                ...prev,
-                productId: products[0]?.id || '',
-                quantity: 5,
-              }));
-              setTransferModalOpen(true);
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
-          >
-            <ArrowLeftRight className="w-4 h-4" />
-            <span>Inter-Branch Transfer</span>
-          </button>
+          {/* Inter-Branch Transfer Button (Locked on Lite Tier) */}
+          {!isLiteTier && (
+            <button
+              type="button"
+              onClick={() => {
+                setTransferError(null);
+                setTransferForm((prev) => ({
+                  ...prev,
+                  productId: products[0]?.id || '',
+                  quantity: 5,
+                }));
+                setTransferModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            >
+              <ArrowLeftRight className="w-4 h-4" />
+              <span>Inter-Branch Transfer</span>
+            </button>
+          )}
 
           {/* Restock GRN Button */}
           <button
@@ -1363,8 +1410,25 @@ export const InventoryModule: React.FC = () => {
 
                       {/* 2. Product Name, Batch/Expiry & Serial Badges */}
                       <td className="py-3 px-4">
-                        <div className="font-bold text-slate-900">{prod.name}</div>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <div className="flex items-center gap-2.5">
+                          {(() => {
+                            const img = getProductDisplayImageUrl(prod);
+                            return img ? (
+                              <img
+                                src={img}
+                                alt={prod.name}
+                                className="w-9 h-9 rounded-lg object-cover border border-[#E2E8F0] shrink-0"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-lg bg-slate-100 border border-[#E2E8F0] flex items-center justify-center text-slate-400 shrink-0">
+                                <Package className="w-4 h-4" />
+                              </div>
+                            );
+                          })()}
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 truncate">{prod.name}</div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                           {prod.variantMeta && (
                             <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
                               {prod.variantMeta}
@@ -1393,8 +1457,10 @@ export const InventoryModule: React.FC = () => {
                               Exp: {prod.expiryDate}
                             </span>
                           ) : null}
+                          </div>
                         </div>
-                      </td>
+                      </div>
+                    </td>
 
                       {/* 3. Category & Brand */}
                       <td className="py-3 px-4">
@@ -2102,6 +2168,14 @@ export const InventoryModule: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveProduct} className="p-6 space-y-4 text-xs">
+              {/* Product Image Upload with Client-Side Compression & Storage */}
+              <ProductImageUpload
+                value={productForm.imageUrl}
+                skuCode={productForm.sku}
+                category={productForm.category}
+                onChange={(url) => setProductForm({ ...productForm, imageUrl: url })}
+              />
+
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Product Description / Title *</label>
                 <input

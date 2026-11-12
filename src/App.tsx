@@ -27,6 +27,8 @@ import { ForgotPasswordView } from './components/auth/ForgotPasswordView';
 import { SalesAgentPortalScreen } from './components/SalesAgentPortalScreen';
 import { OnboardingWizardScreen } from './components/OnboardingWizardScreen';
 import { GlobalCornerToast } from './components/GlobalCornerToast';
+import { StorefrontSettingsScreen } from './components/StorefrontSettingsScreen';
+import { PublicMiniStorefrontScreen } from './components/PublicMiniStorefrontScreen';
 import {
   evaluateProtectedRouteGuard,
   getTierFeatureEntitlements,
@@ -63,6 +65,11 @@ function AppContent() {
   }
   if (currentRoute === '/onboarding' || activeModule === 'onboarding') {
     return <OnboardingWizardScreen />;
+  }
+
+  // Public Mini-Storefront Page (/store/[branch_id])
+  if (currentRoute.startsWith('/store/') || activeModule === 'public_storefront') {
+    return <PublicMiniStorefrontScreen />;
   }
 
   // 2. Public Marketing Portal (when route is '/' or user selected landing module while not on /app/*)
@@ -219,6 +226,7 @@ function AppContent() {
             {activeModule === 'campaigns_hub' && <LoyaltyCampaignsScreen />}
             {activeModule === 'ai_sentinel' && <AIAutopilotWatchtowerScreen />}
             {activeModule === 'hardware_hub' && <HardwarePeripheralsHubScreen />}
+            {activeModule === 'storefront_settings' && <StorefrontSettingsScreen />}
             {activeModule === 'inventory' && <InventoryModule />}
             {activeModule === 'bookkeeping' && <BookkeepingModule />}
             {activeModule === 'owner' && <OwnerModule />}

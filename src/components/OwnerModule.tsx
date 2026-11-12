@@ -64,7 +64,10 @@ export const OwnerModule: React.FC = () => {
     cashierAnomalies,
     customerRetentionProfiles,
     navigateTo,
+    subscription,
   } = usePaySync();
+
+  const isLiteTier = subscription.tier === 'Starter';
 
   // Active module tab
   const [activeTab, setActiveTab] = useState<
@@ -263,7 +266,13 @@ export const OwnerModule: React.FC = () => {
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">Merchant Owner & Executive Management</h1>
             <span className="text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
               <span>📍</span>
-              <span>{activeBranchId === 'all' ? 'Consolidated All Branches' : activeBranch.name}</span>
+              <span>
+                {isLiteTier
+                  ? `${branches[0]?.name || activeBranch.name} (Single Outlet — Lite Plan)`
+                  : activeBranchId === 'all'
+                  ? 'Consolidated All Branches'
+                  : activeBranch.name}
+              </span>
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -327,20 +336,22 @@ export const OwnerModule: React.FC = () => {
           <span>Analytics & Shift Reports</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('anomaly_sentinel')}
-          className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${
-            activeTab === 'anomaly_sentinel'
-              ? 'bg-rose-600 text-white shadow-xs'
-              : 'bg-white text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <ShieldAlert className="w-4 h-4 text-rose-500" />
-          <span>
-            Anomaly & Risk Feed ({cashierAnomalies.filter((a) => a.status !== 'resolved').length})
-          </span>
-        </button>
+        {!isLiteTier && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('anomaly_sentinel')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer ${
+              activeTab === 'anomaly_sentinel'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <ShieldAlert className="w-4 h-4 text-rose-500" />
+            <span>
+              Anomaly & Risk Feed ({cashierAnomalies.filter((a) => a.status !== 'resolved').length})
+            </span>
+          </button>
+        )}
 
         <button
           type="button"

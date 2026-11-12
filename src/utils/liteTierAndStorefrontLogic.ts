@@ -1,0 +1,315 @@
+import { Order, Product, SubscriptionTier } from '../types/paysync';
+import { formatCurrency } from './currency';
+
+export const LITE_MAX_BRANCHES = 1;
+export const LITE_MAX_SKUS = 300;
+export const LITE_BRANCH_RESTRICTION_MESSAGE =
+  'Multi-branch management is unlocked on the Pro and Enterprise plans.';
+export const LITE_SKU_CAPACITY_MESSAGE =
+  'Lite Plan inventory capacity is limited to 300 SKUs max. Upgrade to Pro or Enterprise for unlimited catalog capacity.';
+
+export interface BranchCreationGuardResult {
+  allowed: boolean;
+  maxBranches: number;
+  currentBranches: number;
+  upgradeMessage: string | null;
+}
+
+export function evaluateBranchCreationGuard(
+  tier: SubscriptionTier,
+  currentBranchCount: number
+): BranchCreationGuardResult {
+  if (tier === 'Starter') {
+    const allowed = currentBranchCount < LITE_MAX_BRANCHES;
+    return {
+      allowed,
+      maxBranches: LITE_MAX_BRANCHES,
+      currentBranches: currentBranchCount,
+      upgradeMessage: allowed ? null : LITE_BRANCH_RESTRICTION_MESSAGE,
+    };
+  }
+
+  const maxBranches = tier === 'Growth' ? 5 : 999;
+  const allowed = currentBranchCount < maxBranches;
+  return {
+    allowed,
+    maxBranches,
+    currentBranches: currentBranchCount,
+    upgradeMessage: allowed
+      ? null
+      : 'You have reached the maximum branch limit for your current plan.',
+  };
+}
+
+export interface SkuCapacityGuardResult {
+  allowed: boolean;
+  maxSkus: number;
+  currentSkus: number;
+  remainingSkus: number;
+  usagePercent: number;
+  upgradeMessage: string | null;
+}
+
+export function evaluateSkuCapacityGuard(
+  tier: SubscriptionTier,
+  currentSkuCount: number,
+  skusToAdd = 1
+): SkuCapacityGuardResult {
+  const maxSkus = tier === 'Starter' ? LITE_MAX_SKUS : tier === 'Growth' ? 10000 : 999999;
+  const remainingSkus = Math.max(0, maxSkus - currentSkuCount);
+  const allowed = currentSkuCount + skusToAdd <= maxSkus;
+  const usagePercent = Math.min(100, Math.round((currentSkuCount / maxSkus) * 100));
+
+  return {
+    allowed,
+    maxSkus,
+    currentSkus: currentSkuCount,
+    remainingSkus,
+    usagePercent,
+    upgradeMessage: allowed ? null : LITE_SKU_CAPACITY_MESSAGE,
+  };
+}
+
+export function sanitizeWhatsAppPhone(phone: string, defaultDialCode = '234'): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0') && digits.length === 11) {
+    return `${defaultDialCode}${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+export interface DigitalReceiptContext {
+  storeName: string;
+  branchName: string;
+  order: Order;
+  currency?: string;
+}
+
+export function formatDigitalReceiptWhatsAppText(ctx: DigitalReceiptContext): string {
+  const { storeName, branchName, order } = ctx;
+  const currency = ctx.currency || order.currency || 'NGN';
+  const fmt = (amount: number) => formatCurrency(amount, currency);
+
+  const bankName =
+    order.assignedBankName ||
+    (order.shiftBankAccountLabel ? order.shiftBankAccountLabel.split('•')[0].trim() : 'Moniepoint MFB');
+  const bankAccNo =
+    order.assignedBankAccountNumber ||
+    (order.shiftBankAccountLabel && order.shiftBankAccountLabel.includes('•')
+      ? order.shiftBankAccountLabel.split('•')[1].trim()
+      : '8093829104');
+
+  const itemLines = order.items
+    .map((item) => {
+      const unitPrice = item.product.sellingPrice || item.product.price;
+      const lineTotal = unitPrice * item.quantity;
+      return `• ${item.quantity}x ${item.product.name} — ${fmt(lineTotal)}`;
+    })
+    .join('\n');
+
+  const lines = [
+    `*${storeName.toUpperCase()} — OFFICIAL DIGITAL RECEIPT*`,
+    `Outlet: ${branchName}`,
+    `Receipt No: ${order.receiptNumber}`,
+    `Date: ${new Date(order.createdAt).toLocaleString('en-GB', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    })}`,
+    `Cashier: ${order.cashierName}`,
+    `------------------------------`,
+    `*ITEMIZED PURCHASE:*`,
+    itemLines,
+    `------------------------------`,
+    `Subtotal: ${fmt(order.subtotal)}`,
+    `VAT (${order.taxRatePercent ?? 7.5}%): ${fmt(order.vatAmount)}`,
+    ...((order.loyaltyDiscountAmount || 0) > 0
+      ? [`Discount: -${fmt(order.loyaltyDiscountAmount || 0)}`]
+      : []),
+    `*TOTAL PAID: ${fmt(order.totalAmount)}*`,
+    `Payment Method: ${order.paymentMethod.replace('_', ' ').toUpperCase()}`,
+    `------------------------------`,
+    `*SHIFT BANK ACCOUNT DETAILS:*`,
+    `Bank: ${bankName}`,
+    `Account No: ${bankAccNo}`,
+    `Terminal: ${order.terminalIdentifier || order.terminalId || 'POS Register #1'}`,
+    `Thank you for shopping with ${storeName}!`,
+  ];
+
+  return lines.join('\n');
+}
+
+export function buildWhatsAppReceiptUrl(phone: string, ctx: DigitalReceiptContext): string {
+  const cleanPhone = sanitizeWhatsAppPhone(phone);
+  const text = formatDigitalReceiptWhatsAppText(ctx);
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`;
+}
+
+export function generateDigitalReceiptHtmlEmail(
+  ctx: DigitalReceiptContext,
+  recipientEmail: string
+): { subject: string; htmlBody: string; plainSummary: string } {
+  const { storeName, branchName, order } = ctx;
+  const currency = ctx.currency || order.currency || 'NGN';
+  const fmt = (amount: number) => formatCurrency(amount, currency);
+
+  const bankName =
+    order.assignedBankName ||
+    (order.shiftBankAccountLabel ? order.shiftBankAccountLabel.split('•')[0].trim() : 'Moniepoint MFB');
+  const bankAccNo =
+    order.assignedBankAccountNumber ||
+    (order.shiftBankAccountLabel && order.shiftBankAccountLabel.includes('•')
+      ? order.shiftBankAccountLabel.split('•')[1].trim()
+      : '8093829104');
+
+  const rowsHtml = order.items
+    .map((item) => {
+      const unitPrice = item.product.sellingPrice || item.product.price;
+      const lineTotal = unitPrice * item.quantity;
+      return `<tr>
+        <td style="padding:6px 0;border-bottom:1px solid #E2E8F0;">${item.product.name}</td>
+        <td style="padding:6px 0;border-bottom:1px solid #E2E8F0;text-align:center;">${item.quantity}</td>
+        <td style="padding:6px 0;border-bottom:1px solid #E2E8F0;text-align:right;font-family:monospace;">${fmt(lineTotal)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const subject = `Receipt ${order.receiptNumber} from ${storeName} (${fmt(order.totalAmount)})`;
+  const htmlBody = `<div style="font-family:'Plus Jakarta Sans',sans-serif;max-width:480px;margin:0 auto;border:1px solid #E2E8F0;border-radius:12px;padding:20px;background:#FFFFFF;color:#0F172A;">
+    <h2 style="margin:0 0 4px;font-size:18px;">${storeName}</h2>
+    <p style="margin:0 0 12px;font-size:12px;color:#64748B;">${branchName} • Receipt ${order.receiptNumber}</p>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead>
+        <tr style="border-bottom:2px solid #0F172A;text-align:left;">
+          <th style="padding:6px 0;">Item</th>
+          <th style="padding:6px 0;text-align:center;">Qty</th>
+          <th style="padding:6px 0;text-align:right;">Total</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+    <div style="margin-top:12px;padding-top:12px;border-top:1px dashed #CBD5E1;font-size:13px;">
+      <p style="margin:4px 0;display:flex;justify-content:space-between;"><span>Subtotal:</span> <strong>${fmt(order.subtotal)}</strong></p>
+      <p style="margin:4px 0;display:flex;justify-content:space-between;"><span>VAT:</span> <strong>${fmt(order.vatAmount)}</strong></p>
+      <p style="margin:8px 0;font-size:16px;font-weight:800;">TOTAL PAID: ${fmt(order.totalAmount)}</p>
+    </div>
+    <div style="margin-top:12px;padding:10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:12px;">
+      <strong>Shift Bank Account Verified:</strong> ${bankName} • ${bankAccNo}
+    </div>
+    <p style="margin-top:12px;font-size:11px;color:#64748B;">Sent to ${recipientEmail}</p>
+  </div>`;
+
+  return {
+    subject,
+    htmlBody,
+    plainSummary: `HTML Receipt ${order.receiptNumber} (${fmt(order.totalAmount)}) dispatched to ${recipientEmail}`,
+  };
+}
+
+export function formatStorefrontSlug(storeName: string): string {
+  return (
+    (storeName || 'store')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'store'
+  );
+}
+
+export function getPublicStorefrontDomainUrl(storeName: string): string {
+  return `paysyncos.store/${formatStorefrontSlug(storeName)}`;
+}
+
+export interface StorefrontCartItem {
+  product: Product;
+  quantity: number;
+}
+
+export interface StorefrontWhatsAppOrderInput {
+  storeName: string;
+  branchName: string;
+  branchId: string;
+  merchantWhatsAppPhone: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryMode: 'pickup' | 'delivery';
+  deliveryAddress?: string;
+  customerNote?: string;
+  items: StorefrontCartItem[];
+  currency?: string;
+  shiftBankName?: string;
+  shiftBankAccountNumber?: string;
+}
+
+export function formatStorefrontWhatsAppOrderMessage(
+  input: StorefrontWhatsAppOrderInput
+): { messageText: string; subtotal: number; itemCount: number } {
+  const currency = input.currency || 'NGN';
+  const fmt = (val: number) => formatCurrency(val, currency);
+
+  const subtotal = input.items.reduce((sum, item) => {
+    const unitPrice = item.product.sellingPrice || item.product.price;
+    return sum + unitPrice * item.quantity;
+  }, 0);
+
+  const itemCount = input.items.reduce((sum, item) => sum + item.quantity, 0);
+
+  const itemLines = input.items
+    .map((item) => {
+      const unitPrice = item.product.sellingPrice || item.product.price;
+      return `• ${item.quantity}x ${item.product.name} (${item.product.sku}) — ${fmt(
+        unitPrice * item.quantity
+      )}`;
+    })
+    .join('\n');
+
+  const orderRef = `WEB-${Date.now().toString().slice(-5)}`;
+
+  const lines = [
+    `*NEW ONLINE ORDER — ${input.storeName.toUpperCase()}*`,
+    `Storefront: ${getPublicStorefrontDomainUrl(input.storeName)}`,
+    `Order Ref: #${orderRef}`,
+    `Branch: ${input.branchName}`,
+    `------------------------------`,
+    `*CUSTOMER DETAILS:*`,
+    `Name: ${input.customerName || 'Walk-in Online Shopper'}`,
+    `Phone: ${input.customerPhone || 'Not provided'}`,
+    `Fulfillment: ${input.deliveryMode === 'delivery' ? 'Doorstep Delivery' : 'In-Store Pickup'}`,
+    ...(input.deliveryMode === 'delivery' && input.deliveryAddress
+      ? [`Address: ${input.deliveryAddress}`]
+      : []),
+    ...(input.customerNote ? [`Note: ${input.customerNote}`] : []),
+    `------------------------------`,
+    `*ORDER ITEMS (${itemCount}):*`,
+    itemLines,
+    `------------------------------`,
+    `*TOTAL ORDER VALUE: ${fmt(subtotal)}*`,
+    ...(input.shiftBankName && input.shiftBankAccountNumber
+      ? [
+          `------------------------------`,
+          `*MERCHANT SHIFT BANK VAULT:*`,
+          `Bank: ${input.shiftBankName}`,
+          `Account No: ${input.shiftBankAccountNumber}`,
+        ]
+      : []),
+  ];
+
+  return {
+    messageText: lines.join('\n'),
+    subtotal,
+    itemCount,
+  };
+}
+
+export function buildStorefrontWhatsAppOrderUrl(
+  input: StorefrontWhatsAppOrderInput
+): { whatsappUrl: string; messageText: string; subtotal: number; itemCount: number } {
+  const { messageText, subtotal, itemCount } = formatStorefrontWhatsAppOrderMessage(input);
+  const cleanPhone = sanitizeWhatsAppPhone(input.merchantWhatsAppPhone);
+  const whatsappUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`;
+  return {
+    whatsappUrl,
+    messageText,
+    subtotal,
+    itemCount,
+  };
+}

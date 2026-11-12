@@ -147,7 +147,9 @@ export function evaluateProtectedRouteGuard(params: {
     route === '/onboarding' ||
     route === '/app/login' ||
     route === '/app/signup' ||
-    route === '/app/forgot-password'
+    route === '/app/forgot-password' ||
+    route.startsWith('/store/') ||
+    activeModule === 'public_storefront'
   ) {
     return { allowed: true };
   }

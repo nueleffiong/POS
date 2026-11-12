@@ -39,6 +39,10 @@ export type AppRoute =
   | '/app/dashboard/settings/terminals'
   | '/app/dashboard/settings/hardware'
   | '/app/dashboard/settings/hardware-payments'
+  | '/app/dashboard/settings/storefront'
+  | '/store/ikeja'
+  | '/store/alaba'
+  | '/store/uyo'
   | '/app/agent'
   | '/app/agent/dashboard'
   | '/app/agent/leads'
@@ -62,6 +66,8 @@ export type ActiveModule =
   | 'bank_accounts'
   | 'terminals_hub'
   | 'hardware_hub'
+  | 'storefront_settings'
+  | 'public_storefront'
   | 'regional_setup'
   | 'team_roles'
   | 'billing'
@@ -384,6 +390,8 @@ export interface Product {
   supplier?: string;
   businessType?: BusinessVerticalType;
   variantMeta?: string;
+  imageUrl?: string;
+  image_url?: string;
 }
 
 export interface CartItem {
