@@ -112,10 +112,14 @@ describe('Lite Tier Boundaries, Digital Receipts & Mini-Storefront Logic', () =>
     assert.ok(emailData.htmlBody.includes('8093829104'));
   });
 
-  it('formats public mini-storefront domain URL and 1-click WhatsApp order link', () => {
+  it('formats public mini-storefront domain URL and 1-click WhatsApp order link for Mbite Storefront', () => {
     assert.equal(formatStorefrontSlug('Eko Mega Supermarket Ltd'), 'eko-mega-supermarket-ltd');
     assert.equal(
-      getPublicStorefrontDomainUrl('Eko Mega Supermarket Ltd'),
+      getPublicStorefrontDomainUrl('Eko Mega Supermarket Ltd', 'mbite'),
+      'mbite.store/eko-mega-supermarket-ltd'
+    );
+    assert.equal(
+      getPublicStorefrontDomainUrl('Eko Mega Supermarket Ltd', 'paysync'),
       'paysyncos.store/eko-mega-supermarket-ltd'
     );
 
@@ -132,12 +136,15 @@ describe('Lite Tier Boundaries, Digital Receipts & Mini-Storefront Logic', () =>
       currency: 'NGN',
       shiftBankName: 'Moniepoint MFB',
       shiftBankAccountNumber: '8093829104',
+      domainPrefix: 'mbite',
     });
 
     assert.equal(orderResult.subtotal, 43500);
     assert.equal(orderResult.itemCount, 3);
     assert.ok(orderResult.whatsappUrl.startsWith('https://wa.me/2348028889900?text='));
-    assert.ok(orderResult.messageText.includes('3x Indomie Super Pack Carton (40 pcs)'));
-    assert.ok(orderResult.messageText.includes('₦43,500'));
+    assert.ok(orderResult.messageText.includes('Hello! New order from Mbite Storefront for Eko Mega Supermarket Ltd:'));
+    assert.ok(orderResult.messageText.includes('1. Indomie Super Pack Carton (40 pcs) (x3) - ₦43,500'));
+    assert.ok(orderResult.messageText.includes('Total: ₦43,500'));
+    assert.ok(orderResult.messageText.includes('Delivery Address: 14 Allen Avenue, Ikeja'));
   });
 });

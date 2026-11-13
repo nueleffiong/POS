@@ -593,14 +593,14 @@ export const InventoryModule: React.FC = () => {
             )}
           </div>
 
-          {/* Public Mini-Storefront Publisher Button */}
+          {/* Public Mbite Storefront Publisher Button */}
           <button
             type="button"
-            onClick={() => navigateTo('/app/dashboard/settings/storefront', 'storefront_settings')}
+            onClick={() => navigateTo('/app/dashboard/mbite', 'storefront_settings')}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
           >
             <Store className="w-4 h-4 text-emerald-700" />
-            <span>Mini-Storefront ({products.length}/{skuCapacity.maxSkus})</span>
+            <span>Mbite Storefront ({products.length}/{skuCapacity.maxSkus})</span>
           </button>
 
           {/* Brand & Category Manager Drawer Trigger */}

@@ -40,6 +40,26 @@ export type AppRoute =
   | '/app/dashboard/settings/hardware'
   | '/app/dashboard/settings/hardware-payments'
   | '/app/dashboard/settings/storefront'
+  | '/app/dashboard/mbite'
+  | '/app/dashboard/mbite-storefront'
+  | '/app/admin/mbite'
+  | '/app/admin/mbite/stores'
+  | '/app/admin/mbite/billing'
+  | '/app/admin/mbite/moderation'
+  | '/app/admin/mbite/broadcast'
+  | '/admin/mbite'
+  | '/admin/mbite/stores'
+  | '/admin/mbite/billing'
+  | '/admin/mbite/moderation'
+  | '/admin/mbite/broadcast'
+  | '/mbite'
+  | '/mbite/register'
+  | '/mbite/login'
+  | '/mbite/dashboard'
+  | '/mbite/dashboard/products'
+  | '/mbite/dashboard/payments'
+  | '/mbite/dashboard/analytics'
+  | '/mbite/zara-luxe-lagos'
   | '/store/ikeja'
   | '/store/alaba'
   | '/store/uyo'
@@ -676,6 +696,11 @@ export interface TenantMerchant {
   joinedDate: string;
   moniepointBound: boolean;
   opayBound: boolean;
+  mbiteStorefrontEnabled?: boolean;
+  mbiteStorefrontStatus?: 'live' | 'paused';
+  mbiteCustomSlug?: string;
+  mbiteWhatsappPhone?: string;
+  mbiteWelcomeMessage?: string;
 }
 
 export interface WebhookTechnicalLog {

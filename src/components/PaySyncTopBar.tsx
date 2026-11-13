@@ -118,8 +118,8 @@ export const PaySyncTopBar: React.FC = () => {
     },
     {
       id: 'storefront_settings',
-      label: 'Mini-Storefront',
-      shortLabel: 'Storefront',
+      label: 'Mbite Storefront',
+      shortLabel: 'Mbite Store',
       icon: <Store className="w-4 h-4 text-emerald-400" />,
     },
     {
@@ -180,7 +180,7 @@ export const PaySyncTopBar: React.FC = () => {
     } else if (moduleId === 'inventory') {
       navigateTo('/app/dashboard/inventory', 'inventory');
     } else if (moduleId === 'storefront_settings') {
-      navigateTo('/app/dashboard/settings/storefront', 'storefront_settings');
+      navigateTo('/app/dashboard/mbite', 'storefront_settings');
     } else if (moduleId === 'hardware_hub') {
       navigateTo('/app/dashboard/settings/hardware', 'hardware_hub');
     } else if (moduleId === 'shifts_hub') {

@@ -352,11 +352,11 @@ export const BranchManagementHubScreen: React.FC = () => {
           )}
           <button
             type="button"
-            onClick={() => navigateTo('/app/dashboard/settings/storefront', 'storefront_settings')}
+            onClick={() => navigateTo('/app/dashboard/mbite', 'storefront_settings')}
             className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
           >
             <Store className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Mini-Storefront</span>
+            <span>Mbite Storefront</span>
           </button>
           <button
             type="button"

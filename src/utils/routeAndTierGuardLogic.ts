@@ -149,6 +149,7 @@ export function evaluateProtectedRouteGuard(params: {
     route === '/app/signup' ||
     route === '/app/forgot-password' ||
     route.startsWith('/store/') ||
+    route.startsWith('/mbite/') ||
     activeModule === 'public_storefront'
   ) {
     return { allowed: true };

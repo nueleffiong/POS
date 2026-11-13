@@ -29,6 +29,7 @@ import { OnboardingWizardScreen } from './components/OnboardingWizardScreen';
 import { GlobalCornerToast } from './components/GlobalCornerToast';
 import { StorefrontSettingsScreen } from './components/StorefrontSettingsScreen';
 import { PublicMiniStorefrontScreen } from './components/PublicMiniStorefrontScreen';
+import { StandaloneMbiteApp } from './components/mbite/StandaloneMbiteApp';
 import {
   evaluateProtectedRouteGuard,
   getTierFeatureEntitlements,
@@ -67,7 +68,22 @@ function AppContent() {
     return <OnboardingWizardScreen />;
   }
 
-  // Public Mini-Storefront Page (/store/[branch_id])
+  // Standalone Mbite Storefront SaaS & Mbite Super Admin Control Tower (/mbite/*, /app/admin/mbite/*, /admin/mbite/*)
+  if (
+    currentRoute === '/mbite' ||
+    currentRoute.startsWith('/mbite/') ||
+    currentRoute.startsWith('/app/admin/mbite') ||
+    currentRoute.startsWith('/admin/mbite')
+  ) {
+    return (
+      <StandaloneMbiteApp
+        currentPath={currentRoute}
+        onNavigate={(path) => navigateTo(path as any)}
+      />
+    );
+  }
+
+  // Integrated PaySyncOS Public Mini-Storefront Page (/store/[branch_id])
   if (currentRoute.startsWith('/store/') || activeModule === 'public_storefront') {
     return <PublicMiniStorefrontScreen />;
   }

@@ -215,8 +215,12 @@ export function formatStorefrontSlug(storeName: string): string {
   );
 }
 
-export function getPublicStorefrontDomainUrl(storeName: string): string {
-  return `paysyncos.store/${formatStorefrontSlug(storeName)}`;
+export function getPublicStorefrontDomainUrl(
+  storeName: string,
+  domainPrefix: 'mbite' | 'paysync' = 'mbite'
+): string {
+  const slug = formatStorefrontSlug(storeName);
+  return domainPrefix === 'mbite' ? `mbite.store/${slug}` : `paysyncos.store/${slug}`;
 }
 
 export interface StorefrontCartItem {
@@ -238,6 +242,7 @@ export interface StorefrontWhatsAppOrderInput {
   currency?: string;
   shiftBankName?: string;
   shiftBankAccountNumber?: string;
+  domainPrefix?: 'mbite' | 'paysync';
 }
 
 export function formatStorefrontWhatsAppOrderMessage(
@@ -254,41 +259,30 @@ export function formatStorefrontWhatsAppOrderMessage(
   const itemCount = input.items.reduce((sum, item) => sum + item.quantity, 0);
 
   const itemLines = input.items
-    .map((item) => {
+    .map((item, idx) => {
       const unitPrice = item.product.sellingPrice || item.product.price;
-      return `• ${item.quantity}x ${item.product.name} (${item.product.sku}) — ${fmt(
-        unitPrice * item.quantity
-      )}`;
+      const lineTotal = unitPrice * item.quantity;
+      return `${idx + 1}. ${item.product.name} (x${item.quantity}) - ${fmt(lineTotal)}`;
     })
     .join('\n');
 
-  const orderRef = `WEB-${Date.now().toString().slice(-5)}`;
+  const storeUrl = getPublicStorefrontDomainUrl(input.storeName, input.domainPrefix || 'mbite');
 
   const lines = [
-    `*NEW ONLINE ORDER — ${input.storeName.toUpperCase()}*`,
-    `Storefront: ${getPublicStorefrontDomainUrl(input.storeName)}`,
-    `Order Ref: #${orderRef}`,
-    `Branch: ${input.branchName}`,
-    `------------------------------`,
-    `*CUSTOMER DETAILS:*`,
-    `Name: ${input.customerName || 'Walk-in Online Shopper'}`,
-    `Phone: ${input.customerPhone || 'Not provided'}`,
-    `Fulfillment: ${input.deliveryMode === 'delivery' ? 'Doorstep Delivery' : 'In-Store Pickup'}`,
-    ...(input.deliveryMode === 'delivery' && input.deliveryAddress
-      ? [`Address: ${input.deliveryAddress}`]
-      : []),
-    ...(input.customerNote ? [`Note: ${input.customerNote}`] : []),
-    `------------------------------`,
-    `*ORDER ITEMS (${itemCount}):*`,
+    `Hello! New order from Mbite Storefront for ${input.storeName}:`,
     itemLines,
-    `------------------------------`,
-    `*TOTAL ORDER VALUE: ${fmt(subtotal)}*`,
+    `Total: ${fmt(subtotal)}`,
+    `Delivery Address: ${
+      input.deliveryMode === 'delivery'
+        ? input.deliveryAddress?.trim() || 'Not specified'
+        : 'In-Store Pickup (' + input.branchName + ')'
+    }`,
+    `Customer: ${input.customerName || 'Online Shopper'} (${input.customerPhone || 'N/A'})`,
+    ...(input.customerNote ? [`Note: ${input.customerNote}`] : []),
+    `Store URL: https://${storeUrl}`,
     ...(input.shiftBankName && input.shiftBankAccountNumber
       ? [
-          `------------------------------`,
-          `*MERCHANT SHIFT BANK VAULT:*`,
-          `Bank: ${input.shiftBankName}`,
-          `Account No: ${input.shiftBankAccountNumber}`,
+          `Payment Bank Vault: ${input.shiftBankName} • Acc: ${input.shiftBankAccountNumber}`,
         ]
       : []),
   ];

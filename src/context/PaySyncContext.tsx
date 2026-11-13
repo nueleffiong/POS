@@ -680,15 +680,34 @@ const PaySyncContext = createContext<PaySyncContextType | undefined>(undefined);
 
 export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Authentication & Session
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>({
-    id: 'stf-4',
-    name: 'Chief Emeka Okafor',
-    role: 'owner',
-    email: 'emeka@paysync.ng',
-    phone: '08028889900',
-    storeName: 'Eko Mega Supermarket Ltd',
-    branchId: 'ikeja',
-    branchName: 'Ikeja Supermarket (Main)',
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
+    const isAdminUrl =
+      typeof window !== 'undefined' &&
+      (window.location.pathname.startsWith('/app/admin/mbite') ||
+        window.location.pathname.startsWith('/admin/mbite') ||
+        window.location.pathname.startsWith('/mbite/admin'));
+    if (isAdminUrl) {
+      return {
+        id: 'stf-internal-admin',
+        name: 'PaySyncOS Internal Admin',
+        role: 'paysyncos_internal_admin',
+        email: 'admin@paysyncos.africa',
+        phone: '08090001111',
+        storeName: 'PaySyncOS Platform HQ',
+        branchId: 'ikeja',
+        branchName: 'Platform Operations HQ',
+      };
+    }
+    return {
+      id: 'stf-4',
+      name: 'Chief Emeka Okafor',
+      role: 'owner',
+      email: 'emeka@paysync.ng',
+      phone: '08028889900',
+      storeName: 'Eko Mega Supermarket Ltd',
+      branchId: 'ikeja',
+      branchName: 'Ikeja Supermarket (Main)',
+    };
   });
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
 
@@ -752,7 +771,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ) {
         return 'billing';
       }
-      if (window.location.pathname === '/app/dashboard/settings/storefront') {
+      if (
+        window.location.pathname === '/app/dashboard/mbite' ||
+        window.location.pathname === '/app/dashboard/mbite-storefront' ||
+        window.location.pathname === '/app/dashboard/settings/storefront'
+      ) {
         return 'storefront_settings';
       }
       if (window.location.pathname.startsWith('/store/')) {
@@ -886,7 +909,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path === '/app/dashboard/settings/team-roles' ||
         path === '/app/pos' ||
         path.startsWith('/app') ||
-        path.startsWith('/store/')
+        path.startsWith('/store/') ||
+        path.startsWith('/admin/mbite') ||
+        path === '/mbite' ||
+        path.startsWith('/mbite/')
       ) {
         return path as AppRoute;
       }
@@ -902,8 +928,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const navigateTo = (route: AppRoute, module?: ActiveModule) => {
-    // RBAC Route & Module Protection Guard:
-    if (currentUser?.role === 'cashier') {
+    // RBAC Route & Module Protection Guard (skip for standalone /mbite routes):
+    if (
+      currentUser?.role === 'cashier' &&
+      route !== '/mbite' &&
+      !route.startsWith('/mbite/') &&
+      !route.startsWith('/app/admin/mbite') &&
+      !route.startsWith('/admin/mbite')
+    ) {
       const routeCheck = canAccessRoute(currentUser.role, route);
       if (!routeCheck.allowed) {
         setSyncToast(`Access Denied: ${routeCheck.reason || 'Cashier restricted to POS only.'}`);
@@ -956,7 +988,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveModule('billing');
     } else if (route === '/app/dashboard/admin/agents') {
       setActiveModule('admin_agents');
-    } else if (route === '/app/dashboard/settings/storefront') {
+    } else if (
+      route === '/app/dashboard/mbite' ||
+      route === '/app/dashboard/mbite-storefront' ||
+      route === '/app/dashboard/settings/storefront'
+    ) {
       setActiveModule('storefront_settings');
     } else if (route.startsWith('/store/')) {
       setActiveModule('public_storefront');
@@ -974,6 +1010,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const handlePopState = () => {
       const path = window.location.pathname as AppRoute;
       if (
+        path === '/mbite' ||
+        path.startsWith('/mbite/') ||
+        path.startsWith('/app/admin/mbite') ||
+        path.startsWith('/admin/mbite') ||
+        path.startsWith('/store/') ||
         [
           '/',
           '/login',
@@ -1005,6 +1046,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/dashboard/settings/hardware',
           '/app/dashboard/settings/regional-setup',
           '/app/dashboard/settings/team-roles',
+          '/app/dashboard/settings/storefront',
+          '/app/dashboard/mbite',
+          '/app/dashboard/mbite-storefront',
         ].includes(path)
       ) {
         setCurrentRouteState(path);
@@ -1036,6 +1080,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setActiveModule('billing');
         } else if (path === '/app/dashboard/admin/agents') {
           setActiveModule('admin_agents');
+        } else if (
+          path === '/app/dashboard/mbite' ||
+          path === '/app/dashboard/mbite-storefront' ||
+          path === '/app/dashboard/settings/storefront'
+        ) {
+          setActiveModule('storefront_settings');
         } else if (path.startsWith('/app/agent')) {
           setActiveModule('agent_portal');
         } else if (path === '/app/pos' || path === '/app/pos/queue') {

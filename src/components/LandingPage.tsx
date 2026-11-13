@@ -220,6 +220,14 @@ export const LandingPage: React.FC = () => {
         <div className="flex items-center gap-3 pl-4">
           <button
             type="button"
+            onClick={() => navigateTo('/mbite')}
+            className="text-emerald-400 hover:text-emerald-300 font-bold cursor-pointer"
+          >
+            Mbite Standalone Store →
+          </button>
+          <span className="text-slate-600">|</span>
+          <button
+            type="button"
             onClick={() => navigateTo('/app/pos', 'cashier')}
             className="text-slate-300 hover:text-white underline cursor-pointer"
           >
