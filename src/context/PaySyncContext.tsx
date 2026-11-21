@@ -685,6 +685,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       typeof window !== 'undefined' &&
       (window.location.pathname.startsWith('/app/admin/mbite') ||
         window.location.pathname.startsWith('/admin/mbite') ||
+        window.location.pathname.startsWith('/app/admin/support') ||
         window.location.pathname.startsWith('/mbite/admin'));
     if (isAdminUrl) {
       return {
@@ -912,9 +913,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path.startsWith('/store/') ||
         path.startsWith('/admin/mbite') ||
         path === '/mbite' ||
-        path.startsWith('/mbite/')
+        path.startsWith('/mbite/') ||
+        path.startsWith('/order/')
       ) {
-        return path as AppRoute;
+        const search = window.location.search || '';
+        return (search ? `${path}${search}` : path) as AppRoute;
       }
     }
     return '/'; // Marketing portal default
@@ -922,7 +925,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const setCurrentRoute = (route: AppRoute) => {
     setCurrentRouteState(route);
-    if (typeof window !== 'undefined' && window.location.pathname !== route) {
+    if (
+      typeof window !== 'undefined' &&
+      `${window.location.pathname}${window.location.search}` !== route
+    ) {
       window.history.pushState(null, '', route);
     }
   };
@@ -933,8 +939,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       currentUser?.role === 'cashier' &&
       route !== '/mbite' &&
       !route.startsWith('/mbite/') &&
+      !route.startsWith('/order/') &&
       !route.startsWith('/app/admin/mbite') &&
-      !route.startsWith('/admin/mbite')
+      !route.startsWith('/admin/mbite') &&
+      route !== '/app/dashboard/support' &&
+      route !== '/app/admin/support' &&
+      route !== '/app/admin/escrow' &&
+      route !== '/app/admin/disputes' &&
+      route !== '/app/dashboard/orders' &&
+      route !== '/app/dashboard/settings' &&
+      route !== '/app/dashboard/settings/escrow' &&
+      route !== '/app/dashboard/settings/branding' &&
+      route !== '/app/dashboard/delivery' &&
+      route !== '/app/dashboard/marketing' &&
+      route !== '/app/dashboard/social' &&
+      route !== '/app/dashboard/customers'
     ) {
       const routeCheck = canAccessRoute(currentUser.role, route);
       if (!routeCheck.allowed) {
@@ -1008,10 +1027,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     const handlePopState = () => {
-      const path = window.location.pathname as AppRoute;
+      const path = window.location.pathname;
+      const search = window.location.search || '';
+      const fullPath = (search ? `${path}${search}` : path) as AppRoute;
       if (
         path === '/mbite' ||
         path.startsWith('/mbite/') ||
+        path.startsWith('/order/') ||
         path.startsWith('/app/admin/mbite') ||
         path.startsWith('/admin/mbite') ||
         path.startsWith('/store/') ||
@@ -1049,9 +1071,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/dashboard/settings/storefront',
           '/app/dashboard/mbite',
           '/app/dashboard/mbite-storefront',
+          '/app/dashboard/support',
+          '/app/admin/support',
+          '/app/admin/escrow',
+          '/app/admin/disputes',
+          '/app/dashboard/orders',
+          '/app/dashboard/settings',
+          '/app/dashboard/settings/escrow',
+          '/app/dashboard/settings/branding',
+          '/app/dashboard/delivery',
+          '/app/dashboard/marketing',
+          '/app/dashboard/social',
+          '/app/dashboard/customers',
         ].includes(path)
       ) {
-        setCurrentRouteState(path);
+        setCurrentRouteState(fullPath);
         if (path === '/onboarding') {
           setActiveModule('onboarding');
         } else if (path === '/app/admin') {

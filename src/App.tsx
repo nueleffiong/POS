@@ -68,12 +68,25 @@ function AppContent() {
     return <OnboardingWizardScreen />;
   }
 
-  // Standalone Mbite Storefront SaaS & Mbite Super Admin Control Tower (/mbite/*, /app/admin/mbite/*, /admin/mbite/*)
+  // Standalone Mbite Storefront SaaS & Mbite Super Admin Control Tower (/mbite/*, /app/admin/mbite/*, /admin/mbite/*, /app/admin/escrow, /app/admin/disputes, /app/dashboard/support, /app/admin/support, /app/dashboard/{orders,settings,delivery,marketing})
   if (
     currentRoute === '/mbite' ||
     currentRoute.startsWith('/mbite/') ||
+    currentRoute.startsWith('/order/') ||
     currentRoute.startsWith('/app/admin/mbite') ||
-    currentRoute.startsWith('/admin/mbite')
+    currentRoute.startsWith('/admin/mbite') ||
+    currentRoute === '/app/admin/escrow' ||
+    currentRoute === '/app/admin/disputes' ||
+    currentRoute === '/app/dashboard/support' ||
+    currentRoute === '/app/admin/support' ||
+    currentRoute === '/app/dashboard/orders' ||
+    currentRoute === '/app/dashboard/settings' ||
+    currentRoute === '/app/dashboard/settings/escrow' ||
+    currentRoute === '/app/dashboard/settings/branding' ||
+    currentRoute === '/app/dashboard/delivery' ||
+    currentRoute === '/app/dashboard/marketing' ||
+    currentRoute === '/app/dashboard/social' ||
+    currentRoute === '/app/dashboard/customers'
   ) {
     return (
       <StandaloneMbiteApp
@@ -83,8 +96,31 @@ function AppContent() {
     );
   }
 
-  // Integrated PaySyncOS Public Mini-Storefront Page (/store/[branch_id])
+  // Public Storefront (/store/[slug]) — route standalone Mbite vendors to StandaloneMbiteApp, and PaySyncOS branches to PublicMiniStorefrontScreen
   if (currentRoute.startsWith('/store/') || activeModule === 'public_storefront') {
+    const [routePathOnly, routeQuery] = currentRoute.split('?');
+    const storeSlug = routePathOnly.replace(/^\/store\//, '').split('/')[0]?.toLowerCase() || '';
+    const querySuffix =
+      routeQuery
+        ? `?${routeQuery}`
+        : typeof window !== 'undefined' && window.location.search
+        ? window.location.search
+        : '';
+    const standaloneVendorSlugs = [
+      'zara-luxe-lagos',
+      'kicks-abuja',
+      'amaka-bridals',
+      'naija-gadget-plug',
+      'glow-botanics-ph',
+    ];
+    if (standaloneVendorSlugs.includes(storeSlug)) {
+      return (
+        <StandaloneMbiteApp
+          currentPath={`/mbite/${storeSlug}${querySuffix}`}
+          onNavigate={(path) => navigateTo(path as any)}
+        />
+      );
+    }
     return <PublicMiniStorefrontScreen />;
   }
 

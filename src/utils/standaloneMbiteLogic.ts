@@ -1,7 +1,21 @@
-import { formatCurrency } from './currency';
+import { formatCurrency, USD_REFERENCE_RATES } from './currency';
+import {
+  calculateEscrowBreakdown,
+  DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
+  routeEscrowSplitPayment,
+  type EscrowSplitRoutingRecord,
+  type MbiteArbitrationDecision,
+  type PlatformEscrowAccountsConfig,
+} from './escrow';
 
 export type StandaloneMbitePlanTier = 'Free' | 'Starter' | 'Pro';
 export type StandaloneMbiteStoreStatus = 'Active' | 'Suspended' | 'Trial';
+export type StandaloneMbiteFiatCurrency = 'NGN' | 'GHS' | 'KES' | 'USD';
+export type StandaloneMbitePaymentMethod =
+  | 'Direct Bank Transfer'
+  | 'Mobile Money'
+  | 'USDT/USDC Crypto Payment';
+export type StandaloneMbiteCryptoNetwork = 'TRC20' | 'ERC20';
 
 export interface StandaloneMbiteBankDetails {
   bankName: string;
@@ -10,11 +24,79 @@ export interface StandaloneMbiteBankDetails {
   verifiedAt?: string;
 }
 
+export interface StandaloneMbiteMobileMoneyDetails {
+  provider: string;
+  number: string;
+  accountName: string;
+}
+
+export interface StandaloneMbiteCryptoSettings {
+  enabled: boolean;
+  trc20Address: string;
+  erc20Address: string;
+  preferredNetwork: StandaloneMbiteCryptoNetwork;
+}
+
+export interface StandaloneMbiteDeliveryZone {
+  id: string;
+  name: string;
+  description?: string;
+  flatRate: number; // Stored in vendor's base currency (e.g. NGN)
+  isActive: boolean;
+}
+
+export type StandaloneMbiteCouponType = 'percentage' | 'fixed' | 'free_shipping';
+
+export interface StandaloneMbiteCoupon {
+  id: string;
+  code: string;
+  type: StandaloneMbiteCouponType;
+  value: number; // Percentage (0-100) or flat discount in vendor base currency
+  minOrderAmount?: number;
+  isActive: boolean;
+  usageCount: number;
+}
+
+export type StandaloneMbiteAccentColor = 'emerald' | 'indigo' | 'slate' | 'rose' | 'amber';
+export type StandaloneMbiteCatalogLayout = 'grid' | 'list';
+
+export interface StandaloneMbiteBrandingConfig {
+  primaryAccentColor: StandaloneMbiteAccentColor;
+  headerBannerUrl: string;
+  catalogLayout: StandaloneMbiteCatalogLayout;
+  announcementTicker: string;
+  announcementEnabled: boolean;
+  updatedAt?: string;
+}
+
+export interface MbiteBrandThemePalette {
+  id: StandaloneMbiteAccentColor;
+  label: string;
+  hex: string;
+  description: string;
+  primaryButtonClass: string;
+  activeTabClass: string;
+  iconBgClass: string;
+  accentTextClass: string;
+  tickerBarClass: string;
+  subtleSurfaceClass: string;
+  ringFocusClass: string;
+}
+
+export interface StandaloneMbiteMarketingConfig {
+  bannerEnabled: boolean;
+  bannerText: string;
+  coupons: StandaloneMbiteCoupon[];
+}
+
 export interface StandaloneMbiteAnalytics {
   totalSalesAmount: number;
   pendingSalesTransactions: number;
   pendingCustomerPayments: number;
   storefrontClickThroughs: number;
+  escrowHeldAmount: number;
+  escrowHeldCount: number;
+  escrowReleasedAmount: number;
 }
 
 export interface StandaloneMbiteCustomDomainRequest {
@@ -43,6 +125,13 @@ export interface StandaloneMbiteVendor {
   planTier?: StandaloneMbitePlanTier;
   status?: StandaloneMbiteStoreStatus;
   customDomainRequest?: StandaloneMbiteCustomDomainRequest | null;
+  acceptedCurrencies?: StandaloneMbiteFiatCurrency[];
+  mobileMoneyDetails?: StandaloneMbiteMobileMoneyDetails;
+  cryptoSettings?: StandaloneMbiteCryptoSettings;
+  deliveryZones?: StandaloneMbiteDeliveryZone[];
+  marketingConfig?: StandaloneMbiteMarketingConfig;
+  brandingConfig?: StandaloneMbiteBrandingConfig;
+  escrowEnabled?: boolean;
 }
 
 export interface StandaloneMbiteProduct {
@@ -64,6 +153,31 @@ export interface StandaloneMbiteCartItem {
   quantity: number;
 }
 
+export type StandaloneMbiteOrderPaymentStatus =
+  | 'paid'
+  | 'pending_payment'
+  | 'Pending WhatsApp Transfer'
+  | 'escrow_funded'
+  | 'escrow_held'
+  | 'escrow_frozen'
+  | 'refunded';
+
+export type MbiteOrderFulfillmentStatus =
+  | 'escrow_secured'
+  | 'dispatched'
+  | 'delivered'
+  | 'disputed'
+  | 'refunded'
+  | 'pending_transfer';
+
+export interface MbiteOrderChatMessage {
+  id: string;
+  senderRole: 'buyer' | 'vendor' | 'system';
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface StandaloneMbiteOrder {
   id: string;
   orderRef: string;
@@ -74,8 +188,53 @@ export interface StandaloneMbiteOrder {
   buyerNote?: string;
   items: StandaloneMbiteCartItem[];
   totalAmount: number;
-  paymentStatus: 'paid' | 'pending_payment';
+  paymentStatus: StandaloneMbiteOrderPaymentStatus;
   createdAt: number;
+  currency?: string;
+  paymentMethod?: StandaloneMbitePaymentMethod;
+  cryptoNetwork?: StandaloneMbiteCryptoNetwork;
+  deliveryZoneName?: string;
+  deliveryFee?: number;
+  couponCode?: string;
+  discountAmount?: number;
+  reminderSentAt?: string;
+  escrowProtected?: boolean;
+  escrowFee?: number;
+  escrowStatus?:
+    | 'escrow_funded'
+    | 'held'
+    | 'escrow_held'
+    | 'released'
+    | 'disputed'
+    | 'escrow_frozen'
+    | 'refunded';
+  escrowFundedAt?: string;
+  escrowProofAttachmentName?: string;
+  escrowReleasedAt?: string;
+  escrowRefundedAt?: string;
+  escrowDisputeReason?: string;
+  escrowDisputeEvidence?: string;
+  escrowDisputeAttachmentName?: string;
+  escrowDisputedAt?: string;
+  fulfillmentStatus?: MbiteOrderFulfillmentStatus;
+  settlementStatusLabel?: string;
+  courierName?: string;
+  dispatchedAt?: string;
+  trackingWaybill?: string;
+  dispatchReceiptRef?: string;
+  transferReceiptRef?: string;
+  vaultId?: string;
+  vaultHeldPrincipal?: number;
+  platformFeeCaptured?: number;
+  arbitrationDecision?: MbiteArbitrationDecision;
+  arbitrationNotes?: string;
+  arbitrationResolvedAt?: string;
+  notificationsSent?: string[];
+  whatsappMessageText?: string;
+  whatsappUrl?: string;
+  orderMessages?: MbiteOrderChatMessage[];
+  unreadByVendor?: boolean;
+  unreadByBuyer?: boolean;
 }
 
 export interface StandaloneMbitePricingPlan {
@@ -392,18 +551,44 @@ export function validateVendorStep2Kyc(input: Step2KycValidationInput): {
 
 export function computeStandaloneVendorAnalytics(
   orders: StandaloneMbiteOrder[],
-  storefrontClickThroughs: number
+  storefrontClickThroughs: number,
+  baseCurrency: string = 'NGN'
 ): StandaloneMbiteAnalytics {
   let totalSalesAmount = 0;
   let pendingSalesTransactions = 0;
   let pendingCustomerPayments = 0;
+  let escrowHeldAmount = 0;
+  let escrowHeldCount = 0;
+  let escrowReleasedAmount = 0;
 
   for (const order of orders) {
+    const normalizedAmount = convertMbiteAmount({
+      amountInBase: order.totalAmount,
+      fromCurrency: order.currency || baseCurrency,
+      toCurrency: baseCurrency,
+    });
     if (order.paymentStatus === 'paid') {
-      totalSalesAmount += order.totalAmount;
+      totalSalesAmount += normalizedAmount;
+      if (order.escrowProtected && order.escrowStatus === 'released') {
+        const normalizedFee = convertMbiteAmount({
+          amountInBase: order.escrowFee || 0,
+          fromCurrency: order.currency || baseCurrency,
+          toCurrency: baseCurrency,
+        });
+        escrowReleasedAmount += Math.max(0, normalizedAmount - normalizedFee);
+      }
+    } else if (
+      order.paymentStatus === 'escrow_funded' ||
+      order.paymentStatus === 'escrow_held' ||
+      order.paymentStatus === 'escrow_frozen'
+    ) {
+      escrowHeldCount += 1;
+      escrowHeldAmount += normalizedAmount;
+    } else if (order.paymentStatus === 'refunded') {
+      // Refunded orders are neither active sales nor pending WhatsApp transfers
     } else {
       pendingSalesTransactions += 1;
-      pendingCustomerPayments += order.totalAmount;
+      pendingCustomerPayments += normalizedAmount;
     }
   }
 
@@ -412,6 +597,539 @@ export function computeStandaloneVendorAnalytics(
     pendingSalesTransactions,
     pendingCustomerPayments,
     storefrontClickThroughs,
+    escrowHeldAmount,
+    escrowHeldCount,
+    escrowReleasedAmount,
+  };
+}
+
+export const DEFAULT_MBITE_DELIVERY_ZONES: StandaloneMbiteDeliveryZone[] = [
+  {
+    id: 'zone-local-1',
+    name: 'Zone 1: Local City',
+    description: 'Same-day dispatch within Island / Mainland core',
+    flatRate: 2000,
+    isActive: true,
+  },
+  {
+    id: 'zone-outskirts-2',
+    name: 'Zone 2: Outskirts',
+    description: 'Next-day dispatch to outer metro districts',
+    flatRate: 4500,
+    isActive: true,
+  },
+  {
+    id: 'zone-interstate-3',
+    name: 'Zone 3: Interstate',
+    description: 'Nationwide park / DHL express delivery (2-4 days)',
+    flatRate: 7500,
+    isActive: true,
+  },
+];
+
+export const DEFAULT_MBITE_MARKETING_CONFIG: StandaloneMbiteMarketingConfig = {
+  bannerEnabled: true,
+  bannerText: '⚡ Weekend Clearance: Use code SAVE10 for 10% off!',
+  coupons: [
+    {
+      id: 'cpn-save10',
+      code: 'SAVE10',
+      type: 'percentage',
+      value: 10,
+      minOrderAmount: 0,
+      isActive: true,
+      usageCount: 14,
+    },
+    {
+      id: 'cpn-freeship',
+      code: 'FREESHIP',
+      type: 'free_shipping',
+      value: 0,
+      minOrderAmount: 20000,
+      isActive: true,
+      usageCount: 6,
+    },
+  ],
+};
+
+export const MBITE_BRAND_ACCENT_THEMES: Record<StandaloneMbiteAccentColor, MbiteBrandThemePalette> =
+  {
+    emerald: {
+      id: 'emerald',
+      label: 'Emerald Green',
+      hex: '#059669',
+      description: 'Signature WhatsApp commerce & verified fintech green',
+      primaryButtonClass: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+      activeTabClass: 'bg-emerald-600 text-white border-emerald-600',
+      iconBgClass: 'bg-emerald-600 text-white',
+      accentTextClass: 'text-emerald-700',
+      tickerBarClass: 'bg-emerald-950 text-emerald-100 border-emerald-800',
+      subtleSurfaceClass: 'bg-emerald-50/70 border-emerald-200 text-emerald-950',
+      ringFocusClass: 'focus:ring-emerald-500',
+    },
+    indigo: {
+      id: 'indigo',
+      label: 'Indigo',
+      hex: '#4F46E5',
+      description: 'Modern Stripe-style SaaS, electronics & luxury retail',
+      primaryButtonClass: 'bg-indigo-600 hover:bg-indigo-700 text-white',
+      activeTabClass: 'bg-indigo-600 text-white border-indigo-600',
+      iconBgClass: 'bg-indigo-600 text-white',
+      accentTextClass: 'text-indigo-700',
+      tickerBarClass: 'bg-indigo-950 text-indigo-100 border-indigo-800',
+      subtleSurfaceClass: 'bg-indigo-50/70 border-indigo-200 text-indigo-950',
+      ringFocusClass: 'focus:ring-indigo-500',
+    },
+    slate: {
+      id: 'slate',
+      label: 'Slate',
+      hex: '#0F172A',
+      description: 'Minimalist monochrome boutique & high-fashion editorial',
+      primaryButtonClass: 'bg-[#0F172A] hover:bg-slate-800 text-white',
+      activeTabClass: 'bg-[#0F172A] text-white border-[#0F172A]',
+      iconBgClass: 'bg-[#0F172A] text-white',
+      accentTextClass: 'text-slate-900',
+      tickerBarClass: 'bg-slate-900 text-slate-100 border-slate-700',
+      subtleSurfaceClass: 'bg-slate-100/80 border-slate-300 text-slate-900',
+      ringFocusClass: 'focus:ring-slate-700',
+    },
+    rose: {
+      id: 'rose',
+      label: 'Rose',
+      hex: '#E11D48',
+      description: 'Vibrant beauty, cosmetics, skincare & bridal fashion',
+      primaryButtonClass: 'bg-rose-600 hover:bg-rose-700 text-white',
+      activeTabClass: 'bg-rose-600 text-white border-rose-600',
+      iconBgClass: 'bg-rose-600 text-white',
+      accentTextClass: 'text-rose-700',
+      tickerBarClass: 'bg-rose-950 text-rose-100 border-rose-800',
+      subtleSurfaceClass: 'bg-rose-50/70 border-rose-200 text-rose-950',
+      ringFocusClass: 'focus:ring-rose-500',
+    },
+    amber: {
+      id: 'amber',
+      label: 'Amber',
+      hex: '#D97706',
+      description: 'Warm artisanal food, fragrances, supermarkets & lifestyle',
+      primaryButtonClass: 'bg-amber-600 hover:bg-amber-700 text-white',
+      activeTabClass: 'bg-amber-600 text-white border-amber-600',
+      iconBgClass: 'bg-amber-600 text-white',
+      accentTextClass: 'text-amber-700',
+      tickerBarClass: 'bg-amber-950 text-amber-100 border-amber-800',
+      subtleSurfaceClass: 'bg-amber-50/70 border-amber-200 text-amber-950',
+      ringFocusClass: 'focus:ring-amber-500',
+    },
+  };
+
+export const MBITE_PRESET_HEADER_BANNERS: {
+  id: string;
+  label: string;
+  url: string;
+}[] = [
+  {
+    id: 'luxury-boutique',
+    label: 'Luxury Fashion & Fragrance Boutique',
+    url: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1400&q=80',
+  },
+  {
+    id: 'beauty-cosmetics',
+    label: 'Skincare & Beauty Atelier',
+    url: 'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?auto=format&fit=crop&w=1400&q=80',
+  },
+  {
+    id: 'streetwear-kicks',
+    label: 'Sneakers & Urban Streetwear',
+    url: 'https://images.unsplash.com/photo-1556906781-9a412961c28c?auto=format&fit=crop&w=1400&q=80',
+  },
+  {
+    id: 'supermarket-pharmacy',
+    label: 'Supermarket & Pharmacy Essentials',
+    url: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1400&q=80',
+  },
+];
+
+export const DEFAULT_MBITE_BRANDING_CONFIG: StandaloneMbiteBrandingConfig = {
+  primaryAccentColor: 'emerald',
+  headerBannerUrl: '',
+  catalogLayout: 'grid',
+  announcementTicker: '⚡ Weekend Clearance: Use code SAVE10 for 10% off!',
+  announcementEnabled: true,
+};
+
+export function getMbiteBrandThemePalette(
+  accent?: StandaloneMbiteAccentColor | string
+): MbiteBrandThemePalette {
+  if (accent && accent in MBITE_BRAND_ACCENT_THEMES) {
+    return MBITE_BRAND_ACCENT_THEMES[accent as StandaloneMbiteAccentColor];
+  }
+  return MBITE_BRAND_ACCENT_THEMES.emerald;
+}
+
+export function updateVendorBrandingConfig(
+  vendors: StandaloneMbiteVendor[],
+  vendorSlug: string,
+  updates: Partial<StandaloneMbiteBrandingConfig>
+): StandaloneMbiteVendor[] {
+  return vendors.map((v) => {
+    if (v.storeSlug.toLowerCase() !== vendorSlug.toLowerCase()) return v;
+    const normalized = normalizeStandaloneMbiteVendor(v);
+    const currentBranding = normalized.brandingConfig || DEFAULT_MBITE_BRANDING_CONFIG;
+    const nextBranding: StandaloneMbiteBrandingConfig = {
+      ...currentBranding,
+      ...updates,
+      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    };
+    const currentMarketing = normalized.marketingConfig || DEFAULT_MBITE_MARKETING_CONFIG;
+    return {
+      ...normalized,
+      brandingConfig: nextBranding,
+      marketingConfig: {
+        ...currentMarketing,
+        bannerText:
+          updates.announcementTicker !== undefined
+            ? updates.announcementTicker
+            : nextBranding.announcementTicker,
+        bannerEnabled:
+          updates.announcementEnabled !== undefined
+            ? updates.announcementEnabled
+            : nextBranding.announcementEnabled,
+      },
+    };
+  });
+}
+
+export function normalizeStandaloneMbiteVendor(
+  vendor: StandaloneMbiteVendor
+): StandaloneMbiteVendor {
+  const resolvedMarketing = vendor.marketingConfig || {
+    bannerEnabled: DEFAULT_MBITE_MARKETING_CONFIG.bannerEnabled,
+    bannerText: DEFAULT_MBITE_MARKETING_CONFIG.bannerText,
+    coupons: DEFAULT_MBITE_MARKETING_CONFIG.coupons.map((c) => ({ ...c })),
+  };
+
+  const resolvedBranding: StandaloneMbiteBrandingConfig = {
+    primaryAccentColor:
+      vendor.brandingConfig?.primaryAccentColor &&
+      vendor.brandingConfig.primaryAccentColor in MBITE_BRAND_ACCENT_THEMES
+        ? vendor.brandingConfig.primaryAccentColor
+        : DEFAULT_MBITE_BRANDING_CONFIG.primaryAccentColor,
+    headerBannerUrl:
+      vendor.brandingConfig?.headerBannerUrl !== undefined
+        ? vendor.brandingConfig.headerBannerUrl
+        : DEFAULT_MBITE_BRANDING_CONFIG.headerBannerUrl,
+    catalogLayout:
+      vendor.brandingConfig?.catalogLayout === 'list' ? 'list' : 'grid',
+    announcementTicker:
+      vendor.brandingConfig?.announcementTicker !== undefined
+        ? vendor.brandingConfig.announcementTicker
+        : resolvedMarketing.bannerText || DEFAULT_MBITE_BRANDING_CONFIG.announcementTicker,
+    announcementEnabled:
+      vendor.brandingConfig?.announcementEnabled !== undefined
+        ? vendor.brandingConfig.announcementEnabled
+        : resolvedMarketing.bannerEnabled ?? true,
+    updatedAt: vendor.brandingConfig?.updatedAt,
+  };
+
+  return {
+    ...vendor,
+    acceptedCurrencies:
+      vendor.acceptedCurrencies && vendor.acceptedCurrencies.length > 0
+        ? vendor.acceptedCurrencies
+        : ['NGN', 'GHS', 'KES', 'USD'],
+    mobileMoneyDetails: vendor.mobileMoneyDetails || {
+      provider: 'MTN MoMo / M-Pesa Merchant',
+      number: vendor.whatsappPhone || '+234 809 442 1180',
+      accountName: vendor.bankDetails?.accountName || vendor.storeName.toUpperCase(),
+    },
+    cryptoSettings: vendor.cryptoSettings || {
+      enabled: true,
+      trc20Address: 'TX9qK7vP2mR8nL4xW6yZ1cB5hJ3dF8gA9wE',
+      erc20Address: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+      preferredNetwork: 'TRC20',
+    },
+    deliveryZones:
+      vendor.deliveryZones && vendor.deliveryZones.length > 0
+        ? vendor.deliveryZones
+        : DEFAULT_MBITE_DELIVERY_ZONES.map((z) => ({ ...z })),
+    marketingConfig: {
+      ...resolvedMarketing,
+      bannerText: resolvedBranding.announcementTicker,
+      bannerEnabled: resolvedBranding.announcementEnabled,
+    },
+    brandingConfig: resolvedBranding,
+    escrowEnabled: vendor.escrowEnabled ?? true,
+  };
+}
+
+export function convertMbiteAmount(params: {
+  amountInBase: number;
+  fromCurrency?: string;
+  toCurrency?: string;
+}): number {
+  const from = (params.fromCurrency || 'NGN').toUpperCase() as keyof typeof USD_REFERENCE_RATES;
+  const to = (params.toCurrency || 'NGN').toUpperCase() as keyof typeof USD_REFERENCE_RATES;
+  const safeAmount = Math.max(0, Number(params.amountInBase) || 0);
+  if (from === to) return safeAmount;
+
+  const fromPerUsd = USD_REFERENCE_RATES[from] || 1600;
+  const toPerUsd = USD_REFERENCE_RATES[to] || 1;
+  const converted = (safeAmount / fromPerUsd) * toPerUsd;
+
+  if (to === 'NGN' || to === 'KES') {
+    return Math.round(converted);
+  }
+  return Math.round(converted * 100) / 100;
+}
+
+export interface EvaluateMbiteCouponResult {
+  valid: boolean;
+  coupon: StandaloneMbiteCoupon | null;
+  discountAmount: number;
+  shippingDiscount: number;
+  error: string | null;
+}
+
+export function evaluateMbiteCoupon(params: {
+  code: string;
+  coupons: StandaloneMbiteCoupon[];
+  subtotalInDisplayCurrency: number;
+  deliveryFeeInDisplayCurrency: number;
+  baseCurrency?: string;
+  displayCurrency?: string;
+}): EvaluateMbiteCouponResult {
+  const cleanCode = (params.code || '').trim().toUpperCase();
+  if (!cleanCode) {
+    return {
+      valid: false,
+      coupon: null,
+      discountAmount: 0,
+      shippingDiscount: 0,
+      error: 'Enter a promo code to apply.',
+    };
+  }
+
+  const matched = params.coupons.find(
+    (c) => c.code.trim().toUpperCase() === cleanCode
+  );
+  if (!matched) {
+    return {
+      valid: false,
+      coupon: null,
+      discountAmount: 0,
+      shippingDiscount: 0,
+      error: `Promo code "${cleanCode}" is invalid.`,
+    };
+  }
+  if (!matched.isActive) {
+    return {
+      valid: false,
+      coupon: null,
+      discountAmount: 0,
+      shippingDiscount: 0,
+      error: `Promo code "${cleanCode}" has expired or is paused.`,
+    };
+  }
+
+  const minInDisplay = matched.minOrderAmount
+    ? convertMbiteAmount({
+        amountInBase: matched.minOrderAmount,
+        fromCurrency: params.baseCurrency || 'NGN',
+        toCurrency: params.displayCurrency || 'NGN',
+      })
+    : 0;
+
+  if (minInDisplay > 0 && params.subtotalInDisplayCurrency < minInDisplay) {
+    return {
+      valid: false,
+      coupon: null,
+      discountAmount: 0,
+      shippingDiscount: 0,
+      error: `Minimum order of ${formatCurrency(
+        minInDisplay,
+        params.displayCurrency || 'NGN'
+      )} required for ${cleanCode}.`,
+    };
+  }
+
+  if (matched.type === 'percentage') {
+    const pct = Math.min(100, Math.max(0, matched.value));
+    const rawDiscount = (params.subtotalInDisplayCurrency * pct) / 100;
+    const isWholeCurrency =
+      (params.displayCurrency || 'NGN').toUpperCase() === 'NGN' ||
+      (params.displayCurrency || 'NGN').toUpperCase() === 'KES';
+    const discountAmount = isWholeCurrency
+      ? Math.round(rawDiscount)
+      : Math.round(rawDiscount * 100) / 100;
+    return {
+      valid: true,
+      coupon: matched,
+      discountAmount,
+      shippingDiscount: 0,
+      error: null,
+    };
+  }
+
+  if (matched.type === 'fixed') {
+    const convertedFlat = convertMbiteAmount({
+      amountInBase: matched.value,
+      fromCurrency: params.baseCurrency || 'NGN',
+      toCurrency: params.displayCurrency || 'NGN',
+    });
+    const discountAmount = Math.min(params.subtotalInDisplayCurrency, convertedFlat);
+    return {
+      valid: true,
+      coupon: matched,
+      discountAmount,
+      shippingDiscount: 0,
+      error: null,
+    };
+  }
+
+  // free_shipping
+  return {
+    valid: true,
+    coupon: matched,
+    discountAmount: 0,
+    shippingDiscount: Math.max(0, params.deliveryFeeInDisplayCurrency),
+    error: null,
+  };
+}
+
+export interface MbiteCheckoutBreakdown {
+  currency: string;
+  subtotal: number;
+  discountAmount: number;
+  deliveryFeeRaw: number;
+  shippingDiscount: number;
+  netDeliveryFee: number;
+  escrowFee: number;
+  escrowProtected: boolean;
+  finalTotal: number;
+  appliedCoupon: StandaloneMbiteCoupon | null;
+  couponError: string | null;
+}
+
+export function computeMbiteCheckoutBreakdown(params: {
+  items: StandaloneMbiteCartItem[];
+  baseCurrency?: string;
+  displayCurrency?: string;
+  deliveryZone?: StandaloneMbiteDeliveryZone | null;
+  couponCode?: string;
+  coupons?: StandaloneMbiteCoupon[];
+  escrowEnabled?: boolean;
+  escrowSelected?: boolean;
+  escrowFeeRate?: number;
+}): MbiteCheckoutBreakdown {
+  const baseCurrency = (params.baseCurrency || 'NGN').toUpperCase();
+  const displayCurrency = (params.displayCurrency || baseCurrency).toUpperCase();
+
+  const subtotalInBase = params.items.reduce(
+    (sum, item) => sum + item.product.price * item.quantity,
+    0
+  );
+  const subtotal = convertMbiteAmount({
+    amountInBase: subtotalInBase,
+    fromCurrency: baseCurrency,
+    toCurrency: displayCurrency,
+  });
+
+  const deliveryFeeRaw = params.deliveryZone
+    ? convertMbiteAmount({
+        amountInBase: params.deliveryZone.flatRate,
+        fromCurrency: baseCurrency,
+        toCurrency: displayCurrency,
+      })
+    : 0;
+
+  let discountAmount = 0;
+  let shippingDiscount = 0;
+  let appliedCoupon: StandaloneMbiteCoupon | null = null;
+  let couponError: string | null = null;
+
+  if (params.couponCode && params.couponCode.trim()) {
+    const evalRes = evaluateMbiteCoupon({
+      code: params.couponCode,
+      coupons: params.coupons || [],
+      subtotalInDisplayCurrency: subtotal,
+      deliveryFeeInDisplayCurrency: deliveryFeeRaw,
+      baseCurrency,
+      displayCurrency,
+    });
+    if (evalRes.valid) {
+      appliedCoupon = evalRes.coupon;
+      discountAmount = evalRes.discountAmount;
+      shippingDiscount = evalRes.shippingDiscount;
+    } else {
+      couponError = evalRes.error;
+    }
+  }
+
+  const netDeliveryFee = Math.max(0, deliveryFeeRaw - shippingDiscount);
+  const netItemSubtotal = Math.max(0, subtotal - discountAmount);
+  const preEscrowTotal = netItemSubtotal + netDeliveryFee;
+  const isWhole = displayCurrency === 'NGN' || displayCurrency === 'KES';
+  const escrowProtected = Boolean(params.escrowEnabled && params.escrowSelected && preEscrowTotal > 0);
+  const feeRate = params.escrowFeeRate ?? 0.01;
+
+  // Phase 1: 1% escrow fee calculated on item_subtotal (net of discount) via src/utils/escrow.ts
+  const escrowCalc = calculateEscrowBreakdown({
+    itemSubtotal: subtotal,
+    deliveryFee: netDeliveryFee,
+    discountAmount,
+    escrowOptIn: escrowProtected,
+    feeRate,
+  });
+
+  const escrowFee = isWhole
+    ? Math.round(escrowCalc.escrowFee)
+    : Math.round(escrowCalc.escrowFee * 100) / 100;
+  const finalTotal = netItemSubtotal + escrowFee + netDeliveryFee;
+
+  return {
+    currency: displayCurrency,
+    subtotal,
+    discountAmount,
+    deliveryFeeRaw,
+    shippingDiscount,
+    netDeliveryFee,
+    escrowFee,
+    escrowProtected,
+    finalTotal: isWhole ? Math.round(finalTotal) : Math.round(finalTotal * 100) / 100,
+    appliedCoupon,
+    couponError,
+  };
+}
+
+export function buildWhatsAppCartRecoveryLink(params: {
+  order: StandaloneMbiteOrder;
+  vendor: StandaloneMbiteVendor;
+}): {
+  messageText: string;
+  whatsappUrl: string;
+} {
+  const { order, vendor } = params;
+  const customerName = order.buyerName.trim() || 'there';
+  const currency = order.currency || vendor.currency || 'NGN';
+  const storeLink = `https://mbite.store/${vendor.storeSlug}`;
+  const itemsList = order.items
+    .map((item) => `• ${item.product.name} (x${item.quantity})`)
+    .join('\n');
+
+  const messageText = [
+    `Hi ${customerName}, we noticed you started an order for ${vendor.storeName}. Would you like us to hold your items before stock runs out? Click here to complete your order: ${storeLink}`,
+    ``,
+    `Order Ref: #${order.orderRef}`,
+    `Total Due: ${formatCurrency(order.totalAmount, currency)}`,
+    ...(itemsList ? [`Items:\n${itemsList}`] : []),
+  ].join('\n');
+
+  const cleanBuyerPhone = sanitizeMbiteWhatsAppNumber(order.buyerPhone);
+  const targetPhone = cleanBuyerPhone || sanitizeMbiteWhatsAppNumber(vendor.whatsappPhone);
+  const whatsappUrl = `https://wa.me/${targetPhone}?text=${encodeURIComponent(messageText)}`;
+
+  return {
+    messageText,
+    whatsappUrl,
   };
 }
 
@@ -422,6 +1140,15 @@ export interface StandaloneWhatsAppCheckoutInput {
   deliveryAddress: string;
   buyerNote?: string;
   items: StandaloneMbiteCartItem[];
+  displayCurrency?: string;
+  paymentMethod?: StandaloneMbitePaymentMethod;
+  cryptoNetwork?: StandaloneMbiteCryptoNetwork;
+  deliveryZone?: StandaloneMbiteDeliveryZone | null;
+  couponCode?: string;
+  escrowSelected?: boolean;
+  platformEscrowAccounts?: PlatformEscrowAccountsConfig;
+  paymentReference?: string;
+  initialEscrowStatus?: 'escrow_funded' | 'escrow_held';
 }
 
 export function formatStandaloneMbiteWhatsAppCheckout(
@@ -430,34 +1157,172 @@ export function formatStandaloneMbiteWhatsAppCheckout(
   messageText: string;
   whatsappUrl: string;
   totalAmount: number;
+  subtotal: number;
+  discountAmount: number;
+  deliveryFee: number;
+  escrowFee: number;
+  escrowProtected: boolean;
+  splitRouting: EscrowSplitRoutingRecord | null;
+  appliedCouponCode: string | null;
+  currency: string;
   itemCount: number;
   orderRef: string;
 } {
-  const { vendor, buyerName, buyerPhone, deliveryAddress, buyerNote, items } = input;
-  const currency = vendor.currency || 'NGN';
+  const {
+    vendor,
+    buyerName,
+    buyerPhone,
+    deliveryAddress,
+    buyerNote,
+    items,
+    displayCurrency,
+    paymentMethod = 'Direct Bank Transfer',
+    cryptoNetwork,
+    deliveryZone = null,
+    couponCode,
+    escrowSelected = false,
+    platformEscrowAccounts,
+    paymentReference,
+    initialEscrowStatus,
+  } = input;
+
+  const baseCurrency = vendor.currency || 'NGN';
+  const currency = (displayCurrency || baseCurrency).toUpperCase();
   const fmt = (val: number) => formatCurrency(val, currency);
 
-  const totalAmount = items.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const normalizedVendor = normalizeStandaloneMbiteVendor(vendor);
+  const breakdown = computeMbiteCheckoutBreakdown({
+    items,
+    baseCurrency,
+    displayCurrency: currency,
+    deliveryZone,
+    couponCode,
+    coupons: normalizedVendor.marketingConfig?.coupons || [],
+    escrowEnabled: normalizedVendor.escrowEnabled ?? true,
+    escrowSelected,
+  });
+
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const orderRef = `MB-${Date.now().toString().slice(-5)}`;
 
   const itemLines = items
     .map((item, idx) => {
-      const lineTotal = item.product.price * item.quantity;
+      const unitInDisplay = convertMbiteAmount({
+        amountInBase: item.product.price,
+        fromCurrency: baseCurrency,
+        toCurrency: currency,
+      });
+      const lineTotal = unitInDisplay * item.quantity;
       return `${idx + 1}. ${item.product.name} (x${item.quantity}) - ${fmt(lineTotal)}`;
     })
     .join('\n');
 
+  const centralEscrow = platformEscrowAccounts || DEFAULT_PLATFORM_ESCROW_ACCOUNTS;
+  const primaryCentralBank =
+    centralEscrow.bankAccounts.find((b) => b.isPrimary) || centralEscrow.bankAccounts[0];
+
+  const paymentLines: string[] = [`Payment Method: ${paymentMethod}`];
+  if (breakdown.escrowProtected) {
+    if (paymentMethod === 'USDT/USDC Crypto Payment') {
+      const net = cryptoNetwork || normalizedVendor.cryptoSettings?.preferredNetwork || 'TRC20';
+      const wallet =
+        net === 'ERC20' ? centralEscrow.crypto.erc20Address : centralEscrow.crypto.trc20Address;
+      const usdtAmount = convertMbiteAmount({
+        amountInBase: breakdown.finalTotal,
+        fromCurrency: currency,
+        toCurrency: 'USD',
+      });
+      paymentLines.push(
+        `MBITE CENTRAL ESCROW CRYPTO VAULT (USDT / USDC - ${net}):`,
+        `Amount in Stablecoin: ${usdtAmount.toFixed(2)} USDT/USDC`,
+        `Central Escrow Wallet (${net}): ${wallet}`
+      );
+    } else if (paymentMethod === 'Mobile Money') {
+      paymentLines.push(
+        `MBITE CENTRAL ESCROW MOBILE MONEY:`,
+        `Provider: ${centralEscrow.mobileMoney.provider}`,
+        `MoMo Number: ${centralEscrow.mobileMoney.number}`,
+        `Account Name: ${centralEscrow.mobileMoney.accountName}`
+      );
+    } else if (primaryCentralBank) {
+      paymentLines.push(
+        `MBITE OFFICIAL CENTRAL ESCROW ACCOUNT:`,
+        `Bank: ${primaryCentralBank.bankName}`,
+        `Account Number: ${primaryCentralBank.accountNumber}`,
+        `Account Name: ${primaryCentralBank.accountName}`
+      );
+    }
+    if (paymentReference?.trim()) {
+      paymentLines.push(`Buyer Payment Proof Ref: ${paymentReference.trim()}`);
+    }
+  } else if (paymentMethod === 'USDT/USDC Crypto Payment' && normalizedVendor.cryptoSettings) {
+    const net = cryptoNetwork || normalizedVendor.cryptoSettings.preferredNetwork || 'TRC20';
+    const wallet =
+      net === 'ERC20'
+        ? normalizedVendor.cryptoSettings.erc20Address
+        : normalizedVendor.cryptoSettings.trc20Address;
+    const usdtAmount = convertMbiteAmount({
+      amountInBase: breakdown.finalTotal,
+      fromCurrency: currency,
+      toCurrency: 'USD',
+    });
+    paymentLines.push(
+      `VERIFIED CRYPTO WALLET (USDT / USDC - ${net}):`,
+      `Amount in Stablecoin: ${usdtAmount.toFixed(2)} USDT/USDC`,
+      `Wallet Address (${net}): ${wallet}`
+    );
+  } else if (paymentMethod === 'Mobile Money' && normalizedVendor.mobileMoneyDetails) {
+    paymentLines.push(
+      `VERIFIED MOBILE MONEY ACCOUNT:`,
+      `Provider: ${normalizedVendor.mobileMoneyDetails.provider}`,
+      `MoMo Number: ${normalizedVendor.mobileMoneyDetails.number}`,
+      `Account Name: ${normalizedVendor.mobileMoneyDetails.accountName}`
+    );
+  } else {
+    paymentLines.push(
+      `VERIFIED VENDOR PAYMENT ACCOUNT:`,
+      `Bank: ${vendor.bankDetails.bankName}`,
+      `Account Number: ${vendor.bankDetails.accountNumber}`,
+      `Account Name: ${vendor.bankDetails.accountName}`
+    );
+  }
+
+  const totalSummaryLines = [
+    `Subtotal: ${fmt(breakdown.subtotal)}`,
+    ...(breakdown.appliedCoupon && breakdown.discountAmount > 0
+      ? [`Promo Discount (${breakdown.appliedCoupon.code}): -${fmt(breakdown.discountAmount)}`]
+      : []),
+    ...(deliveryZone
+      ? [
+          `Delivery Zone: ${deliveryZone.name} (${
+            breakdown.shippingDiscount > 0
+              ? 'FREE via ' + (breakdown.appliedCoupon?.code || 'Promo')
+              : fmt(breakdown.netDeliveryFee)
+          })`,
+        ]
+      : []),
+    ...(breakdown.escrowProtected
+      ? [
+          `Mbite Escrow Vault Fee (1%): +${fmt(breakdown.escrowFee)}`,
+          `Buyer Protection: Mbite Escrow Protected (Funds held until delivery confirmed)`,
+        ]
+      : []),
+    `Total: ${fmt(breakdown.finalTotal)}`,
+  ];
+
+  const resolvedEscrowStatus = initialEscrowStatus || 'escrow_held';
+
   const lines = [
     `Hello! New order from Mbite Storefront for ${vendor.storeName}:`,
     `Order Ref: #${orderRef}`,
+    `Currency: ${currency}`,
+    ...(breakdown.escrowProtected
+      ? [`Protection: Mbite Verified Secure Escrow (status: ${resolvedEscrowStatus})`]
+      : []),
     itemLines,
-    `Total: ${fmt(totalAmount)}`,
+    ...totalSummaryLines,
     `------------------------------`,
-    `VERIFIED VENDOR PAYMENT ACCOUNT:`,
-    `Bank: ${vendor.bankDetails.bankName}`,
-    `Account Number: ${vendor.bankDetails.accountNumber}`,
-    `Account Name: ${vendor.bankDetails.accountName}`,
+    ...paymentLines,
     `------------------------------`,
     `BUYER DELIVERY DETAILS:`,
     `Customer: ${buyerName.trim() || 'Online Buyer'} (${buyerPhone.trim() || 'Not provided'})`,
@@ -470,10 +1335,32 @@ export function formatStandaloneMbiteWhatsAppCheckout(
   const cleanVendorPhone = sanitizeMbiteWhatsAppNumber(vendor.whatsappPhone);
   const whatsappUrl = `https://wa.me/${cleanVendorPhone}?text=${encodeURIComponent(messageText)}`;
 
+  const splitRouting = breakdown.escrowProtected
+    ? routeEscrowSplitPayment({
+        orderRef,
+        vendorSlug: vendor.storeSlug,
+        currency,
+        itemSubtotal: breakdown.subtotal,
+        deliveryFee: breakdown.netDeliveryFee,
+        discountAmount: breakdown.discountAmount,
+        escrowOptIn: true,
+        transferReceiptRef: paymentReference,
+        initialStatus: resolvedEscrowStatus,
+      })
+    : null;
+
   return {
     messageText,
     whatsappUrl,
-    totalAmount,
+    totalAmount: breakdown.finalTotal,
+    subtotal: breakdown.subtotal,
+    discountAmount: breakdown.discountAmount,
+    deliveryFee: breakdown.netDeliveryFee,
+    escrowFee: breakdown.escrowFee,
+    escrowProtected: breakdown.escrowProtected,
+    splitRouting,
+    appliedCouponCode: breakdown.appliedCoupon?.code || null,
+    currency,
     itemCount,
     orderRef,
   };
@@ -563,6 +1450,25 @@ export const INITIAL_STANDALONE_VENDORS: StandaloneMbiteVendor[] = [
       status: 'pending',
       requestedAt: '2026-11-10',
     },
+    acceptedCurrencies: ['NGN', 'GHS', 'KES', 'USD'],
+    mobileMoneyDetails: {
+      provider: 'MTN MoMo / M-Pesa Merchant',
+      number: '+234 809 442 1180',
+      accountName: 'ZARA LUXE AND SCENTS ENTERPRISE',
+    },
+    cryptoSettings: {
+      enabled: true,
+      trc20Address: 'TX9qK7vP2mR8nL4xW6yZ1cB5hJ3dF8gA9wE',
+      erc20Address: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+      preferredNetwork: 'TRC20',
+    },
+    deliveryZones: DEFAULT_MBITE_DELIVERY_ZONES.map((z) => ({ ...z })),
+    marketingConfig: {
+      bannerEnabled: true,
+      bannerText: '⚡ Weekend Clearance: Use code SAVE10 for 10% off!',
+      coupons: DEFAULT_MBITE_MARKETING_CONFIG.coupons.map((c) => ({ ...c })),
+    },
+    escrowEnabled: true,
   },
   {
     id: 'vendor-kicks-02',
@@ -912,7 +1818,7 @@ export const INITIAL_STANDALONE_ORDERS: StandaloneMbiteOrder[] = [
     items: [{ product: INITIAL_STANDALONE_PRODUCTS[1], quantity: 2 }],
     totalAmount: 130000,
     paymentStatus: 'paid',
-    createdAt: Date.now() - 86400000,
+    createdAt: Date.now() - 86400000 * 38,
   },
   {
     id: 'mb-ord-103',
@@ -926,7 +1832,11 @@ export const INITIAL_STANDALONE_ORDERS: StandaloneMbiteOrder[] = [
       { product: INITIAL_STANDALONE_PRODUCTS[4], quantity: 1 },
     ],
     totalAmount: 99000,
-    paymentStatus: 'pending_payment',
+    paymentStatus: 'Pending WhatsApp Transfer',
+    currency: 'NGN',
+    paymentMethod: 'Direct Bank Transfer',
+    deliveryZoneName: 'Zone 3: Interstate',
+    deliveryFee: 7500,
     createdAt: Date.now() - 3600000 * 5,
   },
   {
@@ -938,7 +1848,1049 @@ export const INITIAL_STANDALONE_ORDERS: StandaloneMbiteOrder[] = [
     deliveryAddress: '8 Allen Avenue, Ikeja, Lagos',
     items: [{ product: INITIAL_STANDALONE_PRODUCTS[0], quantity: 1 }],
     totalAmount: 38500,
-    paymentStatus: 'pending_payment',
+    paymentStatus: 'Pending WhatsApp Transfer',
+    currency: 'NGN',
+    paymentMethod: 'Direct Bank Transfer',
+    deliveryZoneName: 'Zone 1: Local City',
+    deliveryFee: 2000,
     createdAt: Date.now() - 3600000 * 2,
   },
+  {
+    id: 'mb-ord-105',
+    orderRef: 'MB-89402',
+    vendorSlug: 'zara-luxe-lagos',
+    buyerName: 'Ngozi Eze',
+    buyerPhone: '0805 612 8840',
+    deliveryAddress: '19 Bourdillon Rd, Ikoyi, Lagos',
+    items: [{ product: INITIAL_STANDALONE_PRODUCTS[1], quantity: 1 }],
+    totalAmount: 65650,
+    paymentStatus: 'escrow_held',
+    currency: 'NGN',
+    paymentMethod: 'Direct Bank Transfer',
+    deliveryZoneName: 'Zone 1: Local City',
+    deliveryFee: 2000,
+    escrowProtected: true,
+    escrowFee: 650,
+    escrowStatus: 'held',
+    fulfillmentStatus: 'dispatched',
+    courierName: 'GIG Logistics Express',
+    dispatchedAt: '2026-11-13 13:15',
+    trackingWaybill: 'GIGL-LAG-89402',
+    dispatchReceiptRef: 'DSP-GIGL-89402',
+    transferReceiptRef: 'TRF-MB-89402-GTB',
+    vaultId: 'VLT-MB-89402',
+    vaultHeldPrincipal: 65000,
+    platformFeeCaptured: 650,
+    orderMessages: [
+      {
+        id: 'ord-msg-105-1',
+        senderRole: 'system',
+        senderName: 'Mbite Escrow Vault',
+        body: '₦65,650 secured in Mbite Escrow Vault (+1% protection fee). Funds will only release to Zara Luxe & Scents Lagos after buyer delivery confirmation.',
+        createdAt: '2026-11-13 12:10',
+      },
+      {
+        id: 'ord-msg-105-2',
+        senderRole: 'vendor',
+        senderName: 'Zara Luxe & Scents Lagos',
+        body: 'Hi Ngozi! Your Emerald Adire Silk Kaftan has been quality-checked, steamed, and handed to our Ikoyi dispatch rider (Waybill: GIGL-LAG-89402).',
+        createdAt: '2026-11-13 13:15',
+      },
+      {
+        id: 'ord-msg-105-3',
+        senderRole: 'buyer',
+        senderName: 'Ngozi Eze',
+        body: 'Thank you! Please ask the rider to call me 10 minutes before reaching Bourdillon Rd.',
+        createdAt: '2026-11-13 13:28',
+      },
+    ],
+    unreadByVendor: true,
+    unreadByBuyer: false,
+    createdAt: Date.now() - 3600000 * 1,
+  },
+  {
+    id: 'mb-ord-106',
+    orderRef: 'MB-89510',
+    vendorSlug: 'kicks-abuja',
+    buyerName: 'Emeka Obi',
+    buyerPhone: '0803 998 4412',
+    deliveryAddress: '12 Adetokunbo Ademola Crescent, Wuse II, Abuja',
+    items: [{ product: INITIAL_STANDALONE_PRODUCTS[6], quantity: 1 }],
+    totalAmount: 148450,
+    paymentStatus: 'escrow_frozen',
+    currency: 'NGN',
+    paymentMethod: 'Direct Bank Transfer',
+    deliveryZoneName: 'Zone 1: Local City',
+    deliveryFee: 2000,
+    escrowProtected: true,
+    escrowFee: 1450,
+    escrowStatus: 'escrow_frozen',
+    fulfillmentStatus: 'disputed',
+    courierName: 'DHL Express Abuja',
+    dispatchedAt: '2026-11-13 10:05',
+    trackingWaybill: 'DHL-ABJ-89510',
+    dispatchReceiptRef: 'DSP-DHL-89510',
+    transferReceiptRef: 'TRF-MB-89510-MNP',
+    vaultId: 'VLT-MB-89510',
+    vaultHeldPrincipal: 147000,
+    platformFeeCaptured: 1450,
+    escrowDisputeReason: 'Wrong item, size, or variant delivered',
+    escrowDisputeEvidence:
+      'Ordered EU 44 Air Jordan 4 Industrial Blue, but courier delivered EU 42 box. Unboxing photo attached.',
+    escrowDisputeAttachmentName: 'unboxing_size_tag_eu42.jpg',
+    escrowDisputedAt: '2026-11-13 15:40',
+    orderMessages: [
+      {
+        id: 'ord-msg-106-1',
+        senderRole: 'system',
+        senderName: 'Mbite Escrow Vault',
+        body: '₦148,450 routed to Mbite Escrow Holding Smart Vault (Principal: ₦147,000 · 1% Platform Fee: ₦1,450).',
+        createdAt: '2026-11-13 09:20',
+      },
+      {
+        id: 'ord-msg-106-2',
+        senderRole: 'vendor',
+        senderName: 'Kicks & Streetwear Abuja',
+        body: 'Dispatched via DHL Express Abuja (Waybill: DHL-ABJ-89510 · Receipt: DSP-DHL-89510).',
+        createdAt: '2026-11-13 10:05',
+      },
+      {
+        id: 'ord-msg-106-3',
+        senderRole: 'buyer',
+        senderName: 'Emeka Obi',
+        body: 'Hello Chidi, the rider just dropped off EU 42 instead of the EU 44 I paid for.',
+        createdAt: '2026-11-13 15:32',
+      },
+      {
+        id: 'ord-msg-106-4',
+        senderRole: 'system',
+        senderName: 'Mbite Dispute Desk',
+        body: 'Dispute opened (Wrong item, size, or variant delivered). Buyer notes/evidence: Ordered EU 44 Air Jordan 4 Industrial Blue, but courier delivered EU 42 box. Escrow status set to escrow_frozen pending Super Admin arbitration.',
+        createdAt: '2026-11-13 15:40',
+      },
+    ],
+    unreadByVendor: true,
+    unreadByBuyer: false,
+    createdAt: Date.now() - 1800000,
+  },
 ];
+
+// ============================================================================
+// STANDALONE MBITE SUPPORT CENTER & SUPER ADMIN INBOX LOGIC
+// ============================================================================
+
+export type MbiteSupportTicketStatus = 'Open' | 'In Progress' | 'Resolved';
+
+export type MbiteSupportCategory =
+  | 'Payout & Bank'
+  | 'Custom Domain'
+  | 'Catalog & Images'
+  | 'KYC & Compliance'
+  | 'Escrow Dispute'
+  | 'General Help';
+
+export interface MbiteSupportMessage {
+  id: string;
+  senderRole: 'merchant' | 'super_admin' | 'admin' | 'buyer';
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface StandaloneMbiteSupportTicket {
+  id: string;
+  ticketRef: string;
+  vendorId: string;
+  vendorSlug: string;
+  orderRef?: string;
+  subject: string;
+  category: MbiteSupportCategory;
+  status: MbiteSupportTicketStatus;
+  messages: MbiteSupportMessage[];
+  createdAt: string;
+  updatedAt: string;
+  unreadByAdmin: boolean;
+  unreadByMerchant: boolean;
+}
+
+export function formatSupportTimestamp(date = new Date()): string {
+  return date.toISOString().replace('T', ' ').slice(0, 16);
+}
+
+export function createMbiteSupportTicket(params: {
+  vendor: StandaloneMbiteVendor;
+  subject: string;
+  category: MbiteSupportCategory;
+  initialMessage: string;
+  now?: Date;
+}): StandaloneMbiteSupportTicket {
+  const stamp = formatSupportTimestamp(params.now || new Date());
+  const suffix = String(Date.now()).slice(-4);
+  const msgId = `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+  return {
+    id: `ticket-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    ticketRef: `SUP-${suffix}`,
+    vendorId: params.vendor.id,
+    vendorSlug: params.vendor.storeSlug,
+    subject: params.subject.trim() || 'Storefront Support Request',
+    category: params.category,
+    status: 'Open',
+    createdAt: stamp,
+    updatedAt: stamp,
+    unreadByAdmin: true,
+    unreadByMerchant: false,
+    messages: [
+      {
+        id: msgId,
+        senderRole: 'merchant',
+        senderName: params.vendor.ownerFullName || params.vendor.storeName,
+        body: params.initialMessage.trim(),
+        createdAt: stamp,
+      },
+    ],
+  };
+}
+
+export function appendMbiteSupportMessage(
+  tickets: StandaloneMbiteSupportTicket[],
+  params: {
+    ticketId: string;
+    senderRole: 'merchant' | 'super_admin';
+    senderName: string;
+    body: string;
+    now?: Date;
+  }
+): StandaloneMbiteSupportTicket[] {
+  const cleanBody = params.body.trim();
+  if (!cleanBody) return tickets;
+  const stamp = formatSupportTimestamp(params.now || new Date());
+
+  return tickets.map((t) => {
+    if (t.id !== params.ticketId) return t;
+    let nextStatus = t.status;
+    if (params.senderRole === 'super_admin' && t.status === 'Open') {
+      nextStatus = 'In Progress';
+    } else if (params.senderRole === 'merchant' && t.status === 'Resolved') {
+      nextStatus = 'In Progress';
+    }
+
+    const newMsg: MbiteSupportMessage = {
+      id: `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      senderRole: params.senderRole,
+      senderName: params.senderName,
+      body: cleanBody,
+      createdAt: stamp,
+    };
+
+    return {
+      ...t,
+      status: nextStatus,
+      updatedAt: stamp,
+      unreadByAdmin: params.senderRole === 'merchant' ? true : false,
+      unreadByMerchant: params.senderRole === 'super_admin' ? true : false,
+      messages: [...t.messages, newMsg],
+    };
+  });
+}
+
+export function updateMbiteSupportTicketStatus(
+  tickets: StandaloneMbiteSupportTicket[],
+  ticketId: string,
+  status: MbiteSupportTicketStatus,
+  now?: Date
+): StandaloneMbiteSupportTicket[] {
+  const stamp = formatSupportTimestamp(now || new Date());
+  return tickets.map((t) =>
+    t.id === ticketId
+      ? {
+          ...t,
+          status,
+          updatedAt: stamp,
+          unreadByAdmin: false,
+          unreadByMerchant: status === 'Resolved' ? true : t.unreadByMerchant,
+        }
+      : t
+  );
+}
+
+export function filterMbiteSupportTickets(
+  tickets: StandaloneMbiteSupportTicket[],
+  vendors: StandaloneMbiteVendor[],
+  searchQuery: string,
+  statusFilter: 'All' | MbiteSupportTicketStatus
+): StandaloneMbiteSupportTicket[] {
+  const vendorMap = new Map<string, StandaloneMbiteVendor>();
+  for (const v of vendors) {
+    vendorMap.set(v.id, v);
+    vendorMap.set(v.storeSlug, v);
+  }
+  const q = (searchQuery || '').trim().toLowerCase();
+
+  return tickets.filter((t) => {
+    if (statusFilter !== 'All' && t.status !== statusFilter) return false;
+    if (!q) return true;
+    const v = vendorMap.get(t.vendorId) || vendorMap.get(t.vendorSlug);
+    return (
+      t.ticketRef.toLowerCase().includes(q) ||
+      t.subject.toLowerCase().includes(q) ||
+      t.category.toLowerCase().includes(q) ||
+      t.vendorSlug.toLowerCase().includes(q) ||
+      (v?.storeName.toLowerCase().includes(q) ?? false) ||
+      (v?.email.toLowerCase().includes(q) ?? false)
+    );
+  });
+}
+
+export function computeMbiteSupportCounts(tickets: StandaloneMbiteSupportTicket[]): {
+  total: number;
+  open: number;
+  inProgress: number;
+  resolved: number;
+  activeCount: number;
+  unreadByAdmin: number;
+  unreadByMerchant: number;
+} {
+  let open = 0;
+  let inProgress = 0;
+  let resolved = 0;
+  let unreadByAdmin = 0;
+  let unreadByMerchant = 0;
+
+  for (const t of tickets) {
+    if (t.status === 'Open') open += 1;
+    else if (t.status === 'In Progress') inProgress += 1;
+    else if (t.status === 'Resolved') resolved += 1;
+
+    if (t.unreadByAdmin) unreadByAdmin += 1;
+    if (t.unreadByMerchant) unreadByMerchant += 1;
+  }
+
+  return {
+    total: tickets.length,
+    open,
+    inProgress,
+    resolved,
+    activeCount: open + inProgress,
+    unreadByAdmin,
+    unreadByMerchant,
+  };
+}
+
+export const INITIAL_MBITE_SUPPORT_TICKETS: StandaloneMbiteSupportTicket[] = [
+  {
+    id: 'ticket-sup-2041',
+    ticketRef: 'SUP-2041',
+    vendorId: 'vendor-zara-01',
+    vendorSlug: 'zara-luxe-lagos',
+    subject: 'Custom domain SSL provisioning for zaraluxelagos.com',
+    category: 'Custom Domain',
+    status: 'Open',
+    createdAt: '2026-11-12 09:15',
+    updatedAt: '2026-11-12 09:15',
+    unreadByAdmin: true,
+    unreadByMerchant: false,
+    messages: [
+      {
+        id: 'msg-init-1',
+        senderRole: 'merchant',
+        senderName: 'Zainab Balogun-Adeyemi',
+        body: 'Hi Mbite Support! I added the CNAME record for zaraluxelagos.com this morning. Could you please verify DNS propagation and issue our SSL certificate?',
+        createdAt: '2026-11-12 09:15',
+      },
+    ],
+  },
+  {
+    id: 'ticket-sup-2038',
+    ticketRef: 'SUP-2038',
+    vendorId: 'vendor-kicks-02',
+    vendorSlug: 'kicks-abuja',
+    subject: 'High-value sneaker authenticity invoice upload for moderation',
+    category: 'KYC & Compliance',
+    status: 'In Progress',
+    createdAt: '2026-11-11 16:40',
+    updatedAt: '2026-11-12 08:25',
+    unreadByAdmin: false,
+    unreadByMerchant: true,
+    messages: [
+      {
+        id: 'msg-init-2a',
+        senderRole: 'merchant',
+        senderName: 'Chidi Nwankwo',
+        body: 'Our Air Jordan 4 Retro listing got flagged for an authenticity invoice check. Where can I share our distributor receipt?',
+        createdAt: '2026-11-11 16:40',
+      },
+      {
+        id: 'msg-init-2b',
+        senderRole: 'super_admin',
+        senderName: 'Mbite Trust & Safety Desk',
+        body: 'Hello Chidi — you can paste the distributor invoice reference right here in this chat and our team will clear the brand protection flag within 15 minutes.',
+        createdAt: '2026-11-12 08:25',
+      },
+    ],
+  },
+  {
+    id: 'ticket-sup-2019',
+    ticketRef: 'SUP-2019',
+    vendorId: 'vendor-gadget-04',
+    vendorSlug: 'naija-gadget-plug',
+    subject: 'Updating OPay settlement account number on checkout',
+    category: 'Payout & Bank',
+    status: 'Resolved',
+    createdAt: '2026-11-09 11:10',
+    updatedAt: '2026-11-09 11:45',
+    unreadByAdmin: false,
+    unreadByMerchant: false,
+    messages: [
+      {
+        id: 'msg-init-3a',
+        senderRole: 'merchant',
+        senderName: 'Tunde Bakare-Lawal',
+        body: 'Quick question: when I update my bank account in Payment Account Settings, does it immediately update my WhatsApp checkout message?',
+        createdAt: '2026-11-09 11:10',
+      },
+      {
+        id: 'msg-init-3b',
+        senderRole: 'super_admin',
+        senderName: 'Mbite Merchant Support',
+        body: 'Yes Tunde! As soon as you save your 10-digit NUBAN in Payment Account Settings, both your public storefront banner and 1-click WhatsApp order summary update instantaneously.',
+        createdAt: '2026-11-09 11:45',
+      },
+    ],
+  },
+];
+
+// ============================================================================
+// FEATURE 2: MBITE ESCROW VAULT RELEASE & DISPUTE HELPERS
+// ============================================================================
+
+export function releaseMbiteEscrowFunds(
+  orders: StandaloneMbiteOrder[],
+  orderId: string,
+  now = new Date()
+): StandaloneMbiteOrder[] {
+  const stamp = formatSupportTimestamp(now);
+  return orders.map((o) => {
+    if (o.id !== orderId && o.orderRef.toUpperCase() !== orderId.toUpperCase()) return o;
+    const releaseAuditMsg: MbiteOrderChatMessage = {
+      id: `ord-msg-rel-${Date.now()}`,
+      senderRole: 'system',
+      senderName: 'Mbite Escrow Vault',
+      body: 'Buyer confirmed delivery. Smart Vault released held principal into the vendor’s bank account. Order status: Settled / Completed.',
+      createdAt: stamp,
+    };
+    return {
+      ...o,
+      paymentStatus: 'paid',
+      escrowProtected: true,
+      escrowStatus: 'released',
+      escrowReleasedAt: stamp,
+      fulfillmentStatus: 'delivered',
+      settlementStatusLabel: 'Settled / Completed',
+      orderMessages: [...(o.orderMessages || []), releaseAuditMsg],
+    };
+  });
+}
+
+export function flagMbiteEscrowDispute(
+  orders: StandaloneMbiteOrder[],
+  orderId: string,
+  reason: string
+): StandaloneMbiteOrder[] {
+  return submitMbiteOrderDispute(orders, {
+    orderId,
+    reason,
+    evidence: '',
+  });
+}
+
+// ============================================================================
+// FEATURE 4: BUYER ORDER TRACKING, DISPUTE PORTAL & ORDER-LOCKED CHAT
+// ============================================================================
+
+export const MBITE_DISPUTE_REASONS = [
+  'Item not received after dispatch window',
+  'Wrong item, size, or variant delivered',
+  'Damaged or defective product upon arrival',
+  'Incomplete order (missing items)',
+  'Vendor unresponsive on WhatsApp',
+] as const;
+
+export function findMbiteOrderByRefOrId(
+  orders: StandaloneMbiteOrder[],
+  rawQuery: string
+): StandaloneMbiteOrder | null {
+  const normalized = decodeURIComponent(rawQuery || '')
+    .trim()
+    .replace(/^#/, '')
+    .toLowerCase();
+  if (!normalized) return null;
+
+  return (
+    orders.find(
+      (o) =>
+        o.orderRef.replace(/^#/, '').toLowerCase() === normalized ||
+        o.id.toLowerCase() === normalized
+    ) || null
+  );
+}
+
+export function getMbiteOrderTrackingBadge(order: StandaloneMbiteOrder): {
+  statusKey: MbiteOrderFulfillmentStatus;
+  label: string;
+  description: string;
+} {
+  if (order.paymentStatus === 'refunded' || order.escrowStatus === 'refunded') {
+    return {
+      statusKey: 'refunded',
+      label: 'Refunded to Buyer',
+      description: 'Mbite Escrow Smart Vault refunded the held principal back to the buyer.',
+    };
+  }
+  if (
+    order.escrowStatus === 'disputed' ||
+    order.escrowStatus === 'escrow_frozen' ||
+    order.paymentStatus === 'escrow_frozen' ||
+    order.fulfillmentStatus === 'disputed'
+  ) {
+    return {
+      statusKey: 'disputed',
+      label: 'escrow_frozen · Disputed',
+      description: 'Escrow payout frozen (escrow_frozen) while Mbite Arbitration Desk reviews evidence.',
+    };
+  }
+  if (
+    order.paymentStatus === 'paid' ||
+    order.escrowStatus === 'released' ||
+    order.fulfillmentStatus === 'delivered'
+  ) {
+    return {
+      statusKey: 'delivered',
+      label: order.settlementStatusLabel || 'Settled / Completed',
+      description: order.escrowProtected
+        ? 'Buyer confirmed delivery and escrow funds were released to vendor.'
+        : 'Order delivered and payment verified.',
+    };
+  }
+  if (order.fulfillmentStatus === 'dispatched') {
+    return {
+      statusKey: 'dispatched',
+      label: 'Dispatched',
+      description: order.trackingWaybill
+        ? `Courier in transit (Waybill: ${order.trackingWaybill}). Funds remain safely held in Escrow.`
+        : 'Package is in transit. Confirm delivery once received to release Escrow funds.',
+    };
+  }
+  if (order.paymentStatus === 'escrow_funded' || order.escrowStatus === 'escrow_funded') {
+    return {
+      statusKey: 'escrow_secured',
+      label: 'Escrow Funded · escrow_funded',
+      description:
+        'Payment proof logged into Mbite Central Escrow Vault. Super Admin alerted; awaiting merchant dispatch.',
+    };
+  }
+  if (order.paymentStatus === 'escrow_held' || order.escrowProtected) {
+    return {
+      statusKey: 'escrow_secured',
+      label: 'Secured in Escrow',
+      description:
+        'Funds are locked inside Mbite Escrow Vault until you confirm safe delivery.',
+    };
+  }
+  return {
+    statusKey: 'pending_transfer',
+    label: 'Pending Transfer',
+    description: 'Order logged for WhatsApp checkout. Awaiting buyer transfer confirmation.',
+  };
+}
+
+export function appendMbiteOrderChatMessage(
+  orders: StandaloneMbiteOrder[],
+  params: {
+    orderId: string;
+    senderRole: 'buyer' | 'vendor' | 'system';
+    senderName: string;
+    body: string;
+    now?: Date;
+  }
+): StandaloneMbiteOrder[] {
+  const cleanBody = params.body.trim();
+  if (!cleanBody) return orders;
+  const stamp = formatSupportTimestamp(params.now || new Date());
+
+  return orders.map((o) => {
+    if (o.id !== params.orderId) return o;
+    const msg: MbiteOrderChatMessage = {
+      id: `ord-msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      senderRole: params.senderRole,
+      senderName: params.senderName.trim() || (params.senderRole === 'buyer' ? 'Buyer' : 'Vendor'),
+      body: cleanBody,
+      createdAt: stamp,
+    };
+    return {
+      ...o,
+      unreadByVendor:
+        params.senderRole === 'vendor' ? false : true,
+      unreadByBuyer:
+        params.senderRole === 'buyer' ? false : true,
+      orderMessages: [...(o.orderMessages || []), msg],
+    };
+  });
+}
+
+export function markMbiteOrderChatReadByVendor(
+  orders: StandaloneMbiteOrder[],
+  orderId: string
+): StandaloneMbiteOrder[] {
+  return orders.map((o) =>
+    o.id === orderId && o.unreadByVendor ? { ...o, unreadByVendor: false } : o
+  );
+}
+
+export function computeMbiteVendorUnreadOrderChatsCount(
+  orders: StandaloneMbiteOrder[]
+): number {
+  return orders.filter((o) => Boolean(o.unreadByVendor)).length;
+}
+
+export function submitMbiteOrderDispute(
+  orders: StandaloneMbiteOrder[],
+  params: {
+    orderId: string;
+    reason: string;
+    evidence?: string;
+    attachmentName?: string;
+    now?: Date;
+  }
+): StandaloneMbiteOrder[] {
+  const stamp = formatSupportTimestamp(params.now || new Date());
+  const cleanReason = params.reason.trim() || 'Buyer requested delivery inspection';
+  const cleanEvidence = (params.evidence || '').trim();
+
+  return orders.map((o) => {
+    if (o.id !== params.orderId && o.orderRef.toUpperCase() !== params.orderId.toUpperCase()) {
+      return o;
+    }
+    const disputeMsg: MbiteOrderChatMessage = {
+      id: `ord-msg-disp-${Date.now()}`,
+      senderRole: 'system',
+      senderName: 'Mbite Dispute Desk',
+      body: `Dispute opened (${cleanReason}).${
+        cleanEvidence ? ` Buyer notes/evidence: ${cleanEvidence}` : ''
+      } Escrow payout is frozen (status: escrow_frozen) pending Trust & Safety review.`,
+      createdAt: stamp,
+    };
+
+    return {
+      ...o,
+      paymentStatus: 'escrow_frozen',
+      escrowProtected: true,
+      escrowStatus: 'escrow_frozen',
+      fulfillmentStatus: 'disputed',
+      escrowDisputeReason: cleanReason,
+      escrowDisputeEvidence: cleanEvidence || undefined,
+      escrowDisputeAttachmentName: params.attachmentName || undefined,
+      escrowDisputedAt: stamp,
+      unreadByVendor: true,
+      orderMessages: [...(o.orderMessages || []), disputeMsg],
+    };
+  });
+}
+
+export function createMbiteDisputeSupportTicket(params: {
+  order: StandaloneMbiteOrder;
+  vendor: StandaloneMbiteVendor;
+  reason: string;
+  evidence?: string;
+  attachmentName?: string;
+  now?: Date;
+}): StandaloneMbiteSupportTicket {
+  const stamp = formatSupportTimestamp(params.now || new Date());
+  const suffix = params.order.orderRef.replace(/\D/g, '').slice(-4) || String(Date.now()).slice(-4);
+  return {
+    id: `ticket-disp-${params.order.orderRef}-${Date.now()}`,
+    ticketRef: `DSP-${suffix}`,
+    vendorId: params.vendor.id,
+    vendorSlug: params.vendor.storeSlug,
+    orderRef: params.order.orderRef,
+    subject: `Escrow Dispute Frozen (#${params.order.orderRef}): ${params.reason}`,
+    category: 'Escrow Dispute',
+    status: 'Open',
+    createdAt: stamp,
+    updatedAt: stamp,
+    unreadByAdmin: true,
+    unreadByMerchant: true,
+    messages: [
+      {
+        id: `msg-disp-${Date.now()}`,
+        senderRole: 'buyer',
+        senderName: `${params.order.buyerName} (Buyer)`,
+        body: `Dispute opened on Order #${params.order.orderRef} (${params.reason}). ${
+          params.evidence ? `Evidence: ${params.evidence}` : ''
+        }${params.attachmentName ? ` [Attached: ${params.attachmentName}]` : ''}`,
+        createdAt: stamp,
+      },
+    ],
+  };
+}
+
+// ============================================================================
+// FEATURE 3: SMART CUSTOMER SEGMENTATION CRM & WHATSAPP CAMPAIGN ENGINE
+// ============================================================================
+
+export type MbiteCustomerSegment = 'active' | 'lapsed';
+
+export interface MbiteCustomerCrmProfile {
+  id: string;
+  customerName: string;
+  phoneNumber: string;
+  normalizedPhone: string;
+  totalOrders: number;
+  lastPurchaseTimestamp: number;
+  lastPurchaseDate: string;
+  daysSinceLastPurchase: number;
+  totalSpent: number;
+  currency: string;
+  segment: MbiteCustomerSegment;
+  purchasedCategories: string[];
+}
+
+export function buildMbiteCustomerCrmProfiles(
+  orders: StandaloneMbiteOrder[],
+  baseCurrency: string = 'NGN',
+  nowMs: number = Date.now()
+): MbiteCustomerCrmProfile[] {
+  const grouped = new Map<
+    string,
+    {
+      customerName: string;
+      phoneNumber: string;
+      normalizedPhone: string;
+      totalOrders: number;
+      lastPurchaseTimestamp: number;
+      totalSpent: number;
+      categories: Set<string>;
+    }
+  >();
+
+  for (const order of orders) {
+    // Compile CRM profiles from completed orders (paid or released from escrow)
+    if (order.paymentStatus !== 'paid') continue;
+
+    const cleanPhone = sanitizeMbiteWhatsAppNumber(order.buyerPhone);
+    const key = cleanPhone || order.buyerName.trim().toLowerCase();
+    if (!key) continue;
+
+    const spentInBase = convertMbiteAmount({
+      amountInBase: order.totalAmount,
+      fromCurrency: order.currency || baseCurrency,
+      toCurrency: baseCurrency,
+    });
+
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.totalOrders += 1;
+      existing.totalSpent += spentInBase;
+      if (order.createdAt > existing.lastPurchaseTimestamp) {
+        existing.lastPurchaseTimestamp = order.createdAt;
+        existing.customerName = order.buyerName || existing.customerName;
+        existing.phoneNumber = order.buyerPhone || existing.phoneNumber;
+      }
+      for (const item of order.items) {
+        if (item.product.category) existing.categories.add(item.product.category);
+      }
+    } else {
+      const categories = new Set<string>();
+      for (const item of order.items) {
+        if (item.product.category) categories.add(item.product.category);
+      }
+      grouped.set(key, {
+        customerName: order.buyerName,
+        phoneNumber: order.buyerPhone,
+        normalizedPhone: cleanPhone,
+        totalOrders: 1,
+        lastPurchaseTimestamp: order.createdAt,
+        totalSpent: spentInBase,
+        categories,
+      });
+    }
+  }
+
+  const profiles: MbiteCustomerCrmProfile[] = [];
+  for (const [key, entry] of grouped.entries()) {
+    const daysSinceLastPurchase = Math.max(
+      0,
+      Math.floor((nowMs - entry.lastPurchaseTimestamp) / 86400000)
+    );
+    const segment: MbiteCustomerSegment = daysSinceLastPurchase > 30 ? 'lapsed' : 'active';
+    const lastPurchaseDate = new Date(entry.lastPurchaseTimestamp)
+      .toISOString()
+      .slice(0, 10);
+
+    profiles.push({
+      id: `crm-${key}`,
+      customerName: entry.customerName,
+      phoneNumber: entry.phoneNumber,
+      normalizedPhone: entry.normalizedPhone,
+      totalOrders: entry.totalOrders,
+      lastPurchaseTimestamp: entry.lastPurchaseTimestamp,
+      lastPurchaseDate,
+      daysSinceLastPurchase,
+      totalSpent: entry.totalSpent,
+      currency: baseCurrency,
+      segment,
+      purchasedCategories: Array.from(entry.categories),
+    });
+  }
+
+  return profiles.sort((a, b) => b.totalSpent - a.totalSpent);
+}
+
+export type MbiteCampaignTemplateId = 'flash_sale' | 'we_missed_you';
+
+export interface MbiteCampaignTemplateDefinition {
+  id: MbiteCampaignTemplateId;
+  label: string;
+  description: string;
+  defaultBody: string;
+}
+
+export const MBITE_CAMPAIGN_TEMPLATES: MbiteCampaignTemplateDefinition[] = [
+  {
+    id: 'flash_sale',
+    label: 'Flash Sale Alert',
+    description: 'High-urgency drop alert for active repeat buyers and category shoppers.',
+    defaultBody:
+      'Hi [Customer Name]! ⚡ Flash Sale Alert at [Store Name]: Grab limited stock across [Category] today. Shop directly & pay securely here: [Store Link] (Use code [Promo Code])',
+  },
+  {
+    id: 'we_missed_you',
+    label: 'We Missed You 10% Off',
+    description: 'Win-back campaign targeting customers inactive for >30 days.',
+    defaultBody:
+      'Hi [Customer Name], we missed you at [Store Name]! Enjoy 10% off your next order with code [Promo Code] this week. Browse new arrivals here: [Store Link]',
+  },
+];
+
+export interface MbiteCampaignRecipientPayload {
+  customer: MbiteCustomerCrmProfile;
+  messageText: string;
+  whatsappUrl: string;
+}
+
+export interface MbiteMarketingCampaignLog {
+  id: string;
+  title: string;
+  templateId: MbiteCampaignTemplateId;
+  targetSegment: 'all' | MbiteCustomerSegment;
+  targetCategory: string;
+  promoCode: string;
+  recipientsCount: number;
+  sentAt: string;
+}
+
+export function generateMbiteWhatsAppCampaignPayloads(params: {
+  vendor: StandaloneMbiteVendor;
+  customers: MbiteCustomerCrmProfile[];
+  targetSegment: 'all' | MbiteCustomerSegment;
+  targetCategory: string;
+  templateId: MbiteCampaignTemplateId;
+  customBody?: string;
+  promoCode?: string;
+}): MbiteCampaignRecipientPayload[] {
+  const {
+    vendor,
+    customers,
+    targetSegment,
+    targetCategory,
+    templateId,
+    customBody,
+    promoCode = 'SAVE10',
+  } = params;
+
+  const storeLink = `https://mbite.store/${vendor.storeSlug}`;
+  const templateDef =
+    MBITE_CAMPAIGN_TEMPLATES.find((t) => t.id === templateId) || MBITE_CAMPAIGN_TEMPLATES[0];
+  const rawTemplate = (customBody || '').trim() || templateDef.defaultBody;
+  const cleanCategory = targetCategory && targetCategory !== 'All Categories'
+    ? targetCategory
+    : 'our latest collection';
+
+  const matchingCustomers = customers.filter((c) => {
+    if (targetSegment !== 'all' && c.segment !== targetSegment) return false;
+    if (
+      targetCategory &&
+      targetCategory !== 'All Categories' &&
+      !c.purchasedCategories.includes(targetCategory)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  return matchingCustomers.map((customer) => {
+    const firstName = customer.customerName.trim().split(/\s+/)[0] || customer.customerName;
+    const messageText = rawTemplate
+      .replace(/\[Customer Name\]/g, firstName)
+      .replace(/\[Store Name\]/g, vendor.storeName)
+      .replace(/\[Store Link\]/g, storeLink)
+      .replace(/\[Category\]/g, cleanCategory)
+      .replace(/\[Promo Code\]/g, promoCode.trim().toUpperCase() || 'SAVE10');
+
+    const targetPhone =
+      customer.normalizedPhone || sanitizeMbiteWhatsAppNumber(vendor.whatsappPhone);
+    const whatsappUrl = `https://wa.me/${targetPhone}?text=${encodeURIComponent(messageText)}`;
+
+    return {
+      customer,
+      messageText,
+      whatsappUrl,
+    };
+  });
+}
+
+// ============================================================================
+// SOCIAL COMMERCE SYNC & AUTO-CART CHECKOUT LINK HELPERS
+// ============================================================================
+
+export type MbiteSocialChannel = 'instagram' | 'tiktok' | 'facebook';
+
+export interface MbiteSocialSnippetPayload {
+  directUrl: string;
+  localPreviewPath: string;
+  formattedPrice: string;
+  snippetText: string;
+}
+
+export function buildMbiteSocialCheckoutUrl(params: {
+  storeSlug: string;
+  sku: string;
+  autocart?: boolean;
+  baseOrigin?: string;
+}): string {
+  const cleanSlug = sanitizeMbiteStoreSlug(params.storeSlug) || 'store';
+  const cleanSku = params.sku.trim();
+  const origin = (params.baseOrigin || 'https://mbite.store').replace(/\/+$/, '');
+  const query = new URLSearchParams();
+  if (cleanSku) query.set('sku', cleanSku);
+  if (params.autocart !== false) query.set('autocart', 'true');
+  return `${origin}/${cleanSlug}?${query.toString()}`;
+}
+
+export function buildMbiteLocalStorefrontAutocartPath(params: {
+  storeSlug: string;
+  sku: string;
+}): string {
+  const cleanSlug = sanitizeMbiteStoreSlug(params.storeSlug) || 'store';
+  const cleanSku = params.sku.trim();
+  const query = new URLSearchParams();
+  if (cleanSku) query.set('sku', cleanSku);
+  query.set('autocart', 'true');
+  return `/store/${cleanSlug}?${query.toString()}`;
+}
+
+function getCurrencySymbolForSocialSnippet(currency: string): string {
+  switch ((currency || 'NGN').toUpperCase()) {
+    case 'NGN':
+      return '₦';
+    case 'USD':
+      return '$';
+    case 'GBP':
+      return '£';
+    case 'EUR':
+      return '€';
+    case 'GHS':
+      return '₵';
+    case 'KES':
+      return 'KSh ';
+    case 'ZAR':
+      return 'R ';
+    default:
+      return `${currency.toUpperCase()} `;
+  }
+}
+
+export function formatMbiteSocialDmSnippet(params: {
+  product: StandaloneMbiteProduct;
+  vendor: StandaloneMbiteVendor;
+  channel?: MbiteSocialChannel;
+  includeEscrowNote?: boolean;
+  customIntro?: string;
+}): MbiteSocialSnippetPayload {
+  const { product, vendor, channel = 'instagram', includeEscrowNote = true, customIntro } = params;
+  const directUrl = buildMbiteSocialCheckoutUrl({
+    storeSlug: vendor.storeSlug,
+    sku: product.sku,
+    autocart: true,
+  });
+  const localPreviewPath = buildMbiteLocalStorefrontAutocartPath({
+    storeSlug: vendor.storeSlug,
+    sku: product.sku,
+  });
+
+  const symbol = getCurrencySymbolForSocialSnippet(vendor.currency || 'NGN');
+  const formattedPrice = `${symbol}${Math.round(product.price).toLocaleString('en-US')}`;
+
+  const orderVerb =
+    includeEscrowNote && vendor.escrowEnabled !== false
+      ? 'Tap here to order securely via Mbite Escrow & WhatsApp:'
+      : 'Tap here to order directly via WhatsApp Checkout:';
+
+  const introLine = customIntro?.trim()
+    ? `${customIntro.trim()}\n`
+    : channel === 'tiktok'
+    ? ''
+    : '';
+
+  const snippetText = `${introLine}✨ ${product.name} - ${formattedPrice}\n${orderVerb} ${directUrl}`;
+
+  return {
+    directUrl,
+    localPreviewPath,
+    formattedPrice,
+    snippetText,
+  };
+}
+
+export interface MbiteStorefrontQueryParams {
+  sku: string | null;
+  autocart: boolean;
+}
+
+export function parseMbiteStorefrontQueryParams(pathOrSearch: string): MbiteStorefrontQueryParams {
+  if (!pathOrSearch) return { sku: null, autocart: false };
+  let queryString = '';
+  const qIndex = pathOrSearch.indexOf('?');
+  if (qIndex >= 0) {
+    queryString = pathOrSearch.slice(qIndex + 1);
+  } else if (pathOrSearch.includes('=')) {
+    queryString = pathOrSearch.replace(/^\?/, '');
+  }
+  if (!queryString) return { sku: null, autocart: false };
+
+  const searchParams = new URLSearchParams(queryString);
+  const rawSku = searchParams.get('sku')?.trim() || null;
+  const rawAutocart = searchParams.get('autocart')?.trim().toLowerCase() || '';
+  const autocart = rawAutocart === 'true' || rawAutocart === '1' || rawAutocart === 'yes';
+
+  return {
+    sku: rawSku,
+    autocart,
+  };
+}
+
+export function resolveMbiteAutocartProduct(
+  products: StandaloneMbiteProduct[],
+  skuParam: string | null
+): StandaloneMbiteProduct | null {
+  if (!skuParam || !skuParam.trim()) return null;
+  const target = skuParam.trim().toLowerCase();
+  const exact = products.find(
+    (p) => !p.isUnpublishedByAdmin && p.sku.trim().toLowerCase() === target
+  );
+  if (exact) return exact;
+  return (
+    products.find((p) => !p.isUnpublishedByAdmin && p.id.trim().toLowerCase() === target) || null
+  );
+}
+

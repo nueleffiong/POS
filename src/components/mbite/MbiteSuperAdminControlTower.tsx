@@ -2,11 +2,15 @@ import React, { useState, useMemo } from 'react';
 import {
   StandaloneMbiteVendor,
   StandaloneMbiteProduct,
+  StandaloneMbiteOrder,
   StandaloneMbitePricingPlan,
   StandaloneMbiteModerationItem,
   StandaloneMbiteBroadcast,
   StandaloneMbitePlanTier,
   StandaloneMbiteStoreStatus,
+  StandaloneMbiteSupportTicket,
+  MbiteSupportTicketStatus,
+  INITIAL_STANDALONE_ORDERS,
   canAccessMbiteSuperAdmin,
   computeMbiteSuperAdminKpis,
   filterMbiteAdminStores,
@@ -14,7 +18,24 @@ import {
   toggleMbiteStoreSuspension,
   deleteMbiteStoreById,
   unpublishFlaggedModerationItem,
+  appendMbiteSupportMessage,
+  updateMbiteSupportTicketStatus,
+  filterMbiteSupportTickets,
+  computeMbiteSupportCounts,
+  convertMbiteAmount,
+  formatSupportTimestamp,
 } from '../../utils/standaloneMbiteLogic';
+import {
+  computeSuperAdminEscrowTelemetry,
+  getNormalizedEscrowStatus,
+  getEscrowDisplayStatusLabel,
+  getOrderVaultPrincipal,
+  resolveSuperAdminEscrowArbitration,
+  DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
+  type MbiteEscrowVaultStatus,
+  type PlatformEscrowAccountsConfig,
+  type PlatformEscrowBankAccount,
+} from '../../utils/escrow';
 import { formatCurrency } from '../../utils/currency';
 import {
   ShieldCheck,
@@ -39,9 +60,27 @@ import {
   Send,
   X,
   RefreshCw,
+  MessageSquare,
+  Headphones,
+  Mail,
+  Phone,
+  Truck,
+  Landmark,
+  Scale,
+  Plus,
+  Smartphone,
+  Wallet,
+  Settings,
 } from 'lucide-react';
 
-export type MbiteAdminTab = 'stores' | 'billing' | 'moderation' | 'broadcast';
+export type MbiteAdminTab =
+  | 'stores'
+  | 'billing'
+  | 'moderation'
+  | 'broadcast'
+  | 'support'
+  | 'escrow'
+  | 'disputes';
 
 interface MbiteSuperAdminControlTowerProps {
   currentPath: string;
@@ -51,12 +90,18 @@ interface MbiteSuperAdminControlTowerProps {
   setVendors: React.Dispatch<React.SetStateAction<StandaloneMbiteVendor[]>>;
   products: StandaloneMbiteProduct[];
   setProducts: React.Dispatch<React.SetStateAction<StandaloneMbiteProduct[]>>;
+  orders?: StandaloneMbiteOrder[];
+  setOrders?: React.Dispatch<React.SetStateAction<StandaloneMbiteOrder[]>>;
   pricingPlans: StandaloneMbitePricingPlan[];
   onPublishPricingPlans: (plans: StandaloneMbitePricingPlan[]) => void;
   moderationQueue: StandaloneMbiteModerationItem[];
   setModerationQueue: React.Dispatch<React.SetStateAction<StandaloneMbiteModerationItem[]>>;
   broadcasts: StandaloneMbiteBroadcast[];
   setBroadcasts: React.Dispatch<React.SetStateAction<StandaloneMbiteBroadcast[]>>;
+  supportTickets: StandaloneMbiteSupportTicket[];
+  setSupportTickets: React.Dispatch<React.SetStateAction<StandaloneMbiteSupportTicket[]>>;
+  platformEscrowAccounts?: PlatformEscrowAccountsConfig;
+  onSavePlatformEscrowAccounts?: (config: PlatformEscrowAccountsConfig) => void;
   onImpersonateVendor: (vendorSlug: string) => void;
   onNavigate: (path: string) => void;
 }
@@ -69,25 +114,38 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
   setVendors,
   products,
   setProducts,
+  orders = INITIAL_STANDALONE_ORDERS,
+  setOrders,
   pricingPlans,
   onPublishPricingPlans,
   moderationQueue,
   setModerationQueue,
   broadcasts,
   setBroadcasts,
+  supportTickets,
+  setSupportTickets,
+  platformEscrowAccounts = DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
+  onSavePlatformEscrowAccounts,
   onImpersonateVendor,
   onNavigate,
 }) => {
-  // Resolve active tab from URL path (/app/admin/mbite/* or /admin/mbite/*)
+  // Resolve active tab from URL path (/app/admin/mbite/*, /admin/mbite/*, /app/admin/support, /app/admin/escrow, /app/admin/disputes)
   const activeTab: MbiteAdminTab = useMemo(() => {
     const clean = currentPath.toLowerCase();
     if (clean.endsWith('/billing')) return 'billing';
     if (clean.endsWith('/moderation')) return 'moderation';
     if (clean.endsWith('/broadcast')) return 'broadcast';
+    if (clean.endsWith('/support')) return 'support';
+    if (clean.endsWith('/escrow')) return 'escrow';
+    if (clean.endsWith('/disputes')) return 'disputes';
     return 'stores';
   }, [currentPath]);
 
   const handleSelectTab = (tab: MbiteAdminTab) => {
+    if (tab === 'escrow' || tab === 'disputes') {
+      onNavigate(`/app/admin/${tab}`);
+      return;
+    }
     const prefix = currentPath.startsWith('/admin/mbite') ? '/admin/mbite' : '/app/admin/mbite';
     onNavigate(`${prefix}/${tab}`);
   };
@@ -252,6 +310,225 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
     triggerToast(
       `✓ Broadcast "${newBcast.title}" dispatched to ${newBcast.recipientsCount} Mbite stores via ${newBcast.channels.join(', ')}.`
     );
+  };
+
+  // Tab 5: Centralized Support Inbox State
+  const [supportSearch, setSupportSearch] = useState('');
+  const [supportStatusFilter, setSupportStatusFilter] = useState<'All' | MbiteSupportTicketStatus>('All');
+  const [selectedTicketId, setSelectedTicketId] = useState<string>(
+    () => supportTickets[0]?.id || ''
+  );
+  const [adminReplyText, setAdminReplyText] = useState('');
+
+  const supportCounts = useMemo(
+    () => computeMbiteSupportCounts(supportTickets),
+    [supportTickets]
+  );
+
+  const filteredSupportTickets = useMemo(
+    () => filterMbiteSupportTickets(supportTickets, vendors, supportSearch, supportStatusFilter),
+    [supportTickets, vendors, supportSearch, supportStatusFilter]
+  );
+
+  const selectedTicket = useMemo(() => {
+    return (
+      supportTickets.find((t) => t.id === selectedTicketId) ||
+      filteredSupportTickets[0] ||
+      supportTickets[0] ||
+      null
+    );
+  }, [supportTickets, selectedTicketId, filteredSupportTickets]);
+
+  const selectedTicketVendor = useMemo(() => {
+    if (!selectedTicket) return null;
+    return (
+      vendors.find(
+        (v) => v.id === selectedTicket.vendorId || v.storeSlug === selectedTicket.vendorSlug
+      ) || null
+    );
+  }, [selectedTicket, vendors]);
+
+  const handleSelectSupportTicket = (ticketId: string) => {
+    setSelectedTicketId(ticketId);
+    setSupportTickets((prev) =>
+      prev.map((t) => (t.id === ticketId && t.unreadByAdmin ? { ...t, unreadByAdmin: false } : t))
+    );
+  };
+
+  const handleSendAdminSupportReply = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket || !adminReplyText.trim()) return;
+    setSupportTickets((prev) =>
+      appendMbiteSupportMessage(prev, {
+        ticketId: selectedTicket.id,
+        senderRole: 'super_admin',
+        senderName: 'Mbite Super Admin Support',
+        body: adminReplyText,
+      })
+    );
+    setAdminReplyText('');
+    triggerToast(
+      `✓ Reply sent to ${selectedTicketVendor?.storeName || selectedTicket.vendorSlug} (${selectedTicket.ticketRef}).`
+    );
+  };
+
+  const handleUpdateTicketStatus = (ticketId: string, nextStatus: MbiteSupportTicketStatus) => {
+    setSupportTickets((prev) => updateMbiteSupportTicketStatus(prev, ticketId, nextStatus));
+    triggerToast(`✓ Ticket status updated to "${nextStatus}".`);
+  };
+
+  // Tab 6 & 7: Escrow Vault & Payouts (/app/admin/escrow) & Arbitration Command Center (/app/admin/disputes)
+  const [escrowStatusFilter, setEscrowStatusFilter] = useState<'All' | MbiteEscrowVaultStatus>('All');
+  const [escrowSearchQuery, setEscrowSearchQuery] = useState('');
+  const [disputeFilterMode, setDisputeFilterMode] = useState<'escrow_frozen' | 'all'>('escrow_frozen');
+  const [selectedDisputeOrderId, setSelectedDisputeOrderId] = useState<string>('');
+  const [arbitrationNotesInput, setArbitrationNotesInput] = useState<string>('');
+  const [lastArbitrationBanner, setLastArbitrationBanner] = useState<{
+    orderRef: string;
+    summary: string;
+    notifications: string[];
+  } | null>(null);
+
+  // Payout Release, Buyer Refund & Platform Account Config Modals
+  const [payoutModalOrderId, setPayoutModalOrderId] = useState<string | null>(null);
+  const [refundModalOrderId, setRefundModalOrderId] = useState<string | null>(null);
+  const [refundModalNotes, setRefundModalNotes] = useState<string>('');
+  const [configAccountsModalOpen, setConfigAccountsModalOpen] = useState<boolean>(false);
+  const [draftEscrowAccounts, setDraftEscrowAccounts] = useState<PlatformEscrowAccountsConfig>(
+    platformEscrowAccounts
+  );
+  const [newBankName, setNewBankName] = useState('');
+  const [newBankNumber, setNewBankNumber] = useState('');
+  const [newBankAccountName, setNewBankAccountName] = useState('MBITE ESCROW VAULT SETTLEMENT LTD');
+
+  const openConfigureAccountsModal = () => {
+    setDraftEscrowAccounts({
+      ...platformEscrowAccounts,
+      bankAccounts: platformEscrowAccounts.bankAccounts.map((b) => ({ ...b })),
+      mobileMoney: { ...platformEscrowAccounts.mobileMoney },
+      crypto: { ...platformEscrowAccounts.crypto },
+    });
+    setConfigAccountsModalOpen(true);
+  };
+
+  const handleAddDraftBankAccount = () => {
+    const cleanNumber = newBankNumber.replace(/\s+/g, '');
+    if (!newBankName.trim() || !cleanNumber) return;
+    const nextAcc: PlatformEscrowBankAccount = {
+      id: `mbite-escrow-bank-${Date.now()}`,
+      bankName: newBankName.trim(),
+      accountNumber: cleanNumber,
+      accountName: newBankAccountName.trim() || 'MBITE ESCROW VAULT SETTLEMENT LTD',
+      isPrimary: draftEscrowAccounts.bankAccounts.length === 0,
+    };
+    setDraftEscrowAccounts((prev) => ({
+      ...prev,
+      bankAccounts: [...prev.bankAccounts, nextAcc],
+    }));
+    setNewBankName('');
+    setNewBankNumber('');
+  };
+
+  const handleSavePlatformEscrowAccountsForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated: PlatformEscrowAccountsConfig = {
+      ...draftEscrowAccounts,
+      updatedAt: formatSupportTimestamp(new Date()),
+    };
+    onSavePlatformEscrowAccounts?.(updated);
+    setConfigAccountsModalOpen(false);
+    triggerToast('✓ Updated Mbite Official Platform Escrow Accounts. Live on all escrow checkouts.');
+  };
+
+  const escrowTelemetry = useMemo(
+    () =>
+      computeSuperAdminEscrowTelemetry(
+        orders,
+        (amount, fromCurrency, toCurrency) =>
+          convertMbiteAmount({ amountInBase: amount, fromCurrency, toCurrency }),
+        'NGN'
+      ),
+    [orders]
+  );
+
+  const allEscrowOrders = useMemo(
+    () => orders.filter((o) => getNormalizedEscrowStatus(o) !== null),
+    [orders]
+  );
+
+  const filteredEscrowOrders = useMemo(() => {
+    const q = escrowSearchQuery.trim().toLowerCase();
+    return allEscrowOrders.filter((o) => {
+      const normStatus = getNormalizedEscrowStatus(o);
+      if (escrowStatusFilter !== 'All' && normStatus !== escrowStatusFilter) return false;
+      if (!q) return true;
+      const vendor = vendors.find((v) => v.storeSlug === o.vendorSlug);
+      return (
+        o.orderRef.toLowerCase().includes(q) ||
+        o.buyerName.toLowerCase().includes(q) ||
+        o.buyerPhone.toLowerCase().includes(q) ||
+        o.vendorSlug.toLowerCase().includes(q) ||
+        (vendor?.storeName.toLowerCase().includes(q) ?? false) ||
+        (o.trackingWaybill?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [allEscrowOrders, escrowStatusFilter, escrowSearchQuery, vendors]);
+
+  const arbitrationOrders = useMemo(() => {
+    return allEscrowOrders.filter((o) => {
+      const normStatus = getNormalizedEscrowStatus(o);
+      if (disputeFilterMode === 'escrow_frozen') {
+        return normStatus === 'escrow_frozen';
+      }
+      return (
+        normStatus === 'escrow_frozen' ||
+        Boolean(o.escrowDisputeReason) ||
+        Boolean(o.arbitrationDecision)
+      );
+    });
+  }, [allEscrowOrders, disputeFilterMode]);
+
+  const activeArbitrationOrder = useMemo(() => {
+    return (
+      arbitrationOrders.find(
+        (o) => o.id === selectedDisputeOrderId || o.orderRef === selectedDisputeOrderId
+      ) ||
+      allEscrowOrders.find(
+        (o) => o.id === selectedDisputeOrderId || o.orderRef === selectedDisputeOrderId
+      ) ||
+      arbitrationOrders[0] ||
+      allEscrowOrders[0] ||
+      null
+    );
+  }, [arbitrationOrders, allEscrowOrders, selectedDisputeOrderId]);
+
+  const handleExecuteArbitrationRuling = (
+    orderId: string,
+    decision: 'release_to_vendor' | 'refund_to_buyer'
+  ) => {
+    const stamp = formatSupportTimestamp(new Date());
+    const result = resolveSuperAdminEscrowArbitration({
+      orders,
+      supportTickets,
+      vendors,
+      orderId,
+      decision,
+      adminNotes: arbitrationNotesInput,
+      timestampLabel: stamp,
+    });
+    if (setOrders) {
+      setOrders(result.orders);
+    }
+    setSupportTickets(result.supportTickets);
+    setArbitrationNotesInput('');
+    if (result.resolvedOrder) {
+      setLastArbitrationBanner({
+        orderRef: result.resolvedOrder.orderRef,
+        summary: result.notificationSummary,
+        notifications: result.resolvedOrder.notificationsSent || [],
+      });
+    }
+    triggerToast(result.notificationSummary);
   };
 
   // Store Actions Handlers
@@ -531,6 +808,66 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
           >
             <Megaphone className="w-4 h-4" />
             <span>Merchant Broadcasts</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectTab('support')}
+            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
+              activeTab === 'support'
+                ? 'bg-[#0F172A] text-white shadow-2xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Headphones className="w-4 h-4" />
+            <span>Support Inbox</span>
+            <span
+              className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                supportCounts.activeCount > 0
+                  ? 'bg-amber-500/20 text-amber-500'
+                  : 'bg-emerald-500/20 text-emerald-400'
+              }`}
+            >
+              {supportCounts.activeCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectTab('escrow')}
+            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
+              activeTab === 'escrow'
+                ? 'bg-[#0F172A] text-white shadow-2xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Lock className="w-4 h-4" />
+            <span>Escrow Vault &amp; Payouts</span>
+            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-400 font-bold">
+              {escrowTelemetry.totalEscrowTransactions}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectTab('disputes')}
+            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
+              activeTab === 'disputes'
+                ? 'bg-[#0F172A] text-white shadow-2xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Scale className="w-4 h-4" />
+            <span>Arbitration &amp; Disputes</span>
+            <span
+              className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                escrowTelemetry.frozenDisputesCount > 0
+                  ? 'bg-rose-500/20 text-rose-500'
+                  : 'bg-emerald-500/20 text-emerald-400'
+              }`}
+            >
+              {escrowTelemetry.frozenDisputesCount}
+            </span>
           </button>
         </nav>
 
@@ -1224,6 +1561,1046 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
             </div>
           </div>
         )}
+
+        {/* ==========================================================================
+            TAB 5: CENTRALIZED SUPPORT INBOX (/app/admin/mbite/support & /app/admin/support)
+           ========================================================================== */}
+        {activeTab === 'support' && (
+          <section
+            aria-label="Mbite Super Admin Support Command Center"
+            className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+          >
+            {/* Left 4 Cols: All Merchant Threads + Status Filters */}
+            <div className="lg:col-span-4 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs">
+              <div className="p-4 border-b border-[#E2E8F0] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      Merchant Support Inbox
+                    </h2>
+                    <p className="text-[11px] text-slate-500 font-mono">
+                      {supportCounts.open} Open • {supportCounts.inProgress} In Progress • {supportCounts.resolved} Resolved
+                    </p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-[10px] font-bold">
+                    LIVE SYNC
+                  </span>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    aria-label="Search support threads by store, slug, email, or ticket"
+                    placeholder="Search store, slug, or ticket #..."
+                    value={supportSearch}
+                    onChange={(e) => setSupportSearch(e.target.value)}
+                    className="w-full pl-8 pr-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(['All', 'Open', 'In Progress', 'Resolved'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setSupportStatusFilter(st)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition border ${
+                        supportStatusFilter === st
+                          ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                          : 'bg-[#F8FAFC] text-slate-600 border-[#E2E8F0] hover:bg-slate-100'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="divide-y divide-[#E2E8F0] max-h-[600px] overflow-y-auto">
+                {filteredSupportTickets.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    No merchant support tickets match this filter.
+                  </div>
+                ) : (
+                  filteredSupportTickets.map((ticket) => {
+                    const vendor = vendors.find(
+                      (v) => v.id === ticket.vendorId || v.storeSlug === ticket.vendorSlug
+                    );
+                    const isSelected = selectedTicket?.id === ticket.id;
+                    const lastMsg = ticket.messages[ticket.messages.length - 1];
+
+                    return (
+                      <button
+                        key={ticket.id}
+                        type="button"
+                        onClick={() => handleSelectSupportTicket(ticket.id)}
+                        className={`w-full text-left p-4 space-y-1.5 transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-slate-900/5 border-l-4 border-l-emerald-600'
+                            : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {ticket.unreadByAdmin && (
+                              <span
+                                className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+                                title="Unread merchant reply"
+                              />
+                            )}
+                            <span className="font-mono text-[11px] font-bold text-slate-500">
+                              #{ticket.ticketRef}
+                            </span>
+                            <span className="text-xs font-extrabold text-slate-900 truncate">
+                              {vendor?.storeName || ticket.vendorSlug}
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase shrink-0 border ${
+                              ticket.status === 'Open'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : ticket.status === 'In Progress'
+                                ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            }`}
+                          >
+                            {ticket.status}
+                          </span>
+                        </div>
+
+                        <div className="text-xs font-bold text-slate-800 line-clamp-1">
+                          {ticket.subject}
+                        </div>
+
+                        <div className="text-[11px] text-slate-500 line-clamp-1">
+                          {lastMsg?.body}
+                        </div>
+
+                        <div className="flex items-center justify-between pt-0.5 font-mono text-[10px] text-slate-400">
+                          <span>mbite.store/{ticket.vendorSlug}</span>
+                          <span>{ticket.updatedAt}</span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Right 8 Cols: Active Chat Thread + Merchant Metadata + 1-Click Ticket Resolution */}
+            <div className="lg:col-span-8 space-y-4">
+              {selectedTicket ? (
+                <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs flex flex-col">
+                  {/* Merchant Metadata Card */}
+                  <div className="bg-[#F8FAFC] border-b border-[#E2E8F0] p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#0F172A] text-white">
+                            #{selectedTicket.ticketRef}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-200/80 text-slate-700 font-mono text-[10px] font-bold uppercase">
+                            {selectedTicket.category}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border ${
+                              selectedTicket.status === 'Open'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : selectedTicket.status === 'In Progress'
+                                ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            }`}
+                          >
+                            {selectedTicket.status}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-extrabold text-slate-900">
+                          {selectedTicket.subject}
+                        </h3>
+                      </div>
+
+                      {/* Ticket Status Transition & 1-Click Resolve */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(['Open', 'In Progress'] as const).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => handleUpdateTicketStatus(selectedTicket.id, st)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                              selectedTicket.status === st
+                                ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                                : 'bg-white text-slate-700 border-[#E2E8F0] hover:bg-slate-100'
+                            }`}
+                          >
+                            {st}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateTicketStatus(selectedTicket.id, 'Resolved')}
+                          disabled={selectedTicket.status === 'Resolved'}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {selectedTicket.status === 'Resolved'
+                              ? 'Ticket Resolved'
+                              : 'Resolve Ticket'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Merchant Metadata Strip: Store Name, Slug, Email, WhatsApp Number, Active Subscription Plan */}
+                    <div
+                      aria-label="Merchant Metadata"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-3 border-t border-[#E2E8F0]"
+                    >
+                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold">
+                          Store Name
+                        </div>
+                        <div className="text-xs font-extrabold text-slate-900 truncate">
+                          {selectedTicketVendor?.storeName || selectedTicket.vendorSlug}
+                        </div>
+                      </div>
+
+                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold">
+                          Store Slug
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onNavigate(
+                              `/mbite/${selectedTicketVendor?.storeSlug || selectedTicket.vendorSlug}`
+                            )
+                          }
+                          className="w-full text-left font-mono text-xs font-bold text-emerald-700 hover:underline truncate block cursor-pointer"
+                        >
+                          mbite.store/{selectedTicketVendor?.storeSlug || selectedTicket.vendorSlug}
+                        </button>
+                      </div>
+
+                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold flex items-center gap-1">
+                          <Mail className="w-3 h-3 shrink-0" /> Email
+                        </div>
+                        <div className="font-mono text-[11px] font-semibold text-slate-800 truncate">
+                          {selectedTicketVendor?.email || 'vendor@mbite.store'}
+                        </div>
+                      </div>
+
+                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold flex items-center gap-1">
+                          <Phone className="w-3 h-3 shrink-0" /> WhatsApp
+                        </div>
+                        <div className="font-mono text-[11px] font-bold text-slate-800 truncate">
+                          {selectedTicketVendor?.whatsappPhone || 'Not listed'}
+                        </div>
+                      </div>
+
+                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold">
+                          Active Plan
+                        </div>
+                        <div className="font-mono text-xs font-extrabold text-indigo-700 uppercase truncate">
+                          {selectedTicketVendor?.planTier || 'Pro'} Plan
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Conversation History */}
+                  <div className="p-5 space-y-4 bg-[#F8FAFC]/60 min-h-[300px] max-h-[420px] overflow-y-auto">
+                    {selectedTicket.messages.map((msg) => {
+                      const isAdmin = msg.senderRole === 'super_admin';
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`flex flex-col ${isAdmin ? 'items-end' : 'items-start'}`}
+                        >
+                          <div
+                            className={`max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed shadow-2xs border ${
+                              isAdmin
+                                ? 'bg-[#0F172A] text-white border-slate-800'
+                                : 'bg-white text-slate-800 border-[#E2E8F0]'
+                            }`}
+                          >
+                            <div
+                              className={`flex items-center gap-2 mb-1 font-mono text-[10px] font-bold ${
+                                isAdmin ? 'text-emerald-300' : 'text-slate-500'
+                              }`}
+                            >
+                              <span>{msg.senderName}</span>
+                              <span>•</span>
+                              <span>{msg.createdAt}</span>
+                            </div>
+                            <p className="whitespace-pre-wrap">{msg.body}</p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Super Admin Instant Reply Composer */}
+                  <form
+                    onSubmit={handleSendAdminSupportReply}
+                    className="p-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row gap-3"
+                  >
+                    <input
+                      type="text"
+                      aria-label="Write a Super Admin support reply"
+                      placeholder={`Reply to ${selectedTicketVendor?.storeName || selectedTicket.vendorSlug} in real time...`}
+                      value={adminReplyText}
+                      onChange={(e) => setAdminReplyText(e.target.value)}
+                      className="flex-1 px-4 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900 font-medium"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!adminReplyText.trim()}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition shrink-0"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Send Reply</span>
+                    </button>
+                  </form>
+                </div>
+              ) : (
+                <div className="bg-white rounded-xl border border-[#E2E8F0] p-12 text-center space-y-2">
+                  <MessageSquare className="w-8 h-8 text-slate-300 mx-auto" />
+                  <div className="text-sm font-extrabold text-slate-800">
+                    Select a merchant support thread
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Choose a ticket on the left to inspect store metadata and respond in real time.
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* ==========================================================================
+            TAB 6: ESCROW VAULT & PAYOUTS (/app/admin/escrow)
+           ========================================================================== */}
+        {activeTab === 'escrow' && (
+          <section aria-label="Super Admin Escrow Vault & Payouts" className="space-y-6">
+            {/* Funded Buyer Transfer Alert Banner */}
+            {escrowTelemetry.fundedOrdersCount > 0 && (
+              <div
+                role="status"
+                className="p-4 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="font-extrabold text-amber-950">
+                      {escrowTelemetry.fundedOrdersCount} New Buyer Escrow Transfer
+                      {escrowTelemetry.fundedOrdersCount === 1 ? '' : 's'} Logged Into Mbite Central Vault (
+                      <span className="font-mono">
+                        {formatCurrency(escrowTelemetry.fundedOrdersAmount, 'NGN')}
+                      </span>
+                      )
+                    </div>
+                    <div className="text-amber-900">
+                      Review transfer references &amp; uploaded proofs, then confirm delivery or release merchant payout when fulfilled.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEscrowStatusFilter('escrow_funded')}
+                  className="px-3.5 py-2 rounded-lg bg-amber-900 hover:bg-amber-950 text-white font-extrabold text-xs cursor-pointer"
+                >
+                  Filter Funded ({escrowTelemetry.fundedOrdersCount})
+                </button>
+              </div>
+            )}
+
+            {/* Real-Time Financial Telemetry Cards (4 Metrics) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span className="text-[11px] font-bold uppercase tracking-wider">
+                    Total Funds Locked in Escrow
+                  </span>
+                  <Lock className="w-4 h-4 text-indigo-600" />
+                </div>
+                <div
+                  data-testid="escrow-vault-total-funds"
+                  className="font-mono text-2xl font-black text-slate-900 tabular-nums"
+                >
+                  {formatCurrency(escrowTelemetry.totalFundsInEscrowVault, 'NGN')}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono">
+                  {escrowTelemetry.fundedOrdersCount} funded · {escrowTelemetry.pendingPayoutReleasesCount - escrowTelemetry.fundedOrdersCount} held · {escrowTelemetry.frozenDisputesCount} disputed
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span className="text-[11px] font-bold uppercase tracking-wider">
+                    Platform Escrow Fees Collected (1%)
+                  </span>
+                  <TrendingUp className="w-4 h-4 text-emerald-600" />
+                </div>
+                <div
+                  data-testid="escrow-platform-fees-collected"
+                  className="font-mono text-2xl font-black text-emerald-700 tabular-nums"
+                >
+                  {formatCurrency(escrowTelemetry.platformEscrowFeesCollected, 'NGN')}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono">
+                  1% vault protection fee across {escrowTelemetry.totalEscrowTransactions} orders
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span className="text-[11px] font-bold uppercase tracking-wider">
+                    Pending Merchant Payouts
+                  </span>
+                  <Truck className="w-4 h-4 text-amber-600" />
+                </div>
+                <div
+                  data-testid="escrow-pending-payout-releases"
+                  className="font-mono text-2xl font-black text-amber-600 tabular-nums"
+                >
+                  {formatCurrency(escrowTelemetry.pendingPayoutReleasesAmount, 'NGN')}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono">
+                  {escrowTelemetry.pendingPayoutReleasesCount} orders awaiting release to vendor
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span className="text-[11px] font-bold uppercase tracking-wider">
+                    Active Disputes
+                  </span>
+                  <ShieldAlert className="w-4 h-4 text-rose-600" />
+                </div>
+                <div
+                  data-testid="escrow-disputed-funds"
+                  className="font-mono text-2xl font-black text-rose-600 tabular-nums"
+                >
+                  {formatCurrency(escrowTelemetry.frozenDisputesAmount, 'NGN')}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono">
+                  {escrowTelemetry.frozenDisputesCount} active frozen dispute{escrowTelemetry.frozenDisputesCount === 1 ? '' : 's'} in arbitration
+                </div>
+              </div>
+            </div>
+
+            {/* Active Central Platform Escrow Accounts Summary Strip */}
+            <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-2xs">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800">
+                    CENTRAL ESCROW ACCOUNTS ACTIVE
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500">
+                    Updated {platformEscrowAccounts.updatedAt}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-700 flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {platformEscrowAccounts.bankAccounts[0] && (
+                    <span className="font-mono">
+                      <strong className="text-slate-900">
+                        {platformEscrowAccounts.bankAccounts[0].bankName}
+                      </strong>{' '}
+                      • {platformEscrowAccounts.bankAccounts[0].accountNumber}
+                    </span>
+                  )}
+                  <span className="font-mono text-slate-600">
+                    MoMo: {platformEscrowAccounts.mobileMoney.number}
+                  </span>
+                  <span className="font-mono text-slate-600">
+                    TRC20: {platformEscrowAccounts.crypto.trc20Address.slice(0, 12)}...
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={openConfigureAccountsModal}
+                className="px-4 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer shrink-0 transition"
+              >
+                <Settings className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Configure Platform Escrow Accounts</span>
+              </button>
+            </div>
+
+            {/* Filterable Escrow Transactions Table */}
+            <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs">
+              <div className="p-5 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800">
+                      CENTRALIZED ESCROW LEDGER
+                    </span>
+                  </div>
+                  <h2 className="text-base font-extrabold text-slate-900">
+                    Escrow Transaction Ledger &amp; Merchant Payouts
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Manage buyer transfers into Mbite&apos;s central accounts, release payouts to verified vendor banks, or issue refunds.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      aria-label="Search escrow transactions"
+                      value={escrowSearchQuery}
+                      onChange={(e) => setEscrowSearchQuery(e.target.value)}
+                      placeholder="Search order ref, store, buyer..."
+                      className="pl-8 pr-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                    />
+                  </div>
+                  {(
+                    [
+                      { key: 'All', label: 'All' },
+                      { key: 'escrow_funded', label: 'Funded' },
+                      { key: 'escrow_held', label: 'Held' },
+                      { key: 'released', label: 'Released' },
+                      { key: 'refunded', label: 'Refunded' },
+                      { key: 'escrow_frozen', label: 'Disputed' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setEscrowStatusFilter(item.key)}
+                      className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold cursor-pointer transition ${
+                        escrowStatusFilter === item.key
+                          ? 'bg-[#0F172A] text-white'
+                          : 'bg-[#F8FAFC] border border-[#E2E8F0] text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                      <th className="py-3 px-4">Order ID</th>
+                      <th className="py-3 px-4">Store Name</th>
+                      <th className="py-3 px-4">Buyer Name</th>
+                      <th className="py-3 px-4 text-right">Total Principal</th>
+                      <th className="py-3 px-4 text-right">Mbite 1% Fee</th>
+                      <th className="py-3 px-4 text-center">Escrow Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {filteredEscrowOrders.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
+                          No escrow transactions match filter &ldquo;{escrowStatusFilter}&rdquo;.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredEscrowOrders.map((ord) => {
+                        const normStatus = getNormalizedEscrowStatus(ord) || 'escrow_held';
+                        const displayLabel = getEscrowDisplayStatusLabel(normStatus);
+                        const vendor = vendors.find((v) => v.storeSlug === ord.vendorSlug);
+                        const currency = ord.currency || vendor?.currency || 'NGN';
+                        const heldPrincipal = getOrderVaultPrincipal(ord);
+                        const canSettleOrRefund =
+                          normStatus === 'escrow_funded' ||
+                          normStatus === 'escrow_held' ||
+                          normStatus === 'escrow_frozen';
+                        const badgeStyle =
+                          normStatus === 'released'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : normStatus === 'escrow_frozen'
+                            ? 'bg-rose-50 text-rose-800 border-rose-200'
+                            : normStatus === 'refunded'
+                            ? 'bg-slate-100 text-slate-700 border-slate-300'
+                            : normStatus === 'escrow_funded'
+                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-300';
+
+                        return (
+                          <tr key={ord.id} className="hover:bg-slate-50">
+                            <td className="py-3.5 px-4 font-mono whitespace-nowrap">
+                              <div className="font-extrabold text-slate-900">#{ord.orderRef}</div>
+                              <div className="text-[10px] text-slate-500">
+                                {ord.vaultId || `VLT-${ord.orderRef}`}
+                              </div>
+                              {ord.transferReceiptRef && (
+                                <div className="text-[10px] text-indigo-700 font-semibold">
+                                  Ref: {ord.transferReceiptRef}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="font-bold text-slate-900">
+                                {vendor?.storeName || ord.vendorSlug}
+                              </div>
+                              <div className="font-mono text-[11px] text-emerald-700">
+                                mbite.store/{ord.vendorSlug}
+                              </div>
+                              {vendor && (
+                                <div className="font-mono text-[10px] text-slate-500">
+                                  {vendor.bankDetails.bankName} • {vendor.bankDetails.accountNumber}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="font-bold text-slate-900">{ord.buyerName}</div>
+                              <div className="font-mono text-[10px] text-slate-500">
+                                {ord.buyerPhone}
+                                {ord.trackingWaybill ? ` · Waybill: ${ord.trackingWaybill}` : ''}
+                              </div>
+                              {ord.escrowProofAttachmentName && (
+                                <div className="font-mono text-[10px] text-emerald-700">
+                                  Proof: {ord.escrowProofAttachmentName}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                              {formatCurrency(heldPrincipal, currency)}
+                            </td>
+                            <td className="py-3.5 px-4 text-right font-mono font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                              +{formatCurrency(ord.escrowFee || 0, currency)}
+                            </td>
+                            <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                              <span
+                                className={`px-2.5 py-0.5 rounded font-mono text-[10px] font-bold border inline-block ${badgeStyle}`}
+                              >
+                                {displayLabel}
+                              </span>
+                              <div className="font-mono text-[9px] text-slate-400 mt-0.5">
+                                {normStatus}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                {canSettleOrRefund && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPayoutModalOrderId(ord.id)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>Release Payout to Merchant</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRefundModalOrderId(ord.id);
+                                        setRefundModalNotes('');
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <ShieldAlert className="w-3 h-3" />
+                                      <span>Issue Refund to Buyer</span>
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedDisputeOrderId(ord.id);
+                                    setDisputeFilterMode('all');
+                                    handleSelectTab('disputes');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Scale className="w-3 h-3 text-emerald-400" />
+                                  <span>Inspect</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ==========================================================================
+            TAB 7: ARBITRATION COMMAND CENTER (/app/admin/disputes)
+           ========================================================================== */}
+        {activeTab === 'disputes' && (
+          <section aria-label="Super Admin Arbitration Command Center" className="space-y-5">
+            {lastArbitrationBanner && (
+              <div
+                role="status"
+                className="p-4 rounded-xl bg-emerald-950 text-white border border-emerald-700 space-y-2 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-extrabold text-emerald-300 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>{lastArbitrationBanner.summary}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLastArbitrationBanner(null)}
+                    className="text-emerald-300 hover:text-white p-1 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {lastArbitrationBanner.notifications.length > 0 && (
+                  <div className="space-y-1 font-mono text-[11px] text-emerald-100/90 pl-6">
+                    {lastArbitrationBanner.notifications.map((note, idx) => (
+                      <div key={idx}>• {note}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left 4 Columns: Centralized Dispute Inbox (escrow_frozen) */}
+              <div className="lg:col-span-4 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs">
+                <div className="p-4 border-b border-[#E2E8F0] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="font-mono text-[10px] font-bold uppercase text-rose-700">
+                        ARBITRATION QUEUE
+                      </span>
+                      <h2 className="text-sm font-extrabold text-slate-900">
+                        Escrow Disputes Inbox ({arbitrationOrders.length})
+                      </h2>
+                    </div>
+                    <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setDisputeFilterMode('escrow_frozen')}
+                        className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                          disputeFilterMode === 'escrow_frozen'
+                            ? 'bg-[#0F172A] text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        Frozen ({escrowTelemetry.frozenDisputesCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDisputeFilterMode('all')}
+                        className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                          disputeFilterMode === 'all'
+                            ? 'bg-[#0F172A] text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        All Cases
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-[#E2E8F0] max-h-[600px] overflow-y-auto">
+                  {arbitrationOrders.length === 0 ? (
+                    <div className="p-6 text-center space-y-2 text-xs text-slate-500">
+                      <p>No active frozen disputes in queue.</p>
+                      <button
+                        type="button"
+                        onClick={() => setDisputeFilterMode('all')}
+                        className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-800 font-bold cursor-pointer"
+                      >
+                        Show Resolved &amp; Held Escrow Cases
+                      </button>
+                    </div>
+                  ) : (
+                    arbitrationOrders.map((ord) => {
+                      const isSelected = activeArbitrationOrder?.id === ord.id;
+                      const normStatus = getNormalizedEscrowStatus(ord) || 'escrow_held';
+                      const vendor = vendors.find((v) => v.storeSlug === ord.vendorSlug);
+                      const currency = ord.currency || vendor?.currency || 'NGN';
+                      return (
+                        <button
+                          key={ord.id}
+                          type="button"
+                          onClick={() => setSelectedDisputeOrderId(ord.id)}
+                          className={`w-full text-left p-4 space-y-1.5 transition cursor-pointer ${
+                            isSelected ? 'bg-slate-900 text-white' : 'hover:bg-slate-50 text-slate-900'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-extrabold">
+                              #{ord.orderRef}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${
+                                normStatus === 'escrow_frozen'
+                                  ? 'bg-rose-500/20 text-rose-300 border-rose-400/40'
+                                  : normStatus === 'released'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                                  : normStatus === 'refunded'
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                                  : 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40'
+                              }`}
+                            >
+                              {normStatus}
+                            </span>
+                          </div>
+                          <div className="text-xs font-bold truncate">
+                            {vendor?.storeName || ord.vendorSlug} ↔ {ord.buyerName}
+                          </div>
+                          <div
+                            className={`text-[11px] line-clamp-1 ${
+                              isSelected ? 'text-slate-300' : 'text-slate-500'
+                            }`}
+                          >
+                            {ord.escrowDisputeReason || 'Escrow Vault Inspection'}
+                          </div>
+                          <div className="flex items-center justify-between font-mono text-[11px] pt-1">
+                            <span>{formatCurrency(ord.totalAmount, currency)}</span>
+                            <span>{ord.orderMessages?.length || 0} chat logs</span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Right 8 Columns: Detailed Inspection Drawer / Panel */}
+              <div className="lg:col-span-8">
+                {!activeArbitrationOrder ? (
+                  <div className="bg-white rounded-xl border border-[#E2E8F0] p-10 text-center text-xs text-slate-500">
+                    Select an escrow case from the left inbox to inspect metadata, waybill proof, chat logs, and issue an arbitration ruling.
+                  </div>
+                ) : (
+                  (() => {
+                    const ord = activeArbitrationOrder;
+                    const vendor = vendors.find((v) => v.storeSlug === ord.vendorSlug);
+                    const currency = ord.currency || vendor?.currency || 'NGN';
+                    const normStatus = getNormalizedEscrowStatus(ord) || 'escrow_held';
+                    const heldPrincipal = getOrderVaultPrincipal(ord);
+                    const chatLogs = ord.orderMessages || [];
+
+                    return (
+                      <div
+                        aria-label={`Arbitration Inspection Panel for #${ord.orderRef}`}
+                        className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs space-y-6 p-5 sm:p-6"
+                      >
+                        {/* Header */}
+                        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-base font-black text-slate-900">
+                                Order #{ord.orderRef}
+                              </span>
+                              <span className="px-2.5 py-0.5 rounded font-mono text-[11px] font-bold border bg-rose-50 text-rose-800 border-rose-200">
+                                {normStatus}
+                              </span>
+                              <span className="font-mono text-xs text-slate-500">
+                                Vault: {ord.vaultId || `VLT-${ord.orderRef}`}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-600 mt-1">
+                              Vendor:{' '}
+                              <strong className="text-slate-900">
+                                {vendor?.storeName || ord.vendorSlug}
+                              </strong>{' '}
+                              · Buyer: <strong className="text-slate-900">{ord.buyerName}</strong> (
+                              <span className="font-mono">{ord.buyerPhone}</span>)
+                            </p>
+                          </div>
+
+                          <div className="text-right font-mono">
+                            <div className="text-[10px] uppercase text-slate-500">
+                              Held Vault Principal
+                            </div>
+                            <div className="text-lg font-black text-slate-900 tabular-nums">
+                              {formatCurrency(heldPrincipal, currency)}
+                            </div>
+                            <div className="text-[11px] text-emerald-700 font-bold">
+                              +1% Platform Fee: {formatCurrency(ord.escrowFee || 0, currency)}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Metadata Grid: Transfer Receipts & Courier Delivery Proof */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                          <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                            <div className="font-mono text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+                              <Landmark className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Transfer Receipt &amp; Settlement Vault</span>
+                            </div>
+                            <div className="space-y-1 font-mono text-[11px] text-slate-700">
+                              <div>
+                                Transfer Receipt Ref:{' '}
+                                <strong className="text-slate-900">
+                                  {ord.transferReceiptRef || `TRF-${ord.orderRef}-VERIFIED`}
+                                </strong>
+                              </div>
+                              <div>
+                                Payment Rail:{' '}
+                                <strong className="text-slate-900">
+                                  {ord.paymentMethod || 'Direct Bank Transfer'}
+                                </strong>
+                              </div>
+                              {vendor && (
+                                <div>
+                                  Vendor Payout Bank:{' '}
+                                  <strong className="text-slate-900">
+                                    {vendor.bankDetails.bankName} • {vendor.bankDetails.accountNumber}
+                                  </strong>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
+                            <div className="font-mono text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+                              <Truck className="w-3.5 h-3.5 text-indigo-600" />
+                              <span>Delivery Proof &amp; Courier Waybill</span>
+                            </div>
+                            <div className="space-y-1 font-mono text-[11px] text-slate-700">
+                              <div>
+                                Courier Service:{' '}
+                                <strong className="text-slate-900">
+                                  {ord.courierName || 'GIG Logistics / Dispatch Rider'}
+                                </strong>
+                              </div>
+                              <div>
+                                Waybill Number:{' '}
+                                <strong className="text-slate-900">
+                                  {ord.trackingWaybill || 'Awaiting waybill upload'}
+                                </strong>
+                              </div>
+                              <div>
+                                Dispatch Receipt:{' '}
+                                <strong className="text-slate-900">
+                                  {ord.dispatchReceiptRef || 'DSP-VERIFIED'}
+                                </strong>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Dispute Claim & Buyer Evidence */}
+                        <div className="p-4 rounded-xl bg-rose-50/80 border border-rose-200 space-y-1.5 text-xs">
+                          <div className="font-extrabold text-rose-950 flex items-center justify-between">
+                            <span>
+                              Reported Dispute Reason:{' '}
+                              {ord.escrowDisputeReason || 'Escrow Inspection Requested'}
+                            </span>
+                            {ord.escrowDisputedAt && (
+                              <span className="font-mono text-[10px] text-rose-700">
+                                {ord.escrowDisputedAt}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-rose-900 leading-relaxed">
+                            {ord.escrowDisputeEvidence ||
+                              'Buyer requested Super Admin inspection of courier waybill and item condition before releasing escrow principal.'}
+                          </p>
+                          {ord.escrowDisputeAttachmentName && (
+                            <div className="font-mono text-[11px] font-bold text-rose-800 pt-1">
+                              Attached Proof File: {ord.escrowDisputeAttachmentName}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Full In-App Order-Locked Chat Logs Between Buyer & Vendor */}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                              <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Full In-App Order-Locked Chat Transcript (#{ord.orderRef})</span>
+                            </h3>
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {chatLogs.length} messages
+                            </span>
+                          </div>
+                          <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] max-h-64 overflow-y-auto space-y-2.5 text-xs">
+                            {chatLogs.length === 0 ? (
+                              <div className="text-slate-500 text-center py-4">
+                                No chat messages logged for this order.
+                              </div>
+                            ) : (
+                              chatLogs.map((msg) => (
+                                <div
+                                  key={msg.id}
+                                  className="p-3 rounded-lg bg-white border border-[#E2E8F0] space-y-1"
+                                >
+                                  <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
+                                    <span className="font-bold uppercase text-slate-800">
+                                      [{msg.senderRole}] {msg.senderName}
+                                    </span>
+                                    <span>{msg.createdAt}</span>
+                                  </div>
+                                  <p className="text-slate-700 leading-relaxed">{msg.body}</p>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Super Admin Arbitration Decision Controls */}
+                        <div className="pt-4 border-t border-[#E2E8F0] space-y-3 text-xs">
+                          <div>
+                            <label
+                              htmlFor="super-admin-arbitration-notes"
+                              className="block font-bold text-slate-700 mb-1"
+                            >
+                              Super Admin Arbitration Notes (Included in WhatsApp &amp; Email Dispatch)
+                            </label>
+                            <input
+                              id="super-admin-arbitration-notes"
+                              type="text"
+                              value={arbitrationNotesInput}
+                              onChange={(e) => setArbitrationNotesInput(e.target.value)}
+                              placeholder="Enter official ruling summary for buyer & vendor notification..."
+                              className="w-full px-3.5 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3 pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleExecuteArbitrationRuling(ord.id, 'release_to_vendor')
+                              }
+                              className="flex-1 min-w-[240px] py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition shadow-xs"
+                            >
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>Rule in Favor of Vendor (Release Funds)</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleExecuteArbitrationRuling(ord.id, 'refund_to_buyer')
+                              }
+                              className="flex-1 min-w-[240px] py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition shadow-xs"
+                            >
+                              <ShieldAlert className="w-4 h-4 shrink-0" />
+                              <span>Issue Refund to Buyer (From Vault)</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()
+                )}
+              </div>
+            </div>
+          </section>
+        )}
       </main>
 
       {/* SECURE DELETE STORE CONFIRMATION MODAL */}
@@ -1284,6 +2661,446 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* RELEASE PAYOUT TO MERCHANT VERIFICATION MODAL */}
+      {payoutModalOrderId &&
+        (() => {
+          const ord = orders.find((o) => o.id === payoutModalOrderId);
+          if (!ord) return null;
+          const vendor = vendors.find((v) => v.storeSlug === ord.vendorSlug);
+          const principal = getOrderVaultPrincipal(ord);
+          const currency = ord.currency || vendor?.currency || 'NGN';
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="release-payout-modal-title"
+              className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
+                      <Landmark className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 id="release-payout-modal-title" className="text-sm font-extrabold text-slate-900">
+                        Release Payout to Merchant
+                      </h3>
+                      <span className="font-mono text-[10px] text-emerald-700 uppercase font-bold">
+                        Order #{ord.orderRef}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPayoutModalOrderId(null)}
+                    className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5">
+                  <div className="text-[10px] font-mono uppercase text-slate-500 font-bold">
+                    Destination Verified Vendor Bank Account
+                  </div>
+                  <div className="font-bold text-slate-900">
+                    {vendor?.storeName || ord.vendorSlug}
+                  </div>
+                  <div className="font-mono text-xs font-extrabold text-emerald-800">
+                    {vendor?.bankDetails.bankName || 'Verified Settlement Bank'} •{' '}
+                    {vendor?.bankDetails.accountNumber || '0000000000'}
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-600">
+                    {vendor?.bankDetails.accountName || 'VERIFIED MERCHANT'}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
+                  <span className="font-bold text-emerald-950">Net Principal to Settle:</span>
+                  <span className="font-mono text-base font-black text-emerald-900 tabular-nums">
+                    {formatCurrency(principal, currency)}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+                  <button
+                    type="button"
+                    onClick={() => setPayoutModalOrderId(null)}
+                    className="px-4 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleExecuteArbitrationRuling(ord.id, 'release_to_vendor');
+                      setPayoutModalOrderId(null);
+                    }}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
+                  >
+                    Confirm &amp; Release Payout
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {/* ISSUE REFUND TO BUYER MODAL */}
+      {refundModalOrderId &&
+        (() => {
+          const ord = orders.find((o) => o.id === refundModalOrderId);
+          if (!ord) return null;
+          const principal = getOrderVaultPrincipal(ord);
+          const currency = ord.currency || 'NGN';
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="issue-refund-modal-title"
+              className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
+                      <ShieldAlert className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 id="issue-refund-modal-title" className="text-sm font-extrabold text-slate-900">
+                        Issue Refund to Buyer
+                      </h3>
+                      <span className="font-mono text-[10px] text-rose-700 uppercase font-bold">
+                        Order #{ord.orderRef}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRefundModalOrderId(null)}
+                    className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1">
+                  <div className="font-bold text-slate-900">Buyer: {ord.buyerName}</div>
+                  <div className="font-mono text-[11px] text-slate-600">
+                    Phone: {ord.buyerPhone} · Ref: {ord.transferReceiptRef || `TRF-${ord.orderRef}`}
+                  </div>
+                  <div className="font-mono text-sm font-black text-rose-700 pt-1 tabular-nums">
+                    Refund Amount: {formatCurrency(principal, currency)}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Refund Audit Reason
+                  </label>
+                  <input
+                    type="text"
+                    value={refundModalNotes}
+                    onChange={(e) => setRefundModalNotes(e.target.value)}
+                    placeholder="e.g. Buyer cancellation approved / delivery SLA missed"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+                  <button
+                    type="button"
+                    onClick={() => setRefundModalOrderId(null)}
+                    className="px-4 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const stamp = formatSupportTimestamp(new Date());
+                      const result = resolveSuperAdminEscrowArbitration({
+                        orders,
+                        supportTickets,
+                        vendors,
+                        orderId: ord.id,
+                        decision: 'refund_to_buyer',
+                        adminNotes:
+                          refundModalNotes.trim() ||
+                          'Super Admin approved full principal refund to buyer from Central Escrow Vault.',
+                        timestampLabel: stamp,
+                      });
+                      setOrders?.(result.orders);
+                      setSupportTickets(result.supportTickets);
+                      setRefundModalOrderId(null);
+                      triggerToast(result.notificationSummary);
+                    }}
+                    className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-extrabold cursor-pointer"
+                  >
+                    Confirm &amp; Issue Refund
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {/* CONFIGURE PLATFORM ESCROW ACCOUNTS MODAL */}
+      {configAccountsModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="config-escrow-accounts-title"
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSavePlatformEscrowAccountsForm}
+            className="bg-white rounded-2xl border border-[#E2E8F0] max-w-2xl w-full p-6 space-y-5 shadow-2xl text-xs max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center">
+                  <Landmark className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="config-escrow-accounts-title" className="text-sm font-extrabold text-slate-900">
+                    Configure Platform Escrow Accounts
+                  </h3>
+                  <span className="font-mono text-[10px] text-indigo-700 uppercase font-bold">
+                    Official Central Vault Accounts Displayed on Buyer Escrow Checkouts
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfigAccountsModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Official Bank Accounts */}
+            <div className="space-y-3">
+              <div className="font-mono text-[10px] font-bold uppercase text-slate-500">
+                Official Bank Transfer Accounts
+              </div>
+              {draftEscrowAccounts.bankAccounts.map((acc, idx) => (
+                <div
+                  key={acc.id}
+                  className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-3 gap-2 items-center"
+                >
+                  <input
+                    type="text"
+                    aria-label={`Escrow Bank Name ${idx + 1}`}
+                    value={acc.bankName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDraftEscrowAccounts((prev) => ({
+                        ...prev,
+                        bankAccounts: prev.bankAccounts.map((b) =>
+                          b.id === acc.id ? { ...b, bankName: val } : b
+                        ),
+                      }));
+                    }}
+                    placeholder="Bank Name"
+                    className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white font-bold text-slate-900"
+                  />
+                  <input
+                    type="text"
+                    aria-label={`Escrow Account Number ${idx + 1}`}
+                    value={acc.accountNumber}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDraftEscrowAccounts((prev) => ({
+                        ...prev,
+                        bankAccounts: prev.bankAccounts.map((b) =>
+                          b.id === acc.id ? { ...b, accountNumber: val } : b
+                        ),
+                      }));
+                    }}
+                    placeholder="Account Number"
+                    className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white font-mono font-bold text-slate-900"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      aria-label={`Escrow Account Name ${idx + 1}`}
+                      value={acc.accountName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftEscrowAccounts((prev) => ({
+                          ...prev,
+                          bankAccounts: prev.bankAccounts.map((b) =>
+                            b.id === acc.id ? { ...b, accountName: val } : b
+                          ),
+                        }));
+                      }}
+                      placeholder="Account Name"
+                      className="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                    />
+                    {draftEscrowAccounts.bankAccounts.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove bank account ${acc.bankName}`}
+                        onClick={() =>
+                          setDraftEscrowAccounts((prev) => ({
+                            ...prev,
+                            bankAccounts: prev.bankAccounts.filter((b) => b.id !== acc.id),
+                          }))
+                        }
+                        className="p-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {/* Add Bank Account Inline */}
+              <div className="p-3 rounded-xl border border-dashed border-[#E2E8F0] bg-white grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                <input
+                  type="text"
+                  value={newBankName}
+                  onChange={(e) => setNewBankName(e.target.value)}
+                  placeholder="New Bank (e.g. Zenith MFB)"
+                  className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-900"
+                />
+                <input
+                  type="text"
+                  value={newBankNumber}
+                  onChange={(e) => setNewBankNumber(e.target.value)}
+                  placeholder="Account Number"
+                  className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-slate-900"
+                />
+                <input
+                  type="text"
+                  value={newBankAccountName}
+                  onChange={(e) => setNewBankAccountName(e.target.value)}
+                  placeholder="Account Title"
+                  className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddDraftBankAccount}
+                  className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Bank</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Official Mobile Money */}
+            <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
+              <div className="font-mono text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-blue-600" />
+                <span>Official Mobile Money Number</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  aria-label="Mobile Money Provider"
+                  value={draftEscrowAccounts.mobileMoney.provider}
+                  onChange={(e) =>
+                    setDraftEscrowAccounts((prev) => ({
+                      ...prev,
+                      mobileMoney: { ...prev.mobileMoney, provider: e.target.value },
+                    }))
+                  }
+                  placeholder="Provider"
+                  className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-900 font-bold"
+                />
+                <input
+                  type="text"
+                  aria-label="Mobile Money Number"
+                  value={draftEscrowAccounts.mobileMoney.number}
+                  onChange={(e) =>
+                    setDraftEscrowAccounts((prev) => ({
+                      ...prev,
+                      mobileMoney: { ...prev.mobileMoney, number: e.target.value },
+                    }))
+                  }
+                  placeholder="MoMo Number"
+                  className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                />
+                <input
+                  type="text"
+                  aria-label="Mobile Money Account Name"
+                  value={draftEscrowAccounts.mobileMoney.accountName}
+                  onChange={(e) =>
+                    setDraftEscrowAccounts((prev) => ({
+                      ...prev,
+                      mobileMoney: { ...prev.mobileMoney, accountName: e.target.value },
+                    }))
+                  }
+                  placeholder="Account Title"
+                  className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-slate-900"
+                />
+              </div>
+            </div>
+
+            {/* Official USDT/USDC Crypto Wallets */}
+            <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
+              <div className="font-mono text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+                <Wallet className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Official Central Crypto Wallets (USDT / USDC)</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">TRC20 Central Address</label>
+                  <input
+                    type="text"
+                    aria-label="TRC20 Central Wallet Address"
+                    value={draftEscrowAccounts.crypto.trc20Address}
+                    onChange={(e) =>
+                      setDraftEscrowAccounts((prev) => ({
+                        ...prev,
+                        crypto: { ...prev.crypto, trc20Address: e.target.value },
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-[11px] text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">ERC20 Central Address</label>
+                  <input
+                    type="text"
+                    aria-label="ERC20 Central Wallet Address"
+                    value={draftEscrowAccounts.crypto.erc20Address}
+                    onChange={(e) =>
+                      setDraftEscrowAccounts((prev) => ({
+                        ...prev,
+                        crypto: { ...prev.crypto, erc20Address: e.target.value },
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-[11px] text-slate-900"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E2E8F0]">
+              <button
+                type="button"
+                onClick={() => setConfigAccountsModalOpen(false)}
+                className="px-4 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
+              >
+                Save Platform Escrow Accounts
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

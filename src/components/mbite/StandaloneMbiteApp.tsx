@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   StandaloneMbiteVendor,
   StandaloneMbiteProduct,
@@ -7,19 +7,69 @@ import {
   StandaloneMbitePricingPlan,
   StandaloneMbiteModerationItem,
   StandaloneMbiteBroadcast,
+  StandaloneMbiteSupportTicket,
+  StandaloneMbiteFiatCurrency,
+  StandaloneMbitePaymentMethod,
+  StandaloneMbiteCryptoNetwork,
+  StandaloneMbiteDeliveryZone,
+  StandaloneMbiteCoupon,
+  StandaloneMbiteCouponType,
+  MbiteSupportCategory,
   INITIAL_STANDALONE_VENDORS,
   INITIAL_STANDALONE_PRODUCTS,
   INITIAL_STANDALONE_ORDERS,
   INITIAL_MBITE_PRICING_PLANS,
   INITIAL_MBITE_MODERATION_QUEUE,
   INITIAL_MBITE_BROADCASTS,
+  INITIAL_MBITE_SUPPORT_TICKETS,
+  DEFAULT_MBITE_DELIVERY_ZONES,
+  DEFAULT_MBITE_MARKETING_CONFIG,
   sanitizeMbiteStoreSlug,
   validateVendorStep1Credentials,
   validateVendorStep2Kyc,
   computeStandaloneVendorAnalytics,
   formatStandaloneMbiteWhatsAppCheckout,
+  createMbiteSupportTicket,
+  appendMbiteSupportMessage,
+  updateMbiteSupportTicketStatus,
+  computeMbiteSupportCounts,
+  normalizeStandaloneMbiteVendor,
+  convertMbiteAmount,
+  evaluateMbiteCoupon,
+  computeMbiteCheckoutBreakdown,
+  buildWhatsAppCartRecoveryLink,
+  releaseMbiteEscrowFunds,
+  flagMbiteEscrowDispute,
+  buildMbiteCustomerCrmProfiles,
+  findMbiteOrderByRefOrId,
+  appendMbiteOrderChatMessage,
+  markMbiteOrderChatReadByVendor,
+  computeMbiteVendorUnreadOrderChatsCount,
+  submitMbiteOrderDispute,
+  createMbiteDisputeSupportTicket,
+  formatSupportTimestamp,
+  MbiteCustomerSegment,
+  MbiteMarketingCampaignLog,
+  StandaloneMbiteCatalogLayout,
+  getMbiteBrandThemePalette,
+  updateVendorBrandingConfig,
+  parseMbiteStorefrontQueryParams,
+  resolveMbiteAutocartProduct,
 } from '../../utils/standaloneMbiteLogic';
+import {
+  DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
+  logVendorDispatchTelemetry,
+  type PlatformEscrowAccountsConfig,
+} from '../../utils/escrow';
 import { MbiteSuperAdminControlTower } from './MbiteSuperAdminControlTower';
+import { MbiteEscrowSettingsTab } from './MbiteEscrowSettingsTab';
+import { MbiteBrandingSettingsTab } from './MbiteBrandingSettingsTab';
+import { MbiteSocialSyncTab } from './MbiteSocialSyncTab';
+import { MbiteCustomersCrmTab } from './MbiteCustomersCrmTab';
+import { MbiteWhatsAppCampaignGenerator } from './MbiteWhatsAppCampaignGenerator';
+import { MbiteBuyerOrderTrackingView } from './MbiteBuyerOrderTrackingView';
+import { MbiteTrackOrderModal } from './MbiteTrackOrderModal';
+import { MbiteVendorOrderChatDrawer } from './MbiteVendorOrderChatDrawer';
 import { formatCurrency } from '../../utils/currency';
 import { ProductImageUpload } from '../ProductImageUpload';
 import {
@@ -54,6 +104,26 @@ import {
   X,
   Globe,
   Ban,
+  MessageCircle,
+  Headphones,
+  MessageSquare,
+  Truck,
+  Tag,
+  Coins,
+  Megaphone,
+  Wallet,
+  Clock,
+  Smartphone,
+  Zap,
+  ClipboardList,
+  Users,
+  PackageSearch,
+  Upload,
+  FileCheck2,
+  Palette,
+  LayoutGrid,
+  List,
+  Share2,
 } from 'lucide-react';
 
 interface StandaloneMbiteAppProps {
@@ -72,6 +142,9 @@ const STORAGE_KEYS = {
   PRICING_PLANS: 'mbite_standalone_pricing_plans_v1',
   MODERATION_QUEUE: 'mbite_standalone_moderation_v1',
   BROADCASTS: 'mbite_standalone_broadcasts_v1',
+  SUPPORT_TICKETS: 'mbite_standalone_support_tickets_v1',
+  CAMPAIGN_LOGS: 'mbite_standalone_campaign_logs_v1',
+  PLATFORM_ESCROW_ACCOUNTS: 'mbite_standalone_platform_escrow_accounts_v1',
 };
 
 const NIGERIAN_BANKS = [
@@ -124,12 +197,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.VENDORS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((v: StandaloneMbiteVendor) => normalizeStandaloneMbiteVendor(v));
+        }
       }
     } catch {
       // ignore
     }
-    return INITIAL_STANDALONE_VENDORS;
+    return INITIAL_STANDALONE_VENDORS.map((v) => normalizeStandaloneMbiteVendor(v));
   });
 
   // Active logged-in vendor slug
@@ -220,6 +295,67 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     return INITIAL_MBITE_BROADCASTS;
   });
 
+  // Persistent Real-Time Support Tickets (Merchant <-> Super Admin Inbox)
+  const [supportTickets, setSupportTickets] = useState<StandaloneMbiteSupportTicket[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.SUPPORT_TICKETS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_MBITE_SUPPORT_TICKETS;
+  });
+
+  // Persistent Official Central Platform Escrow Accounts (Configured by Super Admin)
+  const [platformEscrowAccounts, setPlatformEscrowAccounts] = useState<PlatformEscrowAccountsConfig>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEYS.PLATFORM_ESCROW_ACCOUNTS);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && Array.isArray(parsed.bankAccounts)) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+      return DEFAULT_PLATFORM_ESCROW_ACCOUNTS;
+    }
+  );
+
+  useEffect(() => {
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEYS.SUPPORT_TICKETS && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed)) setSupportTickets(parsed);
+        } catch {
+          // ignore
+        }
+      }
+      if (e.key === STORAGE_KEYS.ORDERS && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed)) setOrders(parsed);
+        } catch {
+          // ignore
+        }
+      }
+      if (e.key === STORAGE_KEYS.PLATFORM_ESCROW_ACCOUNTS && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed && Array.isArray(parsed.bankAccounts)) setPlatformEscrowAccounts(parsed);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorageSync);
+    return () => window.removeEventListener('storage', handleStorageSync);
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.VENDORS, JSON.stringify(vendors));
@@ -230,6 +366,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       localStorage.setItem(STORAGE_KEYS.PRICING_PLANS, JSON.stringify(pricingPlans));
       localStorage.setItem(STORAGE_KEYS.MODERATION_QUEUE, JSON.stringify(moderationQueue));
       localStorage.setItem(STORAGE_KEYS.BROADCASTS, JSON.stringify(broadcasts));
+      localStorage.setItem(STORAGE_KEYS.SUPPORT_TICKETS, JSON.stringify(supportTickets));
+      localStorage.setItem(
+        STORAGE_KEYS.PLATFORM_ESCROW_ACCOUNTS,
+        JSON.stringify(platformEscrowAccounts)
+      );
     } catch {
       // ignore storage quota errors
     }
@@ -242,18 +383,27 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     pricingPlans,
     moderationQueue,
     broadcasts,
+    supportTickets,
+    platformEscrowAccounts,
   ]);
 
   const activeVendor = useMemo(() => {
-    return (
+    const found =
       vendors.find((v) => v.storeSlug === activeVendorSlug) ||
       vendors[0] ||
-      INITIAL_STANDALONE_VENDORS[0]
-    );
+      INITIAL_STANDALONE_VENDORS[0];
+    return normalizeStandaloneMbiteVendor(found);
   }, [vendors, activeVendorSlug]);
 
-  // Route parsing
-  const normalizedPath = currentPath.replace(/\/+$/, '') || '/mbite';
+  // Route & query parameter parsing
+  const [pathOnly, pathQuery] = currentPath.split('?');
+  const normalizedPath = pathOnly.replace(/\/+$/, '') || '/mbite';
+  const effectiveSearchQuery =
+    pathQuery
+      ? `?${pathQuery}`
+      : typeof window !== 'undefined'
+      ? window.location.search || ''
+      : '';
 
   // UI Notifications
   const [toastBanner, setToastBanner] = useState<string | null>(null);
@@ -414,9 +564,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     () =>
       computeStandaloneVendorAnalytics(
         vendorOrders,
-        activeVendor.storefrontClickThroughs || 1428
+        activeVendor.storefrontClickThroughs || 1428,
+        activeVendor.currency || 'NGN'
       ),
-    [vendorOrders, activeVendor.storefrontClickThroughs]
+    [vendorOrders, activeVendor.storefrontClickThroughs, activeVendor.currency]
   );
 
   // Payment Account Settings Form
@@ -568,6 +719,448 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   };
 
   // ============================================================================
+  // 3B. NEW VENDOR FEATURES STATE (CART RECOVERY, MULTI-CURRENCY/CRYPTO, ZONES, MARKETING, ESCROW & CRM)
+  // ============================================================================
+  // 1) Orders & Cart Recovery
+  const [orderRecoveryFilter, setOrderRecoveryFilter] = useState<
+    'all' | 'pending' | 'escrow_held' | 'paid' | 'chats'
+  >('all');
+  const [orderRecoverySearch, setOrderRecoverySearch] = useState('');
+  const [recoveryPreviewModal, setRecoveryPreviewModal] = useState<{
+    order: StandaloneMbiteOrder;
+    messageText: string;
+    whatsappUrl: string;
+  } | null>(null);
+  const [activeVendorChatOrderId, setActiveVendorChatOrderId] = useState<string | null>(null);
+
+  const pendingRecoveryCount = useMemo(
+    () =>
+      vendorOrders.filter(
+        (o) => o.paymentStatus !== 'paid' && o.paymentStatus !== 'escrow_held'
+      ).length,
+    [vendorOrders]
+  );
+
+  const unreadOrderChatsCount = useMemo(
+    () => computeMbiteVendorUnreadOrderChatsCount(vendorOrders),
+    [vendorOrders]
+  );
+
+  const activeVendorChatOrder = useMemo(
+    () => vendorOrders.find((o) => o.id === activeVendorChatOrderId) || null,
+    [vendorOrders, activeVendorChatOrderId]
+  );
+
+  const handleOpenVendorOrderChat = (orderId: string) => {
+    setActiveVendorChatOrderId(orderId);
+    setOrders((prev) => markMbiteOrderChatReadByVendor(prev, orderId));
+  };
+
+  const handleSendVendorOrderChatReply = (orderId: string, body: string) => {
+    setOrders((prev) =>
+      appendMbiteOrderChatMessage(prev, {
+        orderId,
+        senderRole: 'vendor',
+        senderName: activeVendor.storeName,
+        body,
+      })
+    );
+  };
+
+  const handleLogVendorDispatch = (params: {
+    orderId: string;
+    courierName: string;
+    trackingWaybill: string;
+    dispatchReceiptRef?: string;
+  }) => {
+    setOrders((prev) =>
+      logVendorDispatchTelemetry(prev, {
+        ...params,
+        vendorStoreName: activeVendor.storeName,
+        timestampLabel: formatSupportTimestamp(new Date()),
+      })
+    );
+    showToast(
+      `✓ Logged dispatch telemetry (${params.courierName} · ${params.trackingWaybill}) & notified buyer.`
+    );
+  };
+
+  const [inlineDispatchOrderId, setInlineDispatchOrderId] = useState<string | null>(null);
+  const [inlineCourierInput, setInlineCourierInput] = useState('DHL Express Nigeria');
+  const [inlineWaybillInput, setInlineWaybillInput] = useState('');
+  const [inlineReceiptInput, setInlineReceiptInput] = useState('');
+
+  const filteredVendorOrders = useMemo(() => {
+    const q = orderRecoverySearch.trim().toLowerCase();
+    return vendorOrders.filter((o) => {
+      if (
+        orderRecoveryFilter === 'pending' &&
+        (o.paymentStatus === 'paid' ||
+          o.paymentStatus === 'escrow_funded' ||
+          o.paymentStatus === 'escrow_held' ||
+          o.paymentStatus === 'escrow_frozen' ||
+          o.paymentStatus === 'refunded')
+      ) {
+        return false;
+      }
+      if (
+        orderRecoveryFilter === 'escrow_held' &&
+        o.paymentStatus !== 'escrow_funded' &&
+        o.paymentStatus !== 'escrow_held' &&
+        o.paymentStatus !== 'escrow_frozen'
+      ) {
+        return false;
+      }
+      if (orderRecoveryFilter === 'paid' && o.paymentStatus !== 'paid') return false;
+      if (
+        orderRecoveryFilter === 'chats' &&
+        !o.unreadByVendor &&
+        (!o.orderMessages || o.orderMessages.length === 0)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        o.orderRef.toLowerCase().includes(q) ||
+        o.buyerName.toLowerCase().includes(q) ||
+        o.buyerPhone.toLowerCase().includes(q)
+      );
+    });
+  }, [vendorOrders, orderRecoveryFilter, orderRecoverySearch]);
+
+  const handleTriggerWhatsAppReminder = (order: StandaloneMbiteOrder) => {
+    const { messageText, whatsappUrl } = buildWhatsAppCartRecoveryLink({
+      order,
+      vendor: activeVendor,
+    });
+    const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setOrders((prev) =>
+      prev.map((o) => (o.id === order.id ? { ...o, reminderSentAt: stamp } : o))
+    );
+    setRecoveryPreviewModal({ order, messageText, whatsappUrl });
+    showToast(`✓ Cart recovery reminder prepared for ${order.buyerName} (#${order.orderRef})`);
+  };
+
+  // Escrow Protection & CRM Segmentation + Campaign Logs
+  const [preselectedCampaignSegment, setPreselectedCampaignSegment] = useState<
+    'all' | MbiteCustomerSegment
+  >('all');
+  const [campaignLogs, setCampaignLogs] = useState<MbiteMarketingCampaignLog[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.CAMPAIGN_LOGS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.CAMPAIGN_LOGS, JSON.stringify(campaignLogs));
+    } catch {
+      // ignore
+    }
+  }, [campaignLogs]);
+
+  const crmCustomers = useMemo(
+    () => buildMbiteCustomerCrmProfiles(vendorOrders, activeVendor.currency || 'NGN'),
+    [vendorOrders, activeVendor.currency]
+  );
+
+  const vendorProductCategories = useMemo(() => {
+    const set = new Set<string>();
+    vendorProducts.forEach((p) => {
+      if (p.category) set.add(p.category);
+    });
+    return Array.from(set);
+  }, [vendorProducts]);
+
+  const handleToggleEscrowEnabled = (nextValue: boolean) => {
+    setVendors((prev) =>
+      prev.map((v) =>
+        v.storeSlug === activeVendor.storeSlug ? { ...v, escrowEnabled: nextValue } : v
+      )
+    );
+    showToast(
+      nextValue
+        ? '✓ Mbite Escrow Protection activated! "Mbite Verified Secure" badge is now live on your storefront.'
+        : 'Mbite Escrow Protection paused for your storefront.'
+    );
+  };
+
+  const handleReleaseEscrowFunds = (orderId: string) => {
+    setOrders((prev) => releaseMbiteEscrowFunds(prev, orderId));
+    showToast('✓ Delivery confirmed! Escrow funds released to your settled payout balance.');
+  };
+
+  const handleFlagEscrowDispute = (orderId: string) => {
+    setOrders((prev) =>
+      flagMbiteEscrowDispute(prev, orderId, 'Flagged for delivery verification review')
+    );
+    showToast('⚠️ Escrow order flagged for delivery inspection.');
+  };
+
+  // 2) Currency & Crypto Settings
+  const [cfgCurrencies, setCfgCurrencies] = useState<StandaloneMbiteFiatCurrency[]>(
+    activeVendor.acceptedCurrencies || ['NGN', 'GHS', 'KES', 'USD']
+  );
+  const [cfgMomoProvider, setCfgMomoProvider] = useState(
+    activeVendor.mobileMoneyDetails?.provider || 'MTN MoMo / M-Pesa Merchant'
+  );
+  const [cfgMomoNumber, setCfgMomoNumber] = useState(
+    activeVendor.mobileMoneyDetails?.number || activeVendor.whatsappPhone
+  );
+  const [cfgMomoName, setCfgMomoName] = useState(
+    activeVendor.mobileMoneyDetails?.accountName || activeVendor.bankDetails.accountName
+  );
+  const [cfgCryptoEnabled, setCfgCryptoEnabled] = useState<boolean>(
+    activeVendor.cryptoSettings?.enabled ?? true
+  );
+  const [cfgTrc20Address, setCfgTrc20Address] = useState(
+    activeVendor.cryptoSettings?.trc20Address || ''
+  );
+  const [cfgErc20Address, setCfgErc20Address] = useState(
+    activeVendor.cryptoSettings?.erc20Address || ''
+  );
+  const [cfgPreferredNetwork, setCfgPreferredNetwork] = useState<StandaloneMbiteCryptoNetwork>(
+    activeVendor.cryptoSettings?.preferredNetwork || 'TRC20'
+  );
+
+  // 3) Delivery Zones
+  const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
+  const [zoneNameInput, setZoneNameInput] = useState('');
+  const [zoneDescInput, setZoneDescInput] = useState('');
+  const [zoneRateInput, setZoneRateInput] = useState('2500');
+  const [zoneActiveInput, setZoneActiveInput] = useState(true);
+
+  // 4) Marketing & Coupons
+  const [mktBannerEnabled, setMktBannerEnabled] = useState<boolean>(
+    activeVendor.marketingConfig?.bannerEnabled ?? true
+  );
+  const [mktBannerText, setMktBannerText] = useState(
+    activeVendor.marketingConfig?.bannerText ||
+      DEFAULT_MBITE_MARKETING_CONFIG.bannerText
+  );
+  const [cpnCodeInput, setCpnCodeInput] = useState('');
+  const [cpnTypeInput, setCpnTypeInput] = useState<StandaloneMbiteCouponType>('percentage');
+  const [cpnValueInput, setCpnValueInput] = useState('10');
+  const [cpnMinOrderInput, setCpnMinOrderInput] = useState('0');
+
+  useEffect(() => {
+    const norm = normalizeStandaloneMbiteVendor(activeVendor);
+    setCfgCurrencies(norm.acceptedCurrencies || ['NGN', 'GHS', 'KES', 'USD']);
+    setCfgMomoProvider(norm.mobileMoneyDetails?.provider || 'MTN MoMo / M-Pesa Merchant');
+    setCfgMomoNumber(norm.mobileMoneyDetails?.number || norm.whatsappPhone);
+    setCfgMomoName(norm.mobileMoneyDetails?.accountName || norm.bankDetails.accountName);
+    setCfgCryptoEnabled(norm.cryptoSettings?.enabled ?? true);
+    setCfgTrc20Address(norm.cryptoSettings?.trc20Address || '');
+    setCfgErc20Address(norm.cryptoSettings?.erc20Address || '');
+    setCfgPreferredNetwork(norm.cryptoSettings?.preferredNetwork || 'TRC20');
+    setMktBannerEnabled(norm.marketingConfig?.bannerEnabled ?? true);
+    setMktBannerText(norm.marketingConfig?.bannerText || '');
+  }, [activeVendor]);
+
+  const handleToggleAcceptedCurrency = (code: StandaloneMbiteFiatCurrency) => {
+    setCfgCurrencies((prev) => {
+      if (prev.includes(code)) {
+        if (prev.length === 1) return prev; // Keep at least 1 currency
+        return prev.filter((c) => c !== code);
+      }
+      return [...prev, code];
+    });
+  };
+
+  const handleSaveCurrencyCryptoSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (cfgCryptoEnabled && !cfgTrc20Address.trim() && !cfgErc20Address.trim()) {
+      showToast('⚠️ Provide at least one TRC20 or ERC20 wallet address to enable USDT/USDC checkout.');
+      return;
+    }
+    setVendors((prev) =>
+      prev.map((v) =>
+        v.storeSlug === activeVendor.storeSlug
+          ? {
+              ...v,
+              acceptedCurrencies: cfgCurrencies,
+              mobileMoneyDetails: {
+                provider: cfgMomoProvider.trim() || 'MTN MoMo / M-Pesa',
+                number: cfgMomoNumber.trim() || v.whatsappPhone,
+                accountName: cfgMomoName.trim().toUpperCase() || v.bankDetails.accountName,
+              },
+              cryptoSettings: {
+                enabled: cfgCryptoEnabled,
+                trc20Address: cfgTrc20Address.trim(),
+                erc20Address: cfgErc20Address.trim(),
+                preferredNetwork: cfgPreferredNetwork,
+              },
+            }
+          : v
+      )
+    );
+    showToast('✓ Multi-currency & stablecoin payment settings saved to storefront!');
+  };
+
+  const handleSaveDeliveryZone = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!zoneNameInput.trim()) return;
+    const rate = Math.max(0, Number(zoneRateInput) || 0);
+    const currentZones = activeVendor.deliveryZones || DEFAULT_MBITE_DELIVERY_ZONES;
+
+    let nextZones: StandaloneMbiteDeliveryZone[];
+    if (editingZoneId) {
+      nextZones = currentZones.map((z) =>
+        z.id === editingZoneId
+          ? {
+              ...z,
+              name: zoneNameInput.trim(),
+              description: zoneDescInput.trim(),
+              flatRate: rate,
+              isActive: zoneActiveInput,
+            }
+          : z
+      );
+      showToast(`✓ Updated delivery zone "${zoneNameInput.trim()}"`);
+    } else {
+      const created: StandaloneMbiteDeliveryZone = {
+        id: `zone-${Date.now()}`,
+        name: zoneNameInput.trim(),
+        description: zoneDescInput.trim() || 'Flat rate courier dispatch',
+        flatRate: rate,
+        isActive: zoneActiveInput,
+      };
+      nextZones = [...currentZones, created];
+      showToast(`✓ Added delivery zone "${created.name}"`);
+    }
+
+    setVendors((prev) =>
+      prev.map((v) =>
+        v.storeSlug === activeVendor.storeSlug ? { ...v, deliveryZones: nextZones } : v
+      )
+    );
+    setEditingZoneId(null);
+    setZoneNameInput('');
+    setZoneDescInput('');
+    setZoneRateInput('2500');
+    setZoneActiveInput(true);
+  };
+
+  const handleToggleZoneActive = (zoneId: string) => {
+    const currentZones = activeVendor.deliveryZones || DEFAULT_MBITE_DELIVERY_ZONES;
+    const nextZones = currentZones.map((z) =>
+      z.id === zoneId ? { ...z, isActive: !z.isActive } : z
+    );
+    setVendors((prev) =>
+      prev.map((v) =>
+        v.storeSlug === activeVendor.storeSlug ? { ...v, deliveryZones: nextZones } : v
+      )
+    );
+  };
+
+  const handleDeleteZone = (zoneId: string) => {
+    const currentZones = activeVendor.deliveryZones || DEFAULT_MBITE_DELIVERY_ZONES;
+    const nextZones = currentZones.filter((z) => z.id !== zoneId);
+    setVendors((prev) =>
+      prev.map((v) =>
+        v.storeSlug === activeVendor.storeSlug ? { ...v, deliveryZones: nextZones } : v
+      )
+    );
+    showToast('Delivery zone removed.');
+  };
+
+  const handleSaveMarketingBanner = (e: React.FormEvent) => {
+    e.preventDefault();
+    setVendors((prev) =>
+      updateVendorBrandingConfig(prev, activeVendor.storeSlug, {
+        announcementTicker: mktBannerText.trim(),
+        announcementEnabled: mktBannerEnabled,
+      })
+    );
+    showToast(
+      mktBannerEnabled
+        ? '✓ Storefront flash sale announcement banner published live!'
+        : 'Announcement banner paused on public storefront.'
+    );
+  };
+
+  const handleCreateCoupon = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = cpnCodeInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!cleanCode) return;
+    const currentConfig = activeVendor.marketingConfig || DEFAULT_MBITE_MARKETING_CONFIG;
+    if (currentConfig.coupons.some((c) => c.code.toUpperCase() === cleanCode)) {
+      showToast(`⚠️ Coupon code "${cleanCode}" already exists.`);
+      return;
+    }
+    const newCoupon: StandaloneMbiteCoupon = {
+      id: `cpn-${Date.now()}`,
+      code: cleanCode,
+      type: cpnTypeInput,
+      value: cpnTypeInput === 'free_shipping' ? 0 : Math.max(1, Number(cpnValueInput) || 10),
+      minOrderAmount: Math.max(0, Number(cpnMinOrderInput) || 0),
+      isActive: true,
+      usageCount: 0,
+    };
+    setVendors((prev) =>
+      prev.map((v) =>
+        v.storeSlug === activeVendor.storeSlug
+          ? {
+              ...v,
+              marketingConfig: {
+                ...currentConfig,
+                coupons: [newCoupon, ...currentConfig.coupons],
+              },
+            }
+          : v
+      )
+    );
+    setCpnCodeInput('');
+    setCpnValueInput('10');
+    setCpnMinOrderInput('0');
+    showToast(`✓ Promo coupon "${cleanCode}" is now active on checkout!`);
+  };
+
+  const handleToggleCoupon = (couponId: string) => {
+    const currentConfig = activeVendor.marketingConfig || DEFAULT_MBITE_MARKETING_CONFIG;
+    setVendors((prev) =>
+      prev.map((v) =>
+        v.storeSlug === activeVendor.storeSlug
+          ? {
+              ...v,
+              marketingConfig: {
+                ...currentConfig,
+                coupons: currentConfig.coupons.map((c) =>
+                  c.id === couponId ? { ...c, isActive: !c.isActive } : c
+                ),
+              },
+            }
+          : v
+      )
+    );
+  };
+
+  const handleDeleteCoupon = (couponId: string) => {
+    const currentConfig = activeVendor.marketingConfig || DEFAULT_MBITE_MARKETING_CONFIG;
+    setVendors((prev) =>
+      prev.map((v) =>
+        v.storeSlug === activeVendor.storeSlug
+          ? {
+              ...v,
+              marketingConfig: {
+                ...currentConfig,
+                coupons: currentConfig.coupons.filter((c) => c.id !== couponId),
+              },
+            }
+          : v
+      )
+    );
+    showToast('Coupon deleted.');
+  };
+
+  // ============================================================================
   // 4. PUBLIC STOREFRONT & 1-CLICK WHATSAPP CHECKOUT (/mbite/[store-slug])
   // ============================================================================
   const [storeSearch, setStoreSearch] = useState('');
@@ -580,6 +1173,24 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   const [buyerPhone, setBuyerPhone] = useState('');
   const [buyerAddress, setBuyerAddress] = useState('');
   const [buyerNote, setBuyerNote] = useState('');
+  const [selectedStoreCurrency, setSelectedStoreCurrency] = useState<string>('NGN');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] =
+    useState<StandaloneMbitePaymentMethod>('Direct Bank Transfer');
+  const [selectedCryptoNetwork, setSelectedCryptoNetwork] =
+    useState<StandaloneMbiteCryptoNetwork>('TRC20');
+  const [selectedDeliveryZoneId, setSelectedDeliveryZoneId] = useState<string>('zone-local-1');
+  const [promoCodeInput, setPromoCodeInput] = useState<string>('');
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string>('');
+  const [promoFeedback, setPromoFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [cryptoCopiedFeedback, setCryptoCopiedFeedback] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [escrowSelected, setEscrowSelected] = useState(false);
+  const [escrowPaymentReference, setEscrowPaymentReference] = useState('');
+  const [escrowProofFileName, setEscrowProofFileName] = useState('');
+  const [escrowProofError, setEscrowProofError] = useState<string | null>(null);
   const [whatsappDispatchModal, setWhatsappDispatchModal] = useState<{
     messageText: string;
     whatsappUrl: string;
@@ -589,40 +1200,234 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   } | null>(null);
   const [copiedStoreUrl, setCopiedStoreUrl] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [trackOrderModalOpen, setTrackOrderModalOpen] = useState(false);
+  const [storeCatalogLayout, setStoreCatalogLayout] =
+    useState<StandaloneMbiteCatalogLayout>('grid');
+  const [highlightedSku, setHighlightedSku] = useState<string | null>(null);
+  const [socialQuickCheckoutModalOpen, setSocialQuickCheckoutModalOpen] = useState(false);
+  const lastAutocartKeyRef = useRef<string>('');
 
   const copyStoreUrl = (slug: string) => {
-    navigator.clipboard?.writeText(`https://mbite.store/${slug}`);
+    navigator.clipboard?.writeText(`https://mbite.store/${slug}`).catch(() => {});
     setCopiedStoreUrl(true);
     setTimeout(() => setCopiedStoreUrl(false), 2500);
+  };
+
+  // Support Center & Quick-Help Widget State
+  const vendorSupportTickets = useMemo(
+    () =>
+      supportTickets.filter(
+        (t) => t.vendorId === activeVendor.id || t.vendorSlug === activeVendor.storeSlug
+      ),
+    [supportTickets, activeVendor.id, activeVendor.storeSlug]
+  );
+
+  const vendorSupportCounts = useMemo(
+    () => computeMbiteSupportCounts(vendorSupportTickets),
+    [vendorSupportTickets]
+  );
+
+  const [selectedMerchantTicketId, setSelectedMerchantTicketId] = useState<string>('');
+  const [showNewTicketForm, setShowNewTicketForm] = useState<boolean>(false);
+  const [newTicketSubject, setNewTicketSubject] = useState('');
+  const [newTicketCategory, setNewTicketCategory] = useState<MbiteSupportCategory>('General Help');
+  const [newTicketMessage, setNewTicketMessage] = useState('');
+  const [merchantReplyText, setMerchantReplyText] = useState('');
+  const [quickHelpOpen, setQuickHelpOpen] = useState<boolean>(false);
+  const [quickHelpMessage, setQuickHelpMessage] = useState('');
+
+  const activeMerchantTicket = useMemo(() => {
+    return (
+      vendorSupportTickets.find((t) => t.id === selectedMerchantTicketId) ||
+      vendorSupportTickets[0] ||
+      null
+    );
+  }, [vendorSupportTickets, selectedMerchantTicketId]);
+
+  const handleSelectMerchantTicket = (ticketId: string) => {
+    setSelectedMerchantTicketId(ticketId);
+    setShowNewTicketForm(false);
+    setSupportTickets((prev) =>
+      prev.map((t) =>
+        t.id === ticketId && t.unreadByMerchant ? { ...t, unreadByMerchant: false } : t
+      )
+    );
+  };
+
+  const handleCreateSupportTicket = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTicketMessage.trim()) return;
+    const created = createMbiteSupportTicket({
+      vendor: activeVendor,
+      subject: newTicketSubject.trim() || 'Storefront Support Request',
+      category: newTicketCategory,
+      initialMessage: newTicketMessage,
+    });
+    setSupportTickets((prev) => [created, ...prev]);
+    setSelectedMerchantTicketId(created.id);
+    setNewTicketSubject('');
+    setNewTicketMessage('');
+    setShowNewTicketForm(false);
+    showToast(`✓ Support ticket #${created.ticketRef} sent to Mbite Super Admin team!`);
+  };
+
+  const handleSendMerchantReply = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeMerchantTicket || !merchantReplyText.trim()) return;
+    setSupportTickets((prev) =>
+      appendMbiteSupportMessage(prev, {
+        ticketId: activeMerchantTicket.id,
+        senderRole: 'merchant',
+        senderName: activeVendor.ownerFullName || activeVendor.storeName,
+        body: merchantReplyText,
+      })
+    );
+    setMerchantReplyText('');
+  };
+
+  const handleQuickHelpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickHelpMessage.trim()) return;
+    if (activeMerchantTicket && activeMerchantTicket.status !== 'Resolved') {
+      setSupportTickets((prev) =>
+        appendMbiteSupportMessage(prev, {
+          ticketId: activeMerchantTicket.id,
+          senderRole: 'merchant',
+          senderName: activeVendor.ownerFullName || activeVendor.storeName,
+          body: quickHelpMessage,
+        })
+      );
+      showToast(`✓ Message added to ticket #${activeMerchantTicket.ticketRef}`);
+    } else {
+      const created = createMbiteSupportTicket({
+        vendor: activeVendor,
+        subject: quickHelpMessage.trim().slice(0, 60),
+        category: 'General Help',
+        initialMessage: quickHelpMessage,
+      });
+      setSupportTickets((prev) => [created, ...prev]);
+      setSelectedMerchantTicketId(created.id);
+      showToast(`✓ Started support chat #${created.ticketRef}`);
+    }
+    setQuickHelpMessage('');
   };
 
   // Determine which view to render based on currentPath
   const isAdminRoute =
     normalizedPath.startsWith('/app/admin/mbite') ||
     normalizedPath.startsWith('/admin/mbite') ||
+    normalizedPath === '/app/admin/support' ||
+    normalizedPath === '/app/admin/escrow' ||
+    normalizedPath === '/app/admin/disputes' ||
     normalizedPath.startsWith('/mbite/admin');
   const isLandingRoute = normalizedPath === '/mbite';
   const isRegisterRoute = normalizedPath === '/mbite/register';
   const isLoginRoute = normalizedPath === '/mbite/login';
-  const isDashboardRoute = normalizedPath.startsWith('/mbite/dashboard');
+  const isOrderTrackingRoute =
+    normalizedPath.startsWith('/order/') || normalizedPath.startsWith('/mbite/order/');
+  const isDashboardRoute =
+    normalizedPath.startsWith('/mbite/dashboard') ||
+    normalizedPath === '/app/dashboard/support' ||
+    normalizedPath === '/app/dashboard/orders' ||
+    normalizedPath === '/app/dashboard/settings' ||
+    normalizedPath === '/app/dashboard/settings/escrow' ||
+    normalizedPath === '/app/dashboard/settings/branding' ||
+    normalizedPath === '/app/dashboard/delivery' ||
+    normalizedPath === '/app/dashboard/marketing' ||
+    normalizedPath === '/app/dashboard/social' ||
+    normalizedPath === '/app/dashboard/customers';
 
-  const dashboardTab: 'analytics' | 'products' | 'payments' = useMemo(() => {
+  const dashboardTab:
+    | 'analytics'
+    | 'products'
+    | 'payments'
+    | 'support'
+    | 'orders'
+    | 'settings'
+    | 'escrow'
+    | 'branding'
+    | 'delivery'
+    | 'marketing'
+    | 'social'
+    | 'customers' = useMemo(() => {
     if (normalizedPath === '/mbite/dashboard/products') return 'products';
     if (normalizedPath === '/mbite/dashboard/payments') return 'payments';
+    if (
+      normalizedPath === '/mbite/dashboard/support' ||
+      normalizedPath === '/app/dashboard/support'
+    ) {
+      return 'support';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/orders' ||
+      normalizedPath === '/app/dashboard/orders'
+    ) {
+      return 'orders';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/settings/branding' ||
+      normalizedPath === '/app/dashboard/settings/branding'
+    ) {
+      return 'branding';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/settings/escrow' ||
+      normalizedPath === '/app/dashboard/settings/escrow'
+    ) {
+      return 'escrow';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/settings' ||
+      normalizedPath === '/app/dashboard/settings'
+    ) {
+      return 'settings';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/delivery' ||
+      normalizedPath === '/app/dashboard/delivery'
+    ) {
+      return 'delivery';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/marketing' ||
+      normalizedPath === '/app/dashboard/marketing'
+    ) {
+      return 'marketing';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/social' ||
+      normalizedPath === '/app/dashboard/social'
+    ) {
+      return 'social';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/customers' ||
+      normalizedPath === '/app/dashboard/customers'
+    ) {
+      return 'customers';
+    }
     return 'analytics';
   }, [normalizedPath]);
 
   // Public store slug resolution when path is /mbite/[store-slug]
   const publicStoreVendor = useMemo(() => {
-    if (isAdminRoute || isLandingRoute || isRegisterRoute || isLoginRoute || isDashboardRoute) {
+    if (
+      isOrderTrackingRoute ||
+      isAdminRoute ||
+      isLandingRoute ||
+      isRegisterRoute ||
+      isLoginRoute ||
+      isDashboardRoute
+    ) {
       return activeVendor;
     }
-    const slugFromUrl = normalizedPath.replace(/^\/mbite\//, '').split('/')[0];
-    return (
+    const slugFromUrl = normalizedPath.replace(/^\/(mbite|store)\//, '').split('/')[0];
+    const matched =
       vendors.find((v) => v.storeSlug.toLowerCase() === slugFromUrl.toLowerCase()) ||
-      activeVendor
-    );
+      activeVendor;
+    return normalizeStandaloneMbiteVendor(matched);
   }, [
+    isOrderTrackingRoute,
     isAdminRoute,
     isLandingRoute,
     isRegisterRoute,
@@ -633,12 +1438,100 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     activeVendor,
   ]);
 
+  const activePublicZones = useMemo(
+    () => (publicStoreVendor.deliveryZones || []).filter((z) => z.isActive),
+    [publicStoreVendor.deliveryZones]
+  );
+
+  const selectedDeliveryZone = useMemo(() => {
+    if (!selectedDeliveryZoneId || selectedDeliveryZoneId === 'pickup') return null;
+    return (
+      activePublicZones.find((z) => z.id === selectedDeliveryZoneId) ||
+      activePublicZones[0] ||
+      null
+    );
+  }, [activePublicZones, selectedDeliveryZoneId]);
+
+  useEffect(() => {
+    const allowed = publicStoreVendor.acceptedCurrencies || ['NGN'];
+    if (!allowed.includes(selectedStoreCurrency as StandaloneMbiteFiatCurrency)) {
+      setSelectedStoreCurrency(allowed[0] || publicStoreVendor.currency || 'NGN');
+    }
+  }, [publicStoreVendor, selectedStoreCurrency]);
+
+  useEffect(() => {
+    setStoreCatalogLayout(
+      publicStoreVendor.brandingConfig?.catalogLayout === 'list' ? 'list' : 'grid'
+    );
+    setBannerDismissed(false);
+  }, [
+    publicStoreVendor.storeSlug,
+    publicStoreVendor.brandingConfig?.catalogLayout,
+    publicStoreVendor.brandingConfig?.announcementTicker,
+    publicStoreVendor.brandingConfig?.announcementEnabled,
+  ]);
+
+  useEffect(() => {
+    if (
+      selectedPaymentMethod === 'USDT/USDC Crypto Payment' &&
+      !publicStoreVendor.cryptoSettings?.enabled
+    ) {
+      setSelectedPaymentMethod('Direct Bank Transfer');
+    }
+  }, [publicStoreVendor.cryptoSettings?.enabled, selectedPaymentMethod]);
+
   const publicStoreProducts = useMemo(() => {
     const list = products.filter(
       (p) => p.vendorSlug === publicStoreVendor.storeSlug && !p.isUnpublishedByAdmin
     );
     return list.length > 0 ? list : products.filter((p) => !p.isUnpublishedByAdmin);
   }, [products, publicStoreVendor.storeSlug]);
+
+  const isPublicStorefrontRoute =
+    !isOrderTrackingRoute &&
+    !isAdminRoute &&
+    !isLandingRoute &&
+    !isRegisterRoute &&
+    !isLoginRoute &&
+    !isDashboardRoute;
+
+  const storefrontQueryParams = useMemo(
+    () => parseMbiteStorefrontQueryParams(effectiveSearchQuery),
+    [effectiveSearchQuery]
+  );
+
+  useEffect(() => {
+    if (!isPublicStorefrontRoute) {
+      lastAutocartKeyRef.current = '';
+      return;
+    }
+    if (!storefrontQueryParams.sku) return;
+
+    const matchedProduct = resolveMbiteAutocartProduct(
+      publicStoreProducts,
+      storefrontQueryParams.sku
+    );
+    if (!matchedProduct) return;
+
+    const triggerKey = `${publicStoreVendor.storeSlug}|${matchedProduct.sku}|${storefrontQueryParams.autocart}`;
+    if (lastAutocartKeyRef.current === triggerKey) return;
+    lastAutocartKeyRef.current = triggerKey;
+
+    setHighlightedSku(matchedProduct.sku);
+
+    if (storefrontQueryParams.autocart && matchedProduct.inStock && matchedProduct.stock > 0) {
+      setBuyerCart([{ product: matchedProduct, quantity: 1 }]);
+      setSocialQuickCheckoutModalOpen(true);
+      setCartDrawerOpen(true);
+      showToast(`✓ Added ${matchedProduct.name} (${matchedProduct.sku}) directly to your checkout bag!`);
+    }
+  }, [
+    isPublicStorefrontRoute,
+    publicStoreVendor.storeSlug,
+    publicStoreProducts,
+    storefrontQueryParams.sku,
+    storefrontQueryParams.autocart,
+  ]);
 
   const publicCategories = useMemo(() => {
     const set = new Set<string>(['All']);
@@ -688,19 +1581,98 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     );
   };
 
-  const buyerCartTotal = useMemo(
-    () => buyerCart.reduce((sum, i) => sum + i.product.price * i.quantity, 0),
-    [buyerCart]
+  const publicCheckoutBreakdown = useMemo(
+    () =>
+      computeMbiteCheckoutBreakdown({
+        items: buyerCart,
+        baseCurrency: publicStoreVendor.currency || 'NGN',
+        displayCurrency: selectedStoreCurrency || publicStoreVendor.currency || 'NGN',
+        deliveryZone: selectedDeliveryZone,
+        couponCode: appliedPromoCode,
+        coupons: publicStoreVendor.marketingConfig?.coupons || [],
+        escrowEnabled: publicStoreVendor.escrowEnabled ?? true,
+        escrowSelected,
+      }),
+    [
+      buyerCart,
+      publicStoreVendor.currency,
+      publicStoreVendor.marketingConfig?.coupons,
+      publicStoreVendor.escrowEnabled,
+      selectedStoreCurrency,
+      selectedDeliveryZone,
+      appliedPromoCode,
+      escrowSelected,
+    ]
   );
+
+  const buyerCartTotal = publicCheckoutBreakdown.finalTotal;
 
   const buyerCartCount = useMemo(
     () => buyerCart.reduce((sum, i) => sum + i.quantity, 0),
     [buyerCart]
   );
 
+  const handleApplyPromoCode = () => {
+    const clean = promoCodeInput.trim().toUpperCase();
+    if (!clean) {
+      setPromoFeedback({ type: 'error', text: 'Enter a promo code to apply.' });
+      return;
+    }
+    const evalRes = evaluateMbiteCoupon({
+      code: clean,
+      coupons: publicStoreVendor.marketingConfig?.coupons || [],
+      subtotalInDisplayCurrency: publicCheckoutBreakdown.subtotal,
+      deliveryFeeInDisplayCurrency: publicCheckoutBreakdown.deliveryFeeRaw,
+      baseCurrency: publicStoreVendor.currency || 'NGN',
+      displayCurrency: selectedStoreCurrency,
+    });
+    if (!evalRes.valid) {
+      setPromoFeedback({ type: 'error', text: evalRes.error || 'Invalid promo code.' });
+      return;
+    }
+    setAppliedPromoCode(clean);
+    setPromoFeedback({
+      type: 'success',
+      text:
+        evalRes.coupon?.type === 'free_shipping'
+          ? `✓ ${clean} applied — Free delivery unlocked!`
+          : `✓ ${clean} applied — Saving ${formatCurrency(
+              evalRes.discountAmount,
+              selectedStoreCurrency
+            )}`,
+    });
+  };
+
+  const handleCopyCryptoAddressAndVerify = () => {
+    const net = selectedCryptoNetwork;
+    const isEscrow = publicCheckoutBreakdown.escrowProtected;
+    const addr = isEscrow
+      ? net === 'ERC20'
+        ? platformEscrowAccounts.crypto.erc20Address
+        : platformEscrowAccounts.crypto.trc20Address
+      : net === 'ERC20'
+      ? publicStoreVendor.cryptoSettings?.erc20Address || ''
+      : publicStoreVendor.cryptoSettings?.trc20Address || '';
+    if (!addr) return;
+    navigator.clipboard?.writeText(addr).catch(() => {});
+    setCryptoCopiedFeedback(true);
+    setTimeout(() => setCryptoCopiedFeedback(false), 3500);
+  };
+
   const handleBuyerCompleteOrderViaWhatsApp = (e: React.FormEvent) => {
     e.preventDefault();
     if (buyerCart.length === 0) return;
+
+    const isEscrow = publicCheckoutBreakdown.escrowProtected;
+    if (isEscrow && !escrowPaymentReference.trim() && !escrowProofFileName) {
+      setEscrowProofError(
+        'Please enter your Payment Reference / Transfer TX Hash or upload a transfer screenshot before confirming.'
+      );
+      return;
+    }
+    setEscrowProofError(null);
+
+    const cleanProofRef = escrowPaymentReference.trim() || escrowProofFileName || undefined;
 
     const payload = formatStandaloneMbiteWhatsAppCheckout({
       vendor: publicStoreVendor,
@@ -709,7 +1681,18 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       deliveryAddress: buyerAddress.trim() || 'Lagos Doorstep Delivery',
       buyerNote: buyerNote.trim(),
       items: buyerCart,
+      displayCurrency: selectedStoreCurrency,
+      paymentMethod: selectedPaymentMethod,
+      cryptoNetwork: selectedCryptoNetwork,
+      deliveryZone: selectedDeliveryZone,
+      couponCode: appliedPromoCode,
+      escrowSelected,
+      platformEscrowAccounts: isEscrow ? platformEscrowAccounts : undefined,
+      paymentReference: isEscrow ? cleanProofRef : undefined,
+      initialEscrowStatus: isEscrow ? 'escrow_funded' : undefined,
     });
+
+    const timestampNow = formatSupportTimestamp(new Date());
 
     const newOrder: StandaloneMbiteOrder = {
       id: `mb-ord-${Date.now()}`,
@@ -721,20 +1704,158 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       buyerNote: buyerNote.trim(),
       items: buyerCart,
       totalAmount: payload.totalAmount,
-      paymentStatus: 'pending_payment',
+      paymentStatus: payload.escrowProtected ? 'escrow_funded' : 'Pending WhatsApp Transfer',
+      currency: payload.currency,
+      paymentMethod: selectedPaymentMethod,
+      cryptoNetwork:
+        selectedPaymentMethod === 'USDT/USDC Crypto Payment' ? selectedCryptoNetwork : undefined,
+      deliveryZoneName: selectedDeliveryZone?.name || 'Store Pickup (Free)',
+      deliveryFee: payload.deliveryFee,
+      couponCode: payload.appliedCouponCode || undefined,
+      discountAmount: payload.discountAmount,
+      escrowProtected: payload.escrowProtected,
+      escrowFee: payload.escrowFee,
+      escrowStatus: payload.escrowProtected ? 'escrow_funded' : undefined,
+      escrowFundedAt: payload.escrowProtected ? timestampNow : undefined,
+      escrowProofAttachmentName:
+        payload.escrowProtected && escrowProofFileName ? escrowProofFileName : undefined,
+      vaultId: payload.splitRouting?.vaultId,
+      vaultHeldPrincipal: payload.splitRouting?.heldPrincipalAmount,
+      platformFeeCaptured: payload.splitRouting?.platformFeeCaptured,
+      transferReceiptRef:
+        (isEscrow && escrowPaymentReference.trim()) || payload.splitRouting?.transferReceiptRef,
+      fulfillmentStatus: payload.escrowProtected ? 'escrow_secured' : 'pending_transfer',
+      whatsappMessageText: payload.messageText,
+      whatsappUrl: payload.whatsappUrl,
+      orderMessages: [
+        {
+          id: `ord-msg-init-${Date.now()}`,
+          senderRole: 'system',
+          senderName: payload.escrowProtected ? 'Mbite Escrow Vault' : 'Mbite Order Desk',
+          body: payload.escrowProtected
+            ? `${formatCurrency(payload.totalAmount, payload.currency)} funded into Mbite Official Central Escrow Account (Ref: ${cleanProofRef || payload.orderRef}). Status: escrow_funded — Super Admin Escrow Vault alerted.`
+            : `Order #${payload.orderRef} logged for WhatsApp transfer checkout with ${publicStoreVendor.storeName}.`,
+          createdAt: timestampNow,
+        },
+      ],
       createdAt: Date.now(),
     };
 
-    setOrders((prev) => [newOrder, ...prev]);
+    const nextOrders = [newOrder, ...orders];
+    setOrders(nextOrders);
+    try {
+      localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(nextOrders));
+    } catch {
+      // ignore quota error
+    }
+
     setVendors((prev) =>
-      prev.map((v) =>
-        v.storeSlug === publicStoreVendor.storeSlug
-          ? { ...v, storefrontClickThroughs: (v.storefrontClickThroughs || 1428) + 1 }
-          : v
-      )
+      prev.map((v) => {
+        if (v.storeSlug !== publicStoreVendor.storeSlug) return v;
+        const mkt = v.marketingConfig;
+        const updatedCoupons =
+          mkt && payload.appliedCouponCode
+            ? mkt.coupons.map((c) =>
+                c.code.toUpperCase() === payload.appliedCouponCode?.toUpperCase()
+                  ? { ...c, usageCount: c.usageCount + 1 }
+                  : c
+              )
+            : mkt?.coupons || [];
+        return {
+          ...v,
+          storefrontClickThroughs: (v.storefrontClickThroughs || 1428) + 1,
+          ...(mkt ? { marketingConfig: { ...mkt, coupons: updatedCoupons } } : {}),
+        };
+      })
     );
-    setWhatsappDispatchModal(payload);
+
+    if (payload.escrowProtected) {
+      showToast(
+        `✓ Escrow funded (#${payload.orderRef}) — Super Admin Escrow Vault alerted!`
+      );
+    }
+
+    setEscrowPaymentReference('');
+    setEscrowProofFileName('');
+    setEscrowProofError(null);
+
+    // Simultaneously trigger WhatsApp prefilled link safely and redirect to /order/[order_id]
+    try {
+      const waAnchor = document.createElement('a');
+      waAnchor.href = payload.whatsappUrl;
+      waAnchor.target = '_blank';
+      waAnchor.rel = 'noopener noreferrer';
+      waAnchor.style.display = 'none';
+      document.body.appendChild(waAnchor);
+      waAnchor.click();
+      document.body.removeChild(waAnchor);
+    } catch {
+      // fallback link remains clickable inside /order/[order_id] header
+    }
+
+    setWhatsappDispatchModal(null);
+    setSocialQuickCheckoutModalOpen(false);
+    setCartDrawerOpen(false);
+    onNavigate(`/order/${payload.orderRef}`);
   };
+
+  // ============================================================================
+  // VIEW 0A: BUYER ORDER TRACKING & DISPUTE PORTAL (/order/[order_id])
+  // ============================================================================
+  if (isOrderTrackingRoute) {
+    const requestedOrderId = normalizedPath
+      .replace(/^\/mbite\/order\//, '')
+      .replace(/^\/order\//, '')
+      .split('/')[0];
+    const trackedOrder = findMbiteOrderByRefOrId(orders, requestedOrderId);
+    const trackedVendor = trackedOrder
+      ? normalizeStandaloneMbiteVendor(
+          vendors.find((v) => v.storeSlug === trackedOrder.vendorSlug) ||
+            INITIAL_STANDALONE_VENDORS[0]
+        )
+      : null;
+
+    return (
+      <MbiteBuyerOrderTrackingView
+        order={trackedOrder}
+        vendor={trackedVendor}
+        requestedOrderId={requestedOrderId}
+        onConfirmDeliveryRelease={(orderId) => {
+          setOrders((prev) => releaseMbiteEscrowFunds(prev, orderId));
+        }}
+        onSubmitDispute={({ orderId, reason, evidence, attachmentName }) => {
+          setOrders((prev) =>
+            submitMbiteOrderDispute(prev, { orderId, reason, evidence, attachmentName })
+          );
+          if (trackedOrder && trackedVendor) {
+            const disputeTicket = createMbiteDisputeSupportTicket({
+              order: trackedOrder,
+              vendor: trackedVendor,
+              reason,
+              evidence,
+              attachmentName,
+            });
+            setSupportTickets((prev) => [disputeTicket, ...prev]);
+          }
+        }}
+        onSendOrderChatMessage={(orderId, body, senderName) => {
+          setOrders((prev) =>
+            appendMbiteOrderChatMessage(prev, {
+              orderId,
+              senderRole: 'buyer',
+              senderName,
+              body,
+            })
+          );
+        }}
+        onLookupOrder={(orderRefInput) => {
+          const clean = orderRefInput.trim().replace(/^#/, '');
+          if (clean) onNavigate(`/order/${clean}`);
+        }}
+        onNavigateToStore={(slug) => onNavigate(`/mbite/${slug}`)}
+      />
+    );
+  }
 
   // ============================================================================
   // VIEW 0: MBITE SUPER ADMIN CONTROL TOWER (/app/admin/mbite/* & /admin/mbite/*)
@@ -758,6 +1879,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         setModerationQueue={setModerationQueue}
         broadcasts={broadcasts}
         setBroadcasts={setBroadcasts}
+        supportTickets={supportTickets}
+        setSupportTickets={setSupportTickets}
+        orders={orders}
+        setOrders={setOrders}
+        platformEscrowAccounts={platformEscrowAccounts}
+        onSavePlatformEscrowAccounts={setPlatformEscrowAccounts}
         onImpersonateVendor={(slug) => {
           setActiveVendorSlug(slug);
           setIsVendorAuthenticated(true);
@@ -1663,7 +2790,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('/mbite/dashboard/analytics')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
                 dashboardTab === 'analytics'
                   ? 'bg-emerald-600 text-white'
                   : 'text-slate-300 hover:bg-slate-800'
@@ -1675,8 +2802,31 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
             <button
               type="button"
+              onClick={() => onNavigate('/mbite/dashboard/orders')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                dashboardTab === 'orders'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>Orders &amp; Cart Recovery</span>
+              {pendingRecoveryCount > 0 && (
+                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-extrabold">
+                  {pendingRecoveryCount}
+                </span>
+              )}
+              {unreadOrderChatsCount > 0 && (
+                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-emerald-400 text-slate-950 font-extrabold">
+                  {unreadOrderChatsCount} chat
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => onNavigate('/mbite/dashboard/products')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
                 dashboardTab === 'products'
                   ? 'bg-emerald-600 text-white'
                   : 'text-slate-300 hover:bg-slate-800'
@@ -1689,7 +2839,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('/mbite/dashboard/payments')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
                 dashboardTab === 'payments'
                   ? 'bg-emerald-600 text-white'
                   : 'text-slate-300 hover:bg-slate-800'
@@ -1698,10 +2848,124 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               <Landmark className="w-3.5 h-3.5" />
               <span>Payment Account Settings</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/dashboard/settings')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                dashboardTab === 'settings'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Coins className="w-3.5 h-3.5" />
+              <span>Currency &amp; Crypto</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/dashboard/delivery')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                dashboardTab === 'delivery'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Truck className="w-3.5 h-3.5" />
+              <span>Delivery Zones</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/dashboard/marketing')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                dashboardTab === 'marketing'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span>Marketing &amp; Coupons</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/app/dashboard/social')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                dashboardTab === 'social'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Social Sync &amp; DMs</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/dashboard/customers')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                dashboardTab === 'customers'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Customers CRM</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/app/dashboard/settings/branding')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                dashboardTab === 'branding'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>Branding &amp; UI</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/dashboard/settings/escrow')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                dashboardTab === 'escrow'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Escrow Protection</span>
+              {vendorAnalytics.escrowHeldCount > 0 && (
+                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-indigo-400 text-slate-950 font-extrabold">
+                  {vendorAnalytics.escrowHeldCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/dashboard/support')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
+                dashboardTab === 'support'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span>Support &amp; Help</span>
+              {vendorSupportCounts.activeCount > 0 && (
+                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-extrabold">
+                  {vendorSupportCounts.activeCount}
+                </span>
+              )}
+            </button>
           </div>
         </header>
 
-        <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
+        <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6 pb-24">
           {toastBanner && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between">
               <span>{toastBanner}</span>
@@ -1809,7 +3073,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                             {ord.deliveryAddress}
                           </td>
                           <td className="py-3 px-4 text-right font-mono font-extrabold text-slate-900">
-                            {formatCurrency(ord.totalAmount, activeVendor.currency)}
+                            {formatCurrency(ord.totalAmount, ord.currency || activeVendor.currency)}
                           </td>
                           <td className="py-3 px-4 text-center">
                             <span
@@ -1823,19 +3087,36 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right">
-                            {ord.paymentStatus === 'pending_payment' ? (
+                            <div className="inline-flex items-center justify-end gap-2">
                               <button
                                 type="button"
-                                onClick={() => handleMarkOrderPaid(ord.id)}
-                                className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer"
+                                onClick={() => handleOpenVendorOrderChat(ord.id)}
+                                className={`px-2.5 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                                  ord.unreadByVendor
+                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                    : 'border-[#E2E8F0] bg-white hover:bg-slate-100 text-slate-700'
+                                }`}
                               >
-                                Mark Payment Received
+                                <MessageSquare className="w-3 h-3 text-emerald-600" />
+                                <span>
+                                  Chat ({ord.orderMessages?.length || 0})
+                                  {ord.unreadByVendor ? ' · New' : ''}
+                                </span>
                               </button>
-                            ) : (
-                              <span className="font-mono text-[11px] text-slate-400">
-                                Verified
-                              </span>
-                            )}
+                              {ord.paymentStatus !== 'paid' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkOrderPaid(ord.id)}
+                                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                                >
+                                  Mark Payment Received
+                                </button>
+                              ) : (
+                                <span className="font-mono text-[11px] text-slate-400">
+                                  Verified
+                                </span>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -2141,7 +3422,1513 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               </form>
             </div>
           )}
+
+          {/* TAB 4: SUPPORT & HELP INBOX (/mbite/dashboard/support & /app/dashboard/support) */}
+          {dashboardTab === 'support' && (
+            <section
+              aria-label="Mbite Merchant Support & Help Center"
+              className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+            >
+              {/* Left 4 Cols: Ticket List & New Ticket Button */}
+              <div className="lg:col-span-4 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs">
+                <div className="p-4 border-b border-[#E2E8F0] flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      Support &amp; Help Center
+                    </h2>
+                    <p className="text-[11px] text-slate-500 font-mono">
+                      Direct line to Mbite Super Admin Team
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewTicketForm(true)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Chat</span>
+                  </button>
+                </div>
+
+                <div className="divide-y divide-[#E2E8F0] max-h-[540px] overflow-y-auto">
+                  {vendorSupportTickets.length === 0 ? (
+                    <div className="p-8 text-center space-y-2">
+                      <MessageSquare className="w-7 h-7 text-slate-300 mx-auto" />
+                      <div className="text-xs font-bold text-slate-700">
+                        No support chats yet
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Start a conversation with our team anytime.
+                      </p>
+                    </div>
+                  ) : (
+                    vendorSupportTickets.map((ticket) => {
+                      const isSelected = !showNewTicketForm && activeMerchantTicket?.id === ticket.id;
+                      const lastMsg = ticket.messages[ticket.messages.length - 1];
+                      return (
+                        <button
+                          key={ticket.id}
+                          type="button"
+                          onClick={() => handleSelectMerchantTicket(ticket.id)}
+                          className={`w-full text-left p-4 space-y-1.5 transition cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-50/50 border-l-4 border-l-emerald-600'
+                              : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {ticket.unreadByMerchant && (
+                                <span
+                                  className="w-2 h-2 rounded-full bg-emerald-600 shrink-0"
+                                  title="New reply from Mbite Support"
+                                />
+                              )}
+                              <span className="font-mono text-[11px] font-bold text-slate-500">
+                                #{ticket.ticketRef}
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-400 truncate">
+                                • {ticket.category}
+                              </span>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase shrink-0 border ${
+                                ticket.status === 'Open'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : ticket.status === 'In Progress'
+                                  ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              }`}
+                            >
+                              {ticket.status}
+                            </span>
+                          </div>
+                          <div className="text-xs font-extrabold text-slate-900 line-clamp-1">
+                            {ticket.subject}
+                          </div>
+                          <div className="text-[11px] text-slate-500 line-clamp-1">
+                            {lastMsg?.body}
+                          </div>
+                          <div className="font-mono text-[10px] text-slate-400">
+                            Updated {ticket.updatedAt}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Right 8 Cols: New Ticket Composer OR Live Chat Conversation */}
+              <div className="lg:col-span-8">
+                {showNewTicketForm || !activeMerchantTicket ? (
+                  <form
+                    onSubmit={handleCreateSupportTicket}
+                    className="bg-white rounded-xl border border-[#E2E8F0] p-6 space-y-4 shadow-2xs text-xs"
+                  >
+                    <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+                      <div>
+                        <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
+                          MBITE MERCHANT HELP DESK
+                        </span>
+                        <h3 className="text-base font-extrabold text-slate-900">
+                          Start a New Support Request
+                        </h3>
+                      </div>
+                      {activeMerchantTicket && (
+                        <button
+                          type="button"
+                          onClick={() => setShowNewTicketForm(false)}
+                          className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                        >
+                          Back to Active Thread
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">
+                          Topic / Subject *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. Custom domain DNS check or payout question"
+                          value={newTicketSubject}
+                          onChange={(e) => setNewTicketSubject(e.target.value)}
+                          className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Category</label>
+                        <select
+                          value={newTicketCategory}
+                          onChange={(e) =>
+                            setNewTicketCategory(e.target.value as MbiteSupportCategory)
+                          }
+                          className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-bold text-slate-900"
+                        >
+                          <option value="General Help">General Help</option>
+                          <option value="Payout & Bank">Payout &amp; Bank</option>
+                          <option value="Custom Domain">Custom Domain</option>
+                          <option value="Catalog & Images">Catalog &amp; Images</option>
+                          <option value="KYC & Compliance">KYC &amp; Compliance</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">
+                        How can the Mbite team help you? *
+                      </label>
+                      <textarea
+                        rows={4}
+                        required
+                        placeholder="Describe your question or issue clearly..."
+                        value={newTicketMessage}
+                        onChange={(e) => setNewTicketMessage(e.target.value)}
+                        className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2">
+                      <span className="font-mono text-[11px] text-slate-500">
+                        Store: mbite.store/{activeVendor.storeSlug} • {activePlanTier} Plan
+                      </span>
+                      <button
+                        type="submit"
+                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold inline-flex items-center gap-2 cursor-pointer transition"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Submit Support Chat</span>
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs flex flex-col">
+                    {/* Ticket Conversation Header */}
+                    <div className="p-4 sm:p-5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#0F172A] text-white">
+                            #{activeMerchantTicket.ticketRef}
+                          </span>
+                          <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200/80 text-slate-700">
+                            {activeMerchantTicket.category}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border ${
+                              activeMerchantTicket.status === 'Open'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : activeMerchantTicket.status === 'In Progress'
+                                ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            }`}
+                          >
+                            {activeMerchantTicket.status}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-extrabold text-slate-900">
+                          {activeMerchantTicket.subject}
+                        </h3>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('/app/admin/support')}
+                          className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-mono font-bold cursor-pointer"
+                          title="Inspect Super Admin Inbox View"
+                        >
+                          Super Admin Inbox →
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Message Feed */}
+                    <div className="p-5 space-y-4 bg-[#F8FAFC]/60 min-h-[300px] max-h-[420px] overflow-y-auto">
+                      {activeMerchantTicket.messages.map((msg) => {
+                        const isMerchant = msg.senderRole === 'merchant';
+                        return (
+                          <div
+                            key={msg.id}
+                            className={`flex flex-col ${isMerchant ? 'items-end' : 'items-start'}`}
+                          >
+                            <div
+                              className={`max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed shadow-2xs border ${
+                                isMerchant
+                                  ? 'bg-[#0F172A] text-white border-slate-800'
+                                  : 'bg-white text-slate-800 border-[#E2E8F0]'
+                              }`}
+                            >
+                              <div
+                                className={`flex items-center gap-2 mb-1 font-mono text-[10px] font-bold ${
+                                  isMerchant ? 'text-emerald-300' : 'text-emerald-700'
+                                }`}
+                              >
+                                <span>{msg.senderName}</span>
+                                <span>•</span>
+                                <span>{msg.createdAt}</span>
+                              </div>
+                              <p className="whitespace-pre-wrap">{msg.body}</p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Merchant Instant Message Input */}
+                    <form
+                      onSubmit={handleSendMerchantReply}
+                      className="p-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row gap-3"
+                    >
+                      <input
+                        type="text"
+                        aria-label="Type a message to Mbite Support"
+                        placeholder="Type your reply to the Mbite support team..."
+                        value={merchantReplyText}
+                        onChange={(e) => setMerchantReplyText(e.target.value)}
+                        className="flex-1 px-4 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900 font-medium"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!merchantReplyText.trim()}
+                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Send Message</span>
+                      </button>
+                    </form>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* TAB 5: ORDERS & CART RECOVERY (/mbite/dashboard/orders & /app/dashboard/orders) */}
+          {dashboardTab === 'orders' && (
+            <section aria-label="Orders and WhatsApp Cart Recovery" className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-slate-500">
+                    Total Initiated Orders
+                  </span>
+                  <div className="font-mono text-2xl font-black text-slate-900 tabular-nums">
+                    {vendorOrders.length}
+                  </div>
+                  <span className="text-[11px] text-slate-500 block">
+                    Logged across WhatsApp storefront checkouts
+                  </span>
+                </div>
+
+                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-slate-500">
+                    Pending WhatsApp Transfers
+                  </span>
+                  <div className="font-mono text-2xl font-black text-amber-600 tabular-nums">
+                    {pendingRecoveryCount}
+                  </div>
+                  <span className="text-[11px] text-slate-500 block">
+                    Abandoned / awaiting buyer transfer proof
+                  </span>
+                </div>
+
+                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-slate-500">
+                    Recoverable Order Value
+                  </span>
+                  <div className="font-mono text-2xl font-black text-emerald-700 tabular-nums">
+                    {formatCurrency(vendorAnalytics.pendingCustomerPayments, activeVendor.currency)}
+                  </div>
+                  <span className="text-[11px] text-slate-500 block">
+                    Ready for 1-click WhatsApp follow-up
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      Orders &amp; Automated WhatsApp Cart Recovery
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Every WhatsApp checkout is logged as <span className="font-mono font-bold text-amber-700">Pending WhatsApp Transfer</span> until verified. Follow up in 1 click to recover abandoned bags.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={orderRecoverySearch}
+                        onChange={(e) => setOrderRecoverySearch(e.target.value)}
+                        placeholder="Search ref, buyer, phone..."
+                        className="pl-8 pr-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                      />
+                    </div>
+                    {(['all', 'pending', 'escrow_held', 'paid', 'chats'] as const).map((filterKey) => (
+                      <button
+                        key={filterKey}
+                        type="button"
+                        onClick={() => setOrderRecoveryFilter(filterKey)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition whitespace-nowrap ${
+                          orderRecoveryFilter === filterKey
+                            ? 'bg-[#0F172A] text-white'
+                            : 'bg-[#F8FAFC] border border-[#E2E8F0] text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {filterKey === 'all'
+                          ? 'All Orders'
+                          : filterKey === 'pending'
+                          ? 'Pending / Abandoned'
+                          : filterKey === 'escrow_held'
+                          ? 'Escrow Held'
+                          : filterKey === 'paid'
+                          ? 'Paid'
+                          : `Order Chats${unreadOrderChatsCount > 0 ? ` (${unreadOrderChatsCount} New)` : ''}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                        <th className="py-2.5 px-4">Order Ref</th>
+                        <th className="py-2.5 px-4">Customer</th>
+                        <th className="py-2.5 px-4">Items &amp; Channel</th>
+                        <th className="py-2.5 px-4 text-right">Amount</th>
+                        <th className="py-2.5 px-4 text-center">Status</th>
+                        <th className="py-2.5 px-4 text-right">Recovery &amp; Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0]">
+                      {filteredVendorOrders.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-10 text-center text-xs text-slate-500">
+                            No orders match the current filter.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredVendorOrders.map((ord) => {
+                          const isEscrowFrozen =
+                            ord.paymentStatus === 'escrow_frozen' ||
+                            ord.escrowStatus === 'escrow_frozen' ||
+                            ord.escrowStatus === 'disputed' ||
+                            ord.fulfillmentStatus === 'disputed';
+                          const isEscrowRefunded =
+                            ord.paymentStatus === 'refunded' || ord.escrowStatus === 'refunded';
+                          const isEscrowHeld =
+                            (ord.paymentStatus === 'escrow_held' ||
+                              ord.paymentStatus === 'escrow_funded') &&
+                            !isEscrowFrozen &&
+                            !isEscrowRefunded;
+                          const isPending =
+                            ord.paymentStatus !== 'paid' &&
+                            !isEscrowHeld &&
+                            !isEscrowFrozen &&
+                            !isEscrowRefunded;
+                          const orderCurrency = ord.currency || activeVendor.currency || 'NGN';
+                          const isDispatchFormOpen = inlineDispatchOrderId === ord.id;
+                          return (
+                            <React.Fragment key={ord.id}>
+                              <tr className="hover:bg-slate-50">
+                                <td className="py-3 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">
+                                  <div>#{ord.orderRef}</div>
+                                  {ord.reminderSentAt && (
+                                    <div className="text-[10px] text-emerald-700 flex items-center gap-1 mt-0.5">
+                                      <Clock className="w-3 h-3" />
+                                      <span>Reminded {ord.reminderSentAt}</span>
+                                    </div>
+                                  )}
+                                  {ord.escrowProtected && (
+                                    <div className="text-[10px] text-indigo-700 flex items-center gap-1 mt-0.5">
+                                      <ShieldCheck className="w-3 h-3" />
+                                      <span>
+                                        {ord.escrowStatus === 'released'
+                                          ? 'Settled / Completed'
+                                          : isEscrowFrozen
+                                          ? 'escrow_frozen'
+                                          : isEscrowRefunded
+                                          ? 'Refunded from Vault'
+                                          : 'Mbite Escrow (+1%)'}
+                                      </span>
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-3 px-4">
+                                  <div className="font-bold text-slate-900">{ord.buyerName}</div>
+                                  <div className="font-mono text-[11px] text-slate-500">
+                                    {ord.buyerPhone}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4 text-slate-600">
+                                  <div className="font-medium text-slate-800 line-clamp-1">
+                                    {ord.items.map((i) => `${i.product.name} (x${i.quantity})`).join(', ')}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-slate-500 mt-0.5">
+                                    {ord.paymentMethod || 'Direct Bank Transfer'}
+                                    {ord.deliveryZoneName ? ` • ${ord.deliveryZoneName}` : ''}
+                                    {ord.couponCode ? ` • Promo: ${ord.couponCode}` : ''}
+                                  </div>
+                                  {(ord.courierName || ord.trackingWaybill || ord.dispatchReceiptRef) && (
+                                    <div className="font-mono text-[10px] text-indigo-700 font-semibold mt-1 flex flex-wrap items-center gap-1.5">
+                                      <Truck className="w-3 h-3" />
+                                      <span>
+                                        {ord.courierName || 'Courier'} • Waybill:{' '}
+                                        {ord.trackingWaybill || 'Logged'}
+                                        {ord.dispatchReceiptRef ? ` • Receipt: ${ord.dispatchReceiptRef}` : ''}
+                                      </span>
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-3 px-4 text-right font-mono font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
+                                  {formatCurrency(ord.totalAmount, orderCurrency)}
+                                </td>
+                                <td className="py-3 px-4 text-center whitespace-nowrap">
+                                  <span
+                                    className={`px-2.5 py-1 rounded font-mono text-[10px] font-bold border inline-flex items-center gap-1 ${
+                                      ord.paymentStatus === 'paid'
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        : isEscrowFrozen
+                                        ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                        : isEscrowRefunded
+                                        ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                        : isEscrowHeld
+                                        ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    }`}
+                                  >
+                                    {ord.paymentStatus === 'paid'
+                                      ? ord.escrowProtected
+                                        ? 'Settled / Completed'
+                                        : 'PAID'
+                                      : isEscrowFrozen
+                                      ? 'escrow_frozen'
+                                      : isEscrowRefunded
+                                      ? 'Refunded'
+                                      : isEscrowHeld
+                                      ? 'Secured in Escrow'
+                                      : ord.paymentStatus === 'Pending WhatsApp Transfer'
+                                      ? 'Pending WhatsApp Transfer'
+                                      : 'Pending Payment'}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenVendorOrderChat(ord.id)}
+                                      aria-label={`Order Chat for #${ord.orderRef}`}
+                                      className={`px-2.5 py-1.5 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                                        ord.unreadByVendor
+                                          ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
+                                          : 'border-[#E2E8F0] bg-white hover:bg-slate-100 text-slate-800'
+                                      }`}
+                                    >
+                                      <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                                      <span>
+                                        Order Chat ({ord.orderMessages?.length || 0})
+                                        {ord.unreadByVendor ? ' · New' : ''}
+                                      </span>
+                                    </button>
+                                    {(isEscrowHeld || isEscrowFrozen || ord.escrowProtected) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (isDispatchFormOpen) {
+                                            setInlineDispatchOrderId(null);
+                                          } else {
+                                            setInlineDispatchOrderId(ord.id);
+                                            setInlineCourierInput(
+                                              ord.courierName || 'DHL Express Nigeria'
+                                            );
+                                            setInlineWaybillInput(ord.trackingWaybill || '');
+                                            setInlineReceiptInput(ord.dispatchReceiptRef || '');
+                                          }
+                                        }}
+                                        className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition"
+                                      >
+                                        <Truck className="w-3.5 h-3.5 text-indigo-600" />
+                                        <span>
+                                          {ord.trackingWaybill ? 'Update Waybill' : 'Log Dispatch / Waybill'}
+                                        </span>
+                                      </button>
+                                    )}
+                                    {isEscrowHeld && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleReleaseEscrowFunds(ord.id)}
+                                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition"
+                                        >
+                                          <CheckCircle2 className="w-3.5 h-3.5" />
+                                          <span>Confirm Delivery &amp; Release Funds</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleFlagEscrowDispute(ord.id)}
+                                          className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] cursor-pointer"
+                                        >
+                                          Flag Dispute
+                                        </button>
+                                      </>
+                                    )}
+                                    {isPending && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleTriggerWhatsAppReminder(ord)}
+                                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition"
+                                        >
+                                          <MessageCircle className="w-3.5 h-3.5" />
+                                          <span>Send WhatsApp Reminder</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMarkOrderPaid(ord.id)}
+                                          className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-100 text-slate-700 font-bold text-[11px] cursor-pointer"
+                                        >
+                                          Mark Paid
+                                        </button>
+                                      </>
+                                    )}
+                                    {!isPending && !isEscrowHeld && !isEscrowFrozen && (
+                                      <span className="font-mono text-[11px] text-emerald-700 font-bold">
+                                        {isEscrowRefunded ? 'Refunded' : '✓ Settled / Completed'}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                              {isDispatchFormOpen && (
+                                <tr className="bg-indigo-50/40 border-b border-[#E2E8F0]">
+                                  <td colSpan={6} className="px-4 py-3">
+                                    <form
+                                      onSubmit={(e) => {
+                                        e.preventDefault();
+                                        if (!inlineWaybillInput.trim()) return;
+                                        handleLogVendorDispatch({
+                                          orderId: ord.id,
+                                          courierName:
+                                            inlineCourierInput.trim() || 'Courier Partner',
+                                          trackingWaybill: inlineWaybillInput.trim(),
+                                          dispatchReceiptRef:
+                                            inlineReceiptInput.trim() || undefined,
+                                        });
+                                        setInlineDispatchOrderId(null);
+                                      }}
+                                      className="flex flex-wrap items-end gap-2.5 text-xs"
+                                    >
+                                      <div className="min-w-[170px] flex-1">
+                                        <label className="block font-mono text-[10px] font-bold uppercase text-indigo-950 mb-1">
+                                          Courier Partner
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={inlineCourierInput}
+                                          onChange={(e) => setInlineCourierInput(e.target.value)}
+                                          placeholder="e.g. GIG Logistics / DHL"
+                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white text-slate-900"
+                                        />
+                                      </div>
+                                      <div className="min-w-[180px] flex-1">
+                                        <label className="block font-mono text-[10px] font-bold uppercase text-indigo-950 mb-1">
+                                          Tracking Waybill # *
+                                        </label>
+                                        <input
+                                          type="text"
+                                          required
+                                          value={inlineWaybillInput}
+                                          onChange={(e) => setInlineWaybillInput(e.target.value)}
+                                          placeholder="e.g. GIG-LAG-992014"
+                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                                        />
+                                      </div>
+                                      <div className="min-w-[170px] flex-1">
+                                        <label className="block font-mono text-[10px] font-bold uppercase text-indigo-950 mb-1">
+                                          Dispatch Receipt Ref
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={inlineReceiptInput}
+                                          onChange={(e) => setInlineReceiptInput(e.target.value)}
+                                          placeholder="e.g. RCP-DISPATCH-894"
+                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                                        />
+                                      </div>
+                                      <button
+                                        type="submit"
+                                        className="px-3.5 py-1.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white font-bold cursor-pointer"
+                                      >
+                                        Save &amp; Notify Buyer
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setInlineDispatchOrderId(null)}
+                                        className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white text-slate-600 font-bold cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </form>
+                                  </td>
+                                </tr>
+                              )}
+                            </React.Fragment>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* TAB 6: MULTI-CURRENCY & STABLECOIN SETTINGS (/mbite/dashboard/settings & /app/dashboard/settings) */}
+          {dashboardTab === 'settings' && (
+            <section aria-label="Currency and Crypto Settings" className="max-w-3xl space-y-6">
+              <form
+                onSubmit={handleSaveCurrencyCryptoSettings}
+                className="bg-white rounded-xl border border-[#E2E8F0] p-6 space-y-6 text-xs"
+              >
+                <div className="border-b border-[#E2E8F0] pb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
+                      CROSS-BORDER CHECKOUT &amp; STABLECOIN RAILS
+                    </span>
+                    <h2 className="text-base font-extrabold text-slate-900">
+                      Currency &amp; Crypto Payment Settings
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Enable international buyers to switch fiat currencies and pay via USDT/USDC or Mobile Money.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Accepted Fiat Currencies */}
+                <div className="space-y-3">
+                  <div className="font-bold text-slate-800">
+                    Accepted Storefront Fiat Currencies
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {(
+                      [
+                        { code: 'NGN', label: 'NGN (₦ Naira)', rateHint: 'Base Currency' },
+                        { code: 'GHS', label: 'GHS (GH₵ Cedi)', rateHint: 'Ghana Buyers' },
+                        { code: 'KES', label: 'KES (KSh)', rateHint: 'Kenya Buyers' },
+                        { code: 'USD', label: 'USD ($ Dollar)', rateHint: 'Diaspora / Global' },
+                      ] as const
+                    ).map((item) => {
+                      const checked = cfgCurrencies.includes(item.code);
+                      return (
+                        <label
+                          key={item.code}
+                          className={`p-3 rounded-xl border cursor-pointer flex items-start gap-2.5 transition ${
+                            checked
+                              ? 'border-emerald-500 bg-emerald-50/40'
+                              : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => handleToggleAcceptedCurrency(item.code)}
+                            className="mt-0.5 accent-emerald-600"
+                          />
+                          <div>
+                            <div className="font-mono font-extrabold text-slate-900">
+                              {item.label}
+                            </div>
+                            <div className="text-[10px] text-slate-500">{item.rateHint}</div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Mobile Money Details */}
+                <div className="space-y-3 pt-4 border-t border-[#E2E8F0]">
+                  <div className="flex items-center gap-2 font-bold text-slate-800">
+                    <Smartphone className="w-4 h-4 text-emerald-600" />
+                    <span>Mobile Money Collection Details (MoMo / M-Pesa)</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Provider</label>
+                      <input
+                        type="text"
+                        value={cfgMomoProvider}
+                        onChange={(e) => setCfgMomoProvider(e.target.value)}
+                        placeholder="MTN MoMo / M-Pesa"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">MoMo Number</label>
+                      <input
+                        type="text"
+                        value={cfgMomoNumber}
+                        onChange={(e) => setCfgMomoNumber(e.target.value)}
+                        placeholder="+233 24 000 1122"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Registered Name</label>
+                      <input
+                        type="text"
+                        value={cfgMomoName}
+                        onChange={(e) => setCfgMomoName(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono uppercase text-slate-900"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* USDT / USDC Stablecoin Settings */}
+                <div className="space-y-4 pt-4 border-t border-[#E2E8F0]">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Wallet className="w-4 h-4 text-emerald-600" />
+                      <div>
+                        <div className="font-bold text-slate-900">
+                          USDT / USDC Stablecoin Payment Option
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Display your verified TRC20 / ERC20 wallet address at storefront checkout.
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer font-bold">
+                      <input
+                        type="checkbox"
+                        checked={cfgCryptoEnabled}
+                        onChange={(e) => setCfgCryptoEnabled(e.target.checked)}
+                        className="accent-emerald-600"
+                      />
+                      <span>{cfgCryptoEnabled ? 'Enabled on Checkout' : 'Disabled'}</span>
+                    </label>
+                  </div>
+
+                  {cfgCryptoEnabled && (
+                    <div className="space-y-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-4">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">
+                          Preferred Default Network
+                        </label>
+                        <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-white p-0.5">
+                          {(['TRC20', 'ERC20'] as const).map((net) => (
+                            <button
+                              key={net}
+                              type="button"
+                              onClick={() => setCfgPreferredNetwork(net)}
+                              className={`px-3 py-1 rounded-md font-mono text-xs font-bold cursor-pointer ${
+                                cfgPreferredNetwork === net
+                                  ? 'bg-[#0F172A] text-white'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {net}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">
+                          USDT / USDC TRC20 (Tron) Wallet Address
+                        </label>
+                        <input
+                          type="text"
+                          value={cfgTrc20Address}
+                          onChange={(e) => setCfgTrc20Address(e.target.value)}
+                          placeholder="TX9qK7vP2mR8nL4xW6yZ1cB5hJ3dF8gA9wE"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">
+                          USDT / USDC ERC20 (Ethereum) Wallet Address
+                        </label>
+                        <input
+                          type="text"
+                          value={cfgErc20Address}
+                          onChange={(e) => setCfgErc20Address(e.target.value)}
+                          placeholder="0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-2 flex items-center justify-end">
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-extrabold cursor-pointer transition"
+                  >
+                    Save Currency &amp; Crypto Settings
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
+          {/* TAB 7: SMART DELIVERY FEE CALCULATOR & ZONE MANAGER (/mbite/dashboard/delivery & /app/dashboard/delivery) */}
+          {dashboardTab === 'delivery' && (
+            <section
+              aria-label="Delivery Zone Manager"
+              className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+            >
+              <form
+                onSubmit={handleSaveDeliveryZone}
+                className="lg:col-span-5 bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 text-xs"
+              >
+                <div className="border-b border-[#E2E8F0] pb-3 flex items-center justify-between">
+                  <div>
+                    <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
+                      SHIPPING RATE ENGINE
+                    </span>
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      {editingZoneId ? 'Edit Delivery Zone' : 'Add Custom Delivery Zone'}
+                    </h2>
+                  </div>
+                  {editingZoneId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingZoneId(null);
+                        setZoneNameInput('');
+                        setZoneDescInput('');
+                        setZoneRateInput('2500');
+                      }}
+                      className="text-xs font-bold text-rose-600 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Zone Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={zoneNameInput}
+                    onChange={(e) => setZoneNameInput(e.target.value)}
+                    placeholder="e.g. Zone 4: Express Airport Dispatch"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Coverage / Dispatch ETA Note
+                  </label>
+                  <input
+                    type="text"
+                    value={zoneDescInput}
+                    onChange={(e) => setZoneDescInput(e.target.value)}
+                    placeholder="e.g. Same-day rider within 3 hours"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Flat Delivery Rate ({activeVendor.currency || 'NGN'}) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    value={zoneRateInput}
+                    onChange={(e) => setZoneRateInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono font-bold text-slate-900"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={zoneActiveInput}
+                    onChange={(e) => setZoneActiveInput(e.target.checked)}
+                    className="accent-emerald-600"
+                  />
+                  <span>Active on public storefront checkout</span>
+                </label>
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer transition"
+                >
+                  {editingZoneId ? 'Save Zone Changes' : 'Add Delivery Zone'}
+                </button>
+              </form>
+
+              <div className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      Configured Delivery Zones ({(activeVendor.deliveryZones || []).length})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Buyers pick a zone at checkout; fees auto-calculate and append to WhatsApp summaries.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                        <th className="py-2.5 px-4">Delivery Zone</th>
+                        <th className="py-2.5 px-4 text-right">Flat Rate</th>
+                        <th className="py-2.5 px-4 text-center">Status</th>
+                        <th className="py-2.5 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0]">
+                      {(activeVendor.deliveryZones || []).map((zone) => (
+                        <tr key={zone.id} className="hover:bg-slate-50">
+                          <td className="py-3 px-4">
+                            <div className="font-bold text-slate-900">{zone.name}</div>
+                            <div className="text-[11px] text-slate-500">{zone.description}</div>
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
+                            {formatCurrency(zone.flatRate, activeVendor.currency)}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleZoneActive(zone.id)}
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border cursor-pointer ${
+                                zone.isActive
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              {zone.isActive ? 'ACTIVE' : 'PAUSED'}
+                            </button>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                aria-label={`Edit ${zone.name}`}
+                                onClick={() => {
+                                  setEditingZoneId(zone.id);
+                                  setZoneNameInput(zone.name);
+                                  setZoneDescInput(zone.description || '');
+                                  setZoneRateInput(String(zone.flatRate));
+                                  setZoneActiveInput(zone.isActive);
+                                }}
+                                className="p-1.5 rounded-lg border border-[#E2E8F0] hover:bg-slate-100 text-slate-700 cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Delete ${zone.name}`}
+                                onClick={() => handleDeleteZone(zone.id)}
+                                className="p-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* TAB 8: MARKETING, FLASH BANNERS & COUPONS (/mbite/dashboard/marketing & /app/dashboard/marketing) */}
+          {dashboardTab === 'marketing' && (
+            <section aria-label="Marketing and Discount Coupons" className="space-y-6">
+              {/* Top Card: Flash Sale Announcement Ticker Banner */}
+              <form
+                onSubmit={handleSaveMarketingBanner}
+                className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3">
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-amber-500" />
+                    <div>
+                      <h2 className="text-sm font-extrabold text-slate-900">
+                        Top Ticker Flash Sale Announcement Banner
+                      </h2>
+                      <p className="text-[11px] text-slate-500">
+                        Renders cleanly at the top of mbite.store/{activeVendor.storeSlug} to drive instant promo code conversions.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer font-bold">
+                    <input
+                      type="checkbox"
+                      checked={mktBannerEnabled}
+                      onChange={(e) => setMktBannerEnabled(e.target.checked)}
+                      className="accent-emerald-600"
+                    />
+                    <span>{mktBannerEnabled ? 'Banner Live' : 'Banner Paused'}</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="text"
+                    value={mktBannerText}
+                    onChange={(e) => setMktBannerText(e.target.value)}
+                    placeholder="⚡ Weekend Clearance: Use code SAVE10 for 10% off!"
+                    className="flex-1 px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                  />
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-extrabold cursor-pointer whitespace-nowrap"
+                  >
+                    Save Announcement Banner
+                  </button>
+                </div>
+
+                {mktBannerEnabled && mktBannerText.trim() && (
+                  <div className="rounded-lg bg-emerald-950 text-emerald-100 px-4 py-2 text-center font-bold text-xs border border-emerald-800">
+                    {mktBannerText}
+                  </div>
+                )}
+              </form>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Create Coupon Form */}
+                <form
+                  onSubmit={handleCreateCoupon}
+                  className="lg:col-span-5 bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 text-xs"
+                >
+                  <div className="border-b border-[#E2E8F0] pb-3">
+                    <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
+                      PROMO CODE BUILDER
+                    </span>
+                    <h3 className="text-sm font-extrabold text-slate-900">
+                      Create Digital Discount Coupon
+                    </h3>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Coupon Code *</label>
+                    <input
+                      type="text"
+                      required
+                      value={cpnCodeInput}
+                      onChange={(e) => setCpnCodeInput(e.target.value.toUpperCase())}
+                      placeholder="e.g. DETTY20 or VIP5000"
+                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono font-bold uppercase text-slate-900"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Discount Type</label>
+                      <select
+                        value={cpnTypeInput}
+                        onChange={(e) =>
+                          setCpnTypeInput(e.target.value as StandaloneMbiteCouponType)
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-bold text-slate-900"
+                      >
+                        <option value="percentage">Percentage (%)</option>
+                        <option value="fixed">Fixed Amount ({activeVendor.currency})</option>
+                        <option value="free_shipping">Free Delivery</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">
+                        {cpnTypeInput === 'percentage'
+                          ? 'Discount (%)'
+                          : cpnTypeInput === 'fixed'
+                          ? `Discount (${activeVendor.currency})`
+                          : 'Waived Fee'}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        disabled={cpnTypeInput === 'free_shipping'}
+                        value={cpnTypeInput === 'free_shipping' ? '0' : cpnValueInput}
+                        onChange={(e) => setCpnValueInput(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900 disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Minimum Order Subtotal ({activeVendor.currency})
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={cpnMinOrderInput}
+                      onChange={(e) => setCpnMinOrderInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer transition"
+                  >
+                    Publish Coupon Code
+                  </button>
+                </form>
+
+                {/* Coupons List Table */}
+                <div className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+                    <h3 className="text-sm font-extrabold text-slate-900">
+                      Storefront Discount Coupons (
+                      {(activeVendor.marketingConfig?.coupons || []).length})
+                    </h3>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                          <th className="py-2.5 px-4">Code</th>
+                          <th className="py-2.5 px-4">Reward Rule</th>
+                          <th className="py-2.5 px-4 text-center">Redemptions</th>
+                          <th className="py-2.5 px-4 text-center">Status</th>
+                          <th className="py-2.5 px-4 text-right">Delete</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {(activeVendor.marketingConfig?.coupons || []).map((cpn) => (
+                          <tr key={cpn.id} className="hover:bg-slate-50">
+                            <td className="py-3 px-4 font-mono font-black text-slate-900">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-[#E2E8F0]">
+                                <Tag className="w-3 h-3 text-emerald-600" />
+                                {cpn.code}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-slate-700 font-semibold">
+                              {cpn.type === 'percentage'
+                                ? `${cpn.value}% Off Subtotal`
+                                : cpn.type === 'fixed'
+                                ? `${formatCurrency(cpn.value, activeVendor.currency)} Off`
+                                : 'Free Delivery Zone Fee'}
+                              {cpn.minOrderAmount && cpn.minOrderAmount > 0 ? (
+                                <span className="block font-mono text-[10px] text-slate-500">
+                                  Min order: {formatCurrency(cpn.minOrderAmount, activeVendor.currency)}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="py-3 px-4 text-center font-mono font-bold text-slate-700 tabular-nums">
+                              {cpn.usageCount}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCoupon(cpn.id)}
+                                className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border cursor-pointer ${
+                                  cpn.isActive
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : 'bg-slate-100 text-slate-500 border-slate-200'
+                                }`}
+                              >
+                                {cpn.isActive ? 'ACTIVE' : 'PAUSED'}
+                              </button>
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                aria-label={`Delete coupon ${cpn.code}`}
+                                onClick={() => handleDeleteCoupon(cpn.id)}
+                                className="p-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              {/* Feature 3: Automated WhatsApp Marketing & CRM Re-engagement Engine */}
+              <MbiteWhatsAppCampaignGenerator
+                vendor={activeVendor}
+                customers={crmCustomers}
+                availableCategories={vendorProductCategories}
+                coupons={activeVendor.marketingConfig?.coupons || []}
+                initialTargetSegment={preselectedCampaignSegment}
+                campaignLogs={campaignLogs}
+                onLogCampaign={(log) => setCampaignLogs((prev) => [log, ...prev])}
+                onNotify={showToast}
+              />
+            </section>
+          )}
+
+          {/* TAB 9: SMART CUSTOMER SEGMENTATION CRM (/mbite/dashboard/customers & /app/dashboard/customers) */}
+          {dashboardTab === 'customers' && (
+            <MbiteCustomersCrmTab
+              customers={crmCustomers}
+              baseCurrency={activeVendor.currency || 'NGN'}
+              onTargetSegmentInMarketing={(seg) => {
+                setPreselectedCampaignSegment(seg);
+                onNavigate('/mbite/dashboard/marketing');
+              }}
+            />
+          )}
+
+          {/* TAB 10: MBITE ESCROW PROTECTION SETTINGS (/mbite/dashboard/settings/escrow & /app/dashboard/settings/escrow) */}
+          {dashboardTab === 'escrow' && (
+            <MbiteEscrowSettingsTab
+              vendor={activeVendor}
+              analytics={vendorAnalytics}
+              escrowOrders={vendorOrders}
+              onToggleEscrowEnabled={handleToggleEscrowEnabled}
+              onReleaseEscrowFunds={handleReleaseEscrowFunds}
+              onOpenStorefront={() => onNavigate(`/mbite/${activeVendor.storeSlug}`)}
+              onOpenOrdersHub={() => {
+                setOrderRecoveryFilter('escrow_held');
+                onNavigate('/mbite/dashboard/orders');
+              }}
+              onOpenOrderChat={handleOpenVendorOrderChat}
+            />
+          )}
+
+          {/* TAB 11: STOREFRONT UI CUSTOMIZATION & BRANDING HUB (/mbite/dashboard/settings/branding & /app/dashboard/settings/branding) */}
+          {dashboardTab === 'branding' && (
+            <MbiteBrandingSettingsTab
+              vendor={activeVendor}
+              products={vendorProducts}
+              onSaveBranding={(updates) => {
+                setVendors((prev) =>
+                  updateVendorBrandingConfig(prev, activeVendor.storeSlug, updates)
+                );
+                if (updates.announcementTicker !== undefined) {
+                  setMktBannerText(updates.announcementTicker);
+                }
+                if (updates.announcementEnabled !== undefined) {
+                  setMktBannerEnabled(updates.announcementEnabled);
+                }
+              }}
+              onOpenStorefront={() => onNavigate(`/store/${activeVendor.storeSlug}`)}
+              onNotify={showToast}
+            />
+          )}
+
+          {/* TAB 12: SOCIAL COMMERCE SYNC & DM LINK GENERATOR (/mbite/dashboard/social & /app/dashboard/social) */}
+          {dashboardTab === 'social' && (
+            <MbiteSocialSyncTab
+              vendor={activeVendor}
+              products={vendorProducts}
+              onTestAutocartUrl={(localPreviewPath) => onNavigate(localPreviewPath)}
+              onNotify={showToast}
+            />
+          )}
         </main>
+
+        {/* Vendor Order-Locked Chat Drawer */}
+        <MbiteVendorOrderChatDrawer
+          order={activeVendorChatOrder}
+          vendor={activeVendor}
+          onClose={() => setActiveVendorChatOrderId(null)}
+          onSendVendorReply={handleSendVendorOrderChatReply}
+          onLogDispatchTelemetry={handleLogVendorDispatch}
+          onOpenBuyerPortal={(orderRef) => {
+            setActiveVendorChatOrderId(null);
+            onNavigate(`/order/${orderRef}`);
+          }}
+        />
+
+        {/* Cart Recovery WhatsApp Reminder Modal */}
+        {recoveryPreviewModal && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Send WhatsApp Cart Recovery Reminder"
+            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-lg w-full overflow-hidden">
+              <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <MessageCircle className="w-5 h-5 text-emerald-400" />
+                  <div>
+                    <span className="font-mono text-[10px] uppercase text-emerald-400 font-bold block">
+                      WHATSAPP CART RECOVERY
+                    </span>
+                    <h3 className="text-sm font-extrabold">
+                      Follow Up on Order #{recoveryPreviewModal.order.orderRef}
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRecoveryPreviewModal(null)}
+                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="text-slate-600">
+                  Prefilled recovery message for{' '}
+                  <strong className="text-slate-900">
+                    {recoveryPreviewModal.order.buyerName}
+                  </strong>{' '}
+                  ({recoveryPreviewModal.order.buyerPhone}):
+                </div>
+                <pre className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] font-mono text-[11px] text-slate-800 whitespace-pre-wrap leading-relaxed">
+                  {recoveryPreviewModal.messageText}
+                </pre>
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard
+                        ?.writeText(recoveryPreviewModal.messageText)
+                        .catch(() => {});
+                      showToast('✓ Recovery message copied to clipboard!');
+                    }}
+                    className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy Message</span>
+                  </button>
+                  <a
+                    href={recoveryPreviewModal.whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open WhatsApp (wa.me)</span>
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* FLOATING QUICK-HELP BUTTON & COMPACT DRAWER (fixed bottom-6 right-6 z-40) */}
+        {quickHelpOpen && (
+          <div
+            role="dialog"
+            aria-label="Mbite Quick-Help Support Chat"
+            className="fixed bottom-20 right-6 z-40 w-[340px] max-w-[calc(100vw-3rem)] bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl overflow-hidden flex flex-col"
+          >
+            <div className="bg-[#0F172A] text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-emerald-600 flex items-center justify-center">
+                  <Headphones className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <div className="text-xs font-extrabold">Mbite Quick-Help</div>
+                  <div className="font-mono text-[10px] text-emerald-300">
+                    Connected to Super Admin Inbox
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Quick-Help"
+                onClick={() => setQuickHelpOpen(false)}
+                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 bg-[#F8FAFC] max-h-60 overflow-y-auto space-y-2.5 text-xs">
+              {activeMerchantTicket ? (
+                <>
+                  <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
+                    <span>Active Thread: #{activeMerchantTicket.ticketRef}</span>
+                    <span className="font-bold text-slate-700">{activeMerchantTicket.status}</span>
+                  </div>
+                  {activeMerchantTicket.messages.slice(-3).map((m) => (
+                    <div
+                      key={m.id}
+                      className={`rounded-xl px-3 py-2 border ${
+                        m.senderRole === 'merchant'
+                          ? 'bg-[#0F172A] text-white border-slate-800 ml-6'
+                          : 'bg-white text-slate-800 border-[#E2E8F0] mr-6'
+                      }`}
+                    >
+                      <div className="font-mono text-[9px] opacity-75 mb-0.5">{m.senderName}</div>
+                      <div>{m.body}</div>
+                    </div>
+                  ))}
+                </>
+              ) : (
+                <div className="text-slate-600 bg-white border border-[#E2E8F0] rounded-xl p-3">
+                  Need help with your store link, bank details, or catalog? Send a quick message below!
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleQuickHelpSubmit} className="p-3 bg-white border-t border-[#E2E8F0] space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Ask Mbite support anything..."
+                  value={quickHelpMessage}
+                  onChange={(e) => setQuickHelpMessage(e.target.value)}
+                  className="flex-1 px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                />
+                <button
+                  type="submit"
+                  disabled={!quickHelpMessage.trim()}
+                  aria-label="Send Quick-Help Message"
+                  className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickHelpOpen(false);
+                  onNavigate('/mbite/dashboard/support');
+                }}
+                className="w-full py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+              >
+                Open Full Support &amp; Help Inbox →
+              </button>
+            </form>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setQuickHelpOpen((prev) => !prev)}
+          aria-label="Quick Help Support Chat"
+          className="fixed bottom-6 right-6 z-40 px-4 py-3 rounded-full bg-[#0F172A] hover:bg-slate-800 text-white border border-slate-700 shadow-xl inline-flex items-center gap-2 text-xs font-extrabold cursor-pointer transition"
+        >
+          <MessageCircle className="w-4 h-4 text-emerald-400" />
+          <span>Quick Help</span>
+          {vendorSupportCounts.activeCount > 0 && (
+            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 font-black">
+              {vendorSupportCounts.activeCount}
+            </span>
+          )}
+        </button>
 
         {/* Merchant Upgrade Screen Modal (Synced Live with Super Admin Plan Publisher) */}
         {showUpgradeModal && (
@@ -2278,13 +5065,77 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     );
   }
 
+  const activeBrandTheme = getMbiteBrandThemePalette(
+    publicStoreVendor.brandingConfig?.primaryAccentColor
+  );
+  const announcementTickerText =
+    publicStoreVendor.brandingConfig?.announcementTicker?.trim() ||
+    publicStoreVendor.marketingConfig?.bannerText?.trim() ||
+    '';
+  const announcementTickerEnabled =
+    publicStoreVendor.brandingConfig?.announcementEnabled !== undefined
+      ? publicStoreVendor.brandingConfig.announcementEnabled
+      : Boolean(publicStoreVendor.marketingConfig?.bannerEnabled);
+  const showAnnouncementBanner =
+    !bannerDismissed && announcementTickerEnabled && Boolean(announcementTickerText);
+  const customHeaderBannerUrl = publicStoreVendor.brandingConfig?.headerBannerUrl?.trim() || '';
+
+  const acceptedFiatList = publicStoreVendor.acceptedCurrencies || ['NGN'];
+  const cryptoEnabled = publicCheckoutBreakdown.escrowProtected
+    ? Boolean(platformEscrowAccounts.crypto.enabled)
+    : Boolean(publicStoreVendor.cryptoSettings?.enabled);
+  const activeWalletAddress = publicCheckoutBreakdown.escrowProtected
+    ? selectedCryptoNetwork === 'ERC20'
+      ? platformEscrowAccounts.crypto.erc20Address
+      : platformEscrowAccounts.crypto.trc20Address
+    : selectedCryptoNetwork === 'ERC20'
+    ? publicStoreVendor.cryptoSettings?.erc20Address || ''
+    : publicStoreVendor.cryptoSettings?.trc20Address || '';
+  const usdtTotalEquivalent = convertMbiteAmount({
+    amountInBase: publicCheckoutBreakdown.finalTotal,
+    fromCurrency: selectedStoreCurrency,
+    toCurrency: 'USD',
+  });
+
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col">
+    <div
+      data-testid="public-storefront-root"
+      data-brand-accent={activeBrandTheme.id}
+      data-catalog-layout={storeCatalogLayout}
+      className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col"
+    >
+      {/* Top Ticker Announcement Banner (Slim <= 40px Flash Sale Bar) */}
+      {showAnnouncementBanner && (
+        <div
+          role="region"
+          aria-label="Storefront Flash Sale Announcement"
+          data-testid="storefront-announcement-ticker"
+          className={`${activeBrandTheme.tickerBarClass} border-b px-4 py-2 text-xs font-bold flex items-center justify-center relative`}
+        >
+          <div className="flex items-center gap-2 truncate pr-6">
+            {!announcementTickerText.startsWith('⚡') && (
+              <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            )}
+            <span className="truncate">{announcementTickerText}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss announcement"
+            onClick={() => setBannerDismissed(true)}
+            className="absolute right-3 opacity-80 hover:opacity-100 p-1 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Public Storefront Header */}
       <header className="sticky top-0 z-30 bg-[#0F172A] text-white border-b border-slate-800 px-4 sm:px-6 py-3.5">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center font-black text-white shrink-0">
+            <div
+              className={`w-10 h-10 rounded-xl ${activeBrandTheme.iconBgClass} flex items-center justify-center font-black text-white shrink-0`}
+            >
               <Store className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -2295,6 +5146,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
                   <ShieldCheck className="w-3 h-3" /> KYC VERIFIED VENDOR
                 </span>
+                {publicStoreVendor.escrowEnabled && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/25 border border-indigo-400/50 text-indigo-200 font-mono text-[10px] font-bold">
+                    <Lock className="w-3 h-3" /> Mbite Verified Secure
+                  </span>
+                )}
               </div>
               <div className="font-mono text-[11px] text-emerald-400 truncate">
                 mbite.store/{publicStoreVendor.storeSlug} • WhatsApp: {publicStoreVendor.whatsappPhone}
@@ -2302,30 +5158,96 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto max-w-full">
+            {acceptedFiatList.length > 1 && (
+              <div className="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5">
+                <Globe className="w-3.5 h-3.5 text-emerald-400" />
+                <label htmlFor="mbite-currency-select" className="sr-only">
+                  Display Currency
+                </label>
+                <select
+                  id="mbite-currency-select"
+                  aria-label="Storefront Currency Switcher"
+                  value={selectedStoreCurrency}
+                  onChange={(e) => setSelectedStoreCurrency(e.target.value)}
+                  className="bg-transparent text-white font-mono text-xs font-bold focus:outline-none cursor-pointer"
+                >
+                  {acceptedFiatList.map((code) => (
+                    <option key={code} value={code} className="bg-slate-900 text-white">
+                      {code}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => onNavigate('/mbite/dashboard/analytics')}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold cursor-pointer whitespace-nowrap"
             >
               Vendor Dashboard
             </button>
             <button
               type="button"
+              onClick={() => setTrackOrderModalOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <PackageSearch className="w-3.5 h-3.5" />
+              <span>Track Order</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setCartDrawerOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              className={`px-3.5 py-2 rounded-xl ${activeBrandTheme.primaryButtonClass} text-white text-xs font-mono font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap`}
             >
               <ShoppingBag className="w-4 h-4" />
               <span>
-                Cart ({buyerCartCount}) • {formatCurrency(buyerCartTotal, publicStoreVendor.currency)}
+                Cart ({buyerCartCount}) • {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
               </span>
             </button>
           </div>
         </div>
       </header>
 
+      {/* Custom Storefront Header Banner Image (Directly below navigation bar when configured) */}
+      {customHeaderBannerUrl && (
+        <div
+          data-testid="storefront-header-banner"
+          className="w-full border-b border-[#E2E8F0] bg-slate-900 relative overflow-hidden"
+        >
+          <div className="max-w-7xl mx-auto relative h-40 sm:h-52 w-full overflow-hidden">
+            <img
+              src={customHeaderBannerUrl}
+              alt={`${publicStoreVendor.storeName} Storefront Header Banner`}
+              className="w-full h-full object-cover opacity-85"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/35 to-transparent flex items-end p-4 sm:p-6">
+              <div className="flex flex-wrap items-end justify-between gap-3 w-full">
+                <div className="space-y-1">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${activeBrandTheme.subtleSurfaceClass}`}
+                  >
+                    {activeBrandTheme.label} Theme • Official Brand Storefront
+                  </span>
+                  <h2 className="text-lg sm:text-2xl font-extrabold text-white">
+                    {publicStoreVendor.storeName}
+                  </h2>
+                  <p className="text-xs text-slate-200 max-w-2xl line-clamp-1">
+                    {publicStoreVendor.tagline}
+                  </p>
+                </div>
+                <div className="font-mono text-[11px] text-slate-200 bg-slate-950/70 border border-slate-700 rounded-lg px-3 py-1.5">
+                  mbite.store/{publicStoreVendor.storeSlug}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 8 Columns: Searchable Product Grid */}
+        {/* Left 8 Columns: Searchable Product Catalog (Grid or List View) */}
         <div className="lg:col-span-8 space-y-4 min-w-0">
           {/* Verified Vendor Payment Banner */}
           <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2334,7 +5256,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 {publicStoreVendor.tagline}
               </div>
               <div className="text-[11px] text-slate-500">
-                Select items below and click <strong>Complete Order via WhatsApp</strong> to send your order directly to the vendor.
+                Select items below, pick your delivery zone &amp; preferred currency, and click <strong>Complete Order via WhatsApp</strong>.
               </div>
             </div>
             <div className="px-3.5 py-2 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs shrink-0">
@@ -2351,17 +5273,52 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             </div>
           </div>
 
-          {/* Search & Category Filter */}
+          {/* Search, Category Filter & Catalog Layout Switcher */}
           <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 space-y-3">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={storeSearch}
-                onChange={(e) => setStoreSearch(e.target.value)}
-                placeholder="Search products by name, category, or SKU..."
-                className="w-full pl-9 pr-4 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
-              />
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={storeSearch}
+                  onChange={(e) => setStoreSearch(e.target.value)}
+                  placeholder="Search products by name, category, or SKU..."
+                  className="w-full pl-9 pr-4 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                />
+              </div>
+
+              <div
+                role="group"
+                aria-label="Catalog View Mode"
+                className="inline-flex items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1 shrink-0 self-start sm:self-auto"
+              >
+                <button
+                  type="button"
+                  onClick={() => setStoreCatalogLayout('grid')}
+                  aria-pressed={storeCatalogLayout === 'grid'}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                    storeCatalogLayout === 'grid'
+                      ? `${activeBrandTheme.activeTabClass} shadow-2xs`
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Grid View</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStoreCatalogLayout('list')}
+                  aria-pressed={storeCatalogLayout === 'list'}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
+                    storeCatalogLayout === 'list'
+                      ? `${activeBrandTheme.activeTabClass} shadow-2xs`
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span>List View</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -2372,7 +5329,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   onClick={() => setStoreCategory(cat)}
                   className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
                     storeCategory === cat
-                      ? 'bg-[#0F172A] text-white'
+                      ? activeBrandTheme.activeTabClass
                       : 'bg-[#F8FAFC] text-slate-600 hover:bg-slate-100 border border-[#E2E8F0]'
                   }`}
                 >
@@ -2382,104 +5339,221 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             </div>
           </div>
 
-          {/* Product Cards Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filteredPublicProducts.map((prod) => {
-              const inCart = buyerCart.find((i) => i.product.id === prod.id);
-              const available = prod.inStock && prod.stock > 0;
-              return (
-                <div
-                  key={prod.id}
-                  className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden flex flex-col justify-between shadow-2xs"
-                >
-                  <div>
-                    <div className="relative h-48 w-full bg-slate-100 overflow-hidden">
-                      {prod.imageUrl ? (
-                        <img
-                          src={prod.imageUrl}
-                          alt={prod.name}
-                          className="h-48 w-full object-cover"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="h-48 w-full flex flex-col items-center justify-center text-slate-400">
-                          <Package className="w-8 h-8 mb-1" />
-                          <span className="font-mono text-[10px]">{prod.category}</span>
+          {/* Product Catalog: Modern Image-Forward Grid vs. Compact List View */}
+          {storeCatalogLayout === 'list' ? (
+            <div
+              data-testid="storefront-catalog-list"
+              className="space-y-2.5"
+            >
+              {filteredPublicProducts.map((prod) => {
+                const inCart = buyerCart.find((i) => i.product.id === prod.id);
+                const available = prod.inStock && prod.stock > 0;
+                const convertedUnitPrice = convertMbiteAmount({
+                  amountInBase: prod.price,
+                  fromCurrency: publicStoreVendor.currency || 'NGN',
+                  toCurrency: selectedStoreCurrency,
+                });
+                const isHighlightedItem =
+                  Boolean(highlightedSku) &&
+                  prod.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
+                return (
+                  <div
+                    key={prod.id}
+                    data-highlighted-sku={isHighlightedItem ? prod.sku : undefined}
+                    className={`bg-white rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-2xs ${
+                      isHighlightedItem
+                        ? 'border-emerald-600 ring-2 ring-emerald-500/25'
+                        : 'border-[#E2E8F0]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-16 h-16 rounded-lg bg-slate-100 border border-[#E2E8F0] overflow-hidden shrink-0 flex items-center justify-center">
+                        {prod.imageUrl ? (
+                          <img
+                            src={prod.imageUrl}
+                            alt={prod.name}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <Package className="w-6 h-6 text-slate-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[10px] font-mono uppercase text-slate-500">
+                            {prod.category} • {prod.sku}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
+                              available
+                                ? activeBrandTheme.subtleSurfaceClass
+                                : 'bg-rose-50 text-rose-800 border border-rose-200'
+                            }`}
+                          >
+                            {available ? `${prod.stock} in stock` : 'Out of Stock'}
+                          </span>
                         </div>
-                      )}
-                      <span
-                        className={`absolute top-2.5 right-2.5 px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
-                          available
-                            ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/40'
-                            : 'bg-slate-900/90 text-rose-300 border border-rose-500/40'
-                        }`}
-                      >
-                        {available ? `${prod.stock} in stock` : 'Out of Stock'}
+                        <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                          {prod.name}
+                        </h3>
+                        <p className="text-xs text-slate-500 line-clamp-1">{prod.description}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#E2E8F0] shrink-0">
+                      <span className="font-mono text-base font-black text-slate-900 tabular-nums">
+                        {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
                       </span>
-                    </div>
 
-                    <div className="p-4 space-y-1.5">
-                      <div className="text-[10px] font-mono uppercase text-slate-500">
-                        {prod.category} • {prod.sku}
-                      </div>
-                      <h3 className="text-sm font-extrabold text-slate-900 line-clamp-1">
-                        {prod.name}
-                      </h3>
-                      <p className="text-xs text-slate-500 line-clamp-2">{prod.description}</p>
-                    </div>
-                  </div>
-
-                  <div className="px-4 pb-4 pt-2 border-t border-[#E2E8F0] flex items-center justify-between gap-2">
-                    <span className="font-mono text-base font-black text-slate-900">
-                      {formatCurrency(prod.price, publicStoreVendor.currency)}
-                    </span>
-
-                    {inCart ? (
-                      <div className="inline-flex items-center gap-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-2 py-1">
+                      {inCart ? (
+                        <div className="inline-flex items-center gap-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-2 py-1">
+                          <button
+                            type="button"
+                            onClick={() => updateBuyerCartQty(prod.id, -1)}
+                            className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="font-mono text-xs font-bold">{inCart.quantity}</span>
+                          <button
+                            type="button"
+                            onClick={() => updateBuyerCartQty(prod.id, 1)}
+                            className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => updateBuyerCartQty(prod.id, -1)}
-                          className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
+                          disabled={!available}
+                          onClick={() => addToBuyerCart(prod)}
+                          className={`px-3.5 py-2 rounded-lg ${activeBrandTheme.primaryButtonClass} disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer transition`}
                         >
-                          <Minus className="w-3 h-3" />
+                          {available ? 'Add to Bag' : 'Sold Out'}
                         </button>
-                        <span className="font-mono text-xs font-bold">{inCart.quantity}</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              data-testid="storefront-catalog-grid"
+              className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"
+            >
+              {filteredPublicProducts.map((prod) => {
+                const inCart = buyerCart.find((i) => i.product.id === prod.id);
+                const available = prod.inStock && prod.stock > 0;
+                const convertedUnitPrice = convertMbiteAmount({
+                  amountInBase: prod.price,
+                  fromCurrency: publicStoreVendor.currency || 'NGN',
+                  toCurrency: selectedStoreCurrency,
+                });
+                const isHighlightedItem =
+                  Boolean(highlightedSku) &&
+                  prod.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
+                return (
+                  <div
+                    key={prod.id}
+                    data-highlighted-sku={isHighlightedItem ? prod.sku : undefined}
+                    className={`bg-white rounded-xl border overflow-hidden flex flex-col justify-between shadow-2xs ${
+                      isHighlightedItem
+                        ? 'border-emerald-600 ring-2 ring-emerald-500/25'
+                        : 'border-[#E2E8F0]'
+                    }`}
+                  >
+                    <div>
+                      <div className="relative h-48 w-full bg-slate-100 overflow-hidden">
+                        {prod.imageUrl ? (
+                          <img
+                            src={prod.imageUrl}
+                            alt={prod.name}
+                            className="h-48 w-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="h-48 w-full flex flex-col items-center justify-center text-slate-400">
+                            <Package className="w-8 h-8 mb-1" />
+                            <span className="font-mono text-[10px]">{prod.category}</span>
+                          </div>
+                        )}
+                        <span
+                          className={`absolute top-2.5 right-2.5 px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
+                            available
+                              ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/40'
+                              : 'bg-slate-900/90 text-rose-300 border border-rose-500/40'
+                          }`}
+                        >
+                          {available ? `${prod.stock} in stock` : 'Out of Stock'}
+                        </span>
+                      </div>
+
+                      <div className="p-4 space-y-1.5">
+                        <div className="text-[10px] font-mono uppercase text-slate-500">
+                          {prod.category} • {prod.sku}
+                        </div>
+                        <h3 className="text-sm font-extrabold text-slate-900 line-clamp-1">
+                          {prod.name}
+                        </h3>
+                        <p className="text-xs text-slate-500 line-clamp-2">{prod.description}</p>
+                      </div>
+                    </div>
+
+                    <div className="px-4 pb-4 pt-2 border-t border-[#E2E8F0] flex items-center justify-between gap-2">
+                      <span className="font-mono text-base font-black text-slate-900 tabular-nums">
+                        {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
+                      </span>
+
+                      {inCart ? (
+                        <div className="inline-flex items-center gap-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-2 py-1">
+                          <button
+                            type="button"
+                            onClick={() => updateBuyerCartQty(prod.id, -1)}
+                            className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="font-mono text-xs font-bold">{inCart.quantity}</span>
+                          <button
+                            type="button"
+                            onClick={() => updateBuyerCartQty(prod.id, 1)}
+                            className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => updateBuyerCartQty(prod.id, 1)}
-                          className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
+                          disabled={!available}
+                          onClick={() => addToBuyerCart(prod)}
+                          className={`px-3.5 py-2 rounded-lg ${activeBrandTheme.primaryButtonClass} disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer transition`}
                         >
-                          <Plus className="w-3 h-3" />
+                          {available ? 'Add to Bag' : 'Sold Out'}
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!available}
-                        onClick={() => addToBuyerCart(prod)}
-                        className="px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer transition"
-                      >
-                        {available ? 'Add to Bag' : 'Sold Out'}
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right 4 Columns: Persistent Cart & 1-Click WhatsApp Checkout Drawer */}
         <div className="lg:col-span-4 bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 sticky top-20">
           <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
             <div className="flex items-center gap-2">
-              <ShoppingBag className="w-4 h-4 text-emerald-600" />
+              <ShoppingBag className={`w-4 h-4 ${activeBrandTheme.accentTextClass}`} />
               <h2 className="text-sm font-extrabold text-slate-900">
                 Your Order Bag ({buyerCartCount})
               </h2>
             </div>
-            <span className="font-mono text-xs font-bold text-emerald-700">
-              {formatCurrency(buyerCartTotal, publicStoreVendor.currency)}
+            <span className={`font-mono text-xs font-bold ${activeBrandTheme.accentTextClass} tabular-nums`}>
+              {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
             </span>
           </div>
 
@@ -2488,65 +5562,396 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               Your bag is empty. Tap <strong>Add to Bag</strong> on any item to start your WhatsApp order.
             </div>
           ) : (
-            <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
-              {buyerCart.map((item) => (
-                <div
-                  key={item.product.id}
-                  className="p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between gap-2 text-xs"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {item.product.imageUrl && (
-                      <img
-                        src={item.product.imageUrl}
-                        alt={item.product.name}
-                        className="w-9 h-9 rounded-md object-cover shrink-0"
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-900 truncate">{item.product.name}</div>
-                      <div className="font-mono text-[11px] text-slate-500">
-                        {formatCurrency(item.product.price, publicStoreVendor.currency)} ×{' '}
-                        {item.quantity}
+            <div className="space-y-2.5 max-h-52 overflow-y-auto pr-1">
+              {buyerCart.map((item) => {
+                const unitDisplay = convertMbiteAmount({
+                  amountInBase: item.product.price,
+                  fromCurrency: publicStoreVendor.currency || 'NGN',
+                  toCurrency: selectedStoreCurrency,
+                });
+                const isHighlightedCartItem =
+                  Boolean(highlightedSku) &&
+                  item.product.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
+                return (
+                  <div
+                    key={item.product.id}
+                    data-testid={isHighlightedCartItem ? 'highlighted-autocart-item' : undefined}
+                    className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 text-xs ${
+                      isHighlightedCartItem
+                        ? 'bg-emerald-50/70 border-emerald-500 ring-1 ring-emerald-500/30'
+                        : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {item.product.imageUrl && (
+                        <img
+                          src={item.product.imageUrl}
+                          alt={item.product.name}
+                          className="w-9 h-9 rounded-md object-cover shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">{item.product.name}</div>
+                        <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                          {formatCurrency(unitDisplay, selectedStoreCurrency)} × {item.quantity}
+                        </div>
                       </div>
                     </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => updateBuyerCartQty(item.product.id, -1)}
+                        className="p-1 rounded border border-[#E2E8F0] bg-white cursor-pointer"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="font-mono text-xs font-bold px-1">{item.quantity}</span>
+                      <button
+                        type="button"
+                        onClick={() => updateBuyerCartQty(item.product.id, 1)}
+                        className="p-1 rounded border border-[#E2E8F0] bg-white cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => updateBuyerCartQty(item.product.id, -1)}
-                      className="p-1 rounded border border-[#E2E8F0] bg-white cursor-pointer"
-                    >
-                      <Minus className="w-3 h-3" />
-                    </button>
-                    <span className="font-mono text-xs font-bold px-1">{item.quantity}</span>
-                    <button
-                      type="button"
-                      onClick={() => updateBuyerCartQty(item.product.id, 1)}
-                      className="p-1 rounded border border-[#E2E8F0] bg-white cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
-          {/* Vendor Saved Payment Account Summary */}
-          <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs space-y-1">
-            <div className="font-bold text-emerald-950 flex items-center justify-between">
-              <span>Vendor Payment Account:</span>
-              <span className="font-mono text-[10px] text-emerald-700">VERIFIED</span>
+          {/* Promo / Discount Coupon Input Box */}
+          <div className="space-y-1.5 pt-2 border-t border-[#E2E8F0] text-xs">
+            <label htmlFor="mbite-promo-input" className="block font-bold text-slate-700">
+              Promo / Discount Code
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="mbite-promo-input"
+                type="text"
+                value={promoCodeInput}
+                onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
+                placeholder="Enter code (e.g. SAVE10)"
+                className="flex-1 px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono font-bold uppercase text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={handleApplyPromoCode}
+                className="px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white font-bold cursor-pointer whitespace-nowrap"
+              >
+                Apply
+              </button>
             </div>
-            <div className="font-mono font-extrabold text-emerald-900">
-              {publicStoreVendor.bankDetails.bankName} • {publicStoreVendor.bankDetails.accountNumber}
-            </div>
-            <div className="font-mono text-[10px] text-emerald-800">
-              {publicStoreVendor.bankDetails.accountName}
-            </div>
+            {appliedPromoCode && (
+              <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-mono text-[11px] font-bold">
+                <span>Promo Active: {appliedPromoCode}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppliedPromoCode('');
+                    setPromoCodeInput('');
+                    setPromoFeedback(null);
+                  }}
+                  className="text-rose-600 hover:underline cursor-pointer"
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+            {promoFeedback && !appliedPromoCode && (
+              <div
+                className={`text-[11px] font-bold ${
+                  promoFeedback.type === 'error' ? 'text-rose-600' : 'text-emerald-700'
+                }`}
+              >
+                {promoFeedback.text}
+              </div>
+            )}
           </div>
 
-          <form onSubmit={handleBuyerCompleteOrderViaWhatsApp} className="space-y-3 text-xs">
+          {/* Smart Delivery Zone Selector & Fee Breakdown */}
+          <div className="space-y-2 pt-2 border-t border-[#E2E8F0] text-xs">
+            <label htmlFor="mbite-delivery-zone" className="block font-bold text-slate-700">
+              Delivery Zone
+            </label>
+            <select
+              id="mbite-delivery-zone"
+              aria-label="Select Delivery Zone"
+              value={selectedDeliveryZone?.id || 'pickup'}
+              onChange={(e) => setSelectedDeliveryZoneId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-semibold text-slate-900"
+            >
+              {activePublicZones.map((zone) => {
+                const convertedRate = convertMbiteAmount({
+                  amountInBase: zone.flatRate,
+                  fromCurrency: publicStoreVendor.currency || 'NGN',
+                  toCurrency: selectedStoreCurrency,
+                });
+                return (
+                  <option key={zone.id} value={zone.id}>
+                    {zone.name} — {formatCurrency(convertedRate, selectedStoreCurrency)}
+                  </option>
+                );
+              })}
+              <option value="pickup">Store Pickup — Free</option>
+            </select>
+
+              {publicStoreVendor.escrowEnabled && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-indigo-200 bg-indigo-50/60 cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={escrowSelected}
+                    onChange={(e) => setEscrowSelected(e.target.checked)}
+                    className="mt-0.5 accent-indigo-600"
+                  />
+                  <div className="space-y-0.5">
+                    <div className="font-extrabold text-indigo-950 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span>Protect this order with Mbite Escrow (+1% vault fee)</span>
+                    </div>
+                    <div className="text-[11px] text-indigo-800">
+                      Funds stay locked in Mbite Escrow Vault until you confirm delivery.
+                    </div>
+                  </div>
+                </label>
+              )}
+
+              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5 text-xs">
+                <div className="flex items-center justify-between text-slate-600">
+                  <span>Items Subtotal</span>
+                  <span className="font-mono font-bold tabular-nums">
+                    {formatCurrency(publicCheckoutBreakdown.subtotal, selectedStoreCurrency)}
+                  </span>
+                </div>
+                {publicCheckoutBreakdown.discountAmount > 0 && (
+                  <div className="flex items-center justify-between text-emerald-700 font-bold">
+                    <span>Discount ({publicCheckoutBreakdown.appliedCoupon?.code})</span>
+                    <span className="font-mono tabular-nums">
+                      -{formatCurrency(publicCheckoutBreakdown.discountAmount, selectedStoreCurrency)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between text-slate-600">
+                  <span>Delivery ({selectedDeliveryZone?.name || 'Pickup'})</span>
+                  <span className="font-mono font-bold tabular-nums">
+                    {publicCheckoutBreakdown.shippingDiscount > 0
+                      ? 'FREE'
+                      : formatCurrency(publicCheckoutBreakdown.netDeliveryFee, selectedStoreCurrency)}
+                  </span>
+                </div>
+                {publicCheckoutBreakdown.escrowProtected && (
+                  <div className="flex items-center justify-between text-indigo-800 font-bold">
+                    <span>Mbite Escrow Fee (1%)</span>
+                    <span className="font-mono tabular-nums">
+                      +{formatCurrency(publicCheckoutBreakdown.escrowFee, selectedStoreCurrency)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between pt-1.5 border-t border-[#E2E8F0] text-slate-900 font-extrabold text-sm">
+                  <span>
+                    {publicCheckoutBreakdown.escrowProtected
+                      ? 'Total Payable to Mbite Escrow'
+                      : 'Total Payable'}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {formatCurrency(publicCheckoutBreakdown.finalTotal, selectedStoreCurrency)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+          {/* Multi-Rail Payment Method Switcher */}
+          <div className="space-y-2.5 pt-2 border-t border-[#E2E8F0] text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-700">Payment Method</span>
+              {publicCheckoutBreakdown.escrowProtected && (
+                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800">
+                  CENTRAL ESCROW VAULT
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {(
+                [
+                  'Direct Bank Transfer',
+                  'Mobile Money',
+                  ...(cryptoEnabled ? (['USDT/USDC Crypto Payment'] as const) : []),
+                ] as StandaloneMbitePaymentMethod[]
+              ).map((method) => (
+                <button
+                  key={method}
+                  type="button"
+                  onClick={() => setSelectedPaymentMethod(method)}
+                  className={`w-full text-left px-3 py-2 rounded-lg border font-bold flex items-center justify-between cursor-pointer transition ${
+                    selectedPaymentMethod === method
+                      ? 'border-emerald-600 bg-emerald-50/70 text-emerald-950'
+                      : 'border-[#E2E8F0] bg-[#F8FAFC] text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    {method === 'Direct Bank Transfer' && <Landmark className="w-3.5 h-3.5" />}
+                    {method === 'Mobile Money' && <Smartphone className="w-3.5 h-3.5" />}
+                    {method === 'USDT/USDC Crypto Payment' && <Wallet className="w-3.5 h-3.5" />}
+                    <span>{method}</span>
+                  </span>
+                  {selectedPaymentMethod === method && (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {/* Dynamic Payment Instructions (Routes to Mbite Official Central Escrow Accounts when Escrow Checked) */}
+            {selectedPaymentMethod === 'Direct Bank Transfer' &&
+              (publicCheckoutBreakdown.escrowProtected ? (
+                <div
+                  aria-label="Mbite Official Central Escrow Bank Account"
+                  className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200 text-xs space-y-2"
+                >
+                  <div className="font-bold text-indigo-950 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-indigo-700" />
+                      <span>Mbite Official Central Escrow Account:</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-indigo-700 uppercase font-bold">
+                      PROTECTED VAULT
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {platformEscrowAccounts.bankAccounts.map((acc) => (
+                      <div
+                        key={acc.id}
+                        className="p-2 rounded-lg bg-white border border-indigo-200/80 space-y-0.5"
+                      >
+                        <div className="font-mono font-extrabold text-indigo-950">
+                          {acc.bankName} • {acc.accountNumber}
+                        </div>
+                        <div className="font-mono text-[10px] text-indigo-800">
+                          {acc.accountName}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="text-[11px] text-indigo-900">
+                    Do not pay the vendor directly. Transfer exact{' '}
+                    <strong className="font-mono">
+                      {formatCurrency(publicCheckoutBreakdown.finalTotal, selectedStoreCurrency)}
+                    </strong>{' '}
+                    to Mbite&apos;s central escrow account above.
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs space-y-1">
+                  <div className="font-bold text-emerald-950 flex items-center justify-between">
+                    <span>Vendor Bank Account:</span>
+                    <span className="font-mono text-[10px] text-emerald-700">VERIFIED</span>
+                  </div>
+                  <div className="font-mono font-extrabold text-emerald-900">
+                    {publicStoreVendor.bankDetails.bankName} •{' '}
+                    {publicStoreVendor.bankDetails.accountNumber}
+                  </div>
+                  <div className="font-mono text-[10px] text-emerald-800">
+                    {publicStoreVendor.bankDetails.accountName}
+                  </div>
+                </div>
+              ))}
+
+            {selectedPaymentMethod === 'Mobile Money' &&
+              (publicCheckoutBreakdown.escrowProtected ? (
+                <div
+                  aria-label="Mbite Official Central Escrow Mobile Money"
+                  className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200 text-xs space-y-1"
+                >
+                  <div className="font-bold text-indigo-950 flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-indigo-700" />
+                      <span>Mbite Central Escrow Mobile Money:</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-indigo-700">ESCROW MOMO</span>
+                  </div>
+                  <div className="font-mono font-extrabold text-indigo-950">
+                    {platformEscrowAccounts.mobileMoney.provider} •{' '}
+                    {platformEscrowAccounts.mobileMoney.number}
+                  </div>
+                  <div className="font-mono text-[10px] text-indigo-800">
+                    {platformEscrowAccounts.mobileMoney.accountName}
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-xs space-y-1">
+                  <div className="font-bold text-blue-950 flex items-center justify-between">
+                    <span>Mobile Money Account:</span>
+                    <span className="font-mono text-[10px] text-blue-700">MOMO / M-PESA</span>
+                  </div>
+                  <div className="font-mono font-extrabold text-blue-900">
+                    {publicStoreVendor.mobileMoneyDetails?.provider} •{' '}
+                    {publicStoreVendor.mobileMoneyDetails?.number}
+                  </div>
+                  <div className="font-mono text-[10px] text-blue-800">
+                    {publicStoreVendor.mobileMoneyDetails?.accountName}
+                  </div>
+                </div>
+              ))}
+
+            {selectedPaymentMethod === 'USDT/USDC Crypto Payment' && cryptoEnabled && (
+              <div className="p-3 rounded-xl bg-slate-900 text-white border border-slate-700 text-xs space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-emerald-300">
+                    {publicCheckoutBreakdown.escrowProtected
+                      ? 'Mbite Central Escrow Wallet (USDT / USDC)'
+                      : 'USDT / USDC Stablecoin'}
+                  </span>
+                  <div className="inline-flex rounded border border-slate-700 bg-slate-800 p-0.5">
+                    {(['TRC20', 'ERC20'] as const).map((net) => (
+                      <button
+                        key={net}
+                        type="button"
+                        onClick={() => setSelectedCryptoNetwork(net)}
+                        className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold cursor-pointer ${
+                          selectedCryptoNetwork === net
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-300'
+                        }`}
+                      >
+                        {net}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="font-mono text-xs text-slate-200">
+                  Exact Amount:{' '}
+                  <strong className="text-emerald-400">
+                    {usdtTotalEquivalent.toFixed(2)} USDT / USDC
+                  </strong>
+                </div>
+
+                <div className="p-2 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] break-all text-slate-200">
+                  {activeWalletAddress || 'No wallet address configured'}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCopyCryptoAddressAndVerify}
+                  className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  {cryptoCopiedFeedback ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Address Copied! Include TX Hash Below</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Address &amp; Verify Transfer</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleBuyerCompleteOrderViaWhatsApp} className="space-y-3 text-xs pt-2 border-t border-[#E2E8F0]">
             <div>
               <label className="block font-bold text-slate-700 mb-1">Your Full Name *</label>
               <input
@@ -2585,13 +5990,100 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               />
             </div>
 
+            {/* Payment Proof & Verification Upload when Escrow Protected */}
+            {publicCheckoutBreakdown.escrowProtected && (
+              <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2.5">
+                <div className="font-bold text-indigo-950 flex items-center gap-1.5">
+                  <FileCheck2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span>Payment Proof &amp; Verification Upload</span>
+                </div>
+                <div>
+                  <label
+                    htmlFor="mbite-escrow-payment-ref"
+                    className="block font-bold text-indigo-950 mb-1"
+                  >
+                    Payment Reference Number or TX Hash *
+                  </label>
+                  <input
+                    id="mbite-escrow-payment-ref"
+                    aria-label="Payment Reference Number or TX Hash"
+                    type="text"
+                    placeholder="e.g. MON-TRF-998811 or 0xTXHASH..."
+                    value={escrowPaymentReference}
+                    onChange={(e) => {
+                      setEscrowPaymentReference(e.target.value);
+                      if (escrowProofError) setEscrowProofError(null);
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-indigo-200 bg-white font-mono text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="mbite-escrow-proof-upload"
+                    className="block font-bold text-indigo-950 mb-1"
+                  >
+                    Upload Transfer Screenshot / Proof
+                  </label>
+                  <label
+                    htmlFor="mbite-escrow-proof-upload"
+                    className="w-full px-3 py-2 rounded-lg border border-dashed border-indigo-300 bg-white hover:bg-indigo-50/40 flex items-center justify-between gap-2 cursor-pointer text-[11px] font-semibold text-indigo-900"
+                  >
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      <Upload className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span className="truncate">
+                        {escrowProofFileName || 'Choose screenshot / receipt file...'}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 shrink-0">
+                      Attach
+                    </span>
+                  </label>
+                  <input
+                    id="mbite-escrow-proof-upload"
+                    aria-label="Upload Transfer Screenshot or Proof"
+                    type="file"
+                    accept="image/*,.pdf"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        setEscrowProofFileName(file.name);
+                        if (escrowProofError) setEscrowProofError(null);
+                      }
+                    }}
+                  />
+                </div>
+                {escrowProofError && (
+                  <div
+                    role="alert"
+                    className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5"
+                  >
+                    {escrowProofError}
+                  </div>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={buyerCart.length === 0}
-              className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition shadow-sm"
+              className={`w-full py-3 px-4 rounded-xl disabled:opacity-50 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition shadow-sm ${
+                publicCheckoutBreakdown.escrowProtected
+                  ? 'bg-indigo-600 hover:bg-indigo-700'
+                  : activeBrandTheme.primaryButtonClass
+              }`}
             >
-              <Send className="w-4 h-4" />
-              <span>Complete Order via WhatsApp</span>
+              {publicCheckoutBreakdown.escrowProtected ? (
+                <>
+                  <Lock className="w-4 h-4" />
+                  <span>I Have Paid Into Mbite Escrow</span>
+                </>
+              ) : (
+                <>
+                  <Send className="w-4 h-4" />
+                  <span>Complete Order via WhatsApp</span>
+                </>
+              )}
             </button>
           </form>
         </div>
@@ -2653,6 +6145,384 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           </div>
         </div>
       )}
+
+      {/* Streamlined Express Social DM Checkout Modal (Triggered by ?sku=...&autocart=true or Cart Button) */}
+      {socialQuickCheckoutModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Express Social DM Checkout"
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-xl w-full max-h-[92vh] overflow-y-auto">
+            <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between sticky top-0 z-10">
+              <div className="min-w-0">
+                <div className="font-mono text-[10px] uppercase text-emerald-400 font-bold">
+                  EXPRESS SOCIAL CHECKOUT · {publicStoreVendor.storeName}
+                </div>
+                <h2 className="text-sm sm:text-base font-extrabold truncate">
+                  {highlightedSku
+                    ? `Preloaded SKU ${highlightedSku} — Fast DM Checkout`
+                    : 'Your Order Bag Checkout'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Browse Full Catalog"
+                onClick={() => {
+                  setSocialQuickCheckoutModalOpen(false);
+                  setCartDrawerOpen(false);
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer shrink-0"
+              >
+                Browse Catalog
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              {/* Preloaded Highlighted Cart Items */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800">
+                    Selected Item{buyerCart.length === 1 ? '' : 's'} ({buyerCartCount})
+                  </span>
+                  <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                    {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
+                  </span>
+                </div>
+
+                {buyerCart.map((item) => {
+                  const unitDisplay = convertMbiteAmount({
+                    amountInBase: item.product.price,
+                    fromCurrency: publicStoreVendor.currency || 'NGN',
+                    toCurrency: selectedStoreCurrency,
+                  });
+                  const isHighlighted =
+                    Boolean(highlightedSku) &&
+                    item.product.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
+                  return (
+                    <div
+                      key={item.product.id}
+                      data-testid={isHighlighted ? 'modal-highlighted-autocart-sku' : undefined}
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${
+                        isHighlighted
+                          ? 'bg-emerald-50/70 border-emerald-500 ring-1 ring-emerald-500/30'
+                          : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {item.product.imageUrl ? (
+                          <img
+                            src={item.product.imageUrl}
+                            alt={item.product.name}
+                            referrerPolicy="no-referrer"
+                            className="w-12 h-12 rounded-lg object-cover shrink-0 border border-[#E2E8F0]"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-lg bg-slate-100 border border-[#E2E8F0] flex items-center justify-center shrink-0">
+                            <Package className="w-5 h-5 text-slate-400" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-mono text-[10px] font-bold text-emerald-700">
+                            {item.product.sku} · {item.product.category}
+                          </div>
+                          <div className="font-extrabold text-slate-900 truncate">
+                            {item.product.name}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-600 tabular-nums">
+                            {formatCurrency(unitDisplay, selectedStoreCurrency)} × {item.quantity}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={`Decrease quantity for ${item.product.name}`}
+                          onClick={() => updateBuyerCartQty(item.product.id, -1)}
+                          className="p-1.5 rounded-lg border border-[#E2E8F0] bg-white cursor-pointer"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="font-mono text-xs font-bold px-1.5">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Increase quantity for ${item.product.name}`}
+                          onClick={() => updateBuyerCartQty(item.product.id, 1)}
+                          className="p-1.5 rounded-lg border border-[#E2E8F0] bg-white cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Delivery Zone & Escrow Opt-In */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E2E8F0]">
+                <div>
+                  <label
+                    htmlFor="modal-delivery-zone"
+                    className="block font-bold text-slate-700 mb-1"
+                  >
+                    Delivery Zone
+                  </label>
+                  <select
+                    id="modal-delivery-zone"
+                    value={selectedDeliveryZone?.id || 'pickup'}
+                    onChange={(e) => setSelectedDeliveryZoneId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-slate-900"
+                  >
+                    {activePublicZones.map((zone) => {
+                      const convertedRate = convertMbiteAmount({
+                        amountInBase: zone.flatRate,
+                        fromCurrency: publicStoreVendor.currency || 'NGN',
+                        toCurrency: selectedStoreCurrency,
+                      });
+                      return (
+                        <option key={zone.id} value={zone.id}>
+                          {zone.name} — {formatCurrency(convertedRate, selectedStoreCurrency)}
+                        </option>
+                      );
+                    })}
+                    <option value="pickup">Store Pickup — Free</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="modal-payment-method"
+                    className="block font-bold text-slate-700 mb-1"
+                  >
+                    Payment Method
+                  </label>
+                  <select
+                    id="modal-payment-method"
+                    value={selectedPaymentMethod}
+                    onChange={(e) =>
+                      setSelectedPaymentMethod(e.target.value as StandaloneMbitePaymentMethod)
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-slate-900"
+                  >
+                    <option value="Direct Bank Transfer">Direct Bank Transfer</option>
+                    <option value="Mobile Money">Mobile Money</option>
+                    {cryptoEnabled && (
+                      <option value="USDT/USDC Crypto Payment">USDT/USDC Crypto Payment</option>
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              {publicStoreVendor.escrowEnabled && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-indigo-200 bg-indigo-50/60 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={escrowSelected}
+                    onChange={(e) => setEscrowSelected(e.target.checked)}
+                    className="mt-0.5 accent-indigo-600"
+                  />
+                  <div className="space-y-0.5">
+                    <div className="font-extrabold text-indigo-950 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span>Protect this order with Mbite Escrow (+1% vault fee)</span>
+                    </div>
+                    <div className="text-[11px] text-indigo-800">
+                      Funds stay locked in Mbite Central Escrow Vault until you confirm delivery.
+                    </div>
+                  </div>
+                </label>
+              )}
+
+              {/* Totals Summary */}
+              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1 font-mono">
+                <div className="flex items-center justify-between text-slate-600">
+                  <span>Subtotal</span>
+                  <span>
+                    {formatCurrency(publicCheckoutBreakdown.subtotal, selectedStoreCurrency)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-slate-600">
+                  <span>Delivery</span>
+                  <span>
+                    {publicCheckoutBreakdown.shippingDiscount > 0
+                      ? 'FREE'
+                      : formatCurrency(publicCheckoutBreakdown.netDeliveryFee, selectedStoreCurrency)}
+                  </span>
+                </div>
+                {publicCheckoutBreakdown.escrowProtected && (
+                  <div className="flex items-center justify-between text-indigo-800 font-bold">
+                    <span>Mbite Escrow Fee (1%)</span>
+                    <span>
+                      +{formatCurrency(publicCheckoutBreakdown.escrowFee, selectedStoreCurrency)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between pt-1.5 border-t border-[#E2E8F0] text-slate-900 font-black text-sm">
+                  <span>Total Payable</span>
+                  <span>
+                    {formatCurrency(publicCheckoutBreakdown.finalTotal, selectedStoreCurrency)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Dynamic Account Destination Preview */}
+              {selectedPaymentMethod === 'Direct Bank Transfer' && (
+                <div
+                  className={`p-3 rounded-xl border space-y-1 ${
+                    publicCheckoutBreakdown.escrowProtected
+                      ? 'bg-indigo-50/80 border-indigo-200 text-indigo-950'
+                      : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                  }`}
+                >
+                  <div className="font-bold">
+                    {publicCheckoutBreakdown.escrowProtected
+                      ? 'Mbite Official Central Escrow Account:'
+                      : 'Verified Vendor Bank Account:'}
+                  </div>
+                  <div className="font-mono font-extrabold">
+                    {publicCheckoutBreakdown.escrowProtected
+                      ? `${platformEscrowAccounts.bankAccounts[0]?.bankName} • ${platformEscrowAccounts.bankAccounts[0]?.accountNumber}`
+                      : `${publicStoreVendor.bankDetails.bankName} • ${publicStoreVendor.bankDetails.accountNumber}`}
+                  </div>
+                </div>
+              )}
+
+              {/* Streamlined Checkout Form */}
+              <form onSubmit={handleBuyerCompleteOrderViaWhatsApp} className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="modal-buyer-name"
+                      className="block font-bold text-slate-700 mb-1"
+                    >
+                      Your Full Name *
+                    </label>
+                    <input
+                      id="modal-buyer-name"
+                      type="text"
+                      required
+                      placeholder="e.g. Chioma Nwosu"
+                      value={buyerName}
+                      onChange={(e) => setBuyerName(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="modal-buyer-phone"
+                      className="block font-bold text-slate-700 mb-1"
+                    >
+                      WhatsApp / Phone Number *
+                    </label>
+                    <input
+                      id="modal-buyer-phone"
+                      type="text"
+                      required
+                      placeholder="e.g. 0803 123 4567"
+                      value={buyerPhone}
+                      onChange={(e) => setBuyerPhone(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="modal-buyer-address"
+                    className="block font-bold text-slate-700 mb-1"
+                  >
+                    Delivery Address *
+                  </label>
+                  <input
+                    id="modal-buyer-address"
+                    type="text"
+                    required
+                    placeholder="Street address, area & city"
+                    value={buyerAddress}
+                    onChange={(e) => setBuyerAddress(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                  />
+                </div>
+
+                {publicCheckoutBreakdown.escrowProtected && (
+                  <div>
+                    <label
+                      htmlFor="modal-escrow-ref"
+                      className="block font-bold text-indigo-950 mb-1"
+                    >
+                      Payment Reference Number or TX Hash *
+                    </label>
+                    <input
+                      id="modal-escrow-ref"
+                      type="text"
+                      placeholder="e.g. MON-TRF-998811"
+                      value={escrowPaymentReference}
+                      onChange={(e) => {
+                        setEscrowPaymentReference(e.target.value);
+                        if (escrowProofError) setEscrowProofError(null);
+                      }}
+                      className="w-full px-3 py-2 rounded-lg border border-indigo-200 bg-white font-mono text-slate-900"
+                    />
+                    {escrowProofError && (
+                      <div
+                        role="alert"
+                        className="mt-1.5 text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5"
+                      >
+                        {escrowProofError}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="submit"
+                    disabled={buyerCart.length === 0}
+                    className={`flex-1 py-3 px-4 rounded-xl disabled:opacity-50 text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 cursor-pointer transition shadow-sm ${
+                      publicCheckoutBreakdown.escrowProtected
+                        ? 'bg-indigo-600 hover:bg-indigo-700'
+                        : activeBrandTheme.primaryButtonClass
+                    }`}
+                  >
+                    {publicCheckoutBreakdown.escrowProtected ? (
+                      <>
+                        <Lock className="w-4 h-4" />
+                        <span>I Have Paid Into Mbite Escrow</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-4 h-4" />
+                        <span>Complete Order via WhatsApp</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSocialQuickCheckoutModalOpen(false);
+                      setCartDrawerOpen(false);
+                    }}
+                    className="py-3 px-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer"
+                  >
+                    Continue Shopping
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <MbiteTrackOrderModal
+        isOpen={trackOrderModalOpen}
+        orders={orders}
+        onClose={() => setTrackOrderModalOpen(false)}
+        onNavigateToOrder={(orderRef) => onNavigate(`/order/${orderRef}`)}
+      />
     </div>
   );
 };
