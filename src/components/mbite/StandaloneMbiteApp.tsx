@@ -65,11 +65,34 @@ import { MbiteSuperAdminControlTower } from './MbiteSuperAdminControlTower';
 import { MbiteEscrowSettingsTab } from './MbiteEscrowSettingsTab';
 import { MbiteBrandingSettingsTab } from './MbiteBrandingSettingsTab';
 import { MbiteSocialSyncTab } from './MbiteSocialSyncTab';
+import { MbiteCustomDomainTab } from './MbiteCustomDomainTab';
+import { MbiteTeamAccessTab } from './MbiteTeamAccessTab';
+import { MbiteEscrowWalletTab } from './MbiteEscrowWalletTab';
 import { MbiteCustomersCrmTab } from './MbiteCustomersCrmTab';
 import { MbiteWhatsAppCampaignGenerator } from './MbiteWhatsAppCampaignGenerator';
 import { MbiteBuyerOrderTrackingView } from './MbiteBuyerOrderTrackingView';
 import { MbiteTrackOrderModal } from './MbiteTrackOrderModal';
 import { MbiteVendorOrderChatDrawer } from './MbiteVendorOrderChatDrawer';
+import { MbiteStorefrontBagDrawer } from './MbiteStorefrontBagDrawer';
+import { MbiteLandingPage } from './MbiteLandingPage';
+import { MbiteDashboardWorkspaceShell } from './MbiteDashboardWorkspaceShell';
+import { MbiteDashboardOverviewTab } from './MbiteDashboardOverviewTab';
+import {
+  INITIAL_MBITE_TEAM_MEMBERS,
+  INITIAL_MBITE_PAYOUT_CONFIG,
+  INITIAL_MBITE_PAYOUT_REQUESTS,
+  MBITE_TEAM_ROLE_PERMISSIONS,
+  createDefaultCustomDomainConfig,
+  buildDefaultPayoutDestination,
+  canRoleAccessMbiteTab,
+  computeVendorEscrowWalletSummary,
+  type MbiteCustomDomainConfig,
+  type MbiteTeamMember,
+  type MbiteTeamRole,
+  type MbiteVendorPayoutDestination,
+  type MbitePayoutRequest,
+  type MbitePlatformPayoutConfig,
+} from '../../utils/mbiteGrowthWalletLogic';
 import { formatCurrency } from '../../utils/currency';
 import { ProductImageUpload } from '../ProductImageUpload';
 import {
@@ -145,6 +168,12 @@ const STORAGE_KEYS = {
   SUPPORT_TICKETS: 'mbite_standalone_support_tickets_v1',
   CAMPAIGN_LOGS: 'mbite_standalone_campaign_logs_v1',
   PLATFORM_ESCROW_ACCOUNTS: 'mbite_standalone_platform_escrow_accounts_v1',
+  CUSTOM_DOMAINS: 'mbite_standalone_custom_domains_v1',
+  TEAM_MEMBERS: 'mbite_standalone_team_members_v1',
+  ACTIVE_TEAM_ROLE: 'mbite_standalone_active_team_role_v1',
+  PAYOUT_DESTINATIONS: 'mbite_standalone_payout_destinations_v1',
+  PAYOUT_REQUESTS: 'mbite_standalone_payout_requests_v1',
+  PLATFORM_PAYOUT_CONFIG: 'mbite_standalone_platform_payout_config_v1',
 };
 
 const NIGERIAN_BANKS = [
@@ -325,6 +354,96 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     }
   );
 
+  // Persistent Custom Domain Configs keyed by vendor storeSlug
+  const [customDomainsBySlug, setCustomDomainsBySlug] = useState<
+    Record<string, MbiteCustomDomainConfig>
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.CUSTOM_DOMAINS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      'zara-luxe-lagos': createDefaultCustomDomainConfig('shop.zaraluxelagos.com'),
+    };
+  });
+
+  // Persistent Team Members & Active Session RBAC Role
+  const [teamMembers, setTeamMembers] = useState<MbiteTeamMember[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.TEAM_MEMBERS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_MBITE_TEAM_MEMBERS;
+  });
+
+  const [activeTeamRole, setActiveTeamRole] = useState<MbiteTeamRole>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.ACTIVE_TEAM_ROLE) as MbiteTeamRole | null;
+      if (saved === 'owner' || saved === 'admin_manager' || saved === 'fulfillment_support') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'owner';
+  });
+
+  // Persistent Payout Destinations keyed by vendor storeSlug
+  const [payoutDestinationsBySlug, setPayoutDestinationsBySlug] = useState<
+    Record<string, MbiteVendorPayoutDestination>
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.PAYOUT_DESTINATIONS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  });
+
+  // Persistent Vendor Escrow Wallet Withdrawal Requests (shared with Super Admin Payout Queue)
+  const [payoutRequests, setPayoutRequests] = useState<MbitePayoutRequest[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.PAYOUT_REQUESTS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_MBITE_PAYOUT_REQUESTS;
+  });
+
+  // Persistent Platform Payout Rail Config (configured by Super Admin at /app/admin/payouts)
+  const [platformPayoutConfig, setPlatformPayoutConfig] = useState<MbitePlatformPayoutConfig>(
+    () => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEYS.PLATFORM_PAYOUT_CONFIG);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && parsed.rails) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+      return INITIAL_MBITE_PAYOUT_CONFIG;
+    }
+  );
+
   useEffect(() => {
     const handleStorageSync = (e: StorageEvent) => {
       if (e.key === STORAGE_KEYS.SUPPORT_TICKETS && e.newValue) {
@@ -371,6 +490,21 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         STORAGE_KEYS.PLATFORM_ESCROW_ACCOUNTS,
         JSON.stringify(platformEscrowAccounts)
       );
+      localStorage.setItem(
+        STORAGE_KEYS.CUSTOM_DOMAINS,
+        JSON.stringify(customDomainsBySlug)
+      );
+      localStorage.setItem(STORAGE_KEYS.TEAM_MEMBERS, JSON.stringify(teamMembers));
+      localStorage.setItem(STORAGE_KEYS.ACTIVE_TEAM_ROLE, activeTeamRole);
+      localStorage.setItem(
+        STORAGE_KEYS.PAYOUT_DESTINATIONS,
+        JSON.stringify(payoutDestinationsBySlug)
+      );
+      localStorage.setItem(STORAGE_KEYS.PAYOUT_REQUESTS, JSON.stringify(payoutRequests));
+      localStorage.setItem(
+        STORAGE_KEYS.PLATFORM_PAYOUT_CONFIG,
+        JSON.stringify(platformPayoutConfig)
+      );
     } catch {
       // ignore storage quota errors
     }
@@ -385,6 +519,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     broadcasts,
     supportTickets,
     platformEscrowAccounts,
+    customDomainsBySlug,
+    teamMembers,
+    activeTeamRole,
+    payoutDestinationsBySlug,
+    payoutRequests,
+    platformPayoutConfig,
   ]);
 
   const activeVendor = useMemo(() => {
@@ -1319,6 +1459,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     normalizedPath === '/app/admin/support' ||
     normalizedPath === '/app/admin/escrow' ||
     normalizedPath === '/app/admin/disputes' ||
+    normalizedPath === '/app/admin/payouts' ||
     normalizedPath.startsWith('/mbite/admin');
   const isLandingRoute = normalizedPath === '/mbite';
   const isRegisterRoute = normalizedPath === '/mbite/register';
@@ -1332,6 +1473,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     normalizedPath === '/app/dashboard/settings' ||
     normalizedPath === '/app/dashboard/settings/escrow' ||
     normalizedPath === '/app/dashboard/settings/branding' ||
+    normalizedPath === '/app/dashboard/settings/domain' ||
+    normalizedPath === '/app/dashboard/settings/team' ||
+    normalizedPath === '/app/dashboard/wallet' ||
     normalizedPath === '/app/dashboard/delivery' ||
     normalizedPath === '/app/dashboard/marketing' ||
     normalizedPath === '/app/dashboard/social' ||
@@ -1346,6 +1490,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     | 'settings'
     | 'escrow'
     | 'branding'
+    | 'domain'
+    | 'team'
+    | 'wallet'
     | 'delivery'
     | 'marketing'
     | 'social'
@@ -1369,6 +1516,24 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       normalizedPath === '/app/dashboard/settings/branding'
     ) {
       return 'branding';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/settings/domain' ||
+      normalizedPath === '/app/dashboard/settings/domain'
+    ) {
+      return 'domain';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/settings/team' ||
+      normalizedPath === '/app/dashboard/settings/team'
+    ) {
+      return 'team';
+    }
+    if (
+      normalizedPath === '/mbite/dashboard/wallet' ||
+      normalizedPath === '/app/dashboard/wallet'
+    ) {
+      return 'wallet';
     }
     if (
       normalizedPath === '/mbite/dashboard/settings/escrow' ||
@@ -1885,6 +2050,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         setOrders={setOrders}
         platformEscrowAccounts={platformEscrowAccounts}
         onSavePlatformEscrowAccounts={setPlatformEscrowAccounts}
+        platformPayoutConfig={platformPayoutConfig}
+        onSavePlatformPayoutConfig={setPlatformPayoutConfig}
+        payoutRequests={payoutRequests}
+        setPayoutRequests={setPayoutRequests}
         onImpersonateVendor={(slug) => {
           setActiveVendorSlug(slug);
           setIsVendorAuthenticated(true);
@@ -1900,374 +2069,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // VIEW 1: HIGH-CONVERTING STANDALONE LANDING PAGE (/mbite)
   // ============================================================================
   if (isLandingRoute) {
-    const proPlan =
-      pricingPlans.find((p) => p.id === 'Pro') || INITIAL_MBITE_PRICING_PLANS[2];
-
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col">
-        {/* Top Standalone Navigation Bar */}
-        <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-xs border-b border-[#E2E8F0] px-4 sm:px-6 py-3.5">
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white font-black shadow-xs shrink-0">
-                <Store className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-extrabold text-base tracking-tight text-slate-900">
-                    Mbite Storefront
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-[10px] font-bold">
-                    mbite.store
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 hidden sm:block">
-                  Standalone Social Commerce OS for WhatsApp, Instagram &amp; Facebook Vendors
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => onNavigate('/app/admin/mbite/stores')}
-                className="px-3 py-2 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-slate-700 text-xs font-mono font-bold cursor-pointer transition"
-              >
-                Super Admin Tower
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('/mbite/zara-luxe-lagos')}
-                className="px-3 py-2 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-slate-700 text-xs font-bold cursor-pointer transition"
-              >
-                View Live Demo
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('/mbite/login')}
-                className="px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-[#E2E8F0] text-slate-800 text-xs font-bold cursor-pointer transition"
-              >
-                Vendor Login
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('/mbite/dashboard/analytics')}
-                className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer transition"
-              >
-                Vendor Dashboard
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('/mbite/register')}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition shadow-xs"
-              >
-                <span>Create Your Free Store</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </header>
-
-        {/* Hero Section */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-12 pb-16 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          <div className="lg:col-span-7 space-y-6">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span>BUILT FOR INDEPENDENT WHATSAPP, INSTAGRAM &amp; FACEBOOK VENDORS</span>
-            </div>
-
-            <h1 className="text-3xl sm:text-5xl font-black text-slate-900 tracking-tight leading-[1.12]">
-              Turn Your WhatsApp &amp; Instagram DMs Into a Professional Online Store in 60 Seconds.
-            </h1>
-
-            <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
-              Stop typing prices and bank details manually in chats. Give your buyers a sleek mobile storefront link, automated carts, and 1-click WhatsApp checkout.
-            </p>
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => onNavigate('/mbite/register')}
-                className="px-6 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm inline-flex items-center gap-2 cursor-pointer transition shadow-sm"
-              >
-                <span>Create Your Free Store</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('/mbite/zara-luxe-lagos')}
-                className="px-6 py-3.5 rounded-xl bg-white hover:bg-slate-50 border border-[#E2E8F0] text-slate-900 font-extrabold text-sm inline-flex items-center gap-2 cursor-pointer transition"
-              >
-                <Eye className="w-4 h-4 text-emerald-600" />
-                <span>View Live Demo</span>
-              </button>
-            </div>
-
-            <div className="pt-2 flex flex-wrap items-center gap-6 text-xs text-slate-500 font-mono">
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" /> 0% Commission on Sales
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Anti-Fraud Vendor KYC Seal
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Instant Link: mbite.store/my-brand
-              </span>
-            </div>
-          </div>
-
-          {/* Interactive Storefront Preview Card */}
-          <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E2E8F0] shadow-lg overflow-hidden">
-            <div className="bg-[#0F172A] text-white px-5 py-3.5 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-                <span className="font-mono text-xs font-bold text-emerald-300">
-                  mbite.store/zara-luxe-lagos
-                </span>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
-                KYC VERIFIED VENDOR
-              </span>
-            </div>
-
-            <div className="p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-                <div>
-                  <h2 className="text-sm font-extrabold text-slate-900">
-                    Zara Luxe &amp; Scents Lagos
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Arabian Perfumes, Silk Abayas &amp; Skincare
-                  </p>
-                </div>
-                <span className="font-mono text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                  6 Items Live
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                {INITIAL_STANDALONE_PRODUCTS.slice(0, 2).map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] overflow-hidden"
-                  >
-                    <img
-                      src={item.imageUrl}
-                      alt={item.name}
-                      className="h-28 w-full object-cover"
-                    />
-                    <div className="p-2.5 space-y-1">
-                      <div className="text-xs font-bold text-slate-900 truncate">{item.name}</div>
-                      <div className="font-mono text-xs font-extrabold text-emerald-700">
-                        {formatCurrency(item.price, 'NGN')}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs space-y-1">
-                <div className="font-bold text-emerald-950 flex items-center gap-1.5">
-                  <Landmark className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>Verified Vendor Payout Account:</span>
-                </div>
-                <div className="font-mono text-[11px] font-bold text-emerald-900">
-                  GTBank • 0458921044 • ZARA LUXE AND SCENTS
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('/mbite/zara-luxe-lagos')}
-                className="w-full py-3 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 cursor-pointer transition"
-              >
-                <ShoppingBag className="w-4 h-4 text-emerald-400" />
-                <span>Test Live Customer Checkout Demo</span>
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* Targeted Social Commerce Value Props */}
-        <section className="bg-white border-y border-[#E2E8F0] py-14 px-4 sm:px-6">
-          <div className="max-w-7xl mx-auto space-y-8">
-            <div className="text-center max-w-2xl mx-auto space-y-2">
-              <span className="font-mono text-xs font-bold uppercase text-emerald-700">
-                WHY 15,000+ SOCIAL SELLERS SWITCHED TO MBITE
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-                Built for WhatsApp Status, Instagram Bio &amp; TikTok Sellers
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
-                <div className="w-10 h-10 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold">
-                  <CreditCard className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  No Commission on Sales
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Keep 100% of your profits. Buyers transfer directly into your verified bank account without middleman settlement delays or transaction cuts.
-                </p>
-              </div>
-
-              <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
-                <div className="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold">
-                  <Send className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Instant WhatsApp Orders
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Buyers browse your catalog and send formatted orders straight to your WhatsApp chat with item quantities, totals, and delivery addresses pre-filled.
-                </p>
-              </div>
-
-              <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
-                <div className="w-10 h-10 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Verified Payment Accounts
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Add your bank details securely so buyers pay the right account every time, backed by Anti-Fraud Vendor KYC verification.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Live Published Pricing Tiers & FAQ Section */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14 space-y-10">
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <span className="px-2.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-[10px] font-bold uppercase">
-                  LIVE TRANSPARENT VENDOR PRICING (NGN &amp; USD)
-                </span>
-                <h3 className="text-2xl font-extrabold text-slate-900 mt-1">
-                  Simple Monthly Plans for Every Social Seller
-                </h3>
-              </div>
-              <span className="font-mono text-xs text-slate-500">
-                Featured Pro Plan: {formatCurrency(proPlan.monthlyPriceNgn, 'NGN')}/mo (${proPlan.monthlyPriceUsd}/mo)
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {pricingPlans.map((plan) => (
-                <div
-                  key={plan.id}
-                  className={`bg-white rounded-2xl border p-6 space-y-4 flex flex-col justify-between shadow-2xs ${
-                    plan.id === 'Pro'
-                      ? 'border-emerald-500 ring-1 ring-emerald-500/30'
-                      : 'border-[#E2E8F0]'
-                  }`}
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="px-2.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono text-[10px] font-bold uppercase">
-                        {plan.id} Tier
-                      </span>
-                      {plan.id === 'Pro' && (
-                        <span className="px-2 py-0.5 rounded bg-emerald-600 text-white font-mono text-[10px] font-bold">
-                          MOST POPULAR
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="text-lg font-extrabold text-slate-900">{plan.name}</h4>
-                    <div className="font-mono">
-                      <span className="text-2xl font-black text-slate-900">
-                        {formatCurrency(plan.monthlyPriceNgn, 'NGN')}
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        /mo • (${plan.monthlyPriceUsd}/mo)
-                      </span>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        Annual: {formatCurrency(plan.annualPriceNgn, 'NGN')}/yr (${plan.annualPriceUsd}/yr)
-                      </div>
-                    </div>
-
-                    <ul className="space-y-2 text-xs text-slate-700 border-t border-[#E2E8F0] pt-3">
-                      <li className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>
-                          Up to <strong className="font-mono">{plan.maxProductsLimit.toLocaleString()}</strong> Products
-                        </span>
-                      </li>
-                      <li className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>
-                          {plan.featureFlags.customDomainSupport
-                            ? 'Custom Domain Support (.com / .ng)'
-                            : 'Standard mbite.store/[slug] Link'}
-                        </span>
-                      </li>
-                      <li className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>
-                          {plan.featureFlags.analyticsAccess
-                            ? 'Full Sales & Click-Through Analytics'
-                            : 'Basic WhatsApp Order Routing'}
-                        </span>
-                      </li>
-                    </ul>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('/mbite/register')}
-                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs cursor-pointer transition"
-                  >
-                    Start with {plan.name}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Vendor FAQs */}
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <HelpCircle className="w-5 h-5 text-emerald-600" />
-              <h3 className="text-lg font-extrabold text-slate-900">
-                Frequently Asked Questions for Online Vendors
-              </h3>
-            </div>
-
-            <div className="divide-y divide-[#E2E8F0]">
-              {STANDALONE_FAQ_ITEMS.map((item, idx) => {
-                const isOpen = openFaqIdx === idx;
-                return (
-                  <div key={idx} className="py-3.5">
-                    <button
-                      type="button"
-                      onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
-                      className="w-full flex items-center justify-between text-left font-bold text-sm text-slate-900 cursor-pointer"
-                    >
-                      <span>{item.q}</span>
-                      <ChevronDown
-                        className={`w-4 h-4 text-slate-500 transition-transform ${
-                          isOpen ? 'rotate-180' : ''
-                        }`}
-                      />
-                    </button>
-                    {isOpen && (
-                      <p className="mt-2 text-xs sm:text-sm text-slate-600 leading-relaxed">
-                        {item.a}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-      </div>
+      <MbiteLandingPage
+        pricingPlans={pricingPlans}
+        onNavigate={onNavigate}
+      />
     );
   }
 
@@ -2276,59 +2082,61 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // ============================================================================
   if (isRegisterRoute) {
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col">
-        <header className="bg-white border-b border-[#E2E8F0] px-4 sm:px-6 py-3.5">
-          <div className="max-w-4xl mx-auto flex items-center justify-between">
+      <div className="min-h-screen w-full overflow-x-hidden bg-spatial-dots text-[#09090B] flex flex-col">
+        <div className="px-4 sm:px-6 pt-4">
+          <header className="max-w-3xl mx-auto rounded-full bg-white/90 backdrop-blur-md border border-[#E4E4E7] px-4 sm:px-5 py-2.5 shadow-2xs flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => onNavigate('/mbite')}
-              className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 hover:text-slate-900 cursor-pointer"
+              className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-600 hover:text-[#09090B] cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Mbite Home</span>
+              <span>Back to Mbite</span>
             </button>
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-xs text-slate-500">Already have a store?</span>
+            <div className="flex items-center gap-2.5">
+              <span className="font-mono text-[11px] text-zinc-500 hidden sm:inline">
+                Already have a store?
+              </span>
               <button
                 type="button"
                 onClick={() => onNavigate('/mbite/login')}
-                className="px-3 py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-bold text-slate-800 cursor-pointer"
+                className="px-3.5 py-1.5 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-xs font-semibold text-[#09090B] cursor-pointer transition-colors"
               >
                 Sign In
               </button>
             </div>
-          </div>
-        </header>
+          </header>
+        </div>
 
         <main className="max-w-2xl mx-auto w-full px-4 py-10">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs space-y-6">
+          <div className="bg-white rounded-3xl border border-[#E4E4E7] p-6 sm:p-8 shadow-[0_6px_24px_rgba(9,9,11,0.04)] space-y-6">
             {/* Step Progress Indicator */}
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E4E7] pb-4">
               <div>
-                <span className="font-mono text-[11px] font-bold uppercase text-emerald-700">
-                  STEP {regStep} OF 2 • STANDALONE VENDOR ONBOARDING
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#2563EB]">
+                  STEP {regStep} OF 2 · MERCHANT ONBOARDING
                 </span>
-                <h1 className="text-xl font-extrabold text-slate-900 mt-0.5">
+                <h1 className="text-xl font-bold tracking-[-0.02em] text-[#09090B] mt-0.5">
                   {regStep === 1
-                    ? 'Step 1 — Account Credentials & Store Slug'
-                    : 'Step 2 — Anti-Fraud Vendor KYC & Verified Payout Bank'}
+                    ? 'Account Credentials & Store Slug'
+                    : 'Anti-Fraud KYC & Verified Payout Bank'}
                 </h1>
               </div>
-              <div className="flex items-center gap-1.5 font-mono text-xs font-bold">
+              <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold">
                 <span
-                  className={`px-2.5 py-1 rounded ${
+                  className={`px-2.5 py-1 rounded-lg ${
                     regStep === 1
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      ? 'bg-[#09090B] text-white'
+                      : 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'
                   }`}
                 >
                   1. Account
                 </span>
                 <span
-                  className={`px-2.5 py-1 rounded ${
+                  className={`px-2.5 py-1 rounded-lg ${
                     regStep === 2
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-100 text-slate-500'
+                      ? 'bg-[#09090B] text-white'
+                      : 'bg-[#F7F7F5] text-zinc-500 border border-[#E4E4E7]'
                   }`}
                 >
                   2. KYC &amp; Bank
@@ -2347,7 +2155,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               <form onSubmit={handleStep1Continue} className="space-y-4 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Store / Brand Name *
                     </label>
                     <input
@@ -2361,11 +2169,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           setRegSlug(sanitizeMbiteStoreSlug(e.target.value));
                         }
                       }}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Owner Full Name *
                     </label>
                     <input
@@ -2374,14 +2182,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="e.g. Bella Okafor"
                       value={regOwnerName}
                       onChange={(e) => setRegOwnerName(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Email Address *
                     </label>
                     <input
@@ -2390,11 +2198,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="vendor@brand.com"
                       value={regEmail}
                       onChange={(e) => setRegEmail(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       WhatsApp Phone Number *
                     </label>
                     <input
@@ -2403,14 +2211,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="e.g. 0803 123 4567"
                       value={regPhone}
                       onChange={(e) => setRegPhone(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono font-bold text-slate-900"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono font-bold text-[#09090B]"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Account Password *
                     </label>
                     <input
@@ -2419,15 +2227,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="At least 6 characters"
                       value={regPassword}
                       onChange={(e) => setRegPassword(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Store URL Slug *
                     </label>
-                    <div className="flex items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] overflow-hidden">
-                      <span className="px-2.5 py-2.5 bg-slate-100 text-slate-500 font-mono text-[11px] border-r border-[#E2E8F0]">
+                    <div className="flex items-center rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] overflow-hidden">
+                      <span className="px-2.5 py-2.5 bg-[#F4F4F5] text-zinc-500 font-mono text-[11px] border-r border-[#E4E4E7]">
                         mbite.store/
                       </span>
                       <input
@@ -2436,7 +2244,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         placeholder="my-brand"
                         value={regSlug}
                         onChange={(e) => setRegSlug(sanitizeMbiteStoreSlug(e.target.value))}
-                        className="w-full px-2.5 py-2.5 font-mono font-bold text-slate-900 bg-transparent outline-none"
+                        className="w-full px-2.5 py-2.5 font-mono font-bold text-[#09090B] bg-transparent outline-none"
                       />
                     </div>
                   </div>
@@ -2444,7 +2252,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition"
+                  className="w-full py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <span>Continue to Step 2: Anti-Fraud KYC</span>
                   <ArrowRight className="w-4 h-4" />
@@ -2473,13 +2281,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Verification Document Type
                     </label>
                     <select
                       value={regKycType}
                       onChange={(e) => setRegKycType(e.target.value as any)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-bold text-slate-900"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-bold text-[#09090B]"
                     >
                       <option value="BVN">Bank Verification Number (BVN)</option>
                       <option value="NIN">National ID Number (NIN)</option>
@@ -2487,7 +2295,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       {regKycType} Number {regKycMandatory ? '*' : '(Optional)'}
                     </label>
                     <input
@@ -2498,25 +2306,25 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       }
                       value={regKycIdNumber}
                       onChange={(e) => setRegKycIdNumber(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
                     />
                   </div>
                 </div>
 
-                <div className="border-t border-[#E2E8F0] pt-4 space-y-3">
-                  <div className="font-extrabold text-slate-900">
+                <div className="border-t border-[#E4E4E7] pt-4 space-y-3">
+                  <div className="font-extrabold text-[#09090B]">
                     Verified Payout Bank Account (Displayed on Customer Checkouts)
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1">
+                      <label className="block font-bold text-zinc-700 mb-1">
                         Bank Name *
                       </label>
                       <select
                         value={regBankName}
                         onChange={(e) => setRegBankName(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-slate-900"
+                        className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-semibold text-[#09090B]"
                       >
                         {NIGERIAN_BANKS.map((bank) => (
                           <option key={bank} value={bank}>
@@ -2526,7 +2334,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1">
+                      <label className="block font-bold text-zinc-700 mb-1">
                         10-Digit Account Number *
                       </label>
                       <input
@@ -2536,13 +2344,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         placeholder="0123456789"
                         value={regAccountNumber}
                         onChange={(e) => setRegAccountNumber(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                        className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Verified Account Name *
                     </label>
                     <input
@@ -2551,7 +2359,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="e.g. BELLA HAIR STUDIO ENTERPRISE"
                       value={regAccountName}
                       onChange={(e) => setRegAccountName(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900 uppercase"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B] uppercase"
                     />
                   </div>
                 </div>
@@ -2560,15 +2368,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   <button
                     type="button"
                     onClick={() => setRegStep(1)}
-                    className="px-4 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 font-bold cursor-pointer"
+                    className="px-4 py-3 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 font-bold cursor-pointer"
                   >
                     Back
                   </button>
                   <button
                     type="submit"
-                    className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition"
+                    className="flex-1 py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                   >
-                    <ShieldCheck className="w-4 h-4" />
+                    <ShieldCheck className="w-4 h-4 text-[#10B981]" />
                     <span>Complete KYC &amp; Launch Storefront</span>
                   </button>
                 </div>
@@ -2585,68 +2393,73 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // ============================================================================
   if (isLoginRoute) {
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col">
-        <header className="bg-white border-b border-[#E2E8F0] px-4 sm:px-6 py-3.5">
-          <div className="max-w-4xl mx-auto flex items-center justify-between">
+      <div className="min-h-screen w-full overflow-x-hidden bg-spatial-dots text-[#09090B] flex flex-col">
+        <div className="px-4 sm:px-6 pt-4">
+          <header className="max-w-3xl mx-auto rounded-full bg-white/90 backdrop-blur-md border border-[#E4E4E7] px-4 sm:px-5 py-2.5 shadow-2xs flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => onNavigate('/mbite')}
-              className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 hover:text-slate-900 cursor-pointer"
+              className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-600 hover:text-[#09090B] cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Mbite Home</span>
+              <span>Back to Mbite</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigate('/mbite/register')}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+              className="px-4 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer transition-colors"
             >
-              Create Free Store
+              Launch Store
             </button>
-          </div>
-        </header>
+          </header>
+        </div>
 
         <main className="max-w-md mx-auto w-full px-4 py-14">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs space-y-5">
-            <div className="space-y-1">
-              <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                STANDALONE VENDOR PORTAL
-              </span>
-              <h1 className="text-xl font-extrabold text-slate-900">
-                Sign In to Mbite Storefront
+          <div className="bg-white rounded-3xl border border-[#E4E4E7] p-6 sm:p-8 shadow-[0_6px_24px_rgba(9,9,11,0.04)] space-y-5">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-lg bg-[#09090B] text-white font-mono text-[11px] font-bold flex items-center justify-center">
+                  M.
+                </span>
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#2563EB]">
+                  MERCHANT WORKSPACE
+                </span>
+              </div>
+              <h1 className="text-xl font-bold tracking-[-0.02em] text-[#09090B]">
+                Sign in to Mbite
               </h1>
-              <p className="text-xs text-slate-500">
-                Manage your mobile product catalog, verified bank details, and WhatsApp order analytics.
+              <p className="text-xs text-zinc-500 leading-relaxed">
+                Manage your mobile storefront, Escrow Vault payouts, DM checkout links, and verified settlement rails.
               </p>
             </div>
 
             {toastBanner && (
-              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
+              <div className="p-3 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-semibold">
                 {toastBanner}
               </div>
             )}
 
             {loginError && (
-              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-900 text-xs font-bold">
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
                 {loginError}
               </div>
             )}
 
             <form onSubmit={handleVendorLogin} className="space-y-4 text-xs">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Vendor Email *
+                <label className="block font-semibold text-zinc-700 mb-1">
+                  Merchant Email *
                 </label>
                 <input
                   type="email"
                   required
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-medium"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none text-[#09090B] font-medium"
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
+                <label className="block font-semibold text-zinc-700 mb-1">
                   Password *
                 </label>
                 <input
@@ -2654,15 +2467,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   required
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none text-[#09090B]"
                 />
               </div>
 
               <button
                 type="submit"
-                className="w-full py-3 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-extrabold text-xs sm:text-sm cursor-pointer transition"
+                className="w-full py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs sm:text-sm cursor-pointer transition-colors"
               >
-                Sign In to Vendor Cockpit
+                Sign In to Workspace
               </button>
             </form>
           </div>
@@ -2676,467 +2489,119 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // ============================================================================
   if (isDashboardRoute) {
     const activePlanTier = activeVendor.planTier || 'Pro';
+    const activeWalletSummary = computeVendorEscrowWalletSummary({
+      vendorSlug: activeVendor.storeSlug,
+      orders,
+      payoutRequests,
+    });
+    const activeCustomDomainConfig =
+      customDomainsBySlug[activeVendor.storeSlug] ||
+      createDefaultCustomDomainConfig(activeVendor.customDomainRequest?.domain);
 
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col">
-        {isImpersonatingStore && (
-          <div className="bg-amber-500 text-slate-950 px-4 py-2 text-xs font-extrabold flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <UserCheck className="w-4 h-4" />
-              <span>
-                SUPER ADMIN IMPERSONATION MODE: Viewing merchant cockpit for{' '}
-                <strong>{activeVendor.storeName}</strong> (mbite.store/{activeVendor.storeSlug})
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setIsImpersonatingStore(false);
-                onNavigate('/app/admin/mbite/stores');
-              }}
-              className="px-3 py-1 rounded-lg bg-slate-950 text-white font-mono text-[11px] font-bold cursor-pointer"
-            >
-              Exit Impersonation → Super Admin Tower
-            </button>
-          </div>
-        )}
-
-        {/* Top Cockpit Header */}
-        <header className="sticky top-0 z-30 bg-[#0F172A] text-white border-b border-slate-800 px-4 sm:px-6 py-3">
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div
-                onClick={() => onNavigate('/mbite')}
-                className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center font-black text-white cursor-pointer shrink-0"
-              >
-                <Store className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-extrabold text-sm sm:text-base text-white">
-                    {activeVendor.storeName}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
-                    KYC {activeVendor.kycStatus.toUpperCase()} ({activeVendor.kycVerificationType})
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 font-mono text-[10px] font-bold uppercase">
-                    {activePlanTier} Plan
-                  </span>
-                </div>
-                <div className="font-mono text-[11px] text-emerald-400">
-                  https://mbite.store/{activeVendor.storeSlug}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowUpgradeModal(true)}
-                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Upgrade / Plans</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('/app/admin/mbite/stores')}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-mono font-bold cursor-pointer"
-              >
-                Super Admin
-              </button>
-
-              <button
-                type="button"
-                onClick={() => copyStoreUrl(activeVendor.storeSlug)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-mono font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {copiedStoreUrl ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Copied Store Link!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Copy Link</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate(`/mbite/${activeVendor.storeSlug}`)}
-                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open Public Storefront</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleVendorSignOut}
-                className="px-3 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-700/60 text-rose-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Sub-navigation Tabs */}
-          <div className="max-w-7xl mx-auto pt-3 mt-3 border-t border-slate-800 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/analytics')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'analytics'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>Sales &amp; Order Analytics</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/orders')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'orders'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <ClipboardList className="w-3.5 h-3.5" />
-              <span>Orders &amp; Cart Recovery</span>
-              {pendingRecoveryCount > 0 && (
-                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-extrabold">
-                  {pendingRecoveryCount}
-                </span>
-              )}
-              {unreadOrderChatsCount > 0 && (
-                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-emerald-400 text-slate-950 font-extrabold">
-                  {unreadOrderChatsCount} chat
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/products')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'products'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Package className="w-3.5 h-3.5" />
-              <span>Catalog &amp; Inventory Manager ({vendorProducts.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/payments')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'payments'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Landmark className="w-3.5 h-3.5" />
-              <span>Payment Account Settings</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/settings')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'settings'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Coins className="w-3.5 h-3.5" />
-              <span>Currency &amp; Crypto</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/delivery')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'delivery'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Truck className="w-3.5 h-3.5" />
-              <span>Delivery Zones</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/marketing')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'marketing'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Megaphone className="w-3.5 h-3.5" />
-              <span>Marketing &amp; Coupons</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/app/dashboard/social')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'social'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>Social Sync &amp; DMs</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/customers')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'customers'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>Customers CRM</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/app/dashboard/settings/branding')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'branding'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Palette className="w-3.5 h-3.5" />
-              <span>Branding &amp; UI</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/settings/escrow')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'escrow'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Escrow Protection</span>
-              {vendorAnalytics.escrowHeldCount > 0 && (
-                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-indigo-400 text-slate-950 font-extrabold">
-                  {vendorAnalytics.escrowHeldCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/mbite/dashboard/support')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
-                dashboardTab === 'support'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <Headphones className="w-3.5 h-3.5" />
-              <span>Support &amp; Help</span>
-              {vendorSupportCounts.activeCount > 0 && (
-                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-extrabold">
-                  {vendorSupportCounts.activeCount}
-                </span>
-              )}
-            </button>
-          </div>
-        </header>
-
-        <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6 pb-24">
+      <>
+        <MbiteDashboardWorkspaceShell
+          vendor={activeVendor}
+          activeTab={dashboardTab}
+          activeTeamRole={activeTeamRole}
+          isImpersonatingStore={isImpersonatingStore}
+          productsCount={vendorProducts.length}
+          pendingOrdersCount={pendingRecoveryCount}
+          unreadChatsCount={unreadOrderChatsCount}
+          escrowHeldCount={vendorAnalytics.escrowHeldCount}
+          availableWalletBalance={activeWalletSummary.availableForWithdrawal}
+          activeSupportCount={vendorSupportCounts.activeCount}
+          copiedStoreUrl={copiedStoreUrl}
+          onNavigate={onNavigate}
+          onExitImpersonation={() => {
+            setIsImpersonatingStore(false);
+            onNavigate('/app/admin/mbite/stores');
+          }}
+          onCopyStoreUrl={() => copyStoreUrl(activeVendor.storeSlug)}
+          onOpenUpgradeModal={() => setShowUpgradeModal(true)}
+          onSignOut={handleVendorSignOut}
+        >
           {toastBanner && (
-            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between">
+            <div className="p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-semibold flex items-center justify-between gap-3">
               <span>{toastBanner}</span>
               <button
                 type="button"
                 onClick={() => setToastBanner(null)}
-                className="font-mono text-emerald-800"
+                className="font-mono text-[#059669] hover:text-[#064E3B] cursor-pointer px-1"
               >
                 ✕
               </button>
             </div>
           )}
 
-          {/* Always Show the 4 Core Analytics Cards at the top of Analytics or Overview */}
-          {dashboardTab === 'analytics' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-slate-500">
-                    Total Sales Amount
-                  </span>
-                  <div className="font-mono text-2xl font-black text-slate-900 tabular-nums">
-                    {formatCurrency(vendorAnalytics.totalSalesAmount, activeVendor.currency)}
-                  </div>
-                  <span className="text-[11px] text-emerald-700 font-semibold block">
-                    ✓ Settled directly to {activeVendor.bankDetails.bankName}
-                  </span>
+          {/* Active RBAC Route Guard (enforced for restricted team roles on disallowed tabs) */}
+          {(() => {
+            const accessCheck = canRoleAccessMbiteTab(activeTeamRole, dashboardTab);
+            if (accessCheck.allowed || dashboardTab === 'team') return null;
+            return (
+              <div
+                data-testid="mbite-rbac-route-guard"
+                className="bg-white rounded-2xl border border-[#E4E4E7] p-8 text-center max-w-xl mx-auto space-y-4"
+              >
+                <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+                  <Lock className="w-5 h-5" />
                 </div>
-
-                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-slate-500">
-                    Pending Sales Transactions
-                  </span>
-                  <div className="font-mono text-2xl font-black text-amber-600 tabular-nums">
-                    {vendorAnalytics.pendingSalesTransactions}
-                  </div>
-                  <span className="text-[11px] text-slate-500 block">
-                    WhatsApp orders awaiting transfer confirmation
-                  </span>
+                <div className="font-mono text-[11px] font-semibold text-amber-800">
+                  Role Restricted · {MBITE_TEAM_ROLE_PERMISSIONS[activeTeamRole].label}
                 </div>
-
-                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-slate-500">
-                    Pending Customer Payments
-                  </span>
-                  <div className="font-mono text-2xl font-black text-rose-600 tabular-nums">
-                    {formatCurrency(vendorAnalytics.pendingCustomerPayments, activeVendor.currency)}
-                  </div>
-                  <span className="text-[11px] text-slate-500 block">
-                    Expected bank transfer inflow from buyers
-                  </span>
-                </div>
-
-                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-slate-500">
-                    Storefront Click-Throughs
-                  </span>
-                  <div className="font-mono text-2xl font-black text-blue-600 tabular-nums">
-                    {vendorAnalytics.storefrontClickThroughs.toLocaleString()}
-                  </div>
-                  <span className="text-[11px] text-slate-500 block">
-                    Bio link &amp; WhatsApp status visits
-                  </span>
+                <h2 className="text-base font-bold tracking-[-0.02em] text-[#09090B]">
+                  Access Restricted for Your Team Role
+                </h2>
+                <p className="text-xs text-zinc-600 leading-relaxed">
+                  {accessCheck.reason}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/app/dashboard/orders')}
+                    className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Go to Orders &amp; Buyer Chats
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTeamRole('owner')}
+                    className="px-4 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/60 text-[#09090B] text-xs font-semibold cursor-pointer"
+                  >
+                    Switch Role to Store Owner
+                  </button>
                 </div>
               </div>
+            );
+          })()}
 
-              {/* Recent WhatsApp Orders Table */}
-              <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-extrabold text-slate-900">
-                      Recent WhatsApp Storefront Orders ({vendorOrders.length})
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Confirm incoming bank transfers to move orders from Pending Customer Payments to Total Sales.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
-                        <th className="py-2.5 px-4">Order Ref</th>
-                        <th className="py-2.5 px-4">Customer</th>
-                        <th className="py-2.5 px-4">Delivery Address</th>
-                        <th className="py-2.5 px-4 text-right">Order Amount</th>
-                        <th className="py-2.5 px-4 text-center">Payment Status</th>
-                        <th className="py-2.5 px-4 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
-                      {vendorOrders.map((ord) => (
-                        <tr key={ord.id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-800">
-                            #{ord.orderRef}
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-slate-900">{ord.buyerName}</div>
-                            <div className="font-mono text-[11px] text-slate-500">
-                              {ord.buyerPhone}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-slate-600 max-w-xs truncate">
-                            {ord.deliveryAddress}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono font-extrabold text-slate-900">
-                            {formatCurrency(ord.totalAmount, ord.currency || activeVendor.currency)}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <span
-                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
-                                ord.paymentStatus === 'paid'
-                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
-                              }`}
-                            >
-                              {ord.paymentStatus === 'paid' ? 'PAID' : 'PENDING PAYMENT'}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <div className="inline-flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenVendorOrderChat(ord.id)}
-                                className={`px-2.5 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                                  ord.unreadByVendor
-                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                                    : 'border-[#E2E8F0] bg-white hover:bg-slate-100 text-slate-700'
-                                }`}
-                              >
-                                <MessageSquare className="w-3 h-3 text-emerald-600" />
-                                <span>
-                                  Chat ({ord.orderMessages?.length || 0})
-                                  {ord.unreadByVendor ? ' · New' : ''}
-                                </span>
-                              </button>
-                              {ord.paymentStatus !== 'paid' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleMarkOrderPaid(ord.id)}
-                                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer whitespace-nowrap"
-                                >
-                                  Mark Payment Received
-                                </button>
-                              ) : (
-                                <span className="font-mono text-[11px] text-slate-400">
-                                  Verified
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* TAB 1: OVERVIEW & ESCROW TREASURY (/mbite/dashboard/analytics) */}
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'analytics' && (
+              <MbiteDashboardOverviewTab
+                vendor={activeVendor}
+                orders={vendorOrders}
+                products={vendorProducts}
+                walletSummary={activeWalletSummary}
+                customDomainConfig={activeCustomDomainConfig}
+                clickThroughs={vendorAnalytics.storefrontClickThroughs}
+                onNavigate={onNavigate}
+                onOpenOrderChat={handleOpenVendorOrderChat}
+                onMarkOrderPaid={handleMarkOrderPaid}
+              />
+            )}
 
           {/* TAB 2: CATALOG & INVENTORY MANAGER (/mbite/dashboard/products) */}
-          {dashboardTab === 'products' && (
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'products' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Left 5 Cols: Add / Edit Product Form */}
               <form
                 onSubmit={handleSaveProductCrud}
-                className="lg:col-span-5 bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 text-xs"
+                className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 text-xs"
               >
-                <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-                  <h2 className="text-sm font-extrabold text-slate-900">
+                <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
+                  <h2 className="text-sm font-extrabold text-[#09090B]">
                     {editingProductId ? 'Edit Product in Catalog' : 'Add New Product to Storefront'}
                   </h2>
                   {editingProductId && (
@@ -3156,66 +2621,66 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Product Name *</label>
+                  <label className="block font-bold text-zinc-700 mb-1">Product Name *</label>
                   <input
                     type="text"
                     required
                     placeholder="e.g. Oud Mood Elixir 100ml"
                     value={prodName}
                     onChange={(e) => setProdName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">Category</label>
+                    <label className="block font-bold text-zinc-700 mb-1">Category</label>
                     <input
                       type="text"
                       value={prodCategory}
                       onChange={(e) => setProdCategory(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-900"
+                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B]"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">SKU Code</label>
+                    <label className="block font-bold text-zinc-700 mb-1">SKU Code</label>
                     <input
                       type="text"
                       placeholder="ZARA-007"
                       value={prodSku}
                       onChange={(e) => setProdSku(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-slate-900"
+                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-[#09090B]"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">Price (₦) *</label>
+                    <label className="block font-bold text-zinc-700 mb-1">Price (₦) *</label>
                     <input
                       type="number"
                       required
                       min="1"
                       value={prodPrice}
                       onChange={(e) => setProdPrice(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">Available Stock *</label>
+                    <label className="block font-bold text-zinc-700 mb-1">Available Stock *</label>
                     <input
                       type="number"
                       required
                       min="0"
                       value={prodStock}
                       onChange={(e) => setProdStock(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
+                  <label className="block font-bold text-zinc-700 mb-1">
                     Short Product Description
                   </label>
                   <input
@@ -3223,12 +2688,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     placeholder="Key highlights, sizes or scent notes"
                     value={prodDesc}
                     onChange={(e) => setProdDesc(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-900"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B]"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
+                  <label className="block font-bold text-zinc-700 mb-1">
                     Compressed Product Photo (Max 800px)
                   </label>
                   <ProductImageUpload
@@ -3248,12 +2713,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               </form>
 
               {/* Right 7 Cols: Product Catalog CRUD Table */}
-              <div className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
-                  <h2 className="text-sm font-extrabold text-slate-900">
+              <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+                  <h2 className="text-sm font-extrabold text-[#09090B]">
                     Storefront Products ({vendorProducts.length})
                   </h2>
-                  <span className="font-mono text-xs text-slate-500">
+                  <span className="font-mono text-xs text-zinc-500">
                     mbite.store/{activeVendor.storeSlug}
                   </span>
                 </div>
@@ -3261,38 +2726,38 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                      <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
                         <th className="py-2.5 px-4">Product</th>
                         <th className="py-2.5 px-4 text-right">Price</th>
                         <th className="py-2.5 px-4 text-center">Stock Status</th>
                         <th className="py-2.5 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
+                    <tbody className="divide-y divide-[#E4E4E7]">
                       {vendorProducts.map((prod) => (
-                        <tr key={prod.id} className="hover:bg-slate-50">
+                        <tr key={prod.id} className="hover:bg-[#F7F7F5]">
                           <td className="py-3 px-4">
                             <div className="flex items-center gap-2.5">
                               {prod.imageUrl ? (
                                 <img
                                   src={prod.imageUrl}
                                   alt={prod.name}
-                                  className="w-10 h-10 rounded-lg object-cover border border-[#E2E8F0] shrink-0"
+                                  className="w-10 h-10 rounded-lg object-cover border border-[#E4E4E7] shrink-0"
                                 />
                               ) : (
-                                <div className="w-10 h-10 rounded-lg bg-slate-100 border border-[#E2E8F0] flex items-center justify-center font-mono text-[10px] text-slate-400 shrink-0">
+                                <div className="w-10 h-10 rounded-lg bg-[#F4F4F5] border border-[#E4E4E7] flex items-center justify-center font-mono text-[10px] text-zinc-400 shrink-0">
                                   IMG
                                 </div>
                               )}
                               <div className="min-w-0">
-                                <div className="font-bold text-slate-900 truncate">{prod.name}</div>
-                                <div className="text-[11px] text-slate-500 font-mono">
+                                <div className="font-bold text-[#09090B] truncate">{prod.name}</div>
+                                <div className="text-[11px] text-zinc-500 font-mono">
                                   {prod.sku} • {prod.category}
                                 </div>
                               </div>
                             </div>
                           </td>
-                          <td className="py-3 px-4 text-right font-mono font-extrabold text-slate-900">
+                          <td className="py-3 px-4 text-right font-mono font-extrabold text-[#09090B]">
                             {formatCurrency(prod.price, activeVendor.currency)}
                           </td>
                           <td className="py-3 px-4 text-center">
@@ -3302,7 +2767,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                               className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase cursor-pointer ${
                                 prod.inStock && prod.stock > 0
                                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  : 'bg-slate-100 text-slate-500 border border-slate-200'
+                                  : 'bg-[#F4F4F5] text-zinc-500 border border-[#E4E4E7]'
                               }`}
                             >
                               {prod.inStock && prod.stock > 0
@@ -3316,7 +2781,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                 type="button"
                                 onClick={() => handleStartEditProduct(prod)}
                                 aria-label={`Edit ${prod.name}`}
-                                className="p-1.5 rounded-lg border border-[#E2E8F0] hover:bg-slate-100 text-slate-700 cursor-pointer"
+                                className="p-1.5 rounded-lg border border-[#E4E4E7] hover:bg-[#F4F4F5] text-zinc-700 cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -3340,14 +2805,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           )}
 
           {/* TAB 3: PAYMENT ACCOUNT SETTINGS (/mbite/dashboard/payments) */}
-          {dashboardTab === 'payments' && (
-            <div className="max-w-2xl bg-white rounded-xl border border-[#E2E8F0] p-6 space-y-5 text-xs">
-              <div className="border-b border-[#E2E8F0] pb-3 flex items-center justify-between">
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'payments' && (
+            <div className="max-w-2xl bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-6 space-y-5 text-xs">
+              <div className="border-b border-[#E4E4E7] pb-3 flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-extrabold text-slate-900">
+                  <h2 className="text-base font-extrabold text-[#09090B]">
                     Verified Payout Bank Account Settings
                   </h2>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-zinc-500">
                     Displayed automatically on customer checkout summaries and 1-click WhatsApp order payloads.
                   </p>
                 </div>
@@ -3358,11 +2824,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
               <form onSubmit={handleSavePaymentAccountSettings} className="space-y-4">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Bank Name *</label>
+                  <label className="block font-bold text-zinc-700 mb-1">Bank Name *</label>
                   <select
                     value={payBankName}
                     onChange={(e) => setPayBankName(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-slate-900"
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-semibold text-[#09090B]"
                   >
                     {NIGERIAN_BANKS.map((bank) => (
                       <option key={bank} value={bank}>
@@ -3374,7 +2840,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Account Number (10 Digits) *
                     </label>
                     <input
@@ -3383,11 +2849,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       maxLength={10}
                       value={payAccNumber}
                       onChange={(e) => setPayAccNumber(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Account Name *
                     </label>
                     <input
@@ -3395,13 +2861,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       required
                       value={payAccName}
                       onChange={(e) => setPayAccName(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900 uppercase"
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B] uppercase"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
+                  <label className="block font-bold text-zinc-700 mb-1">
                     WhatsApp Order Receiving Number *
                   </label>
                   <input
@@ -3409,13 +2875,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     required
                     value={payWhatsapp}
                     onChange={(e) => setPayWhatsapp(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-extrabold cursor-pointer transition"
+                  className="px-5 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-extrabold cursor-pointer transition"
                 >
                   Save Payment Account Settings
                 </button>
@@ -3430,13 +2896,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
             >
               {/* Left 4 Cols: Ticket List & New Ticket Button */}
-              <div className="lg:col-span-4 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs">
-                <div className="p-4 border-b border-[#E2E8F0] flex items-center justify-between gap-2">
+              <div className="lg:col-span-4 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden shadow-2xs">
+                <div className="p-4 border-b border-[#E4E4E7] flex items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-sm font-extrabold text-slate-900">
+                    <h2 className="text-sm font-extrabold text-[#09090B]">
                       Support &amp; Help Center
                     </h2>
-                    <p className="text-[11px] text-slate-500 font-mono">
+                    <p className="text-[11px] text-zinc-500 font-mono">
                       Direct line to Mbite Super Admin Team
                     </p>
                   </div>
@@ -3450,14 +2916,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   </button>
                 </div>
 
-                <div className="divide-y divide-[#E2E8F0] max-h-[540px] overflow-y-auto">
+                <div className="divide-y divide-[#E4E4E7] max-h-[540px] overflow-y-auto">
                   {vendorSupportTickets.length === 0 ? (
                     <div className="p-8 text-center space-y-2">
-                      <MessageSquare className="w-7 h-7 text-slate-300 mx-auto" />
-                      <div className="text-xs font-bold text-slate-700">
+                      <MessageSquare className="w-7 h-7 text-zinc-300 mx-auto" />
+                      <div className="text-xs font-bold text-zinc-700">
                         No support chats yet
                       </div>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-zinc-500">
                         Start a conversation with our team anytime.
                       </p>
                     </div>
@@ -3473,7 +2939,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           className={`w-full text-left p-4 space-y-1.5 transition cursor-pointer ${
                             isSelected
                               ? 'bg-emerald-50/50 border-l-4 border-l-emerald-600'
-                              : 'hover:bg-slate-50'
+                              : 'hover:bg-[#F7F7F5]'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -3484,10 +2950,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                   title="New reply from Mbite Support"
                                 />
                               )}
-                              <span className="font-mono text-[11px] font-bold text-slate-500">
+                              <span className="font-mono text-[11px] font-bold text-zinc-500">
                                 #{ticket.ticketRef}
                               </span>
-                              <span className="font-mono text-[10px] text-slate-400 truncate">
+                              <span className="font-mono text-[10px] text-zinc-400 truncate">
                                 • {ticket.category}
                               </span>
                             </div>
@@ -3503,13 +2969,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                               {ticket.status}
                             </span>
                           </div>
-                          <div className="text-xs font-extrabold text-slate-900 line-clamp-1">
+                          <div className="text-xs font-extrabold text-[#09090B] line-clamp-1">
                             {ticket.subject}
                           </div>
-                          <div className="text-[11px] text-slate-500 line-clamp-1">
+                          <div className="text-[11px] text-zinc-500 line-clamp-1">
                             {lastMsg?.body}
                           </div>
-                          <div className="font-mono text-[10px] text-slate-400">
+                          <div className="font-mono text-[10px] text-zinc-400">
                             Updated {ticket.updatedAt}
                           </div>
                         </button>
@@ -3524,14 +2990,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 {showNewTicketForm || !activeMerchantTicket ? (
                   <form
                     onSubmit={handleCreateSupportTicket}
-                    className="bg-white rounded-xl border border-[#E2E8F0] p-6 space-y-4 shadow-2xs text-xs"
+                    className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-6 space-y-4 shadow-2xs text-xs"
                   >
-                    <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+                    <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
                       <div>
                         <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
                           MBITE MERCHANT HELP DESK
                         </span>
-                        <h3 className="text-base font-extrabold text-slate-900">
+                        <h3 className="text-base font-extrabold text-[#09090B]">
                           Start a New Support Request
                         </h3>
                       </div>
@@ -3539,7 +3005,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowNewTicketForm(false)}
-                          className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                          className="text-xs font-bold text-zinc-500 hover:text-zinc-800 cursor-pointer"
                         >
                           Back to Active Thread
                         </button>
@@ -3548,7 +3014,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block font-bold text-slate-700 mb-1">
+                        <label className="block font-bold text-zinc-700 mb-1">
                           Topic / Subject *
                         </label>
                         <input
@@ -3557,18 +3023,18 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           placeholder="e.g. Custom domain DNS check or payout question"
                           value={newTicketSubject}
                           onChange={(e) => setNewTicketSubject(e.target.value)}
-                          className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                          className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
                         />
                       </div>
 
                       <div>
-                        <label className="block font-bold text-slate-700 mb-1">Category</label>
+                        <label className="block font-bold text-zinc-700 mb-1">Category</label>
                         <select
                           value={newTicketCategory}
                           onChange={(e) =>
                             setNewTicketCategory(e.target.value as MbiteSupportCategory)
                           }
-                          className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-bold text-slate-900"
+                          className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-bold text-[#09090B]"
                         >
                           <option value="General Help">General Help</option>
                           <option value="Payout & Bank">Payout &amp; Bank</option>
@@ -3580,7 +3046,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </div>
 
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1">
+                      <label className="block font-bold text-zinc-700 mb-1">
                         How can the Mbite team help you? *
                       </label>
                       <textarea
@@ -3589,12 +3055,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         placeholder="Describe your question or issue clearly..."
                         value={newTicketMessage}
                         onChange={(e) => setNewTicketMessage(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                        className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
                       />
                     </div>
 
                     <div className="flex items-center justify-between pt-2">
-                      <span className="font-mono text-[11px] text-slate-500">
+                      <span className="font-mono text-[11px] text-zinc-500">
                         Store: mbite.store/{activeVendor.storeSlug} • {activePlanTier} Plan
                       </span>
                       <button
@@ -3607,15 +3073,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </div>
                   </form>
                 ) : (
-                  <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs flex flex-col">
+                  <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden shadow-2xs flex flex-col">
                     {/* Ticket Conversation Header */}
-                    <div className="p-4 sm:p-5 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+                    <div className="p-4 sm:p-5 bg-[#F7F7F5] border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#0F172A] text-white">
+                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#09090B] text-white">
                             #{activeMerchantTicket.ticketRef}
                           </span>
-                          <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200/80 text-slate-700">
+                          <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-zinc-200/80 text-zinc-700">
                             {activeMerchantTicket.category}
                           </span>
                           <span
@@ -3630,7 +3096,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                             {activeMerchantTicket.status}
                           </span>
                         </div>
-                        <h3 className="text-base font-extrabold text-slate-900">
+                        <h3 className="text-base font-extrabold text-[#09090B]">
                           {activeMerchantTicket.subject}
                         </h3>
                       </div>
@@ -3639,7 +3105,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         <button
                           type="button"
                           onClick={() => onNavigate('/app/admin/support')}
-                          className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-mono font-bold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 text-[11px] font-mono font-bold cursor-pointer"
                           title="Inspect Super Admin Inbox View"
                         >
                           Super Admin Inbox →
@@ -3648,7 +3114,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </div>
 
                     {/* Message Feed */}
-                    <div className="p-5 space-y-4 bg-[#F8FAFC]/60 min-h-[300px] max-h-[420px] overflow-y-auto">
+                    <div className="p-5 space-y-4 bg-[#F7F7F5]/60 min-h-[300px] max-h-[420px] overflow-y-auto">
                       {activeMerchantTicket.messages.map((msg) => {
                         const isMerchant = msg.senderRole === 'merchant';
                         return (
@@ -3659,8 +3125,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                             <div
                               className={`max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed shadow-2xs border ${
                                 isMerchant
-                                  ? 'bg-[#0F172A] text-white border-slate-800'
-                                  : 'bg-white text-slate-800 border-[#E2E8F0]'
+                                  ? 'bg-[#09090B] text-white border-zinc-800'
+                                  : 'bg-white text-zinc-800 border-[#E4E4E7]'
                               }`}
                             >
                               <div
@@ -3682,7 +3148,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     {/* Merchant Instant Message Input */}
                     <form
                       onSubmit={handleSendMerchantReply}
-                      className="p-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row gap-3"
+                      className="p-4 bg-white border-t border-[#E4E4E7] flex flex-col sm:flex-row gap-3"
                     >
                       <input
                         type="text"
@@ -3690,7 +3156,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         placeholder="Type your reply to the Mbite support team..."
                         value={merchantReplyText}
                         onChange={(e) => setMerchantReplyText(e.target.value)}
-                        className="flex-1 px-4 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900 font-medium"
+                        className="flex-1 px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B] font-medium"
                       />
                       <button
                         type="submit"
@@ -3711,63 +3177,63 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           {dashboardTab === 'orders' && (
             <section aria-label="Orders and WhatsApp Cart Recovery" className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-slate-500">
+                <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-zinc-500">
                     Total Initiated Orders
                   </span>
-                  <div className="font-mono text-2xl font-black text-slate-900 tabular-nums">
+                  <div className="font-mono text-2xl font-black text-[#09090B] tabular-nums">
                     {vendorOrders.length}
                   </div>
-                  <span className="text-[11px] text-slate-500 block">
+                  <span className="text-[11px] text-zinc-500 block">
                     Logged across WhatsApp storefront checkouts
                   </span>
                 </div>
 
-                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-slate-500">
+                <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-zinc-500">
                     Pending WhatsApp Transfers
                   </span>
                   <div className="font-mono text-2xl font-black text-amber-600 tabular-nums">
                     {pendingRecoveryCount}
                   </div>
-                  <span className="text-[11px] text-slate-500 block">
+                  <span className="text-[11px] text-zinc-500 block">
                     Abandoned / awaiting buyer transfer proof
                   </span>
                 </div>
 
-                <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-slate-500">
+                <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-zinc-500">
                     Recoverable Order Value
                   </span>
                   <div className="font-mono text-2xl font-black text-emerald-700 tabular-nums">
                     {formatCurrency(vendorAnalytics.pendingCustomerPayments, activeVendor.currency)}
                   </div>
-                  <span className="text-[11px] text-slate-500 block">
+                  <span className="text-[11px] text-zinc-500 block">
                     Ready for 1-click WhatsApp follow-up
                   </span>
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+              <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-extrabold text-slate-900">
+                    <h2 className="text-sm font-extrabold text-[#09090B]">
                       Orders &amp; Automated WhatsApp Cart Recovery
                     </h2>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-zinc-500">
                       Every WhatsApp checkout is logged as <span className="font-mono font-bold text-amber-700">Pending WhatsApp Transfer</span> until verified. Follow up in 1 click to recover abandoned bags.
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={orderRecoverySearch}
                         onChange={(e) => setOrderRecoverySearch(e.target.value)}
                         placeholder="Search ref, buyer, phone..."
-                        className="pl-8 pr-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                        className="pl-8 pr-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
                       />
                     </div>
                     {(['all', 'pending', 'escrow_held', 'paid', 'chats'] as const).map((filterKey) => (
@@ -3777,8 +3243,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         onClick={() => setOrderRecoveryFilter(filterKey)}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition whitespace-nowrap ${
                           orderRecoveryFilter === filterKey
-                            ? 'bg-[#0F172A] text-white'
-                            : 'bg-[#F8FAFC] border border-[#E2E8F0] text-slate-700 hover:bg-slate-100'
+                            ? 'bg-[#09090B] text-white'
+                            : 'bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 hover:bg-[#F4F4F5]'
                         }`}
                       >
                         {filterKey === 'all'
@@ -3798,7 +3264,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                      <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
                         <th className="py-2.5 px-4">Order Ref</th>
                         <th className="py-2.5 px-4">Customer</th>
                         <th className="py-2.5 px-4">Items &amp; Channel</th>
@@ -3807,10 +3273,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         <th className="py-2.5 px-4 text-right">Recovery &amp; Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
+                    <tbody className="divide-y divide-[#E4E4E7]">
                       {filteredVendorOrders.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-10 text-center text-xs text-slate-500">
+                          <td colSpan={6} className="py-10 text-center text-xs text-zinc-500">
                             No orders match the current filter.
                           </td>
                         </tr>
@@ -3837,8 +3303,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           const isDispatchFormOpen = inlineDispatchOrderId === ord.id;
                           return (
                             <React.Fragment key={ord.id}>
-                              <tr className="hover:bg-slate-50">
-                                <td className="py-3 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">
+                              <tr className="hover:bg-[#F7F7F5]">
+                                <td className="py-3 px-4 font-mono font-bold text-[#09090B] whitespace-nowrap">
                                   <div>#{ord.orderRef}</div>
                                   {ord.reminderSentAt && (
                                     <div className="text-[10px] text-emerald-700 flex items-center gap-1 mt-0.5">
@@ -3862,16 +3328,16 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                   )}
                                 </td>
                                 <td className="py-3 px-4">
-                                  <div className="font-bold text-slate-900">{ord.buyerName}</div>
-                                  <div className="font-mono text-[11px] text-slate-500">
+                                  <div className="font-bold text-[#09090B]">{ord.buyerName}</div>
+                                  <div className="font-mono text-[11px] text-zinc-500">
                                     {ord.buyerPhone}
                                   </div>
                                 </td>
-                                <td className="py-3 px-4 text-slate-600">
-                                  <div className="font-medium text-slate-800 line-clamp-1">
+                                <td className="py-3 px-4 text-zinc-600">
+                                  <div className="font-medium text-zinc-800 line-clamp-1">
                                     {ord.items.map((i) => `${i.product.name} (x${i.quantity})`).join(', ')}
                                   </div>
-                                  <div className="font-mono text-[10px] text-slate-500 mt-0.5">
+                                  <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
                                     {ord.paymentMethod || 'Direct Bank Transfer'}
                                     {ord.deliveryZoneName ? ` • ${ord.deliveryZoneName}` : ''}
                                     {ord.couponCode ? ` • Promo: ${ord.couponCode}` : ''}
@@ -3887,7 +3353,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                     </div>
                                   )}
                                 </td>
-                                <td className="py-3 px-4 text-right font-mono font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
+                                <td className="py-3 px-4 text-right font-mono font-extrabold text-[#09090B] tabular-nums whitespace-nowrap">
                                   {formatCurrency(ord.totalAmount, orderCurrency)}
                                 </td>
                                 <td className="py-3 px-4 text-center whitespace-nowrap">
@@ -3898,7 +3364,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         : isEscrowFrozen
                                         ? 'bg-rose-50 text-rose-800 border-rose-200'
                                         : isEscrowRefunded
-                                        ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                        ? 'bg-[#F4F4F5] text-zinc-700 border-zinc-300'
                                         : isEscrowHeld
                                         ? 'bg-amber-50 text-amber-800 border-amber-300'
                                         : 'bg-amber-50 text-amber-800 border-amber-200'
@@ -3928,7 +3394,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                       className={`px-2.5 py-1.5 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
                                         ord.unreadByVendor
                                           ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
-                                          : 'border-[#E2E8F0] bg-white hover:bg-slate-100 text-slate-800'
+                                          : 'border-[#E4E4E7] bg-white hover:bg-[#F4F4F5] text-zinc-800'
                                       }`}
                                     >
                                       <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
@@ -3992,7 +3458,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => handleMarkOrderPaid(ord.id)}
-                                          className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-100 text-slate-700 font-bold text-[11px] cursor-pointer"
+                                          className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F4F4F5] text-zinc-700 font-bold text-[11px] cursor-pointer"
                                         >
                                           Mark Paid
                                         </button>
@@ -4007,7 +3473,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                 </td>
                               </tr>
                               {isDispatchFormOpen && (
-                                <tr className="bg-indigo-50/40 border-b border-[#E2E8F0]">
+                                <tr className="bg-indigo-50/40 border-b border-[#E4E4E7]">
                                   <td colSpan={6} className="px-4 py-3">
                                     <form
                                       onSubmit={(e) => {
@@ -4034,7 +3500,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           value={inlineCourierInput}
                                           onChange={(e) => setInlineCourierInput(e.target.value)}
                                           placeholder="e.g. GIG Logistics / DHL"
-                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white text-slate-900"
+                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-[#09090B]"
                                         />
                                       </div>
                                       <div className="min-w-[180px] flex-1">
@@ -4047,7 +3513,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           value={inlineWaybillInput}
                                           onChange={(e) => setInlineWaybillInput(e.target.value)}
                                           placeholder="e.g. GIG-LAG-992014"
-                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
                                         />
                                       </div>
                                       <div className="min-w-[170px] flex-1">
@@ -4059,19 +3525,19 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           value={inlineReceiptInput}
                                           onChange={(e) => setInlineReceiptInput(e.target.value)}
                                           placeholder="e.g. RCP-DISPATCH-894"
-                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
                                         />
                                       </div>
                                       <button
                                         type="submit"
-                                        className="px-3.5 py-1.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white font-bold cursor-pointer"
+                                        className="px-3.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white font-bold cursor-pointer"
                                       >
                                         Save &amp; Notify Buyer
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setInlineDispatchOrderId(null)}
-                                        className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white text-slate-600 font-bold cursor-pointer"
+                                        className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-zinc-600 font-bold cursor-pointer"
                                       >
                                         Cancel
                                       </button>
@@ -4091,21 +3557,22 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           )}
 
           {/* TAB 6: MULTI-CURRENCY & STABLECOIN SETTINGS (/mbite/dashboard/settings & /app/dashboard/settings) */}
-          {dashboardTab === 'settings' && (
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'settings' && (
             <section aria-label="Currency and Crypto Settings" className="max-w-3xl space-y-6">
               <form
                 onSubmit={handleSaveCurrencyCryptoSettings}
-                className="bg-white rounded-xl border border-[#E2E8F0] p-6 space-y-6 text-xs"
+                className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-6 space-y-6 text-xs"
               >
-                <div className="border-b border-[#E2E8F0] pb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="border-b border-[#E4E4E7] pb-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
                       CROSS-BORDER CHECKOUT &amp; STABLECOIN RAILS
                     </span>
-                    <h2 className="text-base font-extrabold text-slate-900">
+                    <h2 className="text-base font-extrabold text-[#09090B]">
                       Currency &amp; Crypto Payment Settings
                     </h2>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-zinc-500">
                       Enable international buyers to switch fiat currencies and pay via USDT/USDC or Mobile Money.
                     </p>
                   </div>
@@ -4113,7 +3580,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                 {/* Accepted Fiat Currencies */}
                 <div className="space-y-3">
-                  <div className="font-bold text-slate-800">
+                  <div className="font-bold text-zinc-800">
                     Accepted Storefront Fiat Currencies
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -4132,7 +3599,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           className={`p-3 rounded-xl border cursor-pointer flex items-start gap-2.5 transition ${
                             checked
                               ? 'border-emerald-500 bg-emerald-50/40'
-                              : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                              : 'border-[#E4E4E7] bg-[#F7F7F5]'
                           }`}
                         >
                           <input
@@ -4142,10 +3609,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                             className="mt-0.5 accent-emerald-600"
                           />
                           <div>
-                            <div className="font-mono font-extrabold text-slate-900">
+                            <div className="font-mono font-extrabold text-[#09090B]">
                               {item.label}
                             </div>
-                            <div className="text-[10px] text-slate-500">{item.rateHint}</div>
+                            <div className="text-[10px] text-zinc-500">{item.rateHint}</div>
                           </div>
                         </label>
                       );
@@ -4154,60 +3621,60 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 </div>
 
                 {/* Mobile Money Details */}
-                <div className="space-y-3 pt-4 border-t border-[#E2E8F0]">
-                  <div className="flex items-center gap-2 font-bold text-slate-800">
+                <div className="space-y-3 pt-4 border-t border-[#E4E4E7]">
+                  <div className="flex items-center gap-2 font-bold text-zinc-800">
                     <Smartphone className="w-4 h-4 text-emerald-600" />
                     <span>Mobile Money Collection Details (MoMo / M-Pesa)</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1">Provider</label>
+                      <label className="block font-bold text-zinc-700 mb-1">Provider</label>
                       <input
                         type="text"
                         value={cfgMomoProvider}
                         onChange={(e) => setCfgMomoProvider(e.target.value)}
                         placeholder="MTN MoMo / M-Pesa"
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
                       />
                     </div>
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1">MoMo Number</label>
+                      <label className="block font-bold text-zinc-700 mb-1">MoMo Number</label>
                       <input
                         type="text"
                         value={cfgMomoNumber}
                         onChange={(e) => setCfgMomoNumber(e.target.value)}
                         placeholder="+233 24 000 1122"
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono text-slate-900"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-[#09090B]"
                       />
                     </div>
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1">Registered Name</label>
+                      <label className="block font-bold text-zinc-700 mb-1">Registered Name</label>
                       <input
                         type="text"
                         value={cfgMomoName}
                         onChange={(e) => setCfgMomoName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono uppercase text-slate-900"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono uppercase text-[#09090B]"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* USDT / USDC Stablecoin Settings */}
-                <div className="space-y-4 pt-4 border-t border-[#E2E8F0]">
+                <div className="space-y-4 pt-4 border-t border-[#E4E4E7]">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <Wallet className="w-4 h-4 text-emerald-600" />
                       <div>
-                        <div className="font-bold text-slate-900">
+                        <div className="font-bold text-[#09090B]">
                           USDT / USDC Stablecoin Payment Option
                         </div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-[11px] text-zinc-500">
                           Display your verified TRC20 / ERC20 wallet address at storefront checkout.
                         </div>
                       </div>
                     </div>
 
-                    <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer font-bold">
+                    <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] cursor-pointer font-bold">
                       <input
                         type="checkbox"
                         checked={cfgCryptoEnabled}
@@ -4219,12 +3686,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   </div>
 
                   {cfgCryptoEnabled && (
-                    <div className="space-y-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-4">
+                    <div className="space-y-3 bg-[#F7F7F5] border border-[#E4E4E7] rounded-xl p-4">
                       <div>
-                        <label className="block font-bold text-slate-700 mb-1">
+                        <label className="block font-bold text-zinc-700 mb-1">
                           Preferred Default Network
                         </label>
-                        <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-white p-0.5">
+                        <div className="inline-flex rounded-lg border border-[#E4E4E7] bg-white p-0.5">
                           {(['TRC20', 'ERC20'] as const).map((net) => (
                             <button
                               key={net}
@@ -4232,8 +3699,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                               onClick={() => setCfgPreferredNetwork(net)}
                               className={`px-3 py-1 rounded-md font-mono text-xs font-bold cursor-pointer ${
                                 cfgPreferredNetwork === net
-                                  ? 'bg-[#0F172A] text-white'
-                                  : 'text-slate-600'
+                                  ? 'bg-[#09090B] text-white'
+                                  : 'text-zinc-600'
                               }`}
                             >
                               {net}
@@ -4243,7 +3710,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       </div>
 
                       <div>
-                        <label className="block font-bold text-slate-700 mb-1">
+                        <label className="block font-bold text-zinc-700 mb-1">
                           USDT / USDC TRC20 (Tron) Wallet Address
                         </label>
                         <input
@@ -4251,12 +3718,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           value={cfgTrc20Address}
                           onChange={(e) => setCfgTrc20Address(e.target.value)}
                           placeholder="TX9qK7vP2mR8nL4xW6yZ1cB5hJ3dF8gA9wE"
-                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
                         />
                       </div>
 
                       <div>
-                        <label className="block font-bold text-slate-700 mb-1">
+                        <label className="block font-bold text-zinc-700 mb-1">
                           USDT / USDC ERC20 (Ethereum) Wallet Address
                         </label>
                         <input
@@ -4264,7 +3731,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           value={cfgErc20Address}
                           onChange={(e) => setCfgErc20Address(e.target.value)}
                           placeholder="0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
-                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
                         />
                       </div>
                     </div>
@@ -4274,7 +3741,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <div className="pt-2 flex items-center justify-end">
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-extrabold cursor-pointer transition"
+                    className="px-5 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-extrabold cursor-pointer transition"
                   >
                     Save Currency &amp; Crypto Settings
                   </button>
@@ -4284,21 +3751,22 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           )}
 
           {/* TAB 7: SMART DELIVERY FEE CALCULATOR & ZONE MANAGER (/mbite/dashboard/delivery & /app/dashboard/delivery) */}
-          {dashboardTab === 'delivery' && (
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'delivery' && (
             <section
               aria-label="Delivery Zone Manager"
               className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
             >
               <form
                 onSubmit={handleSaveDeliveryZone}
-                className="lg:col-span-5 bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 text-xs"
+                className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 text-xs"
               >
-                <div className="border-b border-[#E2E8F0] pb-3 flex items-center justify-between">
+                <div className="border-b border-[#E4E4E7] pb-3 flex items-center justify-between">
                   <div>
                     <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
                       SHIPPING RATE ENGINE
                     </span>
-                    <h2 className="text-sm font-extrabold text-slate-900">
+                    <h2 className="text-sm font-extrabold text-[#09090B]">
                       {editingZoneId ? 'Edit Delivery Zone' : 'Add Custom Delivery Zone'}
                     </h2>
                   </div>
@@ -4319,19 +3787,19 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Zone Name *</label>
+                  <label className="block font-bold text-zinc-700 mb-1">Zone Name *</label>
                   <input
                     type="text"
                     required
                     value={zoneNameInput}
                     onChange={(e) => setZoneNameInput(e.target.value)}
                     placeholder="e.g. Zone 4: Express Airport Dispatch"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
+                  <label className="block font-bold text-zinc-700 mb-1">
                     Coverage / Dispatch ETA Note
                   </label>
                   <input
@@ -4339,12 +3807,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     value={zoneDescInput}
                     onChange={(e) => setZoneDescInput(e.target.value)}
                     placeholder="e.g. Same-day rider within 3 hours"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
+                  <label className="block font-bold text-zinc-700 mb-1">
                     Flat Delivery Rate ({activeVendor.currency || 'NGN'}) *
                   </label>
                   <input
@@ -4353,11 +3821,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     min="0"
                     value={zoneRateInput}
                     onChange={(e) => setZoneRateInput(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono font-bold text-slate-900"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono font-bold text-[#09090B]"
                   />
                 </div>
 
-                <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                <label className="flex items-center gap-2 font-bold text-zinc-700 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={zoneActiveInput}
@@ -4375,13 +3843,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 </button>
               </form>
 
-              <div className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+              <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
                   <div>
-                    <h2 className="text-sm font-extrabold text-slate-900">
+                    <h2 className="text-sm font-extrabold text-[#09090B]">
                       Configured Delivery Zones ({(activeVendor.deliveryZones || []).length})
                     </h2>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-zinc-500">
                       Buyers pick a zone at checkout; fees auto-calculate and append to WhatsApp summaries.
                     </p>
                   </div>
@@ -4390,21 +3858,21 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                      <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
                         <th className="py-2.5 px-4">Delivery Zone</th>
                         <th className="py-2.5 px-4 text-right">Flat Rate</th>
                         <th className="py-2.5 px-4 text-center">Status</th>
                         <th className="py-2.5 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
+                    <tbody className="divide-y divide-[#E4E4E7]">
                       {(activeVendor.deliveryZones || []).map((zone) => (
-                        <tr key={zone.id} className="hover:bg-slate-50">
+                        <tr key={zone.id} className="hover:bg-[#F7F7F5]">
                           <td className="py-3 px-4">
-                            <div className="font-bold text-slate-900">{zone.name}</div>
-                            <div className="text-[11px] text-slate-500">{zone.description}</div>
+                            <div className="font-bold text-[#09090B]">{zone.name}</div>
+                            <div className="text-[11px] text-zinc-500">{zone.description}</div>
                           </td>
-                          <td className="py-3 px-4 text-right font-mono font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
+                          <td className="py-3 px-4 text-right font-mono font-extrabold text-[#09090B] tabular-nums whitespace-nowrap">
                             {formatCurrency(zone.flatRate, activeVendor.currency)}
                           </td>
                           <td className="py-3 px-4 text-center">
@@ -4414,7 +3882,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                               className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border cursor-pointer ${
                                 zone.isActive
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                                  : 'bg-[#F4F4F5] text-zinc-500 border-[#E4E4E7]'
                               }`}
                             >
                               {zone.isActive ? 'ACTIVE' : 'PAUSED'}
@@ -4432,7 +3900,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                   setZoneRateInput(String(zone.flatRate));
                                   setZoneActiveInput(zone.isActive);
                                 }}
-                                className="p-1.5 rounded-lg border border-[#E2E8F0] hover:bg-slate-100 text-slate-700 cursor-pointer"
+                                className="p-1.5 rounded-lg border border-[#E4E4E7] hover:bg-[#F4F4F5] text-zinc-700 cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -4456,26 +3924,27 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           )}
 
           {/* TAB 8: MARKETING, FLASH BANNERS & COUPONS (/mbite/dashboard/marketing & /app/dashboard/marketing) */}
-          {dashboardTab === 'marketing' && (
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'marketing' && (
             <section aria-label="Marketing and Discount Coupons" className="space-y-6">
               {/* Top Card: Flash Sale Announcement Ticker Banner */}
               <form
                 onSubmit={handleSaveMarketingBanner}
-                className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 text-xs"
+                className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 text-xs"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E4E7] pb-3">
                   <div className="flex items-center gap-2">
                     <Zap className="w-4 h-4 text-amber-500" />
                     <div>
-                      <h2 className="text-sm font-extrabold text-slate-900">
+                      <h2 className="text-sm font-extrabold text-[#09090B]">
                         Top Ticker Flash Sale Announcement Banner
                       </h2>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-zinc-500">
                         Renders cleanly at the top of mbite.store/{activeVendor.storeSlug} to drive instant promo code conversions.
                       </p>
                     </div>
                   </div>
-                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer font-bold">
+                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] cursor-pointer font-bold">
                     <input
                       type="checkbox"
                       checked={mktBannerEnabled}
@@ -4492,11 +3961,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     value={mktBannerText}
                     onChange={(e) => setMktBannerText(e.target.value)}
                     placeholder="⚡ Weekend Clearance: Use code SAVE10 for 10% off!"
-                    className="flex-1 px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                    className="flex-1 px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
                   />
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-extrabold cursor-pointer whitespace-nowrap"
+                    className="px-5 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-extrabold cursor-pointer whitespace-nowrap"
                   >
                     Save Announcement Banner
                   </button>
@@ -4513,38 +3982,38 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 {/* Create Coupon Form */}
                 <form
                   onSubmit={handleCreateCoupon}
-                  className="lg:col-span-5 bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 text-xs"
+                  className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 text-xs"
                 >
-                  <div className="border-b border-[#E2E8F0] pb-3">
+                  <div className="border-b border-[#E4E4E7] pb-3">
                     <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
                       PROMO CODE BUILDER
                     </span>
-                    <h3 className="text-sm font-extrabold text-slate-900">
+                    <h3 className="text-sm font-extrabold text-[#09090B]">
                       Create Digital Discount Coupon
                     </h3>
                   </div>
 
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">Coupon Code *</label>
+                    <label className="block font-bold text-zinc-700 mb-1">Coupon Code *</label>
                     <input
                       type="text"
                       required
                       value={cpnCodeInput}
                       onChange={(e) => setCpnCodeInput(e.target.value.toUpperCase())}
                       placeholder="e.g. DETTY20 or VIP5000"
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono font-bold uppercase text-slate-900"
+                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono font-bold uppercase text-[#09090B]"
                     />
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1">Discount Type</label>
+                      <label className="block font-bold text-zinc-700 mb-1">Discount Type</label>
                       <select
                         value={cpnTypeInput}
                         onChange={(e) =>
                           setCpnTypeInput(e.target.value as StandaloneMbiteCouponType)
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-bold text-slate-900"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-bold text-[#09090B]"
                       >
                         <option value="percentage">Percentage (%)</option>
                         <option value="fixed">Fixed Amount ({activeVendor.currency})</option>
@@ -4553,7 +4022,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </div>
 
                     <div>
-                      <label className="block font-bold text-slate-700 mb-1">
+                      <label className="block font-bold text-zinc-700 mb-1">
                         {cpnTypeInput === 'percentage'
                           ? 'Discount (%)'
                           : cpnTypeInput === 'fixed'
@@ -4566,13 +4035,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         disabled={cpnTypeInput === 'free_shipping'}
                         value={cpnTypeInput === 'free_shipping' ? '0' : cpnValueInput}
                         onChange={(e) => setCpnValueInput(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900 disabled:opacity-50"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B] disabled:opacity-50"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
+                    <label className="block font-bold text-zinc-700 mb-1">
                       Minimum Order Subtotal ({activeVendor.currency})
                     </label>
                     <input
@@ -4580,7 +4049,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       min="0"
                       value={cpnMinOrderInput}
                       onChange={(e) => setCpnMinOrderInput(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
                     />
                   </div>
 
@@ -4593,9 +4062,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 </form>
 
                 {/* Coupons List Table */}
-                <div className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
-                    <h3 className="text-sm font-extrabold text-slate-900">
+                <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+                    <h3 className="text-sm font-extrabold text-[#09090B]">
                       Storefront Discount Coupons (
                       {(activeVendor.marketingConfig?.coupons || []).length})
                     </h3>
@@ -4604,7 +4073,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead>
-                        <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                        <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
                           <th className="py-2.5 px-4">Code</th>
                           <th className="py-2.5 px-4">Reward Rule</th>
                           <th className="py-2.5 px-4 text-center">Redemptions</th>
@@ -4612,28 +4081,28 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           <th className="py-2.5 px-4 text-right">Delete</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#E2E8F0]">
+                      <tbody className="divide-y divide-[#E4E4E7]">
                         {(activeVendor.marketingConfig?.coupons || []).map((cpn) => (
-                          <tr key={cpn.id} className="hover:bg-slate-50">
-                            <td className="py-3 px-4 font-mono font-black text-slate-900">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-[#E2E8F0]">
+                          <tr key={cpn.id} className="hover:bg-[#F7F7F5]">
+                            <td className="py-3 px-4 font-mono font-black text-[#09090B]">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F4F4F5] border border-[#E4E4E7]">
                                 <Tag className="w-3 h-3 text-emerald-600" />
                                 {cpn.code}
                               </span>
                             </td>
-                            <td className="py-3 px-4 text-slate-700 font-semibold">
+                            <td className="py-3 px-4 text-zinc-700 font-semibold">
                               {cpn.type === 'percentage'
                                 ? `${cpn.value}% Off Subtotal`
                                 : cpn.type === 'fixed'
                                 ? `${formatCurrency(cpn.value, activeVendor.currency)} Off`
                                 : 'Free Delivery Zone Fee'}
                               {cpn.minOrderAmount && cpn.minOrderAmount > 0 ? (
-                                <span className="block font-mono text-[10px] text-slate-500">
+                                <span className="block font-mono text-[10px] text-zinc-500">
                                   Min order: {formatCurrency(cpn.minOrderAmount, activeVendor.currency)}
                                 </span>
                               ) : null}
                             </td>
-                            <td className="py-3 px-4 text-center font-mono font-bold text-slate-700 tabular-nums">
+                            <td className="py-3 px-4 text-center font-mono font-bold text-zinc-700 tabular-nums">
                               {cpn.usageCount}
                             </td>
                             <td className="py-3 px-4 text-center">
@@ -4643,7 +4112,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                 className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border cursor-pointer ${
                                   cpn.isActive
                                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : 'bg-slate-100 text-slate-500 border-slate-200'
+                                    : 'bg-[#F4F4F5] text-zinc-500 border-[#E4E4E7]'
                                 }`}
                               >
                                 {cpn.isActive ? 'ACTIVE' : 'PAUSED'}
@@ -4682,7 +4151,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           )}
 
           {/* TAB 9: SMART CUSTOMER SEGMENTATION CRM (/mbite/dashboard/customers & /app/dashboard/customers) */}
-          {dashboardTab === 'customers' && (
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'customers' && (
             <MbiteCustomersCrmTab
               customers={crmCustomers}
               baseCurrency={activeVendor.currency || 'NGN'}
@@ -4694,7 +4164,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           )}
 
           {/* TAB 10: MBITE ESCROW PROTECTION SETTINGS (/mbite/dashboard/settings/escrow & /app/dashboard/settings/escrow) */}
-          {dashboardTab === 'escrow' && (
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'escrow' && (
             <MbiteEscrowSettingsTab
               vendor={activeVendor}
               analytics={vendorAnalytics}
@@ -4711,7 +4182,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           )}
 
           {/* TAB 11: STOREFRONT UI CUSTOMIZATION & BRANDING HUB (/mbite/dashboard/settings/branding & /app/dashboard/settings/branding) */}
-          {dashboardTab === 'branding' && (
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'branding' && (
             <MbiteBrandingSettingsTab
               vendor={activeVendor}
               products={vendorProducts}
@@ -4732,15 +4204,80 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           )}
 
           {/* TAB 12: SOCIAL COMMERCE SYNC & DM LINK GENERATOR (/mbite/dashboard/social & /app/dashboard/social) */}
-          {dashboardTab === 'social' && (
-            <MbiteSocialSyncTab
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'social' && (
+              <MbiteSocialSyncTab
+                vendor={activeVendor}
+                products={vendorProducts}
+                onTestAutocartUrl={(localPreviewPath) => onNavigate(localPreviewPath)}
+                onNotify={showToast}
+              />
+            )}
+
+          {/* TAB 13: CUSTOM DOMAIN CONNECTION (/app/dashboard/settings/domain) */}
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'domain' && (
+              <MbiteCustomDomainTab
+                vendor={activeVendor}
+                domainConfig={
+                  customDomainsBySlug[activeVendor.storeSlug] ||
+                  createDefaultCustomDomainConfig(activeVendor.customDomainRequest?.domain)
+                }
+                onUpdateDomainConfig={(nextDomainCfg) => {
+                  setCustomDomainsBySlug((prev) => ({
+                    ...prev,
+                    [activeVendor.storeSlug]: nextDomainCfg,
+                  }));
+                }}
+                onOpenStorefront={() => onNavigate(`/store/${activeVendor.storeSlug}`)}
+                onNotify={showToast}
+              />
+            )}
+
+          {/* TAB 14: TEAM INVITES, ACCESS & RBAC PERMISSIONS (/app/dashboard/settings/team) */}
+          {dashboardTab === 'team' && (
+            <MbiteTeamAccessTab
               vendor={activeVendor}
-              products={vendorProducts}
-              onTestAutocartUrl={(localPreviewPath) => onNavigate(localPreviewPath)}
+              teamMembers={teamMembers}
+              setTeamMembers={setTeamMembers}
+              activeTeamRole={activeTeamRole}
+              onChangeActiveTeamRole={(nextRole) => {
+                setActiveTeamRole(nextRole);
+                showToast(
+                  `Switched active dashboard preview role to ${MBITE_TEAM_ROLE_PERMISSIONS[nextRole].label}.`
+                );
+              }}
               onNotify={showToast}
             />
           )}
-        </main>
+
+          {/* TAB 15: VENDOR IN-APP ESCROW WALLET (/app/dashboard/wallet) */}
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'wallet' && (
+              <MbiteEscrowWalletTab
+                vendor={activeVendor}
+                orders={orders}
+                activeTeamRole={activeTeamRole}
+                payoutDestination={
+                  payoutDestinationsBySlug[activeVendor.storeSlug] ||
+                  buildDefaultPayoutDestination(activeVendor)
+                }
+                onSavePayoutDestination={(nextDest) => {
+                  setPayoutDestinationsBySlug((prev) => ({
+                    ...prev,
+                    [activeVendor.storeSlug]: nextDest,
+                  }));
+                }}
+                payoutRequests={payoutRequests}
+                onSubmitPayoutRequest={(req) => {
+                  setPayoutRequests((prev) => [req, ...prev]);
+                }}
+                platformPayoutConfig={platformPayoutConfig}
+                onOpenSuperAdminPayouts={() => onNavigate('/app/admin/payouts')}
+                onNotify={showToast}
+              />
+            )}
+        </MbiteDashboardWorkspaceShell>
 
         {/* Vendor Order-Locked Chat Drawer */}
         <MbiteVendorOrderChatDrawer
@@ -4761,10 +4298,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Send WhatsApp Cart Recovery Reminder"
-            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
           >
-            <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-lg w-full overflow-hidden">
-              <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between">
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl max-w-lg w-full overflow-hidden">
+              <div className="px-5 py-4 bg-[#09090B] text-white flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <MessageCircle className="w-5 h-5 text-emerald-400" />
                   <div>
@@ -4779,25 +4316,25 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <button
                   type="button"
                   onClick={() => setRecoveryPreviewModal(null)}
-                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                  className="p-1 text-zinc-400 hover:text-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="p-5 space-y-4 text-xs">
-                <div className="text-slate-600">
+                <div className="text-zinc-600">
                   Prefilled recovery message for{' '}
-                  <strong className="text-slate-900">
+                  <strong className="text-[#09090B]">
                     {recoveryPreviewModal.order.buyerName}
                   </strong>{' '}
                   ({recoveryPreviewModal.order.buyerPhone}):
                 </div>
-                <pre className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] font-mono text-[11px] text-slate-800 whitespace-pre-wrap leading-relaxed">
+                <pre className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[11px] text-zinc-800 whitespace-pre-wrap leading-relaxed">
                   {recoveryPreviewModal.messageText}
                 </pre>
 
-                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#E4E4E7]">
                   <button
                     type="button"
                     onClick={() => {
@@ -4806,7 +4343,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         .catch(() => {});
                       showToast('✓ Recovery message copied to clipboard!');
                     }}
-                    className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>Copy Message</span>
@@ -4831,9 +4368,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           <div
             role="dialog"
             aria-label="Mbite Quick-Help Support Chat"
-            className="fixed bottom-20 right-6 z-40 w-[340px] max-w-[calc(100vw-3rem)] bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl overflow-hidden flex flex-col"
+            className="fixed bottom-20 right-6 z-40 w-[340px] max-w-[calc(100vw-3rem)] bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl overflow-hidden flex flex-col"
           >
-            <div className="bg-[#0F172A] text-white px-4 py-3 flex items-center justify-between">
+            <div className="bg-[#09090B] text-white px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-lg bg-emerald-600 flex items-center justify-center">
                   <Headphones className="w-4 h-4 text-white" />
@@ -4849,26 +4386,26 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 type="button"
                 aria-label="Close Quick-Help"
                 onClick={() => setQuickHelpOpen(false)}
-                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                className="p-1 text-zinc-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-3.5 bg-[#F8FAFC] max-h-60 overflow-y-auto space-y-2.5 text-xs">
+            <div className="p-3.5 bg-[#F7F7F5] max-h-60 overflow-y-auto space-y-2.5 text-xs">
               {activeMerchantTicket ? (
                 <>
-                  <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
+                  <div className="flex items-center justify-between font-mono text-[10px] text-zinc-500">
                     <span>Active Thread: #{activeMerchantTicket.ticketRef}</span>
-                    <span className="font-bold text-slate-700">{activeMerchantTicket.status}</span>
+                    <span className="font-bold text-zinc-700">{activeMerchantTicket.status}</span>
                   </div>
                   {activeMerchantTicket.messages.slice(-3).map((m) => (
                     <div
                       key={m.id}
                       className={`rounded-xl px-3 py-2 border ${
                         m.senderRole === 'merchant'
-                          ? 'bg-[#0F172A] text-white border-slate-800 ml-6'
-                          : 'bg-white text-slate-800 border-[#E2E8F0] mr-6'
+                          ? 'bg-[#09090B] text-white border-zinc-800 ml-6'
+                          : 'bg-white text-zinc-800 border-[#E4E4E7] mr-6'
                       }`}
                     >
                       <div className="font-mono text-[9px] opacity-75 mb-0.5">{m.senderName}</div>
@@ -4877,20 +4414,20 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   ))}
                 </>
               ) : (
-                <div className="text-slate-600 bg-white border border-[#E2E8F0] rounded-xl p-3">
+                <div className="text-zinc-600 bg-white border border-[#E4E4E7] rounded-xl p-3">
                   Need help with your store link, bank details, or catalog? Send a quick message below!
                 </div>
               )}
             </div>
 
-            <form onSubmit={handleQuickHelpSubmit} className="p-3 bg-white border-t border-[#E2E8F0] space-y-2">
+            <form onSubmit={handleQuickHelpSubmit} className="p-3 bg-white border-t border-[#E4E4E7] space-y-2">
               <div className="flex gap-2">
                 <input
                   type="text"
                   placeholder="Ask Mbite support anything..."
                   value={quickHelpMessage}
                   onChange={(e) => setQuickHelpMessage(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                  className="flex-1 px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
                 />
                 <button
                   type="submit"
@@ -4907,7 +4444,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   setQuickHelpOpen(false);
                   onNavigate('/mbite/dashboard/support');
                 }}
-                className="w-full py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                className="w-full py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-[#F4F4F5] text-[11px] font-bold text-zinc-700 cursor-pointer"
               >
                 Open Full Support &amp; Help Inbox →
               </button>
@@ -4915,43 +4452,28 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => setQuickHelpOpen((prev) => !prev)}
-          aria-label="Quick Help Support Chat"
-          className="fixed bottom-6 right-6 z-40 px-4 py-3 rounded-full bg-[#0F172A] hover:bg-slate-800 text-white border border-slate-700 shadow-xl inline-flex items-center gap-2 text-xs font-extrabold cursor-pointer transition"
-        >
-          <MessageCircle className="w-4 h-4 text-emerald-400" />
-          <span>Quick Help</span>
-          {vendorSupportCounts.activeCount > 0 && (
-            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 font-black">
-              {vendorSupportCounts.activeCount}
-            </span>
-          )}
-        </button>
-
         {/* Merchant Upgrade Screen Modal (Synced Live with Super Admin Plan Publisher) */}
         {showUpgradeModal && (
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Upgrade Mbite Storefront Plan"
-            className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
           >
-            <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-4xl w-full p-6 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-4xl w-full p-6 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
                 <div>
                   <span className="font-mono text-[10px] font-bold uppercase text-indigo-700">
                     MBITE MERCHANT UPGRADE PLANS
                   </span>
-                  <h3 className="text-base font-extrabold text-slate-900">
+                  <h3 className="text-base font-extrabold text-[#09090B]">
                     Switch or Upgrade Your Storefront Subscription
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowUpgradeModal(false)}
-                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -4966,12 +4488,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between ${
                         isCurrent
                           ? 'border-emerald-500 bg-emerald-50/30'
-                          : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                          : 'border-[#E4E4E7] bg-[#F7F7F5]'
                       }`}
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="font-mono text-xs font-bold uppercase text-slate-700">
+                          <span className="font-mono text-xs font-bold uppercase text-zinc-700">
                             {plan.name}
                           </span>
                           {isCurrent && (
@@ -4981,14 +4503,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           )}
                         </div>
                         <div className="font-mono">
-                          <span className="text-xl font-black text-slate-900">
+                          <span className="text-xl font-black text-[#09090B]">
                             {formatCurrency(plan.monthlyPriceNgn, 'NGN')}
                           </span>
-                          <span className="text-xs text-slate-500">
+                          <span className="text-xs text-zinc-500">
                             /mo (${plan.monthlyPriceUsd}/mo)
                           </span>
                         </div>
-                        <div className="text-xs text-slate-600 space-y-1 pt-2 border-t border-[#E2E8F0]">
+                        <div className="text-xs text-zinc-600 space-y-1 pt-2 border-t border-[#E4E4E7]">
                           <div>• Max Products: {plan.maxProductsLimit.toLocaleString()} SKUs</div>
                           <div>
                             • Custom Domain: {plan.featureFlags.customDomainSupport ? 'Yes' : 'No'}
@@ -5010,7 +4532,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           setShowUpgradeModal(false);
                           showToast(`✓ Store switched to ${plan.name} (${plan.id} Tier)!`);
                         }}
-                        className="w-full py-2 px-3 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer transition"
+                        className="w-full py-2 px-3 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-extrabold cursor-pointer transition"
                       >
                         {isCurrent ? 'Active Plan' : `Select ${plan.id} Plan`}
                       </button>
@@ -5021,43 +4543,47 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             </div>
           </div>
         )}
-      </div>
+      </>
     );
   }
 
   // ============================================================================
-  // VIEW 5: PUBLIC STOREFRONT & 1-CLICK WHATSAPP CHECKOUT (/mbite/[store-slug])
+  // VIEW 5: PUBLIC BUYER STOREFRONT — TACTILE SPATIAL OS EDITORIAL EDITION
   // ============================================================================
   if (publicStoreVendor.status === 'Suspended') {
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col justify-center items-center px-4 py-16">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-[#E2E8F0] p-8 text-center space-y-4 shadow-xs">
+      <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] flex flex-col justify-center items-center px-4 py-16">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-[#E4E4E7] p-8 text-center space-y-4 shadow-xs">
           <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
             <Ban className="w-6 h-6" />
           </div>
-          <span className="px-2.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800 font-mono text-[10px] font-bold uppercase inline-block">
-            Storefront Temporarily Suspended
+          <span className="font-mono text-[11px] font-semibold text-rose-700 inline-block">
+            [ STOREFRONT SUSPENDED ]
           </span>
-          <h1 className="text-xl font-extrabold text-slate-900">
+          <h1 className="text-xl font-bold tracking-[-0.02em] text-[#09090B]">
             {publicStoreVendor.storeName} is Currently Unavailable
           </h1>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Public access to <span className="font-mono font-bold">mbite.store/{publicStoreVendor.storeSlug}</span> has been temporarily paused by Mbite Trust &amp; Safety administration.
+          <p className="text-xs text-zinc-600 leading-relaxed">
+            Public access to{' '}
+            <span className="font-mono font-semibold text-[#09090B]">
+              mbite.store/{publicStoreVendor.storeSlug}
+            </span>{' '}
+            has been temporarily paused by Mbite Trust &amp; Safety administration.
           </p>
           <div className="pt-2 flex flex-wrap justify-center gap-2.5">
             <button
               type="button"
               onClick={() => onNavigate('/mbite')}
-              className="px-4 py-2.5 rounded-xl bg-[#0F172A] text-white text-xs font-bold cursor-pointer"
+              className="px-4 py-2.5 rounded-full bg-[#09090B] text-white text-xs font-semibold cursor-pointer"
             >
               Return to Mbite Home
             </button>
             <button
               type="button"
               onClick={() => onNavigate('/app/admin/mbite/stores')}
-              className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-slate-700 text-xs font-mono font-bold cursor-pointer"
+              className="px-4 py-2.5 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B] text-xs font-semibold cursor-pointer"
             >
-              Super Admin Control Tower
+              Super Admin
             </button>
           </div>
         </div>
@@ -5097,71 +4623,75 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     toCurrency: 'USD',
   });
 
+  const isBagSheetOpen = cartDrawerOpen || socialQuickCheckoutModalOpen;
+
   return (
     <div
       data-testid="public-storefront-root"
       data-brand-accent={activeBrandTheme.id}
       data-catalog-layout={storeCatalogLayout}
-      className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col"
+      className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] flex flex-col"
     >
-      {/* Top Ticker Announcement Banner (Slim <= 40px Flash Sale Bar) */}
+      {/* Slim Dismissible Announcement Ticker (<= 36px) */}
       {showAnnouncementBanner && (
         <div
           role="region"
-          aria-label="Storefront Flash Sale Announcement"
+          aria-label="Storefront Announcement"
           data-testid="storefront-announcement-ticker"
-          className={`${activeBrandTheme.tickerBarClass} border-b px-4 py-2 text-xs font-bold flex items-center justify-center relative`}
+          className="bg-[#09090B] text-zinc-100 border-b border-zinc-800 px-4 py-1.5 text-[11px] font-medium flex items-center justify-center relative"
         >
           <div className="flex items-center gap-2 truncate pr-6">
-            {!announcementTickerText.startsWith('⚡') && (
-              <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            )}
-            <span className="truncate">{announcementTickerText}</span>
+            <span className="truncate tracking-tight">{announcementTickerText}</span>
           </div>
           <button
             type="button"
             aria-label="Dismiss announcement"
             onClick={() => setBannerDismissed(true)}
-            className="absolute right-3 opacity-80 hover:opacity-100 p-1 cursor-pointer"
+            className="absolute right-3 text-zinc-400 hover:text-white p-1 cursor-pointer transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Public Storefront Header */}
-      <header className="sticky top-0 z-30 bg-[#0F172A] text-white border-b border-slate-800 px-4 sm:px-6 py-3.5">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      {/* 1. Floating Glass Store Capsule Header */}
+      <div className="sticky top-3 z-30 px-4 sm:px-6 mt-3">
+        <header
+          data-testid="floating-store-capsule"
+          className="max-w-6xl mx-auto rounded-full bg-white/85 backdrop-blur-md border border-[#E4E4E7] px-4 sm:px-5 py-2.5 shadow-sm flex items-center justify-between gap-3"
+        >
+          {/* Left: Circular Obsidian Monogram + Tight-Tracked Name + Signal Mint Escrow Verified */}
           <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-xl ${activeBrandTheme.iconBgClass} flex items-center justify-center font-black text-white shrink-0`}
-            >
-              <Store className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-full bg-[#09090B] flex items-center justify-center text-white font-mono text-[11px] font-bold shrink-0">
+              {publicStoreVendor.storeName
+                .trim()
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((w) => w[0])
+                .join('')
+                .toUpperCase()}
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base sm:text-lg font-extrabold text-white truncate">
-                  {publicStoreVendor.storeName}
-                </h1>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
-                  <ShieldCheck className="w-3 h-3" /> KYC VERIFIED VENDOR
+            <div className="flex items-center gap-2.5 min-w-0">
+              <h1 className="text-sm sm:text-[15px] font-extrabold tracking-[-0.025em] text-[#09090B] truncate whitespace-nowrap">
+                {publicStoreVendor.storeName}
+              </h1>
+              {publicStoreVendor.escrowEnabled && (
+                <span
+                  data-testid="capsule-escrow-badge"
+                  className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] font-mono text-[10px] font-semibold text-[#059669] tracking-tight whitespace-nowrap shrink-0"
+                >
+                  <Check className="w-3 h-3" />
+                  <span>ESCROW VERIFIED</span>
                 </span>
-                {publicStoreVendor.escrowEnabled && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/25 border border-indigo-400/50 text-indigo-200 font-mono text-[10px] font-bold">
-                    <Lock className="w-3 h-3" /> Mbite Verified Secure
-                  </span>
-                )}
-              </div>
-              <div className="font-mono text-[11px] text-emerald-400 truncate">
-                mbite.store/{publicStoreVendor.storeSlug} • WhatsApp: {publicStoreVendor.whatsappPhone}
-              </div>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto max-w-full">
+          {/* Right: Currency Switcher + Track Order + Obsidian Bag Drawer Pill with Live Total */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {acceptedFiatList.length > 1 && (
-              <div className="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5">
-                <Globe className="w-3.5 h-3.5 text-emerald-400" />
+              <div className="inline-flex items-center gap-1 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] px-2.5 py-1.5">
+                <Globe className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                 <label htmlFor="mbite-currency-select" className="sr-only">
                   Display Currency
                 </label>
@@ -5170,10 +4700,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   aria-label="Storefront Currency Switcher"
                   value={selectedStoreCurrency}
                   onChange={(e) => setSelectedStoreCurrency(e.target.value)}
-                  className="bg-transparent text-white font-mono text-xs font-bold focus:outline-none cursor-pointer"
+                  className="bg-transparent text-[#09090B] font-mono text-[11px] font-semibold focus:outline-none cursor-pointer"
                 >
                   {acceptedFiatList.map((code) => (
-                    <option key={code} value={code} className="bg-slate-900 text-white">
+                    <option key={code} value={code} className="bg-white text-[#09090B]">
                       {code}
                     </option>
                   ))}
@@ -5184,950 +4714,573 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('/mbite/dashboard/analytics')}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold cursor-pointer whitespace-nowrap"
+              className="hidden lg:inline-flex items-center text-xs font-medium text-zinc-500 hover:text-[#09090B] transition-colors cursor-pointer whitespace-nowrap px-1"
             >
-              Vendor Dashboard
+              Dashboard
             </button>
+
             <button
               type="button"
               onClick={() => setTrackOrderModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3.5 py-1.5 rounded-full border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
-              <PackageSearch className="w-3.5 h-3.5" />
+              <PackageSearch className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
               <span>Track Order</span>
             </button>
+
             <button
               type="button"
+              data-testid="open-bag-drawer-btn"
               onClick={() => setCartDrawerOpen(true)}
-              className={`px-3.5 py-2 rounded-xl ${activeBrandTheme.primaryButtonClass} text-white text-xs font-mono font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap`}
+              className="px-4 py-2 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors shadow-xs whitespace-nowrap shrink-0"
             >
-              <ShoppingBag className="w-4 h-4" />
-              <span>
-                Cart ({buyerCartCount}) • {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
-              </span>
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+              <span>Bag ({buyerCartCount})</span>
+              {buyerCartTotal > 0 && (
+                <span className="hidden sm:inline font-mono text-[11px] font-semibold text-zinc-200 tabular-nums border-l border-zinc-700 pl-2">
+                  {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
+                </span>
+              )}
             </button>
           </div>
-        </div>
-      </header>
+        </header>
+      </div>
 
-      {/* Custom Storefront Header Banner Image (Directly below navigation bar when configured) */}
-      {customHeaderBannerUrl && (
-        <div
-          data-testid="storefront-header-banner"
-          className="w-full border-b border-[#E2E8F0] bg-slate-900 relative overflow-hidden"
-        >
-          <div className="max-w-7xl mx-auto relative h-40 sm:h-52 w-full overflow-hidden">
+      {/* Main Editorial Container */}
+      <main className="max-w-6xl mx-auto w-full px-4 sm:px-6 pt-5 pb-20 space-y-6 flex-1">
+        {/* 2. Editorial Store Banner */}
+        {customHeaderBannerUrl ? (
+          <section
+            data-testid="storefront-header-banner"
+            aria-label="Storefront Editorial Cover"
+            className="rounded-2xl border border-[#E4E4E7] bg-white overflow-hidden relative h-56 sm:h-72 shadow-2xs"
+          >
             <img
               src={customHeaderBannerUrl}
-              alt={`${publicStoreVendor.storeName} Storefront Header Banner`}
-              className="w-full h-full object-cover opacity-85"
+              alt={`${publicStoreVendor.storeName} Editorial Storefront Cover`}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/35 to-transparent flex items-end p-4 sm:p-6">
-              <div className="flex flex-wrap items-end justify-between gap-3 w-full">
-                <div className="space-y-1">
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${activeBrandTheme.subtleSurfaceClass}`}
-                  >
-                    {activeBrandTheme.label} Theme • Official Brand Storefront
-                  </span>
-                  <h2 className="text-lg sm:text-2xl font-extrabold text-white">
+            <div className="absolute inset-0 bg-gradient-to-t from-[#09090B]/85 via-[#09090B]/45 to-[#09090B]/10 flex items-end p-6 sm:p-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 w-full">
+                <div className="space-y-1.5 max-w-2xl">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-200 drop-shadow-xs">
+                    <span>mbite.store/{publicStoreVendor.storeSlug}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>KYC Verified Merchant</span>
+                    {publicStoreVendor.escrowEnabled && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#6EE7B7] font-semibold">Escrow Protected</span>
+                      </>
+                    )}
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold tracking-[-0.03em] text-white text-balance">
                     {publicStoreVendor.storeName}
                   </h2>
-                  <p className="text-xs text-slate-200 max-w-2xl line-clamp-1">
+                  <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed line-clamp-2">
                     {publicStoreVendor.tagline}
                   </p>
                 </div>
-                <div className="font-mono text-[11px] text-slate-200 bg-slate-950/70 border border-slate-700 rounded-lg px-3 py-1.5">
-                  mbite.store/{publicStoreVendor.storeSlug}
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCartDrawerOpen(true)}
+                    className="px-4 py-2 rounded-full bg-white/95 hover:bg-white text-[#09090B] font-mono text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    Checkout · {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
+                  </button>
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 8 Columns: Searchable Product Catalog (Grid or List View) */}
-        <div className="lg:col-span-8 space-y-4 min-w-0">
-          {/* Verified Vendor Payment Banner */}
-          <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="text-xs font-bold text-slate-900">
+          </section>
+        ) : (
+          <section
+            aria-label="Storefront Brand Summary"
+            className="rounded-2xl border border-[#E4E4E7] bg-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4"
+          >
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500">
+                <span>mbite.store/{publicStoreVendor.storeSlug}</span>
+                <span aria-hidden="true">·</span>
+                <span>KYC Verified Merchant</span>
+                {publicStoreVendor.escrowEnabled && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#10B981] font-semibold">[ ESCROW VERIFIED ]</span>
+                  </>
+                )}
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-extrabold tracking-[-0.03em] text-[#09090B] text-balance">
+                {publicStoreVendor.storeName}
+              </h2>
+              <p className="text-xs sm:text-sm text-zinc-500 leading-relaxed">
                 {publicStoreVendor.tagline}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Select items below, pick your delivery zone &amp; preferred currency, and click <strong>Complete Order via WhatsApp</strong>.
-              </div>
+              </p>
             </div>
-            <div className="px-3.5 py-2 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs shrink-0">
-              <div className="font-bold text-emerald-950 flex items-center gap-1">
-                <Landmark className="w-3.5 h-3.5 text-emerald-700" />
-                <span>Verified Payment Account:</span>
-              </div>
-              <div className="font-mono text-[11px] font-extrabold text-emerald-900">
-                {publicStoreVendor.bankDetails.bankName} • {publicStoreVendor.bankDetails.accountNumber}
-              </div>
-              <div className="font-mono text-[10px] text-emerald-800">
-                {publicStoreVendor.bankDetails.accountName}
-              </div>
+            <div className="font-mono text-xs text-zinc-500 shrink-0">
+              {publicStoreProducts.length} curated items
             </div>
-          </div>
+          </section>
+        )}
 
-          {/* Search, Category Filter & Catalog Layout Switcher */}
-          <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={storeSearch}
-                  onChange={(e) => setStoreSearch(e.target.value)}
-                  placeholder="Search products by name, category, or SKU..."
-                  className="w-full pl-9 pr-4 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
-                />
-              </div>
-
-              <div
-                role="group"
-                aria-label="Catalog View Mode"
-                className="inline-flex items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-1 shrink-0 self-start sm:self-auto"
-              >
-                <button
-                  type="button"
-                  onClick={() => setStoreCatalogLayout('grid')}
-                  aria-pressed={storeCatalogLayout === 'grid'}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
-                    storeCatalogLayout === 'grid'
-                      ? `${activeBrandTheme.activeTabClass} shadow-2xs`
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>Grid View</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStoreCatalogLayout('list')}
-                  aria-pressed={storeCatalogLayout === 'list'}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${
-                    storeCatalogLayout === 'list'
-                      ? `${activeBrandTheme.activeTabClass} shadow-2xs`
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <List className="w-3.5 h-3.5" />
-                  <span>List View</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {publicCategories.map((cat) => (
+        {/* Horizontal Category Pill Bar + Instant Search + Grid/List Toggle */}
+        <section
+          aria-label="Catalog Filters and Search"
+          className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1"
+        >
+          {/* Category Filter Pills */}
+          <div className="flex items-center gap-1.5 overflow-x-auto lg:flex-wrap pb-1 lg:pb-0 min-w-0 flex-1">
+            {publicCategories.map((cat) => {
+              const isSelected = storeCategory === cat;
+              return (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setStoreCategory(cat)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
-                    storeCategory === cat
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all whitespace-nowrap shrink-0 border ${
+                    isSelected
                       ? activeBrandTheme.activeTabClass
-                      : 'bg-[#F8FAFC] text-slate-600 hover:bg-slate-100 border border-[#E2E8F0]'
+                      : 'bg-white text-zinc-600 hover:text-[#09090B] border-[#E4E4E7] hover:border-zinc-300'
                   }`}
                 >
                   {cat}
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
 
-          {/* Product Catalog: Modern Image-Forward Grid vs. Compact List View */}
-          {storeCatalogLayout === 'list' ? (
-            <div
-              data-testid="storefront-catalog-list"
-              className="space-y-2.5"
-            >
-              {filteredPublicProducts.map((prod) => {
-                const inCart = buyerCart.find((i) => i.product.id === prod.id);
-                const available = prod.inStock && prod.stock > 0;
-                const convertedUnitPrice = convertMbiteAmount({
-                  amountInBase: prod.price,
-                  fromCurrency: publicStoreVendor.currency || 'NGN',
-                  toCurrency: selectedStoreCurrency,
-                });
-                const isHighlightedItem =
-                  Boolean(highlightedSku) &&
-                  prod.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
-                return (
-                  <div
-                    key={prod.id}
-                    data-highlighted-sku={isHighlightedItem ? prod.sku : undefined}
-                    className={`bg-white rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-2xs ${
-                      isHighlightedItem
-                        ? 'border-emerald-600 ring-2 ring-emerald-500/25'
-                        : 'border-[#E2E8F0]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-16 h-16 rounded-lg bg-slate-100 border border-[#E2E8F0] overflow-hidden shrink-0 flex items-center justify-center">
-                        {prod.imageUrl ? (
-                          <img
-                            src={prod.imageUrl}
-                            alt={prod.name}
-                            className="w-full h-full object-cover"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <Package className="w-6 h-6 text-slate-400" />
-                        )}
-                      </div>
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[10px] font-mono uppercase text-slate-500">
-                            {prod.category} • {prod.sku}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
-                              available
-                                ? activeBrandTheme.subtleSurfaceClass
-                                : 'bg-rose-50 text-rose-800 border border-rose-200'
-                            }`}
-                          >
-                            {available ? `${prod.stock} in stock` : 'Out of Stock'}
-                          </span>
-                        </div>
-                        <h3 className="text-sm font-extrabold text-slate-900 truncate">
-                          {prod.name}
-                        </h3>
-                        <p className="text-xs text-slate-500 line-clamp-1">{prod.description}</p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#E2E8F0] shrink-0">
-                      <span className="font-mono text-base font-black text-slate-900 tabular-nums">
-                        {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
-                      </span>
-
-                      {inCart ? (
-                        <div className="inline-flex items-center gap-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-2 py-1">
-                          <button
-                            type="button"
-                            onClick={() => updateBuyerCartQty(prod.id, -1)}
-                            className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="font-mono text-xs font-bold">{inCart.quantity}</span>
-                          <button
-                            type="button"
-                            onClick={() => updateBuyerCartQty(prod.id, 1)}
-                            className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={!available}
-                          onClick={() => addToBuyerCart(prod)}
-                          className={`px-3.5 py-2 rounded-lg ${activeBrandTheme.primaryButtonClass} disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer transition`}
-                        >
-                          {available ? 'Add to Bag' : 'Sold Out'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div
-              data-testid="storefront-catalog-grid"
-              className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"
-            >
-              {filteredPublicProducts.map((prod) => {
-                const inCart = buyerCart.find((i) => i.product.id === prod.id);
-                const available = prod.inStock && prod.stock > 0;
-                const convertedUnitPrice = convertMbiteAmount({
-                  amountInBase: prod.price,
-                  fromCurrency: publicStoreVendor.currency || 'NGN',
-                  toCurrency: selectedStoreCurrency,
-                });
-                const isHighlightedItem =
-                  Boolean(highlightedSku) &&
-                  prod.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
-                return (
-                  <div
-                    key={prod.id}
-                    data-highlighted-sku={isHighlightedItem ? prod.sku : undefined}
-                    className={`bg-white rounded-xl border overflow-hidden flex flex-col justify-between shadow-2xs ${
-                      isHighlightedItem
-                        ? 'border-emerald-600 ring-2 ring-emerald-500/25'
-                        : 'border-[#E2E8F0]'
-                    }`}
-                  >
-                    <div>
-                      <div className="relative h-48 w-full bg-slate-100 overflow-hidden">
-                        {prod.imageUrl ? (
-                          <img
-                            src={prod.imageUrl}
-                            alt={prod.name}
-                            className="h-48 w-full object-cover"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div className="h-48 w-full flex flex-col items-center justify-center text-slate-400">
-                            <Package className="w-8 h-8 mb-1" />
-                            <span className="font-mono text-[10px]">{prod.category}</span>
-                          </div>
-                        )}
-                        <span
-                          className={`absolute top-2.5 right-2.5 px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase ${
-                            available
-                              ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/40'
-                              : 'bg-slate-900/90 text-rose-300 border border-rose-500/40'
-                          }`}
-                        >
-                          {available ? `${prod.stock} in stock` : 'Out of Stock'}
-                        </span>
-                      </div>
-
-                      <div className="p-4 space-y-1.5">
-                        <div className="text-[10px] font-mono uppercase text-slate-500">
-                          {prod.category} • {prod.sku}
-                        </div>
-                        <h3 className="text-sm font-extrabold text-slate-900 line-clamp-1">
-                          {prod.name}
-                        </h3>
-                        <p className="text-xs text-slate-500 line-clamp-2">{prod.description}</p>
-                      </div>
-                    </div>
-
-                    <div className="px-4 pb-4 pt-2 border-t border-[#E2E8F0] flex items-center justify-between gap-2">
-                      <span className="font-mono text-base font-black text-slate-900 tabular-nums">
-                        {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
-                      </span>
-
-                      {inCart ? (
-                        <div className="inline-flex items-center gap-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-2 py-1">
-                          <button
-                            type="button"
-                            onClick={() => updateBuyerCartQty(prod.id, -1)}
-                            className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="font-mono text-xs font-bold">{inCart.quantity}</span>
-                          <button
-                            type="button"
-                            onClick={() => updateBuyerCartQty(prod.id, 1)}
-                            className="p-1 text-slate-700 hover:text-slate-950 cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={!available}
-                          onClick={() => addToBuyerCart(prod)}
-                          className={`px-3.5 py-2 rounded-lg ${activeBrandTheme.primaryButtonClass} disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer transition`}
-                        >
-                          {available ? 'Add to Bag' : 'Sold Out'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Right 4 Columns: Persistent Cart & 1-Click WhatsApp Checkout Drawer */}
-        <div className="lg:col-span-4 bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 sticky top-20">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-            <div className="flex items-center gap-2">
-              <ShoppingBag className={`w-4 h-4 ${activeBrandTheme.accentTextClass}`} />
-              <h2 className="text-sm font-extrabold text-slate-900">
-                Your Order Bag ({buyerCartCount})
-              </h2>
-            </div>
-            <span className={`font-mono text-xs font-bold ${activeBrandTheme.accentTextClass} tabular-nums`}>
-              {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
-            </span>
-          </div>
-
-          {buyerCart.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-500">
-              Your bag is empty. Tap <strong>Add to Bag</strong> on any item to start your WhatsApp order.
-            </div>
-          ) : (
-            <div className="space-y-2.5 max-h-52 overflow-y-auto pr-1">
-              {buyerCart.map((item) => {
-                const unitDisplay = convertMbiteAmount({
-                  amountInBase: item.product.price,
-                  fromCurrency: publicStoreVendor.currency || 'NGN',
-                  toCurrency: selectedStoreCurrency,
-                });
-                const isHighlightedCartItem =
-                  Boolean(highlightedSku) &&
-                  item.product.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
-                return (
-                  <div
-                    key={item.product.id}
-                    data-testid={isHighlightedCartItem ? 'highlighted-autocart-item' : undefined}
-                    className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 text-xs ${
-                      isHighlightedCartItem
-                        ? 'bg-emerald-50/70 border-emerald-500 ring-1 ring-emerald-500/30'
-                        : 'bg-[#F8FAFC] border-[#E2E8F0]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {item.product.imageUrl && (
-                        <img
-                          src={item.product.imageUrl}
-                          alt={item.product.name}
-                          className="w-9 h-9 rounded-md object-cover shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-900 truncate">{item.product.name}</div>
-                        <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                          {formatCurrency(unitDisplay, selectedStoreCurrency)} × {item.quantity}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => updateBuyerCartQty(item.product.id, -1)}
-                        className="p-1 rounded border border-[#E2E8F0] bg-white cursor-pointer"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <span className="font-mono text-xs font-bold px-1">{item.quantity}</span>
-                      <button
-                        type="button"
-                        onClick={() => updateBuyerCartQty(item.product.id, 1)}
-                        className="p-1 rounded border border-[#E2E8F0] bg-white cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Promo / Discount Coupon Input Box */}
-          <div className="space-y-1.5 pt-2 border-t border-[#E2E8F0] text-xs">
-            <label htmlFor="mbite-promo-input" className="block font-bold text-slate-700">
-              Promo / Discount Code
-            </label>
-            <div className="flex gap-2">
+          {/* Search Input & Grid/List Switcher */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="relative flex-1 lg:w-52">
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
-                id="mbite-promo-input"
                 type="text"
-                value={promoCodeInput}
-                onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
-                placeholder="Enter code (e.g. SAVE10)"
-                className="flex-1 px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono font-bold uppercase text-slate-900"
+                aria-label="Search store products"
+                value={storeSearch}
+                onChange={(e) => setStoreSearch(e.target.value)}
+                placeholder="Search items or SKU..."
+                className="w-full pl-9 pr-3.5 py-2 rounded-full border border-[#E4E4E7] bg-white focus:outline-none focus:border-[#09090B] text-xs text-[#09090B] placeholder:text-zinc-400"
               />
+            </div>
+
+            <div
+              role="group"
+              aria-label="Catalog View Mode"
+              className="inline-flex items-center rounded-full border border-[#E4E4E7] bg-white p-1 shrink-0"
+            >
               <button
                 type="button"
-                onClick={handleApplyPromoCode}
-                className="px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white font-bold cursor-pointer whitespace-nowrap"
-              >
-                Apply
-              </button>
-            </div>
-            {appliedPromoCode && (
-              <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-mono text-[11px] font-bold">
-                <span>Promo Active: {appliedPromoCode}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAppliedPromoCode('');
-                    setPromoCodeInput('');
-                    setPromoFeedback(null);
-                  }}
-                  className="text-rose-600 hover:underline cursor-pointer"
-                >
-                  Remove
-                </button>
-              </div>
-            )}
-            {promoFeedback && !appliedPromoCode && (
-              <div
-                className={`text-[11px] font-bold ${
-                  promoFeedback.type === 'error' ? 'text-rose-600' : 'text-emerald-700'
+                onClick={() => setStoreCatalogLayout('grid')}
+                aria-pressed={storeCatalogLayout === 'grid'}
+                title="Image-Forward Grid View"
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                  storeCatalogLayout === 'grid'
+                    ? 'bg-[#09090B] text-white'
+                    : 'text-zinc-500 hover:text-[#09090B]'
                 }`}
               >
-                {promoFeedback.text}
-              </div>
-            )}
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Grid</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStoreCatalogLayout('list')}
+                aria-pressed={storeCatalogLayout === 'list'}
+                title="Compact List View"
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                  storeCatalogLayout === 'list'
+                    ? 'bg-[#09090B] text-white'
+                    : 'text-zinc-500 hover:text-[#09090B]'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">List</span>
+              </button>
+            </div>
           </div>
+        </section>
 
-          {/* Smart Delivery Zone Selector & Fee Breakdown */}
-          <div className="space-y-2 pt-2 border-t border-[#E2E8F0] text-xs">
-            <label htmlFor="mbite-delivery-zone" className="block font-bold text-slate-700">
-              Delivery Zone
-            </label>
-            <select
-              id="mbite-delivery-zone"
-              aria-label="Select Delivery Zone"
-              value={selectedDeliveryZone?.id || 'pickup'}
-              onChange={(e) => setSelectedDeliveryZoneId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-semibold text-slate-900"
+        {/* 3. Tactile Editorial Product Catalog (Grid vs. Compact List View) */}
+        {filteredPublicProducts.length === 0 ? (
+          <div className="rounded-2xl border border-[#E4E4E7] bg-white p-12 text-center space-y-2">
+            <Package className="w-6 h-6 text-zinc-400 mx-auto" />
+            <h3 className="text-sm font-bold text-[#09090B]">No matching items</h3>
+            <p className="text-xs text-zinc-500">
+              Try clearing your search filter or selecting another category above.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setStoreSearch('');
+                setStoreCategory('All');
+              }}
+              className="mt-2 px-4 py-2 rounded-full bg-[#09090B] text-white text-xs font-semibold cursor-pointer"
             >
-              {activePublicZones.map((zone) => {
-                const convertedRate = convertMbiteAmount({
-                  amountInBase: zone.flatRate,
-                  fromCurrency: publicStoreVendor.currency || 'NGN',
-                  toCurrency: selectedStoreCurrency,
-                });
-                return (
-                  <option key={zone.id} value={zone.id}>
-                    {zone.name} — {formatCurrency(convertedRate, selectedStoreCurrency)}
-                  </option>
-                );
-              })}
-              <option value="pickup">Store Pickup — Free</option>
-            </select>
+              Reset Filters
+            </button>
+          </div>
+        ) : storeCatalogLayout === 'list' ? (
+          <section
+            data-testid="storefront-catalog-list"
+            aria-label="Storefront Product List"
+            className="space-y-3"
+          >
+            {filteredPublicProducts.map((prod) => {
+              const inCart = buyerCart.find((i) => i.product.id === prod.id);
+              const available = prod.inStock && prod.stock > 0;
+              const convertedUnitPrice = convertMbiteAmount({
+                amountInBase: prod.price,
+                fromCurrency: publicStoreVendor.currency || 'NGN',
+                toCurrency: selectedStoreCurrency,
+              });
+              const isHighlightedItem =
+                Boolean(highlightedSku) &&
+                prod.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
 
-              {publicStoreVendor.escrowEnabled && (
-                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-indigo-200 bg-indigo-50/60 cursor-pointer text-xs">
-                  <input
-                    type="checkbox"
-                    checked={escrowSelected}
-                    onChange={(e) => setEscrowSelected(e.target.checked)}
-                    className="mt-0.5 accent-indigo-600"
-                  />
-                  <div className="space-y-0.5">
-                    <div className="font-extrabold text-indigo-950 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                      <span>Protect this order with Mbite Escrow (+1% vault fee)</span>
-                    </div>
-                    <div className="text-[11px] text-indigo-800">
-                      Funds stay locked in Mbite Escrow Vault until you confirm delivery.
-                    </div>
-                  </div>
-                </label>
-              )}
-
-              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5 text-xs">
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Items Subtotal</span>
-                  <span className="font-mono font-bold tabular-nums">
-                    {formatCurrency(publicCheckoutBreakdown.subtotal, selectedStoreCurrency)}
-                  </span>
-                </div>
-                {publicCheckoutBreakdown.discountAmount > 0 && (
-                  <div className="flex items-center justify-between text-emerald-700 font-bold">
-                    <span>Discount ({publicCheckoutBreakdown.appliedCoupon?.code})</span>
-                    <span className="font-mono tabular-nums">
-                      -{formatCurrency(publicCheckoutBreakdown.discountAmount, selectedStoreCurrency)}
-                    </span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Delivery ({selectedDeliveryZone?.name || 'Pickup'})</span>
-                  <span className="font-mono font-bold tabular-nums">
-                    {publicCheckoutBreakdown.shippingDiscount > 0
-                      ? 'FREE'
-                      : formatCurrency(publicCheckoutBreakdown.netDeliveryFee, selectedStoreCurrency)}
-                  </span>
-                </div>
-                {publicCheckoutBreakdown.escrowProtected && (
-                  <div className="flex items-center justify-between text-indigo-800 font-bold">
-                    <span>Mbite Escrow Fee (1%)</span>
-                    <span className="font-mono tabular-nums">
-                      +{formatCurrency(publicCheckoutBreakdown.escrowFee, selectedStoreCurrency)}
-                    </span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between pt-1.5 border-t border-[#E2E8F0] text-slate-900 font-extrabold text-sm">
-                  <span>
-                    {publicCheckoutBreakdown.escrowProtected
-                      ? 'Total Payable to Mbite Escrow'
-                      : 'Total Payable'}
-                  </span>
-                  <span className="font-mono tabular-nums">
-                    {formatCurrency(publicCheckoutBreakdown.finalTotal, selectedStoreCurrency)}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-          {/* Multi-Rail Payment Method Switcher */}
-          <div className="space-y-2.5 pt-2 border-t border-[#E2E8F0] text-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-slate-700">Payment Method</span>
-              {publicCheckoutBreakdown.escrowProtected && (
-                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800">
-                  CENTRAL ESCROW VAULT
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-1 gap-1.5">
-              {(
-                [
-                  'Direct Bank Transfer',
-                  'Mobile Money',
-                  ...(cryptoEnabled ? (['USDT/USDC Crypto Payment'] as const) : []),
-                ] as StandaloneMbitePaymentMethod[]
-              ).map((method) => (
-                <button
-                  key={method}
-                  type="button"
-                  onClick={() => setSelectedPaymentMethod(method)}
-                  className={`w-full text-left px-3 py-2 rounded-lg border font-bold flex items-center justify-between cursor-pointer transition ${
-                    selectedPaymentMethod === method
-                      ? 'border-emerald-600 bg-emerald-50/70 text-emerald-950'
-                      : 'border-[#E2E8F0] bg-[#F8FAFC] text-slate-700 hover:bg-slate-100'
+              return (
+                <article
+                  key={prod.id}
+                  data-highlighted-sku={isHighlightedItem ? prod.sku : undefined}
+                  className={`bg-white rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm ${
+                    isHighlightedItem
+                      ? 'border-[#10B981] ring-1 ring-[#10B981]/30'
+                      : 'border-[#E4E4E7]'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-2">
-                    {method === 'Direct Bank Transfer' && <Landmark className="w-3.5 h-3.5" />}
-                    {method === 'Mobile Money' && <Smartphone className="w-3.5 h-3.5" />}
-                    {method === 'USDT/USDC Crypto Payment' && <Wallet className="w-3.5 h-3.5" />}
-                    <span>{method}</span>
-                  </span>
-                  {selectedPaymentMethod === method && (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  )}
-                </button>
-              ))}
-            </div>
-
-            {/* Dynamic Payment Instructions (Routes to Mbite Official Central Escrow Accounts when Escrow Checked) */}
-            {selectedPaymentMethod === 'Direct Bank Transfer' &&
-              (publicCheckoutBreakdown.escrowProtected ? (
-                <div
-                  aria-label="Mbite Official Central Escrow Bank Account"
-                  className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200 text-xs space-y-2"
-                >
-                  <div className="font-bold text-indigo-950 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5 text-indigo-700" />
-                      <span>Mbite Official Central Escrow Account:</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-indigo-700 uppercase font-bold">
-                      PROTECTED VAULT
-                    </span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {platformEscrowAccounts.bankAccounts.map((acc) => (
-                      <div
-                        key={acc.id}
-                        className="p-2 rounded-lg bg-white border border-indigo-200/80 space-y-0.5"
-                      >
-                        <div className="font-mono font-extrabold text-indigo-950">
-                          {acc.bankName} • {acc.accountNumber}
-                        </div>
-                        <div className="font-mono text-[10px] text-indigo-800">
-                          {acc.accountName}
-                        </div>
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div className="w-16 h-20 rounded-xl bg-[#F3F3F0] border border-[#E4E4E7] overflow-hidden shrink-0 flex items-center justify-center">
+                      {prod.imageUrl ? (
+                        <img
+                          src={prod.imageUrl}
+                          alt={prod.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <Package className="w-5 h-5 text-zinc-400" />
+                      )}
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                        <span className="text-zinc-500">{prod.sku}</span>
+                        <span className="text-zinc-300" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="text-zinc-500">{prod.category}</span>
+                        <span className="text-zinc-300" aria-hidden="true">
+                          ·
+                        </span>
+                        <span
+                          className={`font-semibold uppercase ${
+                            available ? 'text-[#10B981]' : 'text-rose-600'
+                          }`}
+                        >
+                          {available ? `${prod.stock} IN STOCK` : 'OUT OF STOCK'}
+                        </span>
                       </div>
-                    ))}
+                      <h3 className="text-sm sm:text-[15px] font-bold tracking-[-0.015em] text-[#09090B] truncate">
+                        {prod.name}
+                      </h3>
+                      <p className="text-xs text-zinc-500 line-clamp-1">{prod.description}</p>
+                    </div>
                   </div>
-                  <div className="text-[11px] text-indigo-900">
-                    Do not pay the vendor directly. Transfer exact{' '}
-                    <strong className="font-mono">
-                      {formatCurrency(publicCheckoutBreakdown.finalTotal, selectedStoreCurrency)}
-                    </strong>{' '}
-                    to Mbite&apos;s central escrow account above.
-                  </div>
-                </div>
-              ) : (
-                <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs space-y-1">
-                  <div className="font-bold text-emerald-950 flex items-center justify-between">
-                    <span>Vendor Bank Account:</span>
-                    <span className="font-mono text-[10px] text-emerald-700">VERIFIED</span>
-                  </div>
-                  <div className="font-mono font-extrabold text-emerald-900">
-                    {publicStoreVendor.bankDetails.bankName} •{' '}
-                    {publicStoreVendor.bankDetails.accountNumber}
-                  </div>
-                  <div className="font-mono text-[10px] text-emerald-800">
-                    {publicStoreVendor.bankDetails.accountName}
-                  </div>
-                </div>
-              ))}
 
-            {selectedPaymentMethod === 'Mobile Money' &&
-              (publicCheckoutBreakdown.escrowProtected ? (
-                <div
-                  aria-label="Mbite Official Central Escrow Mobile Money"
-                  className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200 text-xs space-y-1"
-                >
-                  <div className="font-bold text-indigo-950 flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5 text-indigo-700" />
-                      <span>Mbite Central Escrow Mobile Money:</span>
+                  <div className="flex items-center justify-between sm:justify-end gap-4 pt-3 sm:pt-0 border-t sm:border-t-0 border-[#E4E4E7] shrink-0">
+                    <span className="font-mono text-[15px] font-semibold text-[#09090B] tabular-nums">
+                      {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
                     </span>
-                    <span className="font-mono text-[10px] text-indigo-700">ESCROW MOMO</span>
-                  </div>
-                  <div className="font-mono font-extrabold text-indigo-950">
-                    {platformEscrowAccounts.mobileMoney.provider} •{' '}
-                    {platformEscrowAccounts.mobileMoney.number}
-                  </div>
-                  <div className="font-mono text-[10px] text-indigo-800">
-                    {platformEscrowAccounts.mobileMoney.accountName}
-                  </div>
-                </div>
-              ) : (
-                <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-xs space-y-1">
-                  <div className="font-bold text-blue-950 flex items-center justify-between">
-                    <span>Mobile Money Account:</span>
-                    <span className="font-mono text-[10px] text-blue-700">MOMO / M-PESA</span>
-                  </div>
-                  <div className="font-mono font-extrabold text-blue-900">
-                    {publicStoreVendor.mobileMoneyDetails?.provider} •{' '}
-                    {publicStoreVendor.mobileMoneyDetails?.number}
-                  </div>
-                  <div className="font-mono text-[10px] text-blue-800">
-                    {publicStoreVendor.mobileMoneyDetails?.accountName}
-                  </div>
-                </div>
-              ))}
 
-            {selectedPaymentMethod === 'USDT/USDC Crypto Payment' && cryptoEnabled && (
-              <div className="p-3 rounded-xl bg-slate-900 text-white border border-slate-700 text-xs space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-300">
-                    {publicCheckoutBreakdown.escrowProtected
-                      ? 'Mbite Central Escrow Wallet (USDT / USDC)'
-                      : 'USDT / USDC Stablecoin'}
-                  </span>
-                  <div className="inline-flex rounded border border-slate-700 bg-slate-800 p-0.5">
-                    {(['TRC20', 'ERC20'] as const).map((net) => (
+                    {inCart ? (
+                      <div className="inline-flex items-center gap-1 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] p-1">
+                        <button
+                          type="button"
+                          aria-label={`Remove one ${prod.name}`}
+                          onClick={() => updateBuyerCartQty(prod.id, -1)}
+                          className="w-7 h-7 rounded-full bg-white hover:bg-zinc-100 text-[#09090B] flex items-center justify-center cursor-pointer border border-[#E4E4E7]"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="font-mono text-xs font-bold text-[#09090B] w-6 text-center tabular-nums">
+                          {inCart.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Add one more ${prod.name}`}
+                          onClick={() => updateBuyerCartQty(prod.id, 1)}
+                          className="w-7 h-7 rounded-full bg-white hover:bg-zinc-100 text-[#09090B] flex items-center justify-center cursor-pointer border border-[#E4E4E7]"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : (
                       <button
-                        key={net}
                         type="button"
-                        onClick={() => setSelectedCryptoNetwork(net)}
-                        className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold cursor-pointer ${
-                          selectedCryptoNetwork === net
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-slate-300'
+                        disabled={!available}
+                        onClick={() => addToBuyerCart(prod)}
+                        className={`px-4 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                          available
+                            ? `${activeBrandTheme.primaryButtonClass} text-white cursor-pointer`
+                            : 'bg-[#F4F4F5] text-zinc-500 border border-[#E4E4E7] cursor-not-allowed'
                         }`}
                       >
-                        {net}
+                        {available ? '+ Add' : 'Sold Out'}
                       </button>
-                    ))}
+                    )}
                   </div>
-                </div>
+                </article>
+              );
+            })}
+          </section>
+        ) : (
+          <section
+            data-testid="storefront-catalog-grid"
+            aria-label="Storefront Product Catalog"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
+          >
+            {filteredPublicProducts.map((prod) => {
+              const inCart = buyerCart.find((i) => i.product.id === prod.id);
+              const available = prod.inStock && prod.stock > 0;
+              const convertedUnitPrice = convertMbiteAmount({
+                amountInBase: prod.price,
+                fromCurrency: publicStoreVendor.currency || 'NGN',
+                toCurrency: selectedStoreCurrency,
+              });
+              const isHighlightedItem =
+                Boolean(highlightedSku) &&
+                prod.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
 
-                <div className="font-mono text-xs text-slate-200">
-                  Exact Amount:{' '}
-                  <strong className="text-emerald-400">
-                    {usdtTotalEquivalent.toFixed(2)} USDT / USDC
-                  </strong>
-                </div>
-
-                <div className="p-2 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] break-all text-slate-200">
-                  {activeWalletAddress || 'No wallet address configured'}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleCopyCryptoAddressAndVerify}
-                  className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[11px] inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+              return (
+                <article
+                  key={prod.id}
+                  data-highlighted-sku={isHighlightedItem ? prod.sku : undefined}
+                  className={`group bg-white rounded-2xl border overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md shadow-[0_1px_2px_rgba(9,9,11,0.03)] ${
+                    isHighlightedItem
+                      ? 'border-[#10B981] ring-1 ring-[#10B981]/30'
+                      : 'border-[#E4E4E7]'
+                  }`}
                 >
-                  {cryptoCopiedFeedback ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Address Copied! Include TX Hash Below</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy Address &amp; Verify Transfer</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            )}
-          </div>
+                  <div>
+                    {/* 4:5 Aspect-Ratio Editorial Photography inside Tactile Spatial Inset Frame */}
+                    <div className="p-3.5 pb-0">
+                      <div className="relative aspect-[4/5] w-full rounded-xl bg-[#F3F3F0] border border-[#E4E4E7]/70 overflow-hidden">
+                        {prod.imageUrl ? (
+                          <img
+                            src={prod.imageUrl}
+                            alt={prod.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center text-zinc-400">
+                            <Package className="w-8 h-8 mb-1.5" />
+                            <span className="font-mono text-[11px]">{prod.category}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
 
-          <form onSubmit={handleBuyerCompleteOrderViaWhatsApp} className="space-y-3 text-xs pt-2 border-t border-[#E2E8F0]">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Your Full Name *</label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. Chioma Nwosu"
-                value={buyerName}
-                onChange={(e) => setBuyerName(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">
-                Your WhatsApp / Phone Number *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. 0803 123 4567"
-                value={buyerPhone}
-                onChange={(e) => setBuyerPhone(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Delivery Address *</label>
-              <input
-                type="text"
-                required
-                placeholder="Street address, area & city"
-                value={buyerAddress}
-                onChange={(e) => setBuyerAddress(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
-              />
-            </div>
-
-            {/* Payment Proof & Verification Upload when Escrow Protected */}
-            {publicCheckoutBreakdown.escrowProtected && (
-              <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2.5">
-                <div className="font-bold text-indigo-950 flex items-center gap-1.5">
-                  <FileCheck2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span>Payment Proof &amp; Verification Upload</span>
-                </div>
-                <div>
-                  <label
-                    htmlFor="mbite-escrow-payment-ref"
-                    className="block font-bold text-indigo-950 mb-1"
-                  >
-                    Payment Reference Number or TX Hash *
-                  </label>
-                  <input
-                    id="mbite-escrow-payment-ref"
-                    aria-label="Payment Reference Number or TX Hash"
-                    type="text"
-                    placeholder="e.g. MON-TRF-998811 or 0xTXHASH..."
-                    value={escrowPaymentReference}
-                    onChange={(e) => {
-                      setEscrowPaymentReference(e.target.value);
-                      if (escrowProofError) setEscrowProofError(null);
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-indigo-200 bg-white font-mono text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="mbite-escrow-proof-upload"
-                    className="block font-bold text-indigo-950 mb-1"
-                  >
-                    Upload Transfer Screenshot / Proof
-                  </label>
-                  <label
-                    htmlFor="mbite-escrow-proof-upload"
-                    className="w-full px-3 py-2 rounded-lg border border-dashed border-indigo-300 bg-white hover:bg-indigo-50/40 flex items-center justify-between gap-2 cursor-pointer text-[11px] font-semibold text-indigo-900"
-                  >
-                    <span className="inline-flex items-center gap-1.5 truncate">
-                      <Upload className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                      <span className="truncate">
-                        {escrowProofFileName || 'Choose screenshot / receipt file...'}
-                      </span>
-                    </span>
-                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 shrink-0">
-                      Attach
-                    </span>
-                  </label>
-                  <input
-                    id="mbite-escrow-proof-upload"
-                    aria-label="Upload Transfer Screenshot or Proof"
-                    type="file"
-                    accept="image/*,.pdf"
-                    className="sr-only"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        setEscrowProofFileName(file.name);
-                        if (escrowProofError) setEscrowProofError(null);
-                      }
-                    }}
-                  />
-                </div>
-                {escrowProofError && (
-                  <div
-                    role="alert"
-                    className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5"
-                  >
-                    {escrowProofError}
+                    {/* Clean Editorial Metadata & Copy */}
+                    <div className="px-4 pt-3.5 pb-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                        <span className="text-zinc-500 truncate">{prod.sku}</span>
+                        <span
+                          className={`font-semibold uppercase shrink-0 ${
+                            available ? 'text-[#059669]' : 'text-rose-600'
+                          }`}
+                        >
+                          {available ? `${prod.stock} IN STOCK` : 'OUT OF STOCK'}
+                        </span>
+                      </div>
+                      <h3 className="text-[15px] font-bold tracking-[-0.015em] text-[#09090B] line-clamp-1">
+                        {prod.name}
+                      </h3>
+                      <p className="text-xs text-zinc-500 line-clamp-2 leading-relaxed">
+                        {prod.description}
+                      </p>
+                    </div>
                   </div>
-                )}
-              </div>
-            )}
 
+                  {/* Tactile Footer: Tabular Price + Vendor Accent + Add to Bag */}
+                  <div className="px-4 pb-4 pt-3 border-t border-[#E4E4E7]/80 flex items-center justify-between gap-3">
+                    <span className="font-mono text-[15px] font-bold text-[#09090B] tabular-nums">
+                      {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
+                    </span>
+
+                    {inCart ? (
+                      <div className="inline-flex items-center gap-1 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] p-1">
+                        <button
+                          type="button"
+                          aria-label={`Remove one ${prod.name}`}
+                          onClick={() => updateBuyerCartQty(prod.id, -1)}
+                          className="w-7 h-7 rounded-full bg-white hover:bg-zinc-100 text-[#09090B] flex items-center justify-center cursor-pointer border border-[#E4E4E7]"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="font-mono text-xs font-bold text-[#09090B] w-6 text-center tabular-nums">
+                          {inCart.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Add one more ${prod.name}`}
+                          onClick={() => updateBuyerCartQty(prod.id, 1)}
+                          className="w-7 h-7 rounded-full bg-white hover:bg-zinc-100 text-[#09090B] flex items-center justify-center cursor-pointer border border-[#E4E4E7]"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!available}
+                        onClick={() => addToBuyerCart(prod)}
+                        className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                          available
+                            ? `${activeBrandTheme.primaryButtonClass} text-white cursor-pointer`
+                            : 'bg-[#F4F4F5] text-zinc-500 border border-[#E4E4E7] cursor-not-allowed'
+                        }`}
+                      >
+                        {available ? '+ Add to Bag' : 'Sold Out'}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        )}
+
+        {/* Quiet Editorial Storefront Footer */}
+        <footer className="pt-8 border-t border-[#E4E4E7] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-zinc-500">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-[#09090B]">{publicStoreVendor.storeName}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-[11px]">mbite.store/{publicStoreVendor.storeSlug}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-[11px]">WhatsApp: {publicStoreVendor.whatsappPhone}</span>
+          </div>
+          <div className="flex items-center gap-4">
             <button
-              type="submit"
-              disabled={buyerCart.length === 0}
-              className={`w-full py-3 px-4 rounded-xl disabled:opacity-50 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition shadow-sm ${
-                publicCheckoutBreakdown.escrowProtected
-                  ? 'bg-indigo-600 hover:bg-indigo-700'
-                  : activeBrandTheme.primaryButtonClass
-              }`}
+              type="button"
+              onClick={() => setTrackOrderModalOpen(true)}
+              className="hover:text-[#09090B] font-medium cursor-pointer transition-colors"
             >
-              {publicCheckoutBreakdown.escrowProtected ? (
-                <>
-                  <Lock className="w-4 h-4" />
-                  <span>I Have Paid Into Mbite Escrow</span>
-                </>
-              ) : (
-                <>
-                  <Send className="w-4 h-4" />
-                  <span>Complete Order via WhatsApp</span>
-                </>
-              )}
+              Track an Order
             </button>
-          </form>
-        </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/dashboard/analytics')}
+              className="hover:text-[#09090B] font-medium cursor-pointer transition-colors"
+            >
+              Vendor Portal
+            </button>
+          </div>
+        </footer>
       </main>
+
+      {/* Slide-Over Cart & Mbite Escrow Checkout Drawer */}
+      <MbiteStorefrontBagDrawer
+        isOpen={isBagSheetOpen}
+        onClose={() => {
+          setCartDrawerOpen(false);
+          setSocialQuickCheckoutModalOpen(false);
+        }}
+        vendor={publicStoreVendor}
+        brandTheme={activeBrandTheme}
+        selectedCurrency={selectedStoreCurrency}
+        cart={buyerCart}
+        cartCount={buyerCartCount}
+        cartTotal={buyerCartTotal}
+        highlightedSku={highlightedSku}
+        onUpdateQty={updateBuyerCartQty}
+        promoCodeInput={promoCodeInput}
+        onPromoCodeInputChange={setPromoCodeInput}
+        onApplyPromoCode={handleApplyPromoCode}
+        appliedPromoCode={appliedPromoCode}
+        onClearPromoCode={() => {
+          setAppliedPromoCode('');
+          setPromoCodeInput('');
+          setPromoFeedback(null);
+        }}
+        promoFeedback={promoFeedback}
+        activeZones={activePublicZones}
+        selectedZone={selectedDeliveryZone}
+        onSelectZoneId={setSelectedDeliveryZoneId}
+        escrowSelected={escrowSelected}
+        onToggleEscrow={setEscrowSelected}
+        checkoutBreakdown={publicCheckoutBreakdown}
+        selectedPaymentMethod={selectedPaymentMethod}
+        onSelectPaymentMethod={setSelectedPaymentMethod}
+        cryptoEnabled={cryptoEnabled}
+        selectedCryptoNetwork={selectedCryptoNetwork}
+        onSelectCryptoNetwork={setSelectedCryptoNetwork}
+        activeWalletAddress={activeWalletAddress}
+        usdtTotalEquivalent={usdtTotalEquivalent}
+        cryptoCopiedFeedback={cryptoCopiedFeedback}
+        onCopyCryptoAddress={handleCopyCryptoAddressAndVerify}
+        platformEscrowAccounts={platformEscrowAccounts}
+        buyerName={buyerName}
+        onBuyerNameChange={setBuyerName}
+        buyerPhone={buyerPhone}
+        onBuyerPhoneChange={setBuyerPhone}
+        buyerAddress={buyerAddress}
+        onBuyerAddressChange={setBuyerAddress}
+        escrowPaymentReference={escrowPaymentReference}
+        onEscrowPaymentReferenceChange={(val) => {
+          setEscrowPaymentReference(val);
+          if (escrowProofError) setEscrowProofError(null);
+        }}
+        escrowProofFileName={escrowProofFileName}
+        onEscrowProofFileChange={(fileName) => {
+          setEscrowProofFileName(fileName);
+          if (escrowProofError) setEscrowProofError(null);
+        }}
+        escrowProofError={escrowProofError}
+        onSubmitOrder={handleBuyerCompleteOrderViaWhatsApp}
+      />
 
       {/* WhatsApp Order Dispatch Modal */}
       {whatsappDispatchModal && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#09090B]/50 backdrop-blur-[2px] flex items-center justify-center p-4"
         >
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-lg w-full overflow-hidden">
-            <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-[#10B981]" />
                 <div>
-                  <span className="font-mono text-[10px] uppercase text-emerald-400 font-bold block">
-                    MBITE 1-CLICK WHATSAPP CHECKOUT
+                  <span className="font-mono text-[10px] text-[#10B981] font-semibold block">
+                    [ WHATSAPP ORDER RECEIPT ]
                   </span>
-                  <h3 className="text-sm font-extrabold">
-                    Order #{whatsappDispatchModal.orderRef} Ready for WhatsApp
+                  <h3 className="text-sm font-bold text-[#09090B]">
+                    Order {whatsappDispatchModal.orderRef} Ready
                   </h3>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setWhatsappDispatchModal(null)}
-                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                className="w-8 h-8 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] text-zinc-600 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs">
-              <pre className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] font-mono text-[11px] text-slate-800 whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed">
+            <div className="p-6 space-y-4 text-xs">
+              <pre className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[11px] text-[#09090B] whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed">
                 {whatsappDispatchModal.messageText}
               </pre>
 
-              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#E4E4E7]">
                 <button
                   type="button"
                   onClick={() => setWhatsappDispatchModal(null)}
-                  className="px-4 py-2.5 rounded-lg border border-[#E2E8F0] bg-white text-slate-700 font-bold cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-white text-zinc-700 font-semibold cursor-pointer"
                 >
                   Close
                 </button>
@@ -6135,383 +5288,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   href={whatsappDispatchModal.whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Send Order in WhatsApp (wa.me)</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Send Order in WhatsApp</span>
                 </a>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Streamlined Express Social DM Checkout Modal (Triggered by ?sku=...&autocart=true or Cart Button) */}
-      {socialQuickCheckoutModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Express Social DM Checkout"
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-xl w-full max-h-[92vh] overflow-y-auto">
-            <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between sticky top-0 z-10">
-              <div className="min-w-0">
-                <div className="font-mono text-[10px] uppercase text-emerald-400 font-bold">
-                  EXPRESS SOCIAL CHECKOUT · {publicStoreVendor.storeName}
-                </div>
-                <h2 className="text-sm sm:text-base font-extrabold truncate">
-                  {highlightedSku
-                    ? `Preloaded SKU ${highlightedSku} — Fast DM Checkout`
-                    : 'Your Order Bag Checkout'}
-                </h2>
-              </div>
-              <button
-                type="button"
-                aria-label="Browse Full Catalog"
-                onClick={() => {
-                  setSocialQuickCheckoutModalOpen(false);
-                  setCartDrawerOpen(false);
-                }}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer shrink-0"
-              >
-                Browse Catalog
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 text-xs">
-              {/* Preloaded Highlighted Cart Items */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800">
-                    Selected Item{buyerCart.length === 1 ? '' : 's'} ({buyerCartCount})
-                  </span>
-                  <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                    {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
-                  </span>
-                </div>
-
-                {buyerCart.map((item) => {
-                  const unitDisplay = convertMbiteAmount({
-                    amountInBase: item.product.price,
-                    fromCurrency: publicStoreVendor.currency || 'NGN',
-                    toCurrency: selectedStoreCurrency,
-                  });
-                  const isHighlighted =
-                    Boolean(highlightedSku) &&
-                    item.product.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
-                  return (
-                    <div
-                      key={item.product.id}
-                      data-testid={isHighlighted ? 'modal-highlighted-autocart-sku' : undefined}
-                      className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${
-                        isHighlighted
-                          ? 'bg-emerald-50/70 border-emerald-500 ring-1 ring-emerald-500/30'
-                          : 'bg-[#F8FAFC] border-[#E2E8F0]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        {item.product.imageUrl ? (
-                          <img
-                            src={item.product.imageUrl}
-                            alt={item.product.name}
-                            referrerPolicy="no-referrer"
-                            className="w-12 h-12 rounded-lg object-cover shrink-0 border border-[#E2E8F0]"
-                          />
-                        ) : (
-                          <div className="w-12 h-12 rounded-lg bg-slate-100 border border-[#E2E8F0] flex items-center justify-center shrink-0">
-                            <Package className="w-5 h-5 text-slate-400" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-mono text-[10px] font-bold text-emerald-700">
-                            {item.product.sku} · {item.product.category}
-                          </div>
-                          <div className="font-extrabold text-slate-900 truncate">
-                            {item.product.name}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-600 tabular-nums">
-                            {formatCurrency(unitDisplay, selectedStoreCurrency)} × {item.quantity}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          aria-label={`Decrease quantity for ${item.product.name}`}
-                          onClick={() => updateBuyerCartQty(item.product.id, -1)}
-                          className="p-1.5 rounded-lg border border-[#E2E8F0] bg-white cursor-pointer"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="font-mono text-xs font-bold px-1.5">
-                          {item.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Increase quantity for ${item.product.name}`}
-                          onClick={() => updateBuyerCartQty(item.product.id, 1)}
-                          className="p-1.5 rounded-lg border border-[#E2E8F0] bg-white cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Delivery Zone & Escrow Opt-In */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E2E8F0]">
-                <div>
-                  <label
-                    htmlFor="modal-delivery-zone"
-                    className="block font-bold text-slate-700 mb-1"
-                  >
-                    Delivery Zone
-                  </label>
-                  <select
-                    id="modal-delivery-zone"
-                    value={selectedDeliveryZone?.id || 'pickup'}
-                    onChange={(e) => setSelectedDeliveryZoneId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-slate-900"
-                  >
-                    {activePublicZones.map((zone) => {
-                      const convertedRate = convertMbiteAmount({
-                        amountInBase: zone.flatRate,
-                        fromCurrency: publicStoreVendor.currency || 'NGN',
-                        toCurrency: selectedStoreCurrency,
-                      });
-                      return (
-                        <option key={zone.id} value={zone.id}>
-                          {zone.name} — {formatCurrency(convertedRate, selectedStoreCurrency)}
-                        </option>
-                      );
-                    })}
-                    <option value="pickup">Store Pickup — Free</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="modal-payment-method"
-                    className="block font-bold text-slate-700 mb-1"
-                  >
-                    Payment Method
-                  </label>
-                  <select
-                    id="modal-payment-method"
-                    value={selectedPaymentMethod}
-                    onChange={(e) =>
-                      setSelectedPaymentMethod(e.target.value as StandaloneMbitePaymentMethod)
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-semibold text-slate-900"
-                  >
-                    <option value="Direct Bank Transfer">Direct Bank Transfer</option>
-                    <option value="Mobile Money">Mobile Money</option>
-                    {cryptoEnabled && (
-                      <option value="USDT/USDC Crypto Payment">USDT/USDC Crypto Payment</option>
-                    )}
-                  </select>
-                </div>
-              </div>
-
-              {publicStoreVendor.escrowEnabled && (
-                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-indigo-200 bg-indigo-50/60 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={escrowSelected}
-                    onChange={(e) => setEscrowSelected(e.target.checked)}
-                    className="mt-0.5 accent-indigo-600"
-                  />
-                  <div className="space-y-0.5">
-                    <div className="font-extrabold text-indigo-950 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                      <span>Protect this order with Mbite Escrow (+1% vault fee)</span>
-                    </div>
-                    <div className="text-[11px] text-indigo-800">
-                      Funds stay locked in Mbite Central Escrow Vault until you confirm delivery.
-                    </div>
-                  </div>
-                </label>
-              )}
-
-              {/* Totals Summary */}
-              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1 font-mono">
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Subtotal</span>
-                  <span>
-                    {formatCurrency(publicCheckoutBreakdown.subtotal, selectedStoreCurrency)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-slate-600">
-                  <span>Delivery</span>
-                  <span>
-                    {publicCheckoutBreakdown.shippingDiscount > 0
-                      ? 'FREE'
-                      : formatCurrency(publicCheckoutBreakdown.netDeliveryFee, selectedStoreCurrency)}
-                  </span>
-                </div>
-                {publicCheckoutBreakdown.escrowProtected && (
-                  <div className="flex items-center justify-between text-indigo-800 font-bold">
-                    <span>Mbite Escrow Fee (1%)</span>
-                    <span>
-                      +{formatCurrency(publicCheckoutBreakdown.escrowFee, selectedStoreCurrency)}
-                    </span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between pt-1.5 border-t border-[#E2E8F0] text-slate-900 font-black text-sm">
-                  <span>Total Payable</span>
-                  <span>
-                    {formatCurrency(publicCheckoutBreakdown.finalTotal, selectedStoreCurrency)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Dynamic Account Destination Preview */}
-              {selectedPaymentMethod === 'Direct Bank Transfer' && (
-                <div
-                  className={`p-3 rounded-xl border space-y-1 ${
-                    publicCheckoutBreakdown.escrowProtected
-                      ? 'bg-indigo-50/80 border-indigo-200 text-indigo-950'
-                      : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-                  }`}
-                >
-                  <div className="font-bold">
-                    {publicCheckoutBreakdown.escrowProtected
-                      ? 'Mbite Official Central Escrow Account:'
-                      : 'Verified Vendor Bank Account:'}
-                  </div>
-                  <div className="font-mono font-extrabold">
-                    {publicCheckoutBreakdown.escrowProtected
-                      ? `${platformEscrowAccounts.bankAccounts[0]?.bankName} • ${platformEscrowAccounts.bankAccounts[0]?.accountNumber}`
-                      : `${publicStoreVendor.bankDetails.bankName} • ${publicStoreVendor.bankDetails.accountNumber}`}
-                  </div>
-                </div>
-              )}
-
-              {/* Streamlined Checkout Form */}
-              <form onSubmit={handleBuyerCompleteOrderViaWhatsApp} className="space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label
-                      htmlFor="modal-buyer-name"
-                      className="block font-bold text-slate-700 mb-1"
-                    >
-                      Your Full Name *
-                    </label>
-                    <input
-                      id="modal-buyer-name"
-                      type="text"
-                      required
-                      placeholder="e.g. Chioma Nwosu"
-                      value={buyerName}
-                      onChange={(e) => setBuyerName(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="modal-buyer-phone"
-                      className="block font-bold text-slate-700 mb-1"
-                    >
-                      WhatsApp / Phone Number *
-                    </label>
-                    <input
-                      id="modal-buyer-phone"
-                      type="text"
-                      required
-                      placeholder="e.g. 0803 123 4567"
-                      value={buyerPhone}
-                      onChange={(e) => setBuyerPhone(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono text-slate-900"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="modal-buyer-address"
-                    className="block font-bold text-slate-700 mb-1"
-                  >
-                    Delivery Address *
-                  </label>
-                  <input
-                    id="modal-buyer-address"
-                    type="text"
-                    required
-                    placeholder="Street address, area & city"
-                    value={buyerAddress}
-                    onChange={(e) => setBuyerAddress(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
-                  />
-                </div>
-
-                {publicCheckoutBreakdown.escrowProtected && (
-                  <div>
-                    <label
-                      htmlFor="modal-escrow-ref"
-                      className="block font-bold text-indigo-950 mb-1"
-                    >
-                      Payment Reference Number or TX Hash *
-                    </label>
-                    <input
-                      id="modal-escrow-ref"
-                      type="text"
-                      placeholder="e.g. MON-TRF-998811"
-                      value={escrowPaymentReference}
-                      onChange={(e) => {
-                        setEscrowPaymentReference(e.target.value);
-                        if (escrowProofError) setEscrowProofError(null);
-                      }}
-                      className="w-full px-3 py-2 rounded-lg border border-indigo-200 bg-white font-mono text-slate-900"
-                    />
-                    {escrowProofError && (
-                      <div
-                        role="alert"
-                        className="mt-1.5 text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5"
-                      >
-                        {escrowProofError}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
-                  <button
-                    type="submit"
-                    disabled={buyerCart.length === 0}
-                    className={`flex-1 py-3 px-4 rounded-xl disabled:opacity-50 text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 cursor-pointer transition shadow-sm ${
-                      publicCheckoutBreakdown.escrowProtected
-                        ? 'bg-indigo-600 hover:bg-indigo-700'
-                        : activeBrandTheme.primaryButtonClass
-                    }`}
-                  >
-                    {publicCheckoutBreakdown.escrowProtected ? (
-                      <>
-                        <Lock className="w-4 h-4" />
-                        <span>I Have Paid Into Mbite Escrow</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="w-4 h-4" />
-                        <span>Complete Order via WhatsApp</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSocialQuickCheckoutModalOpen(false);
-                      setCartDrawerOpen(false);
-                    }}
-                    className="py-3 px-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer"
-                  >
-                    Continue Shopping
-                  </button>
-                </div>
-              </form>
             </div>
           </div>
         </div>

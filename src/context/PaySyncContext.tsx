@@ -946,10 +946,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       route !== '/app/admin/support' &&
       route !== '/app/admin/escrow' &&
       route !== '/app/admin/disputes' &&
+      route !== '/app/admin/payouts' &&
       route !== '/app/dashboard/orders' &&
       route !== '/app/dashboard/settings' &&
       route !== '/app/dashboard/settings/escrow' &&
       route !== '/app/dashboard/settings/branding' &&
+      route !== '/app/dashboard/settings/domain' &&
+      route !== '/app/dashboard/settings/team' &&
+      route !== '/app/dashboard/wallet' &&
       route !== '/app/dashboard/delivery' &&
       route !== '/app/dashboard/marketing' &&
       route !== '/app/dashboard/social' &&
@@ -1075,10 +1079,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/admin/support',
           '/app/admin/escrow',
           '/app/admin/disputes',
+          '/app/admin/payouts',
           '/app/dashboard/orders',
           '/app/dashboard/settings',
           '/app/dashboard/settings/escrow',
           '/app/dashboard/settings/branding',
+          '/app/dashboard/settings/domain',
+          '/app/dashboard/settings/team',
+          '/app/dashboard/wallet',
           '/app/dashboard/delivery',
           '/app/dashboard/marketing',
           '/app/dashboard/social',

@@ -1230,7 +1230,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   </span>
                 </div>
                 <h2 className="text-base sm:text-lg font-black tracking-tight text-white mt-1">
-                  Dynamic Tier Plan Publishing Tool (/app/admin/pricing-manager)
+                  Dynamic Tier Plan Publishing Tool
                 </h2>
                 <p className="text-xs text-slate-300 max-w-2xl mt-0.5">
                   Update public prices in Naira, cashier/branch limits, and feature flags without touching source code. Clicking <strong>Publish Tier Updates</strong> immediately synchronizes the public landing page and in-app upgrade modals.

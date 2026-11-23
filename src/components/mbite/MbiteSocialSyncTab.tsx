@@ -107,23 +107,23 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
   return (
     <section aria-label="Mbite Social Commerce Sync and DM Link Generator" className="space-y-6 pb-20">
       {/* Header Bar */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Social Commerce Sync · /app/dashboard/social
+          <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+            Social Commerce Sync
           </div>
-          <h1 className="text-base sm:text-lg font-extrabold text-slate-900">
+          <h1 className="text-base sm:text-lg font-extrabold text-[#09090B]">
             Instagram, TikTok &amp; Facebook DM Checkout Links
           </h1>
-          <p className="text-xs text-slate-500 max-w-2xl">
+          <p className="text-xs text-zinc-500 max-w-2xl">
             Generate 1-tap auto-cart checkout links and formatted DM cards so social buyers skip catalog friction and pay directly via Mbite Escrow or WhatsApp.
           </p>
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
           <div className="text-right font-mono">
-            <div className="text-[10px] uppercase text-slate-500 font-bold">Active DM SKUs</div>
-            <div className="text-base font-black text-slate-900 tabular-nums">
+            <div className="text-[10px] uppercase text-zinc-500 font-bold">Active DM SKUs</div>
+            <div className="text-base font-black text-[#09090B] tabular-nums">
               {activeInventory.length} items
             </div>
           </div>
@@ -131,7 +131,7 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
             <button
               type="button"
               onClick={() => onTestAutocartUrl(snippetPayload.localPreviewPath)}
-              className="px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+              className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
             >
               <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
               <span>Test Buyer Auto-Cart</span>
@@ -143,44 +143,44 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
       {/* Main 12-Column Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left 7 Columns: Product Social Link Hub */}
-        <div className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-          <div className="p-5 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
+          <div className="p-5 border-b border-[#E4E4E7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-extrabold text-slate-900">Product Social Link Hub</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <h2 className="text-sm font-extrabold text-[#09090B]">Product Social Link Hub</h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
                 Copy any SKU&apos;s preloaded checkout link to paste straight into DMs or bio links.
               </p>
             </div>
 
             <div className="relative w-full sm:w-64">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 aria-label="Search social catalog items"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search name, category, or SKU..."
-                className="w-full pl-8 pr-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                className="w-full pl-8 pr-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
               />
             </div>
           </div>
 
           {filteredProducts.length === 0 ? (
             <div className="p-10 text-center space-y-2">
-              <Package className="w-7 h-7 text-slate-300 mx-auto" />
-              <div className="text-xs font-bold text-slate-700">
+              <Package className="w-7 h-7 text-zinc-300 mx-auto" />
+              <div className="text-xs font-bold text-zinc-700">
                 No active products match &ldquo;{searchQuery}&rdquo;
               </div>
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs font-bold text-slate-700 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-xs font-bold text-zinc-700 cursor-pointer"
               >
                 Clear Search
               </button>
             </div>
           ) : (
-            <div className="divide-y divide-[#E2E8F0]">
+            <div className="divide-y divide-[#E4E4E7]">
               {filteredProducts.map((prod) => {
                 const directUrl = buildMbiteSocialCheckoutUrl({
                   storeSlug: vendor.storeSlug,
@@ -198,12 +198,12 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                   <div
                     key={prod.id}
                     className={`p-4 sm:p-5 transition ${
-                      isSelected ? 'bg-[#F8FAFC]' : 'bg-white hover:bg-slate-50/70'
+                      isSelected ? 'bg-[#F7F7F5]' : 'bg-white hover:bg-[#F7F7F5]/70'
                     }`}
                   >
                     <div className="space-y-3">
                       <div className="flex items-start gap-3.5 min-w-0">
-                        <div className="w-14 h-14 rounded-lg bg-slate-100 border border-[#E2E8F0] overflow-hidden shrink-0 flex items-center justify-center">
+                        <div className="w-14 h-14 rounded-lg bg-[#F4F4F5] border border-[#E4E4E7] overflow-hidden shrink-0 flex items-center justify-center">
                           {prod.imageUrl ? (
                             <img
                               src={prod.imageUrl}
@@ -212,14 +212,14 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                               className="w-full h-full object-cover"
                             />
                           ) : (
-                            <Package className="w-5 h-5 text-slate-400" />
+                            <Package className="w-5 h-5 text-zinc-400" />
                           )}
                         </div>
 
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-500">
-                              <span className="font-bold text-slate-800 whitespace-nowrap">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-zinc-500">
+                              <span className="font-bold text-zinc-800 whitespace-nowrap">
                                 {prod.sku}
                               </span>
                               <span aria-hidden="true">·</span>
@@ -234,16 +234,16 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                               </span>
                             </div>
 
-                            <span className="font-mono text-sm font-black text-slate-900 tabular-nums shrink-0">
+                            <span className="font-mono text-sm font-black text-[#09090B] tabular-nums shrink-0">
                               {formatCurrency(prod.price, vendor.currency || 'NGN')}
                             </span>
                           </div>
 
-                          <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
+                          <h3 className="text-sm font-extrabold text-[#09090B] leading-snug">
                             {prod.name}
                           </h3>
 
-                          <div className="font-mono text-[11px] text-slate-500 truncate">
+                          <div className="font-mono text-[11px] text-zinc-500 truncate">
                             {directUrl}
                           </div>
                         </div>
@@ -257,7 +257,7 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                           className={`px-3.5 py-2 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0 ${
                             isCopied
                               ? 'bg-emerald-600 text-white'
-                              : 'bg-[#0F172A] hover:bg-slate-800 text-white'
+                              : 'bg-[#09090B] hover:bg-zinc-800 text-white'
                           }`}
                         >
                           {isCopied ? (
@@ -280,7 +280,7 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                           className={`px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition whitespace-nowrap shrink-0 ${
                             isSelected
                               ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
-                              : 'border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700'
+                              : 'border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700'
                           }`}
                         >
                           {isSelected ? 'Selected Card' : 'Build Snippet'}
@@ -290,7 +290,7 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                           type="button"
                           onClick={() => onTestAutocartUrl(localPreviewPath)}
                           aria-label={`Open quick checkout link for ${prod.name}`}
-                          className="p-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 cursor-pointer transition"
+                          className="p-2 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 cursor-pointer transition"
                           title={`Open ${localPreviewPath}`}
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
@@ -305,14 +305,14 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
         </div>
 
         {/* Right 5 Columns: Rich Social Preview Card Generator */}
-        <div className="lg:col-span-5 bg-white rounded-xl border border-[#E2E8F0] p-5 sm:p-6 space-y-5 lg:sticky lg:top-20">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3.5">
+        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 sm:p-6 space-y-5 lg:sticky lg:top-20">
+          <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3.5">
             <div>
-              <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+              <h2 className="text-sm font-extrabold text-[#09090B] flex items-center gap-1.5">
                 <Share2 className="w-4 h-4 text-emerald-600" />
                 <span>Rich Social Preview Card Generator</span>
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-zinc-500 mt-0.5">
                 Ready-to-paste DM caption &amp; checkout preview for social inquiries.
               </p>
             </div>
@@ -320,8 +320,8 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
 
           {/* Channel Segmented Selector */}
           <div className="space-y-2">
-            <div className="text-[11px] font-bold text-slate-700">Target DM Platform</div>
-            <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg">
+            <div className="text-[11px] font-bold text-zinc-700">Target DM Platform</div>
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#F7F7F5] border border-[#E4E4E7] rounded-lg">
               {(
                 [
                   { id: 'instagram', label: 'Instagram DM' },
@@ -336,8 +336,8 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                   aria-pressed={selectedChannel === ch.id}
                   className={`px-2.5 py-1.5 rounded-md text-xs font-bold cursor-pointer transition whitespace-nowrap ${
                     selectedChannel === ch.id
-                      ? 'bg-[#0F172A] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-[#09090B] text-white'
+                      : 'text-zinc-600 hover:text-[#09090B]'
                   }`}
                 >
                   {ch.label}
@@ -351,10 +351,10 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
               {/* Visual Social Rich Link Card Preview */}
               <div
                 data-testid="social-rich-preview-card"
-                className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] overflow-hidden"
+                className="rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] overflow-hidden"
               >
                 <div className="flex items-center gap-3 p-3.5">
-                  <div className="w-16 h-16 rounded-lg bg-slate-200 border border-[#E2E8F0] overflow-hidden shrink-0 flex items-center justify-center">
+                  <div className="w-16 h-16 rounded-lg bg-zinc-200 border border-[#E4E4E7] overflow-hidden shrink-0 flex items-center justify-center">
                     {selectedProduct.imageUrl ? (
                       <img
                         src={selectedProduct.imageUrl}
@@ -363,22 +363,22 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <Package className="w-6 h-6 text-slate-400" />
+                      <Package className="w-6 h-6 text-zinc-400" />
                     )}
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500">
+                    <div className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-500">
                       <span className="font-bold text-emerald-700">
                         mbite.store/{vendor.storeSlug}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{selectedProduct.sku}</span>
                     </div>
-                    <div className="text-xs font-extrabold text-slate-900 truncate">
+                    <div className="text-xs font-extrabold text-[#09090B] truncate">
                       {selectedProduct.name}
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-sm font-black text-slate-900 tabular-nums">
+                      <span className="font-mono text-sm font-black text-[#09090B] tabular-nums">
                         {snippetPayload.formattedPrice}
                       </span>
                       {vendor.escrowEnabled !== false && (
@@ -390,7 +390,7 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                     </div>
                   </div>
                 </div>
-                <div className="px-3.5 py-2 bg-white border-t border-[#E2E8F0] flex items-center justify-between gap-2 font-mono text-[11px] text-slate-600">
+                <div className="px-3.5 py-2 bg-white border-t border-[#E4E4E7] flex items-center justify-between gap-2 font-mono text-[11px] text-zinc-600">
                   <span className="inline-flex items-center gap-1.5 truncate">
                     <Link2 className="w-3 h-3 text-emerald-600 shrink-0" />
                     <span className="truncate">{snippetPayload.directUrl}</span>
@@ -406,7 +406,7 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                 <div>
                   <label
                     htmlFor="social-custom-intro"
-                    className="block font-bold text-slate-700 mb-1"
+                    className="block font-bold text-zinc-700 mb-1"
                   >
                     Optional DM Greeting (before snippet)
                   </label>
@@ -416,11 +416,11 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                     value={customIntro}
                     onChange={(e) => setCustomIntro(e.target.value)}
                     placeholder="e.g. Hi! Yes, this piece is available for same-day dispatch:"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
                   />
                 </div>
 
-                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700">
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-zinc-700">
                   <input
                     type="checkbox"
                     checked={includeEscrowNote}
@@ -434,18 +434,18 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
               {/* Formatted Copy-Ready Snippet Box */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-800 inline-flex items-center gap-1.5">
+                  <span className="font-bold text-zinc-800 inline-flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                     <span>Formatted DM Snippet</span>
                   </span>
-                  <span className="font-mono text-[10px] text-slate-500 uppercase">
+                  <span className="font-mono text-[10px] text-zinc-500 uppercase">
                     {selectedChannel} ready
                   </span>
                 </div>
 
                 <pre
                   data-testid="social-dm-snippet-preview"
-                  className="p-3.5 rounded-xl bg-[#0F172A] text-slate-100 font-mono text-xs whitespace-pre-wrap leading-relaxed border border-slate-800"
+                  className="p-3.5 rounded-xl bg-[#09090B] text-zinc-100 font-mono text-xs whitespace-pre-wrap leading-relaxed border border-zinc-800"
                 >
                   {snippetPayload.snippetText}
                 </pre>
@@ -478,7 +478,7 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
                 <button
                   type="button"
                   onClick={() => onTestAutocartUrl(snippetPayload.localPreviewPath)}
-                  className="py-2.5 px-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                  className="py-2.5 px-4 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-[#F4F4F5] text-zinc-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition whitespace-nowrap"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>Open Streamlined Link</span>
@@ -486,7 +486,7 @@ export const MbiteSocialSyncTab: React.FC<MbiteSocialSyncTabProps> = ({
               </div>
             </>
           ) : (
-            <div className="p-6 text-center text-xs text-slate-500">
+            <div className="p-6 text-center text-xs text-zinc-500">
               Add at least one active product to your catalog to generate DM checkout links.
             </div>
           )}

@@ -153,17 +153,17 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
   return (
     <section aria-label="Vendor Branding and Storefront Customization Hub" className="space-y-6">
       {/* Top Header Strip */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            STOREFRONT UI CUSTOMIZATION &amp; BRANDING HUB · /app/dashboard/settings/branding
+          <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+            STOREFRONT UI CUSTOMIZATION &amp; BRANDING HUB
           </div>
-          <h1 className="text-base sm:text-lg font-extrabold text-slate-900">
+          <h1 className="text-base sm:text-lg font-extrabold text-[#09090B]">
             Personalize Your Public Storefront ({vendor.storeName})
           </h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-zinc-500">
             Customize your brand accent color, high-resolution header cover banner, default catalog layout (Grid vs. List), and top announcement ticker on{' '}
-            <span className="font-mono font-semibold text-slate-700">
+            <span className="font-mono font-semibold text-zinc-700">
               mbite.store/{vendor.storeSlug}
             </span>
             .
@@ -174,7 +174,7 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
           <button
             type="button"
             onClick={handleResetDefaults}
-            className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+            className="px-3.5 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-[#F4F4F5] text-zinc-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Defaults</span>
@@ -194,27 +194,39 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
         {/* Left 7 Columns: Brand Control Center Form */}
         <form
           onSubmit={handleSubmit}
-          className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] p-5 sm:p-6 space-y-6 text-xs"
+          className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 sm:p-6 space-y-6 text-xs"
         >
           {/* 1. Primary Accent Color Picker */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Palette className="w-4 h-4 text-slate-700" />
-                <h2 className="text-sm font-extrabold text-slate-900">
+                <Palette className="w-4 h-4 text-zinc-700" />
+                <h2 className="text-sm font-extrabold text-[#09090B]">
                   1. Primary Accent Color Picker
                 </h2>
+                <span className="px-2 py-0.5 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10px] font-semibold text-zinc-500">
+                  {Object.keys(MBITE_BRAND_ACCENT_THEMES).length} palettes
+                </span>
               </div>
-              <span className="font-mono text-[11px] text-slate-500">
-                Active: {activeTheme.label} ({activeTheme.hex})
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[11px] text-zinc-700">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${activeTheme.swatchClass}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {activeTheme.label} · {activeTheme.hex}
+                </span>
               </span>
             </div>
-            <p className="text-xs text-slate-500">
-              Dynamically updates primary action buttons (<span className="font-mono">Add to Bag</span>,{' '}
+            <p className="text-xs text-zinc-500">
+              Dynamically updates primary storefront action buttons (<span className="font-mono">+ Add to Bag</span>,{' '}
               <span className="font-mono">Complete Order via WhatsApp</span>), active category tabs, and checkout accents.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+            <div
+              data-testid="brand-accent-picker-grid"
+              className="grid grid-cols-2 sm:grid-cols-3 gap-2.5"
+            >
               {(Object.keys(MBITE_BRAND_ACCENT_THEMES) as StandaloneMbiteAccentColor[]).map(
                 (colorKey) => {
                   const theme = MBITE_BRAND_ACCENT_THEMES[colorKey];
@@ -226,24 +238,27 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                       aria-label={`Select ${theme.label} accent color`}
                       aria-pressed={isSelected}
                       onClick={() => setSelectedAccent(colorKey)}
-                      className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-2 ${
+                      className={`p-3 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between gap-2.5 ${
                         isSelected
-                          ? 'border-slate-900 bg-[#F8FAFC] ring-2 ring-slate-900/10'
-                          : 'border-[#E2E8F0] bg-white hover:bg-slate-50'
+                          ? 'border-[#09090B] bg-[#F7F7F5] ring-2 ring-[#09090B]/10 shadow-2xs'
+                          : 'border-[#E4E4E7] bg-white hover:bg-[#F7F7F5]/80 hover:border-zinc-300'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span
-                          className="w-6 h-6 rounded-lg border border-black/10 flex items-center justify-center text-white"
-                          style={{ backgroundColor: theme.hex }}
+                          className={`w-6 h-6 rounded-full border border-black/10 flex items-center justify-center text-white shrink-0 ${theme.swatchClass}`}
                         >
                           {isSelected && <Check className="w-3.5 h-3.5" />}
                         </span>
-                        <span className="font-mono text-[10px] text-slate-500">{theme.hex}</span>
+                        <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
+                          {theme.hex}
+                        </span>
                       </div>
-                      <div>
-                        <div className="font-extrabold text-slate-900 text-xs">{theme.label}</div>
-                        <div className="text-[10px] text-slate-500 line-clamp-2 mt-0.5">
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#09090B] text-xs truncate">
+                          {theme.label}
+                        </div>
+                        <div className="text-[10px] text-zinc-500 line-clamp-1 mt-0.5">
                           {theme.description}
                         </div>
                       </div>
@@ -255,11 +270,11 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
           </div>
 
           {/* 2. Store Header Banner Upload */}
-          <div className="space-y-3 pt-5 border-t border-[#E2E8F0]">
+          <div className="space-y-3 pt-5 border-t border-[#E4E4E7]">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ImageIcon className="w-4 h-4 text-slate-700" />
-                <h2 className="text-sm font-extrabold text-slate-900">
+                <ImageIcon className="w-4 h-4 text-zinc-700" />
+                <h2 className="text-sm font-extrabold text-[#09090B]">
                   2. Store Header Banner Upload
                 </h2>
               </div>
@@ -277,27 +292,27 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                 </button>
               )}
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-zinc-500">
               Upload a high-resolution cover image or choose a curated banner displayed directly below the navigation bar on your public store page.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label
                 htmlFor="mbite-branding-banner-file"
-                className="px-4 py-3 rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] hover:bg-slate-100/80 flex items-center justify-between gap-2 cursor-pointer transition"
+                className="px-4 py-3 rounded-xl border border-dashed border-zinc-300 bg-[#F7F7F5] hover:bg-[#F4F4F5]/80 flex items-center justify-between gap-2 cursor-pointer transition"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Upload className="w-4 h-4 text-slate-700 shrink-0" />
+                  <Upload className="w-4 h-4 text-zinc-700 shrink-0" />
                   <div className="min-w-0">
-                    <div className="font-bold text-slate-900 truncate">
+                    <div className="font-bold text-[#09090B] truncate">
                       Upload Cover Banner Image
                     </div>
-                    <div className="font-mono text-[10px] text-slate-500 truncate">
+                    <div className="font-mono text-[10px] text-zinc-500 truncate">
                       JPG, PNG or WebP · Auto-optimized
                     </div>
                   </div>
                 </div>
-                <span className="font-mono text-[10px] font-bold px-2 py-1 rounded bg-white border border-[#E2E8F0] text-slate-800 shrink-0">
+                <span className="font-mono text-[10px] font-bold px-2 py-1 rounded bg-white border border-[#E4E4E7] text-zinc-800 shrink-0">
                   Browse
                 </span>
                 <input
@@ -313,7 +328,7 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
               <div>
                 <label
                   htmlFor="mbite-branding-banner-url"
-                  className="block font-bold text-slate-700 mb-1"
+                  className="block font-bold text-zinc-700 mb-1"
                 >
                   Or Paste Banner Image URL
                 </label>
@@ -324,7 +339,7 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                   value={headerBannerUrl}
                   onChange={(e) => setHeaderBannerUrl(e.target.value)}
                   placeholder="https://images.unsplash.com/..."
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono text-[11px] text-slate-900"
+                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-[11px] text-[#09090B]"
                 />
               </div>
             </div>
@@ -337,7 +352,7 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
 
             {/* Quick Curated Cover Presets */}
             <div className="space-y-1.5">
-              <div className="font-mono text-[10px] uppercase text-slate-500 font-bold">
+              <div className="font-mono text-[10px] uppercase text-zinc-500 font-bold">
                 Quick High-Resolution Cover Presets:
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -351,8 +366,8 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                     }}
                     className={`px-3 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition ${
                       headerBannerUrl === preset.url
-                        ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                        : 'bg-[#F8FAFC] border-[#E2E8F0] text-slate-700 hover:bg-slate-100'
+                        ? 'bg-[#09090B] text-white border-[#09090B]'
+                        : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-700 hover:bg-[#F4F4F5]'
                     }`}
                   >
                     {preset.label}
@@ -363,19 +378,19 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
           </div>
 
           {/* 3. Catalog Layout Toggle (Grid vs. List) */}
-          <div className="space-y-3 pt-5 border-t border-[#E2E8F0]">
+          <div className="space-y-3 pt-5 border-t border-[#E4E4E7]">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <LayoutGrid className="w-4 h-4 text-slate-700" />
-                <h2 className="text-sm font-extrabold text-slate-900">
+                <LayoutGrid className="w-4 h-4 text-zinc-700" />
+                <h2 className="text-sm font-extrabold text-[#09090B]">
                   3. Catalog Layout Toggle
                 </h2>
               </div>
-              <span className="font-mono text-[11px] text-slate-500">
+              <span className="font-mono text-[11px] text-zinc-500">
                 Default Mode: {catalogLayout === 'grid' ? 'Modern Grid' : 'Compact List'}
               </span>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-zinc-500">
               Choose the default product display mode shoppers see when opening your storefront link.
             </p>
 
@@ -387,25 +402,25 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                 onClick={() => setCatalogLayout('grid')}
                 className={`p-4 rounded-xl border text-left transition cursor-pointer flex items-start gap-3 ${
                   catalogLayout === 'grid'
-                    ? 'border-slate-900 bg-[#F8FAFC] ring-2 ring-slate-900/10'
-                    : 'border-[#E2E8F0] bg-white hover:bg-slate-50'
+                    ? 'border-[#09090B] bg-[#F7F7F5] ring-2 ring-[#09090B]/10'
+                    : 'border-[#E4E4E7] bg-white hover:bg-[#F7F7F5]'
                 }`}
               >
                 <div
                   className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
                     catalogLayout === 'grid'
                       ? activeTheme.iconBgClass
-                      : 'bg-slate-100 text-slate-600'
+                      : 'bg-[#F4F4F5] text-zinc-600'
                   }`}
                 >
                   <LayoutGrid className="w-4 h-4" />
                 </div>
                 <div className="space-y-0.5">
-                  <div className="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">
+                  <div className="font-extrabold text-[#09090B] text-xs flex items-center gap-1.5">
                     <span>Modern Image-Forward Grid</span>
                     {catalogLayout === 'grid' && <Check className="w-3.5 h-3.5 text-emerald-600" />}
                   </div>
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                  <p className="text-[11px] text-zinc-500 leading-relaxed">
                     Best for fashion, cosmetics, sneakers &amp; visual lifestyle catalogs with large product photography.
                   </p>
                 </div>
@@ -418,25 +433,25 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                 onClick={() => setCatalogLayout('list')}
                 className={`p-4 rounded-xl border text-left transition cursor-pointer flex items-start gap-3 ${
                   catalogLayout === 'list'
-                    ? 'border-slate-900 bg-[#F8FAFC] ring-2 ring-slate-900/10'
-                    : 'border-[#E2E8F0] bg-white hover:bg-slate-50'
+                    ? 'border-[#09090B] bg-[#F7F7F5] ring-2 ring-[#09090B]/10'
+                    : 'border-[#E4E4E7] bg-white hover:bg-[#F7F7F5]'
                 }`}
               >
                 <div
                   className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
                     catalogLayout === 'list'
                       ? activeTheme.iconBgClass
-                      : 'bg-slate-100 text-slate-600'
+                      : 'bg-[#F4F4F5] text-zinc-600'
                   }`}
                 >
                   <List className="w-4 h-4" />
                 </div>
                 <div className="space-y-0.5">
-                  <div className="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">
+                  <div className="font-extrabold text-[#09090B] text-xs flex items-center gap-1.5">
                     <span>Compact List View</span>
                     {catalogLayout === 'list' && <Check className="w-3.5 h-3.5 text-emerald-600" />}
                   </div>
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                  <p className="text-[11px] text-zinc-500 leading-relaxed">
                     Best for supermarkets, pharmacies, food vendors &amp; high-SKU stores where buyers add multiple items rapidly.
                   </p>
                 </div>
@@ -445,25 +460,25 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
           </div>
 
           {/* 4. Announcement Ticker Input */}
-          <div className="space-y-3 pt-5 border-t border-[#E2E8F0]">
+          <div className="space-y-3 pt-5 border-t border-[#E4E4E7]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Megaphone className="w-4 h-4 text-slate-700" />
-                <h2 className="text-sm font-extrabold text-slate-900">
+                <Megaphone className="w-4 h-4 text-zinc-700" />
+                <h2 className="text-sm font-extrabold text-[#09090B]">
                   4. Announcement Ticker Input
                 </h2>
               </div>
-              <label className="inline-flex items-center gap-2 px-3 py-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer font-bold">
+              <label className="inline-flex items-center gap-2 px-3 py-1 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] cursor-pointer font-bold">
                 <input
                   type="checkbox"
                   checked={announcementEnabled}
                   onChange={(e) => setAnnouncementEnabled(e.target.checked)}
-                  className="accent-slate-900"
+                  className="accent-[#09090B]"
                 />
                 <span>{announcementEnabled ? 'Ticker Active' : 'Ticker Hidden'}</span>
               </label>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-zinc-500">
               Displayed cleanly at the very top of your public storefront to highlight delivery SLAs, flash sales, or WhatsApp ordering hours.
             </p>
 
@@ -478,15 +493,15 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                 value={announcementTicker}
                 onChange={(e) => setAnnouncementTicker(e.target.value)}
                 placeholder="Lagos Same-Day Delivery active | WhatsApp Orders Open"
-                className="w-full px-3.5 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
               />
             </div>
           </div>
 
           {/* Submit Button */}
-          <div className="pt-4 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-            <div className="font-mono text-[11px] text-slate-500">
-              Changes sync immediately to <strong className="text-slate-800">mbite.store/{vendor.storeSlug}</strong>
+          <div className="pt-4 border-t border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
+            <div className="font-mono text-[11px] text-zinc-500">
+              Changes sync immediately to <strong className="text-zinc-800">mbite.store/{vendor.storeSlug}</strong>
             </div>
             <button
               type="submit"
@@ -498,17 +513,17 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
         </form>
 
         {/* Right 5 Columns: Live Storefront Mini-Preview */}
-        <div className="lg:col-span-5 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden sticky top-24">
-          <div className="px-4 py-3 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between">
-            <div className="font-mono text-[11px] font-bold text-slate-700">
+        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden sticky top-24">
+          <div className="px-4 py-3 bg-[#F7F7F5] border-b border-[#E4E4E7] flex items-center justify-between">
+            <div className="font-mono text-[11px] font-bold text-zinc-700">
               LIVE STOREFRONT PREVIEW · mbite.store/{vendor.storeSlug}
             </div>
-            <span className="font-mono text-[10px] text-slate-500 uppercase">
+            <span className="font-mono text-[10px] text-zinc-500 uppercase">
               {activeTheme.label} · {catalogLayout}
             </span>
           </div>
 
-          <div className="border-b border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-3">
+          <div className="border-b border-[#E4E4E7] bg-[#F7F7F5] p-3 space-y-3">
             {/* Preview Top Ticker */}
             {announcementEnabled && announcementTicker.trim() && (
               <div
@@ -519,23 +534,23 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
               </div>
             )}
 
-            {/* Preview Storefront Nav Header */}
-            <div className="bg-[#0F172A] text-white rounded-xl p-3 flex items-center justify-between gap-2">
+            {/* Preview Floating Glass Store Capsule */}
+            <div className="bg-white/95 text-[#09090B] rounded-full border border-[#E4E4E7] px-3 py-2 flex items-center justify-between gap-2 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
               <div className="flex items-center gap-2 min-w-0">
                 <div
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${activeTheme.iconBgClass}`}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${activeTheme.iconBgClass}`}
                 >
                   <Store className="w-3.5 h-3.5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-extrabold truncate">{vendor.storeName}</div>
-                  <div className="font-mono text-[10px] text-slate-300 truncate">
-                    KYC Verified · mbite.store/{vendor.storeSlug}
+                  <div className="text-xs font-extrabold tracking-[-0.02em] truncate">{vendor.storeName}</div>
+                  <div className="font-mono text-[9px] text-[#059669] truncate">
+                    ✓ ESCROW VERIFIED
                   </div>
                 </div>
               </div>
               <span
-                className={`px-2.5 py-1 rounded-lg font-mono text-[10px] font-extrabold inline-flex items-center gap-1 shrink-0 ${activeTheme.primaryButtonClass}`}
+                className={`px-2.5 py-1 rounded-full font-mono text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 ${activeTheme.primaryButtonClass}`}
               >
                 <ShoppingBag className="w-3 h-3" />
                 <span>Bag (1)</span>
@@ -544,15 +559,15 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
 
             {/* Preview Custom Header Banner Image */}
             {headerBannerUrl.trim() && (
-              <div className="relative h-28 w-full rounded-xl overflow-hidden border border-[#E2E8F0] bg-slate-900">
+              <div className="relative h-28 w-full rounded-xl overflow-hidden border border-[#E4E4E7] bg-[#09090B]">
                 <img
                   src={headerBannerUrl}
                   alt="Storefront header banner preview"
                   className="w-full h-full object-cover opacity-85"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/30 to-transparent flex flex-col justify-end p-3 text-white">
+                <div className="absolute inset-0 bg-gradient-to-t from-[#09090B]/80 via-[#09090B]/30 to-transparent flex flex-col justify-end p-3 text-white">
                   <div className="text-xs font-extrabold">{vendor.storeName}</div>
-                  <div className="text-[10px] text-slate-200 line-clamp-1">{vendor.tagline}</div>
+                  <div className="text-[10px] text-zinc-200 line-clamp-1">{vendor.tagline}</div>
                 </div>
               </div>
             )}
@@ -564,10 +579,10 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
               >
                 All Items
               </span>
-              <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white text-slate-600 border border-[#E2E8F0]">
+              <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white text-zinc-600 border border-[#E4E4E7]">
                 Best Sellers
               </span>
-              <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white text-slate-600 border border-[#E2E8F0]">
+              <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white text-zinc-600 border border-[#E4E4E7]">
                 New Arrivals
               </span>
             </div>
@@ -578,7 +593,7 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                 {sampleProducts.slice(0, 2).map((prod) => (
                   <div
                     key={prod.id}
-                    className="bg-white rounded-lg border border-[#E2E8F0] overflow-hidden flex flex-col justify-between"
+                    className="bg-white rounded-lg border border-[#E4E4E7] overflow-hidden flex flex-col justify-between"
                   >
                     <div>
                       {prod.imageUrl ? (
@@ -588,13 +603,13 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                           className="h-20 w-full object-cover"
                         />
                       ) : (
-                        <div className="h-20 w-full bg-slate-100" />
+                        <div className="h-20 w-full bg-[#F4F4F5]" />
                       )}
                       <div className="p-2">
-                        <div className="text-[11px] font-bold text-slate-900 truncate">
+                        <div className="text-[11px] font-bold text-[#09090B] truncate">
                           {prod.name}
                         </div>
-                        <div className="font-mono text-[10px] text-slate-500">
+                        <div className="font-mono text-[10px] text-zinc-500">
                           {formatCurrency(prod.price, vendor.currency)}
                         </div>
                       </div>
@@ -614,7 +629,7 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                 {sampleProducts.map((prod) => (
                   <div
                     key={prod.id}
-                    className="bg-white rounded-lg border border-[#E2E8F0] p-2 flex items-center justify-between gap-2"
+                    className="bg-white rounded-lg border border-[#E4E4E7] p-2 flex items-center justify-between gap-2"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {prod.imageUrl && (
@@ -625,10 +640,10 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
                         />
                       )}
                       <div className="min-w-0">
-                        <div className="text-[11px] font-bold text-slate-900 truncate">
+                        <div className="text-[11px] font-bold text-[#09090B] truncate">
                           {prod.name}
                         </div>
-                        <div className="font-mono text-[10px] text-slate-500">
+                        <div className="font-mono text-[10px] text-zinc-500">
                           {prod.category} · {formatCurrency(prod.price, vendor.currency)}
                         </div>
                       </div>
@@ -644,7 +659,7 @@ export const MbiteBrandingSettingsTab: React.FC<MbiteBrandingSettingsTabProps> =
             )}
 
             {/* Preview Checkout CTA */}
-            <div className="pt-2 border-t border-[#E2E8F0]">
+            <div className="pt-2 border-t border-[#E4E4E7]">
               <div
                 className={`w-full py-2 px-3 rounded-lg text-[11px] font-extrabold text-center flex items-center justify-center gap-1.5 ${activeTheme.primaryButtonClass}`}
               >

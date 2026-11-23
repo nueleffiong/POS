@@ -118,8 +118,8 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
   };
 
   return (
-    <div className="bg-white rounded-xl border border-[#E2E8F0] p-6 space-y-5 text-xs">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+    <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-6 space-y-5 text-xs">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E4E4E7] pb-4">
         <div className="flex items-start gap-2.5">
           <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
             <MessageCircle className="w-4 h-4" />
@@ -128,16 +128,16 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
             <span className="font-mono text-[10px] font-bold uppercase text-emerald-700 block">
               AUTOMATED CRM RE-ENGAGEMENT
             </span>
-            <h3 className="text-sm font-extrabold text-slate-900">
+            <h3 className="text-sm font-extrabold text-[#09090B]">
               1-Click WhatsApp Broadcast Campaign Generator
             </h3>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-zinc-500">
               Target customer segments or product categories with pre-built templates and URL-encoded WhatsApp messages.
             </p>
           </div>
         </div>
 
-        <div className="px-3 py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] font-mono text-[11px] font-bold text-slate-700 inline-flex items-center gap-1.5 shrink-0">
+        <div className="px-3 py-1.5 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[11px] font-bold text-zinc-700 inline-flex items-center gap-1.5 shrink-0">
           <Users className="w-3.5 h-3.5 text-emerald-600" />
           <span>
             {matchedPayloads.length} Targeted Customer{matchedPayloads.length === 1 ? '' : 's'}
@@ -150,7 +150,7 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
         <div>
           <label
             htmlFor="mbite-campaign-segment"
-            className="block font-bold text-slate-700 mb-1"
+            className="block font-bold text-zinc-700 mb-1"
           >
             Customer Segment
           </label>
@@ -158,7 +158,7 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
             id="mbite-campaign-segment"
             value={targetSegment}
             onChange={(e) => setTargetSegment(e.target.value as 'all' | MbiteCustomerSegment)}
-            className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-semibold text-slate-900"
+            className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-semibold text-[#09090B]"
           >
             <option value="all">All CRM Customers ({customers.length})</option>
             <option value="active">
@@ -173,7 +173,7 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
         <div>
           <label
             htmlFor="mbite-campaign-category"
-            className="block font-bold text-slate-700 mb-1"
+            className="block font-bold text-zinc-700 mb-1"
           >
             Product Category Interest
           </label>
@@ -181,7 +181,7 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
             id="mbite-campaign-category"
             value={targetCategory}
             onChange={(e) => setTargetCategory(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-semibold text-slate-900"
+            className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-semibold text-[#09090B]"
           >
             <option value="All Categories">All Categories</option>
             {availableCategories.map((cat) => (
@@ -195,7 +195,7 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
         <div>
           <label
             htmlFor="mbite-campaign-promo"
-            className="block font-bold text-slate-700 mb-1"
+            className="block font-bold text-zinc-700 mb-1"
           >
             Attached Promo Code
           </label>
@@ -205,14 +205,14 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
             value={promoCode}
             onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
             placeholder="SAVE10"
-            className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono font-bold uppercase text-slate-900"
+            className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono font-bold uppercase text-[#09090B]"
           />
         </div>
       </div>
 
       {/* Pre-Built Templates */}
       <div className="space-y-2">
-        <div className="font-bold text-slate-700">Pre-Built Promotional Templates</div>
+        <div className="font-bold text-zinc-700">Pre-Built Promotional Templates</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {MBITE_CAMPAIGN_TEMPLATES.map((tpl) => {
             const active = templateId === tpl.id;
@@ -224,18 +224,18 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
                 className={`p-3.5 rounded-xl border text-left cursor-pointer transition ${
                   active
                     ? 'border-emerald-600 bg-emerald-50/60'
-                    : 'border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100'
+                    : 'border-[#E4E4E7] bg-[#F7F7F5] hover:bg-[#F4F4F5]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="font-extrabold text-slate-900">{tpl.label}</span>
+                  <span className="font-extrabold text-[#09090B]">{tpl.label}</span>
                   {active && (
                     <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
                       SELECTED
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-600">{tpl.description}</p>
+                <p className="text-[11px] text-zinc-600">{tpl.description}</p>
               </button>
             );
           })}
@@ -245,10 +245,10 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
       {/* Editable Message Payload */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label htmlFor="mbite-campaign-body" className="font-bold text-slate-700">
+          <label htmlFor="mbite-campaign-body" className="font-bold text-zinc-700">
             Campaign Message Template
           </label>
-          <span className="font-mono text-[10px] text-slate-500">
+          <span className="font-mono text-[10px] text-zinc-500">
             Tokens: [Customer Name], [Store Name], [Store Link], [Category], [Promo Code]
           </span>
         </div>
@@ -257,16 +257,16 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
           rows={3}
           value={customBody}
           onChange={(e) => setCustomBody(e.target.value)}
-          className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 leading-relaxed"
+          className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] leading-relaxed"
         />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <div className="text-[11px] text-slate-500">
+        <div className="text-[11px] text-zinc-500">
           {matchedPayloads.length > 0 ? (
             <span>
               Previewing for{' '}
-              <strong className="text-slate-800">{matchedPayloads[0].customer.customerName}</strong>:{' '}
+              <strong className="text-zinc-800">{matchedPayloads[0].customer.customerName}</strong>:{' '}
               &ldquo;{matchedPayloads[0].messageText.slice(0, 90)}...&rdquo;
             </span>
           ) : (
@@ -286,22 +286,22 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
 
       {/* Campaign History */}
       {campaignLogs.length > 0 && (
-        <div className="pt-4 border-t border-[#E2E8F0] space-y-2">
-          <div className="font-bold text-slate-700">Recent Campaign Dispatches</div>
-          <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden">
+        <div className="pt-4 border-t border-[#E4E4E7] space-y-2">
+          <div className="font-bold text-zinc-700">Recent Campaign Dispatches</div>
+          <div className="divide-y divide-[#E4E4E7] border border-[#E4E4E7] rounded-xl overflow-hidden">
             {campaignLogs.slice(0, 4).map((log) => (
               <div
                 key={log.id}
-                className="px-4 py-2.5 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                className="px-4 py-2.5 bg-[#F7F7F5] flex flex-wrap items-center justify-between gap-2 text-[11px]"
               >
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="font-bold text-slate-900">{log.title}</span>
-                  <span className="text-slate-500">
+                  <span className="font-bold text-[#09090B]">{log.title}</span>
+                  <span className="text-zinc-500">
                     · Segment: {log.targetSegment} · Category: {log.targetCategory}
                   </span>
                 </div>
-                <div className="font-mono text-slate-600 tabular-nums">
+                <div className="font-mono text-zinc-600 tabular-nums">
                   {log.recipientsCount} recipient{log.recipientsCount === 1 ? '' : 's'} · {log.sentAt}
                 </div>
               </div>
@@ -316,10 +316,10 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
           role="dialog"
           aria-modal="true"
           aria-label="Targeted WhatsApp Campaign Dispatch Queue"
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-2xl w-full overflow-hidden">
-            <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between">
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl max-w-2xl w-full overflow-hidden">
+            <div className="px-5 py-4 bg-[#09090B] text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Send className="w-4 h-4 text-emerald-400" />
                 <div>
@@ -335,7 +335,7 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
                 type="button"
                 aria-label="Close campaign modal"
                 onClick={() => setDispatchModalPayloads(null)}
-                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                className="p-1 text-zinc-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -348,23 +348,23 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
                 return (
                   <div
                     key={item.customer.id}
-                    className="p-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] space-y-2.5"
+                    className="p-4 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] space-y-2.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="font-extrabold text-slate-900">
+                        <span className="font-extrabold text-[#09090B]">
                           {item.customer.customerName}
                         </span>
-                        <span className="font-mono text-[11px] text-slate-500 ml-2">
+                        <span className="font-mono text-[11px] text-zinc-500 ml-2">
                           {item.customer.phoneNumber}
                         </span>
                       </div>
-                      <span className="font-mono text-[10px] uppercase font-bold text-slate-600">
+                      <span className="font-mono text-[10px] uppercase font-bold text-zinc-600">
                         {item.customer.segment === 'lapsed' ? 'Lapsed (>30d)' : 'Active Buyer'}
                       </span>
                     </div>
 
-                    <pre className="p-3 rounded-lg bg-white border border-[#E2E8F0] font-mono text-[11px] text-slate-800 whitespace-pre-wrap leading-relaxed">
+                    <pre className="p-3 rounded-lg bg-white border border-[#E4E4E7] font-mono text-[11px] text-zinc-800 whitespace-pre-wrap leading-relaxed">
                       {item.messageText}
                     </pre>
 
@@ -372,7 +372,7 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
                       <button
                         type="button"
                         onClick={() => handleCopyMessage(item.customer.id, item.messageText)}
-                        className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-100 text-slate-700 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F4F4F5] text-zinc-700 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         {isCopied ? (
                           <>
@@ -409,11 +409,11 @@ export const MbiteWhatsAppCampaignGenerator: React.FC<MbiteWhatsAppCampaignGener
               })}
             </div>
 
-            <div className="px-5 py-3.5 border-t border-[#E2E8F0] bg-[#F8FAFC] flex justify-end">
+            <div className="px-5 py-3.5 border-t border-[#E4E4E7] bg-[#F7F7F5] flex justify-end">
               <button
                 type="button"
                 onClick={() => setDispatchModalPayloads(null)}
-                className="px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white font-bold text-xs cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white font-bold text-xs cursor-pointer"
               >
                 Done
               </button>

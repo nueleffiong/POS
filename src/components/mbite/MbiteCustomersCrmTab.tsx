@@ -46,68 +46,68 @@ export const MbiteCustomersCrmTab: React.FC<MbiteCustomersCrmTabProps> = ({
     <section aria-label="Smart Customer Segmentation CRM" className="space-y-5">
       {/* Segment KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
+        <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-1">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-zinc-500">
             <span>Compiled CRM Customers</span>
-            <Users className="w-3.5 h-3.5 text-slate-400" />
+            <Users className="w-3.5 h-3.5 text-zinc-400" />
           </div>
-          <div className="font-mono text-2xl font-black text-slate-900 tabular-nums">
+          <div className="font-mono text-2xl font-black text-[#09090B] tabular-nums">
             {customers.length}
           </div>
-          <span className="text-[11px] text-slate-500 block">
+          <span className="text-[11px] text-zinc-500 block">
             Automatically built from verified completed orders
           </span>
         </div>
 
-        <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
+        <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-1">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-zinc-500">
             <span>Active Buyers (≤30 Days)</span>
             <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
           </div>
           <div className="font-mono text-2xl font-black text-emerald-700 tabular-nums">
             {activeCount}
           </div>
-          <span className="text-[11px] text-slate-500 block">
+          <span className="text-[11px] text-zinc-500 block">
             Ideal for Flash Sale Alerts &amp; VIP drops
           </span>
         </div>
 
-        <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
+        <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-1">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase text-zinc-500">
             <span>Lapsed / At-Risk (&gt;30 Days)</span>
             <Clock className="w-3.5 h-3.5 text-amber-600" />
           </div>
           <div className="font-mono text-2xl font-black text-amber-600 tabular-nums">
             {lapsedCount}
           </div>
-          <span className="text-[11px] text-slate-500 block">
+          <span className="text-[11px] text-zinc-500 block">
             Ready for &ldquo;We Missed You 10% Off&rdquo; re-engagement
           </span>
         </div>
       </div>
 
       {/* CRM Directory Table */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-extrabold text-slate-900">
+            <h2 className="text-sm font-extrabold text-[#09090B]">
               Customer Directory &amp; Behavioral Segments
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-zinc-500">
               Segment repeat buyers by recency and total spend, then launch targeted WhatsApp campaigns.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 aria-label="Search CRM customers"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search customer, phone, category..."
-                className="w-64 sm:w-72 pl-8 pr-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                className="w-64 sm:w-72 pl-8 pr-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
               />
             </div>
 
@@ -124,8 +124,8 @@ export const MbiteCustomersCrmTab: React.FC<MbiteCustomersCrmTabProps> = ({
                 onClick={() => setSegmentFilter(seg.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition whitespace-nowrap shrink-0 ${
                   segmentFilter === seg.id
-                    ? 'bg-[#0F172A] text-white'
-                    : 'bg-[#F8FAFC] border border-[#E2E8F0] text-slate-700 hover:bg-slate-100'
+                    ? 'bg-[#09090B] text-white'
+                    : 'bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 hover:bg-[#F4F4F5]'
                 }`}
               >
                 {seg.label}
@@ -146,7 +146,7 @@ export const MbiteCustomersCrmTab: React.FC<MbiteCustomersCrmTabProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+              <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
                 <th className="py-2.5 px-4">Customer Name</th>
                 <th className="py-2.5 px-4">Phone Number</th>
                 <th className="py-2.5 px-4 text-center">Total Orders</th>
@@ -155,35 +155,35 @@ export const MbiteCustomersCrmTab: React.FC<MbiteCustomersCrmTabProps> = ({
                 <th className="py-2.5 px-4 text-center">Segment</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2E8F0]">
+            <tbody className="divide-y divide-[#E4E4E7]">
               {filteredCustomers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-xs text-slate-500">
+                  <td colSpan={6} className="py-10 text-center text-xs text-zinc-500">
                     No completed-order customers match the active segment filter.
                   </td>
                 </tr>
               ) : (
                 filteredCustomers.map((customer) => (
-                  <tr key={customer.id} className="hover:bg-slate-50">
+                  <tr key={customer.id} className="hover:bg-[#F7F7F5]">
                     <td className="py-3 px-4">
-                      <div className="font-bold text-slate-900">{customer.customerName}</div>
-                      <div className="text-[11px] text-slate-500">
+                      <div className="font-bold text-[#09090B]">{customer.customerName}</div>
+                      <div className="text-[11px] text-zinc-500">
                         {customer.purchasedCategories.join(' · ') || 'General Storefront'}
                       </div>
                     </td>
-                    <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
+                    <td className="py-3 px-4 font-mono text-zinc-700 whitespace-nowrap">
                       {customer.phoneNumber}
                     </td>
-                    <td className="py-3 px-4 text-center font-mono font-bold text-slate-900 tabular-nums">
+                    <td className="py-3 px-4 text-center font-mono font-bold text-[#09090B] tabular-nums">
                       {customer.totalOrders}
                     </td>
-                    <td className="py-3 px-4 font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                    <td className="py-3 px-4 font-mono text-zinc-600 tabular-nums whitespace-nowrap">
                       <span>{customer.lastPurchaseDate}</span>
-                      <span className="text-[10px] text-slate-400 ml-1.5">
+                      <span className="text-[10px] text-zinc-400 ml-1.5">
                         ({customer.daysSinceLastPurchase}d ago)
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right font-mono font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
+                    <td className="py-3 px-4 text-right font-mono font-extrabold text-[#09090B] tabular-nums whitespace-nowrap">
                       {formatCurrency(customer.totalSpent, baseCurrency)}
                     </td>
                     <td className="py-3 px-4 text-center whitespace-nowrap">

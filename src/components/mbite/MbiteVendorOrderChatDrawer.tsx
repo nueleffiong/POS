@@ -83,11 +83,11 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
       role="dialog"
       aria-modal="true"
       aria-label={`Order-Locked Chat for #${order.orderRef}`}
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-end"
+      className="fixed inset-0 z-50 bg-[#09090B]/60 backdrop-blur-xs flex items-center justify-end"
     >
-      <div className="bg-white w-full max-w-xl h-full sm:h-[92vh] sm:my-auto sm:mr-4 sm:rounded-2xl border border-[#E2E8F0] shadow-2xl flex flex-col overflow-hidden">
+      <div className="bg-white w-full max-w-xl h-full sm:h-[92vh] sm:my-auto sm:mr-4 sm:rounded-2xl border border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
         {/* Top Header */}
-        <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-4 bg-[#09090B] text-white flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-300 shrink-0">
               <MessageSquare className="w-4 h-4" />
@@ -97,12 +97,12 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
                 <h2 className="font-mono text-sm font-extrabold text-white tracking-tight tabular-nums">
                   #{order.orderRef}
                 </h2>
-                <span className="text-slate-500" aria-hidden="true">
+                <span className="text-zinc-500" aria-hidden="true">
                   ·
                 </span>
                 <span className="text-xs font-bold text-amber-300">{statusInfo.label}</span>
               </div>
-              <p className="text-[11px] text-slate-300 truncate">
+              <p className="text-[11px] text-zinc-300 truncate">
                 {order.buyerName} · <span className="font-mono">{order.buyerPhone}</span>
               </p>
             </div>
@@ -112,7 +112,7 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
             <button
               type="button"
               onClick={() => onOpenBuyerPortal(order.orderRef)}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
               <span>Buyer Portal</span>
@@ -121,7 +121,7 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
               type="button"
               aria-label="Close order chat"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -129,21 +129,21 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
         </div>
 
         {/* Order Context & Dispatch Telemetry Strip */}
-        <div className="px-5 py-3.5 bg-[#F8FAFC] border-b border-[#E2E8F0] space-y-2.5 text-xs shrink-0">
+        <div className="px-5 py-3.5 bg-[#F7F7F5] border-b border-[#E4E4E7] space-y-2.5 text-xs shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-slate-700 font-semibold truncate max-w-[70%]">
+            <div className="text-zinc-700 font-semibold truncate max-w-[70%]">
               {order.items.map((i) => `${i.product.name} (x${i.quantity})`).join(', ')}
             </div>
-            <div className="font-mono font-extrabold text-slate-900 tabular-nums">
+            <div className="font-mono font-extrabold text-[#09090B] tabular-nums">
               {formatCurrency(order.totalAmount, currency)}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-500">
             <span className="truncate">Delivery: {order.deliveryAddress}</span>
             {order.trackingWaybill && (
-              <span className="inline-flex items-center gap-1 font-mono font-semibold text-slate-700">
-                <Truck className="w-3 h-3 text-slate-500" />
+              <span className="inline-flex items-center gap-1 font-mono font-semibold text-zinc-700">
+                <Truck className="w-3 h-3 text-zinc-500" />
                 <span>Waybill: {order.trackingWaybill}</span>
               </span>
             )}
@@ -166,7 +166,7 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
           {onLogDispatchTelemetry && (
             <form
               onSubmit={handleDispatchLogSubmit}
-              className="p-2.5 rounded-lg bg-white border border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+              className="p-2.5 rounded-lg bg-white border border-[#E4E4E7] grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
             >
               <input
                 type="text"
@@ -174,7 +174,7 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
                 value={courierDraft}
                 onChange={(e) => setCourierDraft(e.target.value)}
                 placeholder="Courier / Rider Name"
-                className="sm:col-span-4 px-2.5 py-1.5 rounded border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-[11px] text-slate-900"
+                className="sm:col-span-4 px-2.5 py-1.5 rounded border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[11px] text-[#09090B]"
               />
               <input
                 type="text"
@@ -182,7 +182,7 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
                 value={waybillDraft}
                 onChange={(e) => setWaybillDraft(e.target.value)}
                 placeholder="Waybill # (e.g. GIGL-89402)"
-                className="sm:col-span-4 px-2.5 py-1.5 rounded border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono text-[11px] text-slate-900 uppercase"
+                className="sm:col-span-4 px-2.5 py-1.5 rounded border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-[11px] text-[#09090B] uppercase"
               />
               <input
                 type="text"
@@ -190,12 +190,12 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
                 value={receiptDraft}
                 onChange={(e) => setReceiptDraft(e.target.value)}
                 placeholder="Receipt Ref (Optional)"
-                className="sm:col-span-2 px-2.5 py-1.5 rounded border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono text-[11px] text-slate-900 uppercase"
+                className="sm:col-span-2 px-2.5 py-1.5 rounded border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-[11px] text-[#09090B] uppercase"
               />
               <button
                 type="submit"
                 disabled={!waybillDraft.trim()}
-                className="sm:col-span-2 px-2.5 py-1.5 rounded bg-[#0F172A] hover:bg-slate-800 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                className="sm:col-span-2 px-2.5 py-1.5 rounded bg-[#09090B] hover:bg-zinc-800 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
               >
                 Log Waybill
               </button>
@@ -223,11 +223,11 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
         {/* Order-Locked Chat Thread */}
         <div
           aria-label="Vendor Order-Locked Chat Messages"
-          className="flex-1 overflow-y-auto p-5 space-y-3 bg-[#F8FAFC]"
+          className="flex-1 overflow-y-auto p-5 space-y-3 bg-[#F7F7F5]"
         >
           {messages.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-              No messages yet for <span className="font-mono font-bold text-slate-700">#{order.orderRef}</span>.
+            <div className="py-12 text-center text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
+              No messages yet for <span className="font-mono font-bold text-zinc-700">#{order.orderRef}</span>.
               Send a message below to coordinate delivery, share a rider phone number, or confirm payment directly inside the buyer’s tracking portal.
             </div>
           ) : (
@@ -244,15 +244,15 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
                   <div
                     className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs border ${
                       isSystem
-                        ? 'bg-slate-100 border-[#E2E8F0] text-slate-700 text-center w-full'
+                        ? 'bg-[#F4F4F5] border-[#E4E4E7] text-zinc-700 text-center w-full'
                         : isVendor
-                        ? 'bg-[#0F172A] border-[#0F172A] text-white'
-                        : 'bg-white border-[#E2E8F0] text-slate-900'
+                        ? 'bg-[#09090B] border-[#09090B] text-white'
+                        : 'bg-white border-[#E4E4E7] text-[#09090B]'
                     }`}
                   >
                     <div
                       className={`flex items-center gap-2 text-[10px] font-mono mb-1 ${
-                        isVendor ? 'text-emerald-300' : 'text-slate-500'
+                        isVendor ? 'text-emerald-300' : 'text-zinc-500'
                       }`}
                     >
                       <span className="font-bold uppercase">{msg.senderName}</span>
@@ -271,7 +271,7 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
         {/* Vendor Reply Composer */}
         <form
           onSubmit={handleSubmit}
-          className="p-4 bg-white border-t border-[#E2E8F0] flex items-center gap-2.5 shrink-0"
+          className="p-4 bg-white border-t border-[#E4E4E7] flex items-center gap-2.5 shrink-0"
         >
           <input
             type="text"
@@ -279,7 +279,7 @@ export const MbiteVendorOrderChatDrawer: React.FC<MbiteVendorOrderChatDrawerProp
             value={replyDraft}
             onChange={(e) => setReplyDraft(e.target.value)}
             placeholder={`Reply to ${order.buyerName} on #${order.orderRef}...`}
-            className="flex-1 px-3.5 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+            className="flex-1 px-3.5 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
           />
           <button
             type="submit"

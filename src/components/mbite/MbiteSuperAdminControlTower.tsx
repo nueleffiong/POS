@@ -36,6 +36,13 @@ import {
   type PlatformEscrowAccountsConfig,
   type PlatformEscrowBankAccount,
 } from '../../utils/escrow';
+import {
+  INITIAL_MBITE_PAYOUT_CONFIG,
+  INITIAL_MBITE_PAYOUT_REQUESTS,
+  type MbitePayoutRequest,
+  type MbitePlatformPayoutConfig,
+} from '../../utils/mbiteGrowthWalletLogic';
+import { MbiteSuperAdminPayoutsTab } from './MbiteSuperAdminPayoutsTab';
 import { formatCurrency } from '../../utils/currency';
 import {
   ShieldCheck,
@@ -71,6 +78,8 @@ import {
   Smartphone,
   Wallet,
   Settings,
+  Menu,
+  ArrowUpRight,
 } from 'lucide-react';
 
 export type MbiteAdminTab =
@@ -80,7 +89,8 @@ export type MbiteAdminTab =
   | 'broadcast'
   | 'support'
   | 'escrow'
-  | 'disputes';
+  | 'disputes'
+  | 'payouts';
 
 interface MbiteSuperAdminControlTowerProps {
   currentPath: string;
@@ -102,6 +112,10 @@ interface MbiteSuperAdminControlTowerProps {
   setSupportTickets: React.Dispatch<React.SetStateAction<StandaloneMbiteSupportTicket[]>>;
   platformEscrowAccounts?: PlatformEscrowAccountsConfig;
   onSavePlatformEscrowAccounts?: (config: PlatformEscrowAccountsConfig) => void;
+  platformPayoutConfig?: MbitePlatformPayoutConfig;
+  onSavePlatformPayoutConfig?: (config: MbitePlatformPayoutConfig) => void;
+  payoutRequests?: MbitePayoutRequest[];
+  setPayoutRequests?: React.Dispatch<React.SetStateAction<MbitePayoutRequest[]>>;
   onImpersonateVendor: (vendorSlug: string) => void;
   onNavigate: (path: string) => void;
 }
@@ -126,10 +140,14 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
   setSupportTickets,
   platformEscrowAccounts = DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
   onSavePlatformEscrowAccounts,
+  platformPayoutConfig = INITIAL_MBITE_PAYOUT_CONFIG,
+  onSavePlatformPayoutConfig,
+  payoutRequests = INITIAL_MBITE_PAYOUT_REQUESTS,
+  setPayoutRequests,
   onImpersonateVendor,
   onNavigate,
 }) => {
-  // Resolve active tab from URL path (/app/admin/mbite/*, /admin/mbite/*, /app/admin/support, /app/admin/escrow, /app/admin/disputes)
+  // Resolve active tab from URL path (/app/admin/mbite/*, /admin/mbite/*, /app/admin/support, /app/admin/escrow, /app/admin/disputes, /app/admin/payouts)
   const activeTab: MbiteAdminTab = useMemo(() => {
     const clean = currentPath.toLowerCase();
     if (clean.endsWith('/billing')) return 'billing';
@@ -138,11 +156,14 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
     if (clean.endsWith('/support')) return 'support';
     if (clean.endsWith('/escrow')) return 'escrow';
     if (clean.endsWith('/disputes')) return 'disputes';
+    if (clean.endsWith('/payouts')) return 'payouts';
     return 'stores';
   }, [currentPath]);
 
+  const [adminMobileNavOpen, setAdminMobileNavOpen] = useState(false);
+
   const handleSelectTab = (tab: MbiteAdminTab) => {
-    if (tab === 'escrow' || tab === 'disputes') {
+    if (tab === 'escrow' || tab === 'disputes' || tab === 'payouts') {
       onNavigate(`/app/admin/${tab}`);
       return;
     }
@@ -235,7 +256,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
     }));
     onPublishPricingPlans(stamped);
     triggerToast(
-      '✓ Published Mbite Pricing Updates! Live prices synced to /mbite public pricing page and merchant upgrade screens.'
+      '✓ Published Mbite Pricing Updates! Live prices synced to the public pricing page and merchant upgrade screens.'
     );
   };
 
@@ -574,33 +595,37 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
   // ============================================================================
   if (!canAccessMbiteSuperAdmin(userRole)) {
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col justify-center items-center px-4 py-16">
-        <div className="max-w-lg w-full bg-white rounded-2xl border border-[#E2E8F0] p-8 text-center space-y-5 shadow-xs">
-          <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+      <div className="min-h-screen w-full overflow-x-hidden bg-spatial-dots text-[#09090B] flex flex-col justify-center items-center px-4 py-16">
+        <div className="max-w-lg w-full bg-white rounded-3xl border border-[#E4E4E7] p-8 text-center space-y-5 shadow-[0_6px_24px_rgba(9,9,11,0.04)]">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
             <Lock className="w-6 h-6" />
           </div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-rose-50 border border-rose-200 text-rose-800 font-mono text-[11px] font-bold uppercase">
-            403 Forbidden • Restricted Internal Control Tower
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-mono text-[10px] font-semibold uppercase">
+            403 Forbidden · Restricted Internal Control Tower
           </div>
-          <h1 className="text-xl font-extrabold text-slate-900">
+          <h1 className="text-xl font-bold tracking-[-0.02em] text-[#09090B]">
             Mbite Super Admin Authorization Required
           </h1>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Access to <span className="font-mono font-bold text-slate-800">/app/admin/mbite/*</span> is strictly restricted to internal platform administrators (<span className="font-mono font-bold text-emerald-700">auth.user.role === &apos;paysyncos_internal_admin&apos;</span>). Standard vendor and merchant sessions cannot view platform-wide stores or pricing controls.
+          <p className="text-xs text-zinc-600 leading-relaxed">
+            Access to Super Admin controls is strictly restricted to internal platform administrators (
+            <span className="font-mono font-semibold text-[#059669]">
+              paysyncos_internal_admin
+            </span>
+            ). Standard merchant sessions cannot view platform-wide stores or treasury controls.
           </p>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={() => onSetUserRole('paysyncos_internal_admin')}
-              className="px-4 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition"
+              className="px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
             >
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>Authenticate as Internal Admin (paysyncos_internal_admin)</span>
+              <ShieldCheck className="w-4 h-4 text-[#10B981]" />
+              <span>Authenticate as Internal Admin</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigate('/mbite')}
-              className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer transition"
+              className="px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] text-xs font-semibold cursor-pointer transition-colors"
             >
               Back to Mbite Landing
             </button>
@@ -610,297 +635,376 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
     );
   }
 
-  return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col">
-      {/* Top Super Admin Bar */}
-      <header className="sticky top-0 z-40 bg-[#0F172A] text-white border-b border-slate-800 px-4 sm:px-6 py-3.5">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white font-black shadow-xs shrink-0">
-              <ShieldCheck className="w-5 h-5" />
+  const pendingPayoutsCount = payoutRequests.filter(
+    (r) => r.status === 'pending_approval'
+  ).length;
+  const flaggedModerationCount = moderationQueue.filter(
+    (m) => m.status === 'flagged'
+  ).length;
+
+  const adminBreadcrumbMap: Record<MbiteAdminTab, string> = {
+    stores: 'All Stores Directory',
+    billing: 'Subscription & Pricing Plans',
+    moderation: 'Content Moderation Queue',
+    broadcast: 'Merchant Broadcasts',
+    support: 'Support Inbox',
+    escrow: 'Escrow Vault & Payouts',
+    disputes: 'Arbitration & Disputes',
+    payouts: 'Wallet Rules & Payout Approvals',
+  };
+
+  const adminNavSections: {
+    title: string;
+    items: {
+      id: MbiteAdminTab;
+      label: string;
+      icon: React.ReactNode;
+      badge?: string;
+      badgeTone?: 'cobalt' | 'mint' | 'rose' | 'amber';
+    }[];
+  }[] = [
+    {
+      title: 'ESCROW & TREASURY',
+      items: [
+        {
+          id: 'escrow',
+          label: 'Escrow Vault & Ledger',
+          icon: <Lock className="w-4 h-4 shrink-0" />,
+          badge: String(escrowTelemetry.totalEscrowTransactions),
+          badgeTone: 'cobalt',
+        },
+        {
+          id: 'payouts',
+          label: 'Payout Approvals',
+          icon: <Wallet className="w-4 h-4 shrink-0" />,
+          badge: String(pendingPayoutsCount),
+          badgeTone: pendingPayoutsCount > 0 ? 'amber' : 'mint',
+        },
+        {
+          id: 'disputes',
+          label: 'Arbitration & Disputes',
+          icon: <Scale className="w-4 h-4 shrink-0" />,
+          badge: String(escrowTelemetry.frozenDisputesCount),
+          badgeTone: escrowTelemetry.frozenDisputesCount > 0 ? 'rose' : 'mint',
+        },
+      ],
+    },
+    {
+      title: 'PLATFORM GOVERNANCE',
+      items: [
+        {
+          id: 'stores',
+          label: 'All Stores Directory',
+          icon: <Store className="w-4 h-4 shrink-0" />,
+          badge: String(vendors.length),
+          badgeTone: 'mint',
+        },
+        {
+          id: 'billing',
+          label: 'Plans & Pricing',
+          icon: <CreditCard className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'moderation',
+          label: 'Content Moderation',
+          icon: <AlertTriangle className="w-4 h-4 shrink-0" />,
+          badge: flaggedModerationCount > 0 ? String(flaggedModerationCount) : undefined,
+          badgeTone: 'rose',
+        },
+      ],
+    },
+    {
+      title: 'MERCHANT OPS',
+      items: [
+        {
+          id: 'support',
+          label: 'Support Inbox',
+          icon: <Headphones className="w-4 h-4 shrink-0" />,
+          badge: supportCounts.activeCount > 0 ? String(supportCounts.activeCount) : undefined,
+          badgeTone: 'amber',
+        },
+        {
+          id: 'broadcast',
+          label: 'Merchant Broadcasts',
+          icon: <Megaphone className="w-4 h-4 shrink-0" />,
+        },
+      ],
+    },
+  ];
+
+  const renderAdminSidebar = () => (
+    <div className="flex flex-col h-full">
+      <div className="p-3.5 pb-2">
+        <button
+          type="button"
+          onClick={() => {
+            handleSelectTab('escrow');
+            setAdminMobileNavOpen(false);
+          }}
+          className="w-full p-2.5 rounded-2xl bg-white border border-[#E4E4E7] hover:border-zinc-300 transition-colors flex items-center gap-3 text-left cursor-pointer shadow-[0_1px_2px_rgba(9,9,11,0.03)]"
+        >
+          <span className="w-9 h-9 rounded-xl bg-[#09090B] text-white font-mono text-xs font-bold flex items-center justify-center shrink-0">
+            M.
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-[#09090B] truncate">
+              Mbite Control Tower
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white">
-                  Mbite Storefront Super Admin Control Tower
-                </h1>
-                <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
-                  role: paysyncos_internal_admin
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Standalone Vendor SaaS Governance • Global Store Directory, Plan Pricing Publisher &amp; Content Moderation
-              </p>
+            <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold text-[#059669] mt-0.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" aria-hidden="true" />
+              <span className="truncate">INTERNAL ADMIN</span>
+            </div>
+          </div>
+        </button>
+      </div>
+
+      <nav aria-label="Mbite Super Admin Navigation Tabs" className="flex-1 overflow-y-auto px-3 py-2 space-y-5">
+        {adminNavSections.map((section) => (
+          <div key={section.title} className="space-y-1">
+            <div className="px-2.5 font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+              {section.title}
+            </div>
+            <div className="space-y-0.5">
+              {section.items.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      handleSelectTab(item.id);
+                      setAdminMobileNavOpen(false);
+                    }}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`w-full px-2.5 py-2 rounded-xl text-[13px] flex items-center justify-between gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                      isActive
+                        ? 'bg-white border border-[#E4E4E7] text-[#09090B] font-semibold shadow-[0_1px_2px_rgba(9,9,11,0.04)]'
+                        : 'border border-transparent text-zinc-600 hover:text-[#09090B] hover:bg-white/60 font-medium'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className={isActive ? 'text-[#09090B]' : 'text-zinc-400'}>
+                        {item.icon}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold tabular-nums shrink-0 ${
+                          item.badgeTone === 'cobalt'
+                            ? 'bg-[#2563EB] text-white'
+                            : item.badgeTone === 'rose'
+                            ? 'bg-rose-100 text-rose-700'
+                            : item.badgeTone === 'amber'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-[#ECFDF5] text-[#059669]'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      <div className="p-3 border-t border-[#E4E4E7] space-y-1.5">
+        <button
+          type="button"
+          onClick={() => onSetUserRole('owner')}
+          title="Test non-admin role restriction"
+          className="w-full px-3 py-2 rounded-xl bg-white border border-[#E4E4E7] hover:border-zinc-300 text-zinc-600 hover:text-[#09090B] font-mono text-[11px] font-semibold cursor-pointer transition-colors"
+        >
+          Simulate Non-Admin Role
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] flex">
+      {/* Desktop Left Spatial Sidebar */}
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:shrink-0 bg-[#F7F7F5] border-r border-[#E4E4E7] sticky top-0 h-screen">
+        {renderAdminSidebar()}
+      </aside>
+
+      {/* Mobile Drawer Sidebar */}
+      {adminMobileNavOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-[#09090B]/30 backdrop-blur-xs"
+            onClick={() => setAdminMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#F7F7F5] border-r border-[#E4E4E7] h-full flex flex-col shadow-xl">
+            <div className="flex items-center justify-between px-4 pt-3">
+              <span className="font-mono text-[11px] font-semibold text-zinc-500 uppercase">
+                Super Admin Menu
+              </span>
+              <button
+                type="button"
+                aria-label="Close admin navigation"
+                onClick={() => setAdminMobileNavOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-white text-zinc-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {renderAdminSidebar()}
+          </aside>
+        </div>
+      )}
+
+      {/* Right Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Spatial Breadcrumb Bar */}
+        <header className="sticky top-0 z-30 h-16 bg-[#F7F7F5]/90 backdrop-blur-md border-b border-[#E4E4E7] px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              aria-label="Open admin navigation"
+              onClick={() => setAdminMobileNavOpen(true)}
+              className="lg:hidden p-2 rounded-xl bg-white border border-[#E4E4E7] text-[#09090B] cursor-pointer shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-2 text-sm min-w-0 truncate">
+              <span className="text-zinc-400 font-medium shrink-0">Super Admin</span>
+              <span className="text-zinc-300" aria-hidden="true">
+                /
+              </span>
+              <h1 className="font-bold tracking-[-0.015em] text-[#09090B] truncate">
+                {adminBreadcrumbMap[activeTab]}
+              </h1>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onSetUserRole('owner')}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-mono font-bold cursor-pointer transition"
-              title="Test non-admin role restriction"
-            >
-              Simulate Non-Admin Role
-            </button>
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => onNavigate('/mbite')}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-zinc-700 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
             >
-              <Globe className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Public Mbite Landing (/mbite)</span>
+              <Globe className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Public Landing</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigate('/mbite/dashboard/analytics')}
-              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition"
+              className="px-3.5 sm:px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
             >
-              <Store className="w-3.5 h-3.5" />
               <span>Vendor Cockpit</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Main Container */}
-      <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6 pb-24">
-        {adminToast && (
-          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between shadow-2xs">
-            <span>{adminToast}</span>
-            <button
-              type="button"
-              onClick={() => setAdminToast(null)}
-              className="font-mono text-emerald-800 hover:text-emerald-950 cursor-pointer px-2"
-            >
-              ✕
-            </button>
-          </div>
-        )}
+        {/* Main Container */}
+        <main className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-6 space-y-6 pb-24">
+          {adminToast && (
+            <div className="p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-semibold flex items-center justify-between gap-3">
+              <span>{adminToast}</span>
+              <button
+                type="button"
+                onClick={() => setAdminToast(null)}
+                className="font-mono text-[#059669] hover:text-[#064E3B] cursor-pointer px-2"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
-        {/* 1. HIGH-LEVEL KPI METRIC CARDS (JetBrains Mono) */}
-        <section
-          aria-label="Mbite Super Admin High-Level KPIs"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
-        >
-          <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-bold uppercase tracking-wider">
-                Total Active Mbite Stores
-              </span>
-              <Store className="w-4 h-4 text-emerald-600" />
-            </div>
-            <div className="font-mono text-2xl font-black text-slate-900 tabular-nums">
-              {kpis.totalActiveStores}
-              <span className="text-xs font-normal text-slate-400 ml-1.5">
-                / {kpis.totalStoresCount} total
-              </span>
-            </div>
-            <div className="text-[11px] text-emerald-700 font-semibold">
-              ✓ Live on mbite.store/[slug]
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-bold uppercase tracking-wider">
-                Monthly Recurring Revenue (MRR)
-              </span>
-              <TrendingUp className="w-4 h-4 text-blue-600" />
-            </div>
-            <div className="font-mono text-2xl font-black text-slate-900 tabular-nums">
-              {formatCurrency(kpis.monthlyRecurringRevenueNgn, 'NGN')}
-            </div>
-            <div className="font-mono text-[11px] text-slate-500">
-              USD Equivalent: ${kpis.monthlyRecurringRevenueUsd.toFixed(2)} / mo
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-bold uppercase tracking-wider">
-                Total Products Hosted
-              </span>
-              <Package className="w-4 h-4 text-indigo-600" />
-            </div>
-            <div className="font-mono text-2xl font-black text-slate-900 tabular-nums">
-              {kpis.totalProductsHosted.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-slate-500">
-              800px compressed catalog items
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-[11px] font-bold uppercase tracking-wider">
-                Pending Custom Domain Requests
-              </span>
-              <Globe className="w-4 h-4 text-amber-600" />
-            </div>
-            <div className="font-mono text-2xl font-black text-amber-600 tabular-nums">
-              {kpis.pendingCustomDomainRequests}
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Awaiting DNS CNAME verification
-            </div>
-          </div>
-        </section>
-
-        {/* 2. TABBED SUPER ADMIN NAVIGATION */}
-        <nav
-          aria-label="Mbite Super Admin Navigation Tabs"
-          className="bg-white rounded-xl border border-[#E2E8F0] p-2 flex flex-wrap items-center gap-2"
-        >
-          <button
-            type="button"
-            onClick={() => handleSelectTab('stores')}
-            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
-              activeTab === 'stores'
-                ? 'bg-[#0F172A] text-white shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
+          {/* 1. HIGH-LEVEL KPI METRIC CARDS (Tactile Spatial OS Strip) */}
+          <section
+            aria-label="Mbite Super Admin High-Level KPIs"
+            className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
           >
-            <Store className="w-4 h-4" />
-            <span>All Stores Directory</span>
-            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400">
-              {vendors.length}
-            </span>
-          </button>
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-2 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
+              <div className="font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                TOTAL ACTIVE STORES
+              </div>
+              <div className="font-mono text-2xl font-bold text-[#09090B] tabular-nums tracking-tight">
+                {kpis.totalActiveStores}
+                <span className="text-xs font-normal text-zinc-400 ml-1.5">
+                  / {kpis.totalStoresCount} total
+                </span>
+              </div>
+              <div className="font-mono text-[11px] font-medium text-[#059669]">
+                Live on mbite.store
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => handleSelectTab('billing')}
-            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
-              activeTab === 'billing'
-                ? 'bg-[#0F172A] text-white shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <CreditCard className="w-4 h-4" />
-            <span>Subscription &amp; Pricing Plans</span>
-          </button>
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-2 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
+              <div className="font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                MONTHLY RECURRING REVENUE
+              </div>
+              <div className="font-mono text-2xl font-bold text-[#2563EB] tabular-nums tracking-tight">
+                {formatCurrency(kpis.monthlyRecurringRevenueNgn, 'NGN')}
+              </div>
+              <div className="font-mono text-[11px] text-zinc-500">
+                ${kpis.monthlyRecurringRevenueUsd.toFixed(2)} USD / mo
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => handleSelectTab('moderation')}
-            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
-              activeTab === 'moderation'
-                ? 'bg-[#0F172A] text-white shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <AlertTriangle className="w-4 h-4" />
-            <span>Content Moderation Queue</span>
-            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-500 font-bold">
-              {moderationQueue.filter((m) => m.status === 'flagged').length}
-            </span>
-          </button>
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-2 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
+              <div className="font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                TOTAL PRODUCTS HOSTED
+              </div>
+              <div className="font-mono text-2xl font-bold text-[#09090B] tabular-nums tracking-tight">
+                {kpis.totalProductsHosted.toLocaleString()}
+              </div>
+              <div className="font-mono text-[11px] text-zinc-500">
+                Active merchant catalog SKUs
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => handleSelectTab('broadcast')}
-            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
-              activeTab === 'broadcast'
-                ? 'bg-[#0F172A] text-white shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Megaphone className="w-4 h-4" />
-            <span>Merchant Broadcasts</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTab('support')}
-            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
-              activeTab === 'support'
-                ? 'bg-[#0F172A] text-white shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Headphones className="w-4 h-4" />
-            <span>Support Inbox</span>
-            <span
-              className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                supportCounts.activeCount > 0
-                  ? 'bg-amber-500/20 text-amber-500'
-                  : 'bg-emerald-500/20 text-emerald-400'
-              }`}
-            >
-              {supportCounts.activeCount}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTab('escrow')}
-            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
-              activeTab === 'escrow'
-                ? 'bg-[#0F172A] text-white shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Lock className="w-4 h-4" />
-            <span>Escrow Vault &amp; Payouts</span>
-            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-400 font-bold">
-              {escrowTelemetry.totalEscrowTransactions}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTab('disputes')}
-            className={`px-4 py-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition ${
-              activeTab === 'disputes'
-                ? 'bg-[#0F172A] text-white shadow-2xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Scale className="w-4 h-4" />
-            <span>Arbitration &amp; Disputes</span>
-            <span
-              className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                escrowTelemetry.frozenDisputesCount > 0
-                  ? 'bg-rose-500/20 text-rose-500'
-                  : 'bg-emerald-500/20 text-emerald-400'
-              }`}
-            >
-              {escrowTelemetry.frozenDisputesCount}
-            </span>
-          </button>
-        </nav>
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-2 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
+              <div className="font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                PENDING CUSTOM DOMAINS
+              </div>
+              <div className="font-mono text-2xl font-bold text-amber-600 tabular-nums tracking-tight">
+                {kpis.pendingCustomDomainRequests}
+              </div>
+              <div className="font-mono text-[11px] text-zinc-500">
+                Awaiting DNS CNAME SSL check
+              </div>
+            </div>
+          </section>
 
         {/* ==========================================================================
             TAB 1: ALL STORES DIRECTORY (/app/admin/mbite/stores)
            ========================================================================== */}
         {activeTab === 'stores' && (
-          <section className="bg-white rounded-xl border border-[#E2E8F0] shadow-2xs overflow-visible">
+          <section className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] shadow-2xs overflow-visible">
             {/* Search & Filter Bar */}
-            <div className="p-5 border-b border-[#E2E8F0] flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="p-5 border-b border-[#E4E4E7] flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-0.5">
-                <h2 className="text-base font-extrabold text-slate-900">
+                <h2 className="text-base font-extrabold text-[#09090B]">
                   Mbite Standalone Stores Directory
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-zinc-500">
                   Search stores by name, slug, or owner email; impersonate merchant views, switch plan tiers, or suspend violating storefronts.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
                 <div className="relative min-w-[260px]">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     aria-label="Search stores by name, slug, or owner email"
                     placeholder="Search store name, slug, or email..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                    className="w-full pl-9 pr-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
                   />
                 </div>
 
-                <div className="flex items-center gap-1.5 bg-[#F8FAFC] p-1 rounded-lg border border-[#E2E8F0]">
+                <div className="flex items-center gap-1.5 bg-[#F7F7F5] p-1 rounded-lg border border-[#E4E4E7]">
                   {(['All', 'Active', 'Suspended', 'Trial'] as const).map((status) => (
                     <button
                       key={status}
@@ -908,8 +1012,8 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       onClick={() => setStatusFilter(status)}
                       className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition ${
                         statusFilter === status
-                          ? 'bg-[#0F172A] text-white'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-[#09090B] text-white'
+                          : 'text-zinc-600 hover:text-[#09090B]'
                       }`}
                     >
                       {status}
@@ -923,7 +1027,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                  <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
                     <th className="py-3 px-4">Store Name</th>
                     <th className="py-3 px-4">Slug URL</th>
                     <th className="py-3 px-4">Owner Phone / Email</th>
@@ -933,10 +1037,10 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8F0]">
+                <tbody className="divide-y divide-[#E4E4E7]">
                   {filteredVendors.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-slate-500">
+                      <td colSpan={7} className="py-10 text-center text-zinc-500">
                         No Mbite stores match your current search or status filter.
                       </td>
                     </tr>
@@ -949,10 +1053,10 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       const isTierSubmenuOpen = tierSubmenuVendorId === vendor.id;
 
                       return (
-                        <tr key={vendor.id} className="hover:bg-slate-50/80 transition">
+                        <tr key={vendor.id} className="hover:bg-[#F7F7F5]/80 transition">
                           <td className="py-3.5 px-4">
-                            <div className="font-extrabold text-slate-900">{vendor.storeName}</div>
-                            <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
+                            <div className="font-extrabold text-[#09090B]">{vendor.storeName}</div>
+                            <div className="text-[11px] text-zinc-500 flex items-center gap-1.5 mt-0.5">
                               <span>{vendor.ownerFullName}</span>
                               {vendor.kycStatus === 'verified' && (
                                 <span className="px-1.5 py-0.2 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-mono text-[9px] font-bold">
@@ -979,13 +1083,13 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                           </td>
 
                           <td className="py-3.5 px-4">
-                            <div className="font-mono text-xs font-semibold text-slate-800">
+                            <div className="font-mono text-xs font-semibold text-zinc-800">
                               {vendor.whatsappPhone}
                             </div>
-                            <div className="text-[11px] text-slate-500">{vendor.email}</div>
+                            <div className="text-[11px] text-zinc-500">{vendor.email}</div>
                           </td>
 
-                          <td className="py-3.5 px-4 text-right font-mono text-sm font-extrabold text-slate-900 tabular-nums">
+                          <td className="py-3.5 px-4 text-right font-mono text-sm font-extrabold text-[#09090B] tabular-nums">
                             {prodCount}
                           </td>
 
@@ -996,7 +1100,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                                   ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                                   : tier === 'Starter'
                                   ? 'bg-blue-50 text-blue-800 border-blue-200'
-                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                                  : 'bg-[#F4F4F5] text-zinc-700 border-[#E4E4E7]'
                               }`}
                             >
                               {tier}
@@ -1026,10 +1130,10 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                                   setOpenDropdownVendorId(isMenuOpen ? null : vendor.id);
                                   setTierSubmenuVendorId(null);
                                 }}
-                                className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-800 font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-[#F4F4F5] text-zinc-800 font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <span>Actions</span>
-                                <MoreVertical className="w-3.5 h-3.5 text-slate-500" />
+                                <MoreVertical className="w-3.5 h-3.5 text-zinc-500" />
                               </button>
                             </div>
 
@@ -1037,7 +1141,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                               <div
                                 role="menu"
                                 aria-label={`Super Admin Actions for ${vendor.storeName}`}
-                                className="absolute right-4 mt-1.5 w-60 rounded-xl bg-white border border-[#E2E8F0] shadow-xl z-50 text-left py-1.5 divide-y divide-[#E2E8F0]"
+                                className="absolute right-4 mt-1.5 w-60 rounded-xl bg-white border border-[#E4E4E7] shadow-xl z-50 text-left py-1.5 divide-y divide-[#E4E4E7]"
                               >
                                 <div className="py-1">
                                   <button
@@ -1047,7 +1151,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                                       setOpenDropdownVendorId(null);
                                       onImpersonateVendor(vendor.storeSlug);
                                     }}
-                                    className="w-full px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                                    className="w-full px-3.5 py-2 text-xs font-bold text-zinc-800 hover:bg-[#F7F7F5] flex items-center gap-2 cursor-pointer"
                                   >
                                     <UserCheck className="w-4 h-4 text-emerald-600" />
                                     <span>Impersonate Store</span>
@@ -1062,19 +1166,19 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                                           isTierSubmenuOpen ? null : vendor.id
                                         )
                                       }
-                                      className="w-full px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 flex items-center justify-between cursor-pointer"
+                                      className="w-full px-3.5 py-2 text-xs font-bold text-zinc-800 hover:bg-[#F7F7F5] flex items-center justify-between cursor-pointer"
                                     >
                                       <span className="flex items-center gap-2">
                                         <Sparkles className="w-4 h-4 text-indigo-600" />
                                         <span>Change Plan Tier</span>
                                       </span>
-                                      <span className="font-mono text-[10px] text-slate-400">
+                                      <span className="font-mono text-[10px] text-zinc-400">
                                         {tier} ▾
                                       </span>
                                     </button>
 
                                     {isTierSubmenuOpen && (
-                                      <div className="px-3 py-2 bg-[#F8FAFC] border-y border-[#E2E8F0] flex items-center gap-1.5">
+                                      <div className="px-3 py-2 bg-[#F7F7F5] border-y border-[#E4E4E7] flex items-center gap-1.5">
                                         {(['Free', 'Starter', 'Pro'] as const).map((tOption) => (
                                           <button
                                             key={tOption}
@@ -1084,8 +1188,8 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                                             }
                                             className={`flex-1 py-1 px-2 rounded text-[11px] font-mono font-bold cursor-pointer border ${
                                               tier === tOption
-                                                ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                                                : 'bg-white text-slate-700 border-[#E2E8F0] hover:bg-slate-100'
+                                                ? 'bg-[#09090B] text-white border-[#09090B]'
+                                                : 'bg-white text-zinc-700 border-[#E4E4E7] hover:bg-[#F4F4F5]'
                                             }`}
                                           >
                                             {tOption}
@@ -1142,16 +1246,16 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
            ========================================================================== */}
         {activeTab === 'billing' && (
           <form onSubmit={handlePublishPlansSubmit} className="space-y-6">
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 flex flex-wrap items-center justify-between gap-4">
               <div>
                 <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
                   LIVE SAAS PRICING ENGINE
                 </span>
-                <h2 className="text-base font-extrabold text-slate-900 mt-1">
+                <h2 className="text-base font-extrabold text-[#09090B] mt-1">
                   Mbite Plan Editor &amp; Instant Pricing Publisher
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Update plan names, monthly/annual prices in NGN &amp; USD, maximum product limits, and feature entitlements. Publishing pushes live to <span className="font-mono">/mbite</span> and vendor upgrade screens.
+                <p className="text-xs text-zinc-500">
+                  Update plan names, monthly/annual prices in NGN &amp; USD, maximum product limits, and feature entitlements. Publishing pushes live to the public Mbite landing page and vendor upgrade screens.
                 </p>
               </div>
 
@@ -1168,20 +1272,20 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               {draftPlans.map((plan) => (
                 <div
                   key={plan.id}
-                  className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 flex flex-col justify-between shadow-2xs"
+                  className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 flex flex-col justify-between shadow-2xs"
                 >
                   <div className="space-y-4">
-                    <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-                      <span className="px-2.5 py-1 rounded bg-[#0F172A] text-white font-mono text-xs font-bold uppercase">
+                    <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
+                      <span className="px-2.5 py-1 rounded bg-[#09090B] text-white font-mono text-xs font-bold uppercase">
                         {plan.id} Tier
                       </span>
-                      <span className="font-mono text-[11px] text-slate-400">
+                      <span className="font-mono text-[11px] text-zinc-400">
                         Updated: {plan.updatedAt}
                       </span>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label className="block text-xs font-bold text-zinc-700 mb-1">
                         Plan Display Name
                       </label>
                       <input
@@ -1191,13 +1295,13 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                         onChange={(e) =>
                           handleUpdateDraftPlanField(plan.id, 'name', e.target.value)
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs font-extrabold text-slate-900"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs font-extrabold text-[#09090B]"
                       />
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        <label className="block text-[11px] font-bold text-zinc-700 mb-1">
                           Monthly Price (NGN ₦)
                         </label>
                         <input
@@ -1212,11 +1316,11 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                               Number(e.target.value)
                             )
                           }
-                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs font-bold text-slate-900"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-xs font-bold text-[#09090B]"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        <label className="block text-[11px] font-bold text-zinc-700 mb-1">
                           Annual Price (NGN ₦)
                         </label>
                         <input
@@ -1231,14 +1335,14 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                               Number(e.target.value)
                             )
                           }
-                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs font-bold text-slate-900"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-xs font-bold text-[#09090B]"
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        <label className="block text-[11px] font-bold text-zinc-700 mb-1">
                           Monthly Price (USD $)
                         </label>
                         <input
@@ -1254,11 +1358,11 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                               Number(e.target.value)
                             )
                           }
-                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs font-bold text-slate-900"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-xs font-bold text-[#09090B]"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        <label className="block text-[11px] font-bold text-zinc-700 mb-1">
                           Annual Price (USD $)
                         </label>
                         <input
@@ -1274,13 +1378,13 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                               Number(e.target.value)
                             )
                           }
-                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs font-bold text-slate-900"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-xs font-bold text-[#09090B]"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-bold text-zinc-700 mb-1">
                         Maximum Product Catalog Limit (SKUs)
                       </label>
                       <input
@@ -1295,13 +1399,13 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                             Number(e.target.value)
                           )
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs font-bold text-slate-900"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-xs font-bold text-[#09090B]"
                       />
                     </div>
 
                     {/* Feature Flags */}
-                    <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
-                      <div className="text-[11px] font-extrabold uppercase text-slate-500 font-mono">
+                    <div className="pt-2 border-t border-[#E4E4E7] space-y-2">
+                      <div className="text-[11px] font-extrabold uppercase text-zinc-500 font-mono">
                         Feature Entitlement Flags
                       </div>
 
@@ -1315,9 +1419,9 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       ).map(([flagKey, label]) => (
                         <label
                           key={flagKey}
-                          className="flex items-center justify-between p-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs cursor-pointer"
+                          className="flex items-center justify-between p-2 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7] text-xs cursor-pointer"
                         >
-                          <span className="font-semibold text-slate-800">{label}</span>
+                          <span className="font-semibold text-zinc-800">{label}</span>
                           <input
                             type="checkbox"
                             checked={plan.featureFlags[flagKey]}
@@ -1338,18 +1442,18 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
             TAB 3: CONTENT MODERATION QUEUE (/app/admin/mbite/moderation)
            ========================================================================== */}
         {activeTab === 'moderation' && (
-          <section className="bg-white rounded-xl border border-[#E2E8F0] shadow-2xs overflow-hidden">
-            <div className="p-5 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-4">
+          <section className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] shadow-2xs overflow-hidden">
+            <div className="p-5 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-extrabold text-slate-900">
+                <h2 className="text-base font-extrabold text-[#09090B]">
                   Mbite Content Moderation &amp; Anti-Scam Queue
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-zinc-500">
                   Review stores or products flagged by automated filters or buyer reports and instantly unpublish violating listings.
                 </p>
               </div>
 
-              <div className="flex items-center gap-1.5 bg-[#F8FAFC] p-1 rounded-lg border border-[#E2E8F0]">
+              <div className="flex items-center gap-1.5 bg-[#F7F7F5] p-1 rounded-lg border border-[#E4E4E7]">
                 {(['all', 'flagged', 'unpublished', 'cleared'] as const).map((st) => (
                   <button
                     key={st}
@@ -1357,8 +1461,8 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                     onClick={() => setModFilter(st)}
                     className={`px-3 py-1.5 rounded-md text-xs font-bold uppercase cursor-pointer transition ${
                       modFilter === st
-                        ? 'bg-[#0F172A] text-white'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-[#09090B] text-white'
+                        : 'text-zinc-600 hover:text-[#09090B]'
                     }`}
                   >
                     {st}
@@ -1367,11 +1471,11 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               </div>
             </div>
 
-            <div className="divide-y divide-[#E2E8F0]">
+            <div className="divide-y divide-[#E4E4E7]">
               {filteredModerationItems.map((item) => (
                 <div
                   key={item.id}
-                  className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70"
+                  className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#F7F7F5]/70"
                 >
                   <div className="space-y-1.5 max-w-2xl">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1387,19 +1491,19 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       <span className="font-mono text-xs font-bold text-emerald-700">
                         mbite.store/{item.storeSlug}
                       </span>
-                      <span className="font-mono text-[11px] text-slate-400">
+                      <span className="font-mono text-[11px] text-zinc-400">
                         • {item.reportedAt}
                       </span>
                     </div>
 
-                    <h3 className="text-sm font-extrabold text-slate-900">
+                    <h3 className="text-sm font-extrabold text-[#09090B]">
                       {item.itemTitle}{' '}
-                      <span className="text-xs font-normal text-slate-500">
+                      <span className="text-xs font-normal text-zinc-500">
                         ({item.storeName})
                       </span>
                     </h3>
 
-                    <p className="text-xs text-slate-600 leading-relaxed">{item.reason}</p>
+                    <p className="text-xs text-zinc-600 leading-relaxed">{item.reason}</p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -1430,7 +1534,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       <button
                         type="button"
                         onClick={() => handleClearModerationFlag(item.id)}
-                        className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                        className="px-3.5 py-2 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                         <span>Approve / Clear Flag</span>
@@ -1450,37 +1554,37 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <form
               onSubmit={handleSendMerchantBroadcast}
-              className="lg:col-span-5 bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4 text-xs"
+              className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 text-xs"
             >
-              <div className="border-b border-[#E2E8F0] pb-3">
-                <h2 className="text-sm font-extrabold text-slate-900">
+              <div className="border-b border-[#E4E4E7] pb-3">
+                <h2 className="text-sm font-extrabold text-[#09090B]">
                   Dispatch Merchant Broadcast
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-zinc-500">
                   Send platform announcements to Mbite vendors via WhatsApp, Email, and Vendor Cockpit banners.
                 </p>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Broadcast Title *</label>
+                <label className="block font-bold text-zinc-700 mb-1">Broadcast Title *</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Holiday Traffic Surge Readiness"
                   value={bcastTitle}
                   onChange={(e) => setBcastTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
+                <label className="block font-bold text-zinc-700 mb-1">
                   Target Vendor Plan Segment
                 </label>
                 <select
                   value={bcastAudience}
                   onChange={(e) => setBcastAudience(e.target.value as any)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-bold text-slate-900"
+                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-bold text-[#09090B]"
                 >
                   <option value="All">All Mbite Stores ({vendors.length})</option>
                   <option value="Pro">Pro Tier Vendors Only</option>
@@ -1490,7 +1594,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Delivery Channels</label>
+                <label className="block font-bold text-zinc-700 mb-1">Delivery Channels</label>
                 <div className="flex flex-wrap gap-2">
                   {(['WhatsApp', 'Email', 'Dashboard Banner'] as const).map((ch) => (
                     <button
@@ -1500,7 +1604,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
                         bcastChannels.includes(ch)
                           ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                          : 'bg-[#F8FAFC] border-[#E2E8F0] text-slate-600'
+                          : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600'
                       }`}
                     >
                       {bcastChannels.includes(ch) ? '✓ ' : ''}
@@ -1511,44 +1615,44 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Announcement Message *</label>
+                <label className="block font-bold text-zinc-700 mb-1">Announcement Message *</label>
                 <textarea
                   rows={4}
                   required
                   placeholder="Write your announcement to Mbite merchants..."
                   value={bcastMessage}
                   onChange={(e) => setBcastMessage(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
                 />
               </div>
 
               <button
                 type="submit"
-                className="w-full py-3 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition"
+                className="w-full py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition"
               >
                 <Send className="w-4 h-4 text-emerald-400" />
                 <span>Send Merchant Broadcast</span>
               </button>
             </form>
 
-            <div className="lg:col-span-7 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-              <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
-                <h2 className="text-sm font-extrabold text-slate-900">
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+                <h2 className="text-sm font-extrabold text-[#09090B]">
                   Recent Platform Broadcast Log ({broadcasts.length})
                 </h2>
-                <span className="font-mono text-xs text-slate-500">Live Delivery Feed</span>
+                <span className="font-mono text-xs text-zinc-500">Live Delivery Feed</span>
               </div>
 
-              <div className="divide-y divide-[#E2E8F0]">
+              <div className="divide-y divide-[#E4E4E7]">
                 {broadcasts.map((b) => (
                   <div key={b.id} className="p-5 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-extrabold text-sm text-slate-900">{b.title}</span>
-                      <span className="font-mono text-[11px] text-slate-500">{b.sentAt}</span>
+                      <span className="font-extrabold text-sm text-[#09090B]">{b.title}</span>
+                      <span className="font-mono text-[11px] text-zinc-500">{b.sentAt}</span>
                     </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">{b.message}</p>
+                    <p className="text-xs text-zinc-600 leading-relaxed">{b.message}</p>
                     <div className="flex flex-wrap items-center gap-2 pt-1 font-mono text-[10px]">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
+                      <span className="px-2 py-0.5 rounded bg-[#F4F4F5] text-zinc-700 font-bold">
                         Segment: {b.audienceTier} ({b.recipientsCount} stores)
                       </span>
                       <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
@@ -1571,14 +1675,14 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
             className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
           >
             {/* Left 4 Cols: All Merchant Threads + Status Filters */}
-            <div className="lg:col-span-4 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs">
-              <div className="p-4 border-b border-[#E2E8F0] space-y-3">
+            <div className="lg:col-span-4 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden shadow-2xs">
+              <div className="p-4 border-b border-[#E4E4E7] space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h2 className="text-sm font-extrabold text-slate-900">
+                    <h2 className="text-sm font-extrabold text-[#09090B]">
                       Merchant Support Inbox
                     </h2>
-                    <p className="text-[11px] text-slate-500 font-mono">
+                    <p className="text-[11px] text-zinc-500 font-mono">
                       {supportCounts.open} Open • {supportCounts.inProgress} In Progress • {supportCounts.resolved} Resolved
                     </p>
                   </div>
@@ -1588,14 +1692,14 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                 </div>
 
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     aria-label="Search support threads by store, slug, email, or ticket"
                     placeholder="Search store, slug, or ticket #..."
                     value={supportSearch}
                     onChange={(e) => setSupportSearch(e.target.value)}
-                    className="w-full pl-8 pr-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                    className="w-full pl-8 pr-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
                   />
                 </div>
 
@@ -1607,8 +1711,8 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       onClick={() => setSupportStatusFilter(st)}
                       className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition border ${
                         supportStatusFilter === st
-                          ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                          : 'bg-[#F8FAFC] text-slate-600 border-[#E2E8F0] hover:bg-slate-100'
+                          ? 'bg-[#09090B] text-white border-[#09090B]'
+                          : 'bg-[#F7F7F5] text-zinc-600 border-[#E4E4E7] hover:bg-[#F4F4F5]'
                       }`}
                     >
                       {st}
@@ -1617,9 +1721,9 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                 </div>
               </div>
 
-              <div className="divide-y divide-[#E2E8F0] max-h-[600px] overflow-y-auto">
+              <div className="divide-y divide-[#E4E4E7] max-h-[600px] overflow-y-auto">
                 {filteredSupportTickets.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-500">
+                  <div className="p-8 text-center text-xs text-zinc-500">
                     No merchant support tickets match this filter.
                   </div>
                 ) : (
@@ -1637,8 +1741,8 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                         onClick={() => handleSelectSupportTicket(ticket.id)}
                         className={`w-full text-left p-4 space-y-1.5 transition cursor-pointer ${
                           isSelected
-                            ? 'bg-slate-900/5 border-l-4 border-l-emerald-600'
-                            : 'hover:bg-slate-50'
+                            ? 'bg-[#09090B]/5 border-l-4 border-l-emerald-600'
+                            : 'hover:bg-[#F7F7F5]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -1649,10 +1753,10 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                                 title="Unread merchant reply"
                               />
                             )}
-                            <span className="font-mono text-[11px] font-bold text-slate-500">
+                            <span className="font-mono text-[11px] font-bold text-zinc-500">
                               #{ticket.ticketRef}
                             </span>
-                            <span className="text-xs font-extrabold text-slate-900 truncate">
+                            <span className="text-xs font-extrabold text-[#09090B] truncate">
                               {vendor?.storeName || ticket.vendorSlug}
                             </span>
                           </div>
@@ -1669,15 +1773,15 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                           </span>
                         </div>
 
-                        <div className="text-xs font-bold text-slate-800 line-clamp-1">
+                        <div className="text-xs font-bold text-zinc-800 line-clamp-1">
                           {ticket.subject}
                         </div>
 
-                        <div className="text-[11px] text-slate-500 line-clamp-1">
+                        <div className="text-[11px] text-zinc-500 line-clamp-1">
                           {lastMsg?.body}
                         </div>
 
-                        <div className="flex items-center justify-between pt-0.5 font-mono text-[10px] text-slate-400">
+                        <div className="flex items-center justify-between pt-0.5 font-mono text-[10px] text-zinc-400">
                           <span>mbite.store/{ticket.vendorSlug}</span>
                           <span>{ticket.updatedAt}</span>
                         </div>
@@ -1691,16 +1795,16 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
             {/* Right 8 Cols: Active Chat Thread + Merchant Metadata + 1-Click Ticket Resolution */}
             <div className="lg:col-span-8 space-y-4">
               {selectedTicket ? (
-                <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs flex flex-col">
+                <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden shadow-2xs flex flex-col">
                   {/* Merchant Metadata Card */}
-                  <div className="bg-[#F8FAFC] border-b border-[#E2E8F0] p-4 sm:p-5 space-y-3">
+                  <div className="bg-[#F7F7F5] border-b border-[#E4E4E7] p-4 sm:p-5 space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#0F172A] text-white">
+                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#09090B] text-white">
                             #{selectedTicket.ticketRef}
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-slate-200/80 text-slate-700 font-mono text-[10px] font-bold uppercase">
+                          <span className="px-2 py-0.5 rounded bg-zinc-200/80 text-zinc-700 font-mono text-[10px] font-bold uppercase">
                             {selectedTicket.category}
                           </span>
                           <span
@@ -1715,7 +1819,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                             {selectedTicket.status}
                           </span>
                         </div>
-                        <h3 className="text-base font-extrabold text-slate-900">
+                        <h3 className="text-base font-extrabold text-[#09090B]">
                           {selectedTicket.subject}
                         </h3>
                       </div>
@@ -1729,8 +1833,8 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                             onClick={() => handleUpdateTicketStatus(selectedTicket.id, st)}
                             className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
                               selectedTicket.status === st
-                                ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                                : 'bg-white text-slate-700 border-[#E2E8F0] hover:bg-slate-100'
+                                ? 'bg-[#09090B] text-white border-[#09090B]'
+                                : 'bg-white text-zinc-700 border-[#E4E4E7] hover:bg-[#F4F4F5]'
                             }`}
                           >
                             {st}
@@ -1755,19 +1859,19 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                     {/* Merchant Metadata Strip: Store Name, Slug, Email, WhatsApp Number, Active Subscription Plan */}
                     <div
                       aria-label="Merchant Metadata"
-                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-3 border-t border-[#E2E8F0]"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-3 border-t border-[#E4E4E7]"
                     >
-                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
-                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold">
+                      <div className="bg-white rounded-lg border border-[#E4E4E7] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-zinc-400 font-bold">
                           Store Name
                         </div>
-                        <div className="text-xs font-extrabold text-slate-900 truncate">
+                        <div className="text-xs font-extrabold text-[#09090B] truncate">
                           {selectedTicketVendor?.storeName || selectedTicket.vendorSlug}
                         </div>
                       </div>
 
-                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
-                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold">
+                      <div className="bg-white rounded-lg border border-[#E4E4E7] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-zinc-400 font-bold">
                           Store Slug
                         </div>
                         <button
@@ -1783,26 +1887,26 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                         </button>
                       </div>
 
-                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
-                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold flex items-center gap-1">
+                      <div className="bg-white rounded-lg border border-[#E4E4E7] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-zinc-400 font-bold flex items-center gap-1">
                           <Mail className="w-3 h-3 shrink-0" /> Email
                         </div>
-                        <div className="font-mono text-[11px] font-semibold text-slate-800 truncate">
+                        <div className="font-mono text-[11px] font-semibold text-zinc-800 truncate">
                           {selectedTicketVendor?.email || 'vendor@mbite.store'}
                         </div>
                       </div>
 
-                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
-                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold flex items-center gap-1">
+                      <div className="bg-white rounded-lg border border-[#E4E4E7] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-zinc-400 font-bold flex items-center gap-1">
                           <Phone className="w-3 h-3 shrink-0" /> WhatsApp
                         </div>
-                        <div className="font-mono text-[11px] font-bold text-slate-800 truncate">
+                        <div className="font-mono text-[11px] font-bold text-zinc-800 truncate">
                           {selectedTicketVendor?.whatsappPhone || 'Not listed'}
                         </div>
                       </div>
 
-                      <div className="bg-white rounded-lg border border-[#E2E8F0] px-3 py-2 min-w-0">
-                        <div className="text-[10px] font-mono uppercase text-slate-400 font-bold">
+                      <div className="bg-white rounded-lg border border-[#E4E4E7] px-3 py-2 min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-zinc-400 font-bold">
                           Active Plan
                         </div>
                         <div className="font-mono text-xs font-extrabold text-indigo-700 uppercase truncate">
@@ -1813,7 +1917,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                   </div>
 
                   {/* Conversation History */}
-                  <div className="p-5 space-y-4 bg-[#F8FAFC]/60 min-h-[300px] max-h-[420px] overflow-y-auto">
+                  <div className="p-5 space-y-4 bg-[#F7F7F5]/60 min-h-[300px] max-h-[420px] overflow-y-auto">
                     {selectedTicket.messages.map((msg) => {
                       const isAdmin = msg.senderRole === 'super_admin';
                       return (
@@ -1824,13 +1928,13 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                           <div
                             className={`max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed shadow-2xs border ${
                               isAdmin
-                                ? 'bg-[#0F172A] text-white border-slate-800'
-                                : 'bg-white text-slate-800 border-[#E2E8F0]'
+                                ? 'bg-[#09090B] text-white border-zinc-800'
+                                : 'bg-white text-zinc-800 border-[#E4E4E7]'
                             }`}
                           >
                             <div
                               className={`flex items-center gap-2 mb-1 font-mono text-[10px] font-bold ${
-                                isAdmin ? 'text-emerald-300' : 'text-slate-500'
+                                isAdmin ? 'text-emerald-300' : 'text-zinc-500'
                               }`}
                             >
                               <span>{msg.senderName}</span>
@@ -1847,7 +1951,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                   {/* Super Admin Instant Reply Composer */}
                   <form
                     onSubmit={handleSendAdminSupportReply}
-                    className="p-4 bg-white border-t border-[#E2E8F0] flex flex-col sm:flex-row gap-3"
+                    className="p-4 bg-white border-t border-[#E4E4E7] flex flex-col sm:flex-row gap-3"
                   >
                     <input
                       type="text"
@@ -1855,7 +1959,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       placeholder={`Reply to ${selectedTicketVendor?.storeName || selectedTicket.vendorSlug} in real time...`}
                       value={adminReplyText}
                       onChange={(e) => setAdminReplyText(e.target.value)}
-                      className="flex-1 px-4 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900 font-medium"
+                      className="flex-1 px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B] font-medium"
                     />
                     <button
                       type="submit"
@@ -1868,12 +1972,12 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                   </form>
                 </div>
               ) : (
-                <div className="bg-white rounded-xl border border-[#E2E8F0] p-12 text-center space-y-2">
-                  <MessageSquare className="w-8 h-8 text-slate-300 mx-auto" />
-                  <div className="text-sm font-extrabold text-slate-800">
+                <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-12 text-center space-y-2">
+                  <MessageSquare className="w-8 h-8 text-zinc-300 mx-auto" />
+                  <div className="text-sm font-extrabold text-zinc-800">
                     Select a merchant support thread
                   </div>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-zinc-500">
                     Choose a ticket on the left to inspect store metadata and respond in real time.
                   </p>
                 </div>
@@ -1923,103 +2027,103 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
 
             {/* Real-Time Financial Telemetry Cards (4 Metrics) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-[11px] font-bold uppercase tracking-wider">
-                    Total Funds Locked in Escrow
+              <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-4 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-400">
+                    TOTAL FUNDS LOCKED IN ESCROW
                   </span>
-                  <Lock className="w-4 h-4 text-indigo-600" />
+                  <Lock className="w-4 h-4 text-[#2563EB] shrink-0" />
                 </div>
                 <div
                   data-testid="escrow-vault-total-funds"
-                  className="font-mono text-2xl font-black text-slate-900 tabular-nums"
+                  className="font-mono text-2xl font-bold text-[#2563EB] tabular-nums tracking-tight"
                 >
                   {formatCurrency(escrowTelemetry.totalFundsInEscrowVault, 'NGN')}
                 </div>
-                <div className="text-[11px] text-slate-500 font-mono">
+                <div className="text-[11px] text-zinc-500 font-mono">
                   {escrowTelemetry.fundedOrdersCount} funded · {escrowTelemetry.pendingPayoutReleasesCount - escrowTelemetry.fundedOrdersCount} held · {escrowTelemetry.frozenDisputesCount} disputed
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-[11px] font-bold uppercase tracking-wider">
-                    Platform Escrow Fees Collected (1%)
+              <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-4 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-400">
+                    PLATFORM ESCROW FEES (1%)
                   </span>
-                  <TrendingUp className="w-4 h-4 text-emerald-600" />
+                  <TrendingUp className="w-4 h-4 text-[#10B981] shrink-0" />
                 </div>
                 <div
                   data-testid="escrow-platform-fees-collected"
-                  className="font-mono text-2xl font-black text-emerald-700 tabular-nums"
+                  className="font-mono text-2xl font-bold text-[#059669] tabular-nums tracking-tight"
                 >
                   {formatCurrency(escrowTelemetry.platformEscrowFeesCollected, 'NGN')}
                 </div>
-                <div className="text-[11px] text-slate-500 font-mono">
-                  1% vault protection fee across {escrowTelemetry.totalEscrowTransactions} orders
+                <div className="text-[11px] text-zinc-500 font-mono">
+                  1% vault fee across {escrowTelemetry.totalEscrowTransactions} orders
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-[11px] font-bold uppercase tracking-wider">
-                    Pending Merchant Payouts
+              <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-4 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-400">
+                    PENDING MERCHANT PAYOUTS
                   </span>
-                  <Truck className="w-4 h-4 text-amber-600" />
+                  <Truck className="w-4 h-4 text-amber-600 shrink-0" />
                 </div>
                 <div
                   data-testid="escrow-pending-payout-releases"
-                  className="font-mono text-2xl font-black text-amber-600 tabular-nums"
+                  className="font-mono text-2xl font-bold text-[#09090B] tabular-nums tracking-tight"
                 >
                   {formatCurrency(escrowTelemetry.pendingPayoutReleasesAmount, 'NGN')}
                 </div>
-                <div className="text-[11px] text-slate-500 font-mono">
-                  {escrowTelemetry.pendingPayoutReleasesCount} orders awaiting release to vendor
+                <div className="text-[11px] text-zinc-500 font-mono">
+                  {escrowTelemetry.pendingPayoutReleasesCount} orders awaiting release
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-1.5 shadow-2xs">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-[11px] font-bold uppercase tracking-wider">
-                    Active Disputes
+              <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-4 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-400">
+                    ACTIVE DISPUTES
                   </span>
-                  <ShieldAlert className="w-4 h-4 text-rose-600" />
+                  <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
                 </div>
                 <div
                   data-testid="escrow-disputed-funds"
-                  className="font-mono text-2xl font-black text-rose-600 tabular-nums"
+                  className="font-mono text-2xl font-bold text-rose-600 tabular-nums tracking-tight"
                 >
                   {formatCurrency(escrowTelemetry.frozenDisputesAmount, 'NGN')}
                 </div>
-                <div className="text-[11px] text-slate-500 font-mono">
-                  {escrowTelemetry.frozenDisputesCount} active frozen dispute{escrowTelemetry.frozenDisputesCount === 1 ? '' : 's'} in arbitration
+                <div className="text-[11px] text-zinc-500 font-mono">
+                  {escrowTelemetry.frozenDisputesCount} frozen dispute{escrowTelemetry.frozenDisputesCount === 1 ? '' : 's'} in arbitration
                 </div>
               </div>
             </div>
 
             {/* Active Central Platform Escrow Accounts Summary Strip */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-2xs">
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800">
+                  <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#059669]">
                     CENTRAL ESCROW ACCOUNTS ACTIVE
                   </span>
-                  <span className="font-mono text-[10px] text-slate-500">
+                  <span className="font-mono text-[10px] text-zinc-500">
                     Updated {platformEscrowAccounts.updatedAt}
                   </span>
                 </div>
-                <div className="text-xs text-slate-700 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <div className="text-xs text-zinc-700 flex flex-wrap items-center gap-x-4 gap-y-1">
                   {platformEscrowAccounts.bankAccounts[0] && (
                     <span className="font-mono">
-                      <strong className="text-slate-900">
+                      <strong className="text-[#09090B]">
                         {platformEscrowAccounts.bankAccounts[0].bankName}
                       </strong>{' '}
                       • {platformEscrowAccounts.bankAccounts[0].accountNumber}
                     </span>
                   )}
-                  <span className="font-mono text-slate-600">
+                  <span className="font-mono text-zinc-600">
                     MoMo: {platformEscrowAccounts.mobileMoney.number}
                   </span>
-                  <span className="font-mono text-slate-600">
+                  <span className="font-mono text-zinc-600">
                     TRC20: {platformEscrowAccounts.crypto.trc20Address.slice(0, 12)}...
                   </span>
                 </div>
@@ -2028,72 +2132,74 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               <button
                 type="button"
                 onClick={openConfigureAccountsModal}
-                className="px-4 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer shrink-0 transition"
+                className="px-4 py-2 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer shrink-0 transition whitespace-nowrap"
               >
-                <Settings className="w-3.5 h-3.5 text-emerald-400" />
+                <Settings className="w-3.5 h-3.5 text-[#10B981]" />
                 <span>Configure Platform Escrow Accounts</span>
               </button>
             </div>
 
             {/* Filterable Escrow Transactions Table */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs">
-              <div className="p-5 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="space-y-0.5">
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
+              <div className="p-5 border-b border-[#E4E4E7] flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                <div className="space-y-0.5 min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800">
+                    <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#2563EB]">
                       CENTRALIZED ESCROW LEDGER
                     </span>
                   </div>
-                  <h2 className="text-base font-extrabold text-slate-900">
+                  <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[#09090B]">
                     Escrow Transaction Ledger &amp; Merchant Payouts
                   </h2>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-zinc-500">
                     Manage buyer transfers into Mbite&apos;s central accounts, release payouts to verified vendor banks, or issue refunds.
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 shrink-0">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       aria-label="Search escrow transactions"
                       value={escrowSearchQuery}
                       onChange={(e) => setEscrowSearchQuery(e.target.value)}
-                      placeholder="Search order ref, store, buyer..."
-                      className="pl-8 pr-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                      placeholder="Search order ref, store..."
+                      className="pl-8 pr-3 py-1.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] text-xs text-[#09090B] w-44"
                     />
                   </div>
-                  {(
-                    [
-                      { key: 'All', label: 'All' },
-                      { key: 'escrow_funded', label: 'Funded' },
-                      { key: 'escrow_held', label: 'Held' },
-                      { key: 'released', label: 'Released' },
-                      { key: 'refunded', label: 'Refunded' },
-                      { key: 'escrow_frozen', label: 'Disputed' },
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => setEscrowStatusFilter(item.key)}
-                      className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold cursor-pointer transition ${
-                        escrowStatusFilter === item.key
-                          ? 'bg-[#0F172A] text-white'
-                          : 'bg-[#F8FAFC] border border-[#E2E8F0] text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                  <div className="inline-flex items-center gap-0.5 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] overflow-x-auto max-w-full">
+                    {(
+                      [
+                        { key: 'All', label: 'All' },
+                        { key: 'escrow_funded', label: 'Funded' },
+                        { key: 'escrow_held', label: 'Held' },
+                        { key: 'released', label: 'Released' },
+                        { key: 'refunded', label: 'Refunded' },
+                        { key: 'escrow_frozen', label: 'Disputed' },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => setEscrowStatusFilter(item.key)}
+                        className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-semibold cursor-pointer transition whitespace-nowrap ${
+                          escrowStatusFilter === item.key
+                            ? 'bg-[#09090B] text-white'
+                            : 'text-zinc-600 hover:text-[#09090B]'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="bg-[#F8FAFC] text-slate-500 uppercase font-mono text-[10px] border-b border-[#E2E8F0]">
+                    <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
                       <th className="py-3 px-4">Order ID</th>
                       <th className="py-3 px-4">Store Name</th>
                       <th className="py-3 px-4">Buyer Name</th>
@@ -2103,10 +2209,10 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
+                  <tbody className="divide-y divide-[#E4E4E7]">
                     {filteredEscrowOrders.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
+                        <td colSpan={7} className="py-10 text-center text-xs text-zinc-500">
                           No escrow transactions match filter &ldquo;{escrowStatusFilter}&rdquo;.
                         </td>
                       </tr>
@@ -2127,16 +2233,16 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                             : normStatus === 'escrow_frozen'
                             ? 'bg-rose-50 text-rose-800 border-rose-200'
                             : normStatus === 'refunded'
-                            ? 'bg-slate-100 text-slate-700 border-slate-300'
+                            ? 'bg-[#F4F4F5] text-zinc-700 border-zinc-300'
                             : normStatus === 'escrow_funded'
                             ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                             : 'bg-amber-50 text-amber-800 border-amber-300';
 
                         return (
-                          <tr key={ord.id} className="hover:bg-slate-50">
+                          <tr key={ord.id} className="hover:bg-[#F7F7F5]">
                             <td className="py-3.5 px-4 font-mono whitespace-nowrap">
-                              <div className="font-extrabold text-slate-900">#{ord.orderRef}</div>
-                              <div className="text-[10px] text-slate-500">
+                              <div className="font-extrabold text-[#09090B]">#{ord.orderRef}</div>
+                              <div className="text-[10px] text-zinc-500">
                                 {ord.vaultId || `VLT-${ord.orderRef}`}
                               </div>
                               {ord.transferReceiptRef && (
@@ -2146,21 +2252,21 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                               )}
                             </td>
                             <td className="py-3.5 px-4">
-                              <div className="font-bold text-slate-900">
+                              <div className="font-bold text-[#09090B]">
                                 {vendor?.storeName || ord.vendorSlug}
                               </div>
                               <div className="font-mono text-[11px] text-emerald-700">
                                 mbite.store/{ord.vendorSlug}
                               </div>
                               {vendor && (
-                                <div className="font-mono text-[10px] text-slate-500">
+                                <div className="font-mono text-[10px] text-zinc-500">
                                   {vendor.bankDetails.bankName} • {vendor.bankDetails.accountNumber}
                                 </div>
                               )}
                             </td>
                             <td className="py-3.5 px-4">
-                              <div className="font-bold text-slate-900">{ord.buyerName}</div>
-                              <div className="font-mono text-[10px] text-slate-500">
+                              <div className="font-bold text-[#09090B]">{ord.buyerName}</div>
+                              <div className="font-mono text-[10px] text-zinc-500">
                                 {ord.buyerPhone}
                                 {ord.trackingWaybill ? ` · Waybill: ${ord.trackingWaybill}` : ''}
                               </div>
@@ -2170,7 +2276,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                                 </div>
                               )}
                             </td>
-                            <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                            <td className="py-3.5 px-4 text-right font-mono font-bold text-[#09090B] tabular-nums whitespace-nowrap">
                               {formatCurrency(heldPrincipal, currency)}
                             </td>
                             <td className="py-3.5 px-4 text-right font-mono font-bold text-emerald-700 tabular-nums whitespace-nowrap">
@@ -2182,7 +2288,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                               >
                                 {displayLabel}
                               </span>
-                              <div className="font-mono text-[9px] text-slate-400 mt-0.5">
+                              <div className="font-mono text-[9px] text-zinc-400 mt-0.5">
                                 {normStatus}
                               </div>
                             </td>
@@ -2218,7 +2324,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                                     setDisputeFilterMode('all');
                                     handleSelectTab('disputes');
                                   }}
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <Scale className="w-3 h-3 text-emerald-400" />
                                   <span>Inspect</span>
@@ -2271,25 +2377,25 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Left 4 Columns: Centralized Dispute Inbox (escrow_frozen) */}
-              <div className="lg:col-span-4 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs">
-                <div className="p-4 border-b border-[#E2E8F0] space-y-3">
+              <div className="lg:col-span-4 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden shadow-2xs">
+                <div className="p-4 border-b border-[#E4E4E7] space-y-3">
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="font-mono text-[10px] font-bold uppercase text-rose-700">
                         ARBITRATION QUEUE
                       </span>
-                      <h2 className="text-sm font-extrabold text-slate-900">
+                      <h2 className="text-sm font-extrabold text-[#09090B]">
                         Escrow Disputes Inbox ({arbitrationOrders.length})
                       </h2>
                     </div>
-                    <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-[11px] font-bold">
+                    <div className="inline-flex rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] p-0.5 text-[11px] font-bold">
                       <button
                         type="button"
                         onClick={() => setDisputeFilterMode('escrow_frozen')}
                         className={`px-2.5 py-1 rounded-md cursor-pointer ${
                           disputeFilterMode === 'escrow_frozen'
-                            ? 'bg-[#0F172A] text-white'
-                            : 'text-slate-600'
+                            ? 'bg-[#09090B] text-white'
+                            : 'text-zinc-600'
                         }`}
                       >
                         Frozen ({escrowTelemetry.frozenDisputesCount})
@@ -2299,8 +2405,8 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                         onClick={() => setDisputeFilterMode('all')}
                         className={`px-2.5 py-1 rounded-md cursor-pointer ${
                           disputeFilterMode === 'all'
-                            ? 'bg-[#0F172A] text-white'
-                            : 'text-slate-600'
+                            ? 'bg-[#09090B] text-white'
+                            : 'text-zinc-600'
                         }`}
                       >
                         All Cases
@@ -2309,14 +2415,14 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                   </div>
                 </div>
 
-                <div className="divide-y divide-[#E2E8F0] max-h-[600px] overflow-y-auto">
+                <div className="divide-y divide-[#E4E4E7] max-h-[600px] overflow-y-auto">
                   {arbitrationOrders.length === 0 ? (
-                    <div className="p-6 text-center space-y-2 text-xs text-slate-500">
+                    <div className="p-6 text-center space-y-2 text-xs text-zinc-500">
                       <p>No active frozen disputes in queue.</p>
                       <button
                         type="button"
                         onClick={() => setDisputeFilterMode('all')}
-                        className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-800 font-bold cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-zinc-800 font-bold cursor-pointer"
                       >
                         Show Resolved &amp; Held Escrow Cases
                       </button>
@@ -2333,7 +2439,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                           type="button"
                           onClick={() => setSelectedDisputeOrderId(ord.id)}
                           className={`w-full text-left p-4 space-y-1.5 transition cursor-pointer ${
-                            isSelected ? 'bg-slate-900 text-white' : 'hover:bg-slate-50 text-slate-900'
+                            isSelected ? 'bg-[#09090B] text-white' : 'hover:bg-[#F7F7F5] text-[#09090B]'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -2359,7 +2465,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                           </div>
                           <div
                             className={`text-[11px] line-clamp-1 ${
-                              isSelected ? 'text-slate-300' : 'text-slate-500'
+                              isSelected ? 'text-zinc-300' : 'text-zinc-500'
                             }`}
                           >
                             {ord.escrowDisputeReason || 'Escrow Vault Inspection'}
@@ -2378,7 +2484,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               {/* Right 8 Columns: Detailed Inspection Drawer / Panel */}
               <div className="lg:col-span-8">
                 {!activeArbitrationOrder ? (
-                  <div className="bg-white rounded-xl border border-[#E2E8F0] p-10 text-center text-xs text-slate-500">
+                  <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-10 text-center text-xs text-zinc-500">
                     Select an escrow case from the left inbox to inspect metadata, waybill proof, chat logs, and issue an arbitration ruling.
                   </div>
                 ) : (
@@ -2393,37 +2499,37 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                     return (
                       <div
                         aria-label={`Arbitration Inspection Panel for #${ord.orderRef}`}
-                        className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden shadow-2xs space-y-6 p-5 sm:p-6"
+                        className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden shadow-2xs space-y-6 p-5 sm:p-6"
                       >
                         {/* Header */}
-                        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+                        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E4E4E7] pb-4">
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-base font-black text-slate-900">
+                              <span className="font-mono text-base font-black text-[#09090B]">
                                 Order #{ord.orderRef}
                               </span>
                               <span className="px-2.5 py-0.5 rounded font-mono text-[11px] font-bold border bg-rose-50 text-rose-800 border-rose-200">
                                 {normStatus}
                               </span>
-                              <span className="font-mono text-xs text-slate-500">
+                              <span className="font-mono text-xs text-zinc-500">
                                 Vault: {ord.vaultId || `VLT-${ord.orderRef}`}
                               </span>
                             </div>
-                            <p className="text-xs text-slate-600 mt-1">
+                            <p className="text-xs text-zinc-600 mt-1">
                               Vendor:{' '}
-                              <strong className="text-slate-900">
+                              <strong className="text-[#09090B]">
                                 {vendor?.storeName || ord.vendorSlug}
                               </strong>{' '}
-                              · Buyer: <strong className="text-slate-900">{ord.buyerName}</strong> (
+                              · Buyer: <strong className="text-[#09090B]">{ord.buyerName}</strong> (
                               <span className="font-mono">{ord.buyerPhone}</span>)
                             </p>
                           </div>
 
                           <div className="text-right font-mono">
-                            <div className="text-[10px] uppercase text-slate-500">
+                            <div className="text-[10px] uppercase text-zinc-500">
                               Held Vault Principal
                             </div>
-                            <div className="text-lg font-black text-slate-900 tabular-nums">
+                            <div className="text-lg font-black text-[#09090B] tabular-nums">
                               {formatCurrency(heldPrincipal, currency)}
                             </div>
                             <div className="text-[11px] text-emerald-700 font-bold">
@@ -2434,28 +2540,28 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
 
                         {/* Metadata Grid: Transfer Receipts & Courier Delivery Proof */}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                          <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
-                            <div className="font-mono text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+                          <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2">
+                            <div className="font-mono text-[10px] font-bold uppercase text-zinc-500 flex items-center gap-1.5">
                               <Landmark className="w-3.5 h-3.5 text-emerald-600" />
                               <span>Transfer Receipt &amp; Settlement Vault</span>
                             </div>
-                            <div className="space-y-1 font-mono text-[11px] text-slate-700">
+                            <div className="space-y-1 font-mono text-[11px] text-zinc-700">
                               <div>
                                 Transfer Receipt Ref:{' '}
-                                <strong className="text-slate-900">
+                                <strong className="text-[#09090B]">
                                   {ord.transferReceiptRef || `TRF-${ord.orderRef}-VERIFIED`}
                                 </strong>
                               </div>
                               <div>
                                 Payment Rail:{' '}
-                                <strong className="text-slate-900">
+                                <strong className="text-[#09090B]">
                                   {ord.paymentMethod || 'Direct Bank Transfer'}
                                 </strong>
                               </div>
                               {vendor && (
                                 <div>
                                   Vendor Payout Bank:{' '}
-                                  <strong className="text-slate-900">
+                                  <strong className="text-[#09090B]">
                                     {vendor.bankDetails.bankName} • {vendor.bankDetails.accountNumber}
                                   </strong>
                                 </div>
@@ -2463,27 +2569,27 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                             </div>
                           </div>
 
-                          <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
-                            <div className="font-mono text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+                          <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2">
+                            <div className="font-mono text-[10px] font-bold uppercase text-zinc-500 flex items-center gap-1.5">
                               <Truck className="w-3.5 h-3.5 text-indigo-600" />
                               <span>Delivery Proof &amp; Courier Waybill</span>
                             </div>
-                            <div className="space-y-1 font-mono text-[11px] text-slate-700">
+                            <div className="space-y-1 font-mono text-[11px] text-zinc-700">
                               <div>
                                 Courier Service:{' '}
-                                <strong className="text-slate-900">
+                                <strong className="text-[#09090B]">
                                   {ord.courierName || 'GIG Logistics / Dispatch Rider'}
                                 </strong>
                               </div>
                               <div>
                                 Waybill Number:{' '}
-                                <strong className="text-slate-900">
+                                <strong className="text-[#09090B]">
                                   {ord.trackingWaybill || 'Awaiting waybill upload'}
                                 </strong>
                               </div>
                               <div>
                                 Dispatch Receipt:{' '}
-                                <strong className="text-slate-900">
+                                <strong className="text-[#09090B]">
                                   {ord.dispatchReceiptRef || 'DSP-VERIFIED'}
                                 </strong>
                               </div>
@@ -2518,32 +2624,32 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                         {/* Full In-App Order-Locked Chat Logs Between Buyer & Vendor */}
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
-                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
                               <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
                               <span>Full In-App Order-Locked Chat Transcript (#{ord.orderRef})</span>
                             </h3>
-                            <span className="font-mono text-[10px] text-slate-500">
+                            <span className="font-mono text-[10px] text-zinc-500">
                               {chatLogs.length} messages
                             </span>
                           </div>
-                          <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] max-h-64 overflow-y-auto space-y-2.5 text-xs">
+                          <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] max-h-64 overflow-y-auto space-y-2.5 text-xs">
                             {chatLogs.length === 0 ? (
-                              <div className="text-slate-500 text-center py-4">
+                              <div className="text-zinc-500 text-center py-4">
                                 No chat messages logged for this order.
                               </div>
                             ) : (
                               chatLogs.map((msg) => (
                                 <div
                                   key={msg.id}
-                                  className="p-3 rounded-lg bg-white border border-[#E2E8F0] space-y-1"
+                                  className="p-3 rounded-lg bg-white border border-[#E4E4E7] space-y-1"
                                 >
-                                  <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
-                                    <span className="font-bold uppercase text-slate-800">
+                                  <div className="flex items-center justify-between font-mono text-[10px] text-zinc-500">
+                                    <span className="font-bold uppercase text-zinc-800">
                                       [{msg.senderRole}] {msg.senderName}
                                     </span>
                                     <span>{msg.createdAt}</span>
                                   </div>
-                                  <p className="text-slate-700 leading-relaxed">{msg.body}</p>
+                                  <p className="text-zinc-700 leading-relaxed">{msg.body}</p>
                                 </div>
                               ))
                             )}
@@ -2551,11 +2657,11 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                         </div>
 
                         {/* Super Admin Arbitration Decision Controls */}
-                        <div className="pt-4 border-t border-[#E2E8F0] space-y-3 text-xs">
+                        <div className="pt-4 border-t border-[#E4E4E7] space-y-3 text-xs">
                           <div>
                             <label
                               htmlFor="super-admin-arbitration-notes"
-                              className="block font-bold text-slate-700 mb-1"
+                              className="block font-bold text-zinc-700 mb-1"
                             >
                               Super Admin Arbitration Notes (Included in WhatsApp &amp; Email Dispatch)
                             </label>
@@ -2565,7 +2671,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                               value={arbitrationNotesInput}
                               onChange={(e) => setArbitrationNotesInput(e.target.value)}
                               placeholder="Enter official ruling summary for buyer & vendor notification..."
-                              className="w-full px-3.5 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                              className="w-full px-3.5 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
                             />
                           </div>
 
@@ -2601,7 +2707,21 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
             </div>
           </section>
         )}
-      </main>
+
+        {/* ==========================================================================
+            TAB 8: WALLET CONFIGURATION & MERCHANT PAYOUT APPROVALS (/app/admin/payouts)
+           ========================================================================== */}
+        {activeTab === 'payouts' && (
+          <MbiteSuperAdminPayoutsTab
+            payoutConfig={platformPayoutConfig}
+            onSavePayoutConfig={(nextCfg) => onSavePlatformPayoutConfig?.(nextCfg)}
+            payoutRequests={payoutRequests}
+            setPayoutRequests={setPayoutRequests || (() => {})}
+            onNotify={triggerToast}
+          />
+        )}
+        </main>
+      </div>
 
       {/* SECURE DELETE STORE CONFIRMATION MODAL */}
       {storePendingDelete && (
@@ -2609,16 +2729,16 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-store-modal-title"
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full p-6 space-y-4 shadow-2xl">
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-md w-full p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
                   <ShieldAlert className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 id="delete-store-modal-title" className="text-sm font-extrabold text-slate-900">
+                  <h3 id="delete-store-modal-title" className="text-sm font-extrabold text-[#09090B]">
                     Confirm Permanent Store Deletion
                   </h3>
                   <span className="font-mono text-[10px] text-rose-600 uppercase font-bold">
@@ -2629,26 +2749,26 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               <button
                 type="button"
                 onClick={() => setStorePendingDelete(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-600 leading-relaxed">
+            <p className="text-xs text-zinc-600 leading-relaxed">
               Are you sure you want to permanently delete{' '}
-              <strong className="text-slate-900">{storePendingDelete.storeName}</strong> (
-              <span className="font-mono text-slate-800">
+              <strong className="text-[#09090B]">{storePendingDelete.storeName}</strong> (
+              <span className="font-mono text-zinc-800">
                 mbite.store/{storePendingDelete.storeSlug}
               </span>
               )? This will immediately remove the storefront and unpublish all hosted catalog items.
             </p>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E4E4E7]">
               <button
                 type="button"
                 onClick={() => setStorePendingDelete(null)}
-                className="px-4 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+                className="px-4 py-2 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-xs font-bold text-zinc-700 cursor-pointer"
               >
                 Cancel
               </button>
@@ -2677,16 +2797,16 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               role="dialog"
               aria-modal="true"
               aria-labelledby="release-payout-modal-title"
-              className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+              className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
             >
-              <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
+              <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
                       <Landmark className="w-5 h-5" />
                     </div>
                     <div>
-                      <h3 id="release-payout-modal-title" className="text-sm font-extrabold text-slate-900">
+                      <h3 id="release-payout-modal-title" className="text-sm font-extrabold text-[#09090B]">
                         Release Payout to Merchant
                       </h3>
                       <span className="font-mono text-[10px] text-emerald-700 uppercase font-bold">
@@ -2697,24 +2817,24 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                   <button
                     type="button"
                     onClick={() => setPayoutModalOrderId(null)}
-                    className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5">
-                  <div className="text-[10px] font-mono uppercase text-slate-500 font-bold">
+                <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-1.5">
+                  <div className="text-[10px] font-mono uppercase text-zinc-500 font-bold">
                     Destination Verified Vendor Bank Account
                   </div>
-                  <div className="font-bold text-slate-900">
+                  <div className="font-bold text-[#09090B]">
                     {vendor?.storeName || ord.vendorSlug}
                   </div>
                   <div className="font-mono text-xs font-extrabold text-emerald-800">
                     {vendor?.bankDetails.bankName || 'Verified Settlement Bank'} •{' '}
                     {vendor?.bankDetails.accountNumber || '0000000000'}
                   </div>
-                  <div className="font-mono text-[11px] text-slate-600">
+                  <div className="font-mono text-[11px] text-zinc-600">
                     {vendor?.bankDetails.accountName || 'VERIFIED MERCHANT'}
                   </div>
                 </div>
@@ -2726,11 +2846,11 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                   </span>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E4E4E7]">
                   <button
                     type="button"
                     onClick={() => setPayoutModalOrderId(null)}
-                    className="px-4 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+                    className="px-4 py-2 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] font-bold text-zinc-700 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -2762,16 +2882,16 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               role="dialog"
               aria-modal="true"
               aria-labelledby="issue-refund-modal-title"
-              className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+              className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
             >
-              <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
+              <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
                       <ShieldAlert className="w-5 h-5" />
                     </div>
                     <div>
-                      <h3 id="issue-refund-modal-title" className="text-sm font-extrabold text-slate-900">
+                      <h3 id="issue-refund-modal-title" className="text-sm font-extrabold text-[#09090B]">
                         Issue Refund to Buyer
                       </h3>
                       <span className="font-mono text-[10px] text-rose-700 uppercase font-bold">
@@ -2782,15 +2902,15 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                   <button
                     type="button"
                     onClick={() => setRefundModalOrderId(null)}
-                    className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-1">
-                  <div className="font-bold text-slate-900">Buyer: {ord.buyerName}</div>
-                  <div className="font-mono text-[11px] text-slate-600">
+                <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-1">
+                  <div className="font-bold text-[#09090B]">Buyer: {ord.buyerName}</div>
+                  <div className="font-mono text-[11px] text-zinc-600">
                     Phone: {ord.buyerPhone} · Ref: {ord.transferReceiptRef || `TRF-${ord.orderRef}`}
                   </div>
                   <div className="font-mono text-sm font-black text-rose-700 pt-1 tabular-nums">
@@ -2799,7 +2919,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
+                  <label className="block font-bold text-zinc-700 mb-1">
                     Refund Audit Reason
                   </label>
                   <input
@@ -2807,15 +2927,15 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                     value={refundModalNotes}
                     onChange={(e) => setRefundModalNotes(e.target.value)}
                     placeholder="e.g. Buyer cancellation approved / delivery SLA missed"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
                   />
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E4E4E7]">
                   <button
                     type="button"
                     onClick={() => setRefundModalOrderId(null)}
-                    className="px-4 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+                    className="px-4 py-2 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] font-bold text-zinc-700 cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -2855,19 +2975,19 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
           role="dialog"
           aria-modal="true"
           aria-labelledby="config-escrow-accounts-title"
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <form
             onSubmit={handleSavePlatformEscrowAccountsForm}
-            className="bg-white rounded-2xl border border-[#E2E8F0] max-w-2xl w-full p-6 space-y-5 shadow-2xl text-xs max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-2xl border border-[#E4E4E7] max-w-2xl w-full p-6 space-y-5 shadow-2xl text-xs max-h-[90vh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+            <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center">
                   <Landmark className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 id="config-escrow-accounts-title" className="text-sm font-extrabold text-slate-900">
+                  <h3 id="config-escrow-accounts-title" className="text-sm font-extrabold text-[#09090B]">
                     Configure Platform Escrow Accounts
                   </h3>
                   <span className="font-mono text-[10px] text-indigo-700 uppercase font-bold">
@@ -2878,7 +2998,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               <button
                 type="button"
                 onClick={() => setConfigAccountsModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2886,13 +3006,13 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
 
             {/* Official Bank Accounts */}
             <div className="space-y-3">
-              <div className="font-mono text-[10px] font-bold uppercase text-slate-500">
+              <div className="font-mono text-[10px] font-bold uppercase text-zinc-500">
                 Official Bank Transfer Accounts
               </div>
               {draftEscrowAccounts.bankAccounts.map((acc, idx) => (
                 <div
                   key={acc.id}
-                  className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-3 gap-2 items-center"
+                  className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] grid grid-cols-1 sm:grid-cols-3 gap-2 items-center"
                 >
                   <input
                     type="text"
@@ -2908,7 +3028,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       }));
                     }}
                     placeholder="Bank Name"
-                    className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white font-bold text-slate-900"
+                    className="px-2.5 py-2 rounded-lg border border-[#E4E4E7] bg-white font-bold text-[#09090B]"
                   />
                   <input
                     type="text"
@@ -2924,7 +3044,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       }));
                     }}
                     placeholder="Account Number"
-                    className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white font-mono font-bold text-slate-900"
+                    className="px-2.5 py-2 rounded-lg border border-[#E4E4E7] bg-white font-mono font-bold text-[#09090B]"
                   />
                   <div className="flex items-center gap-1.5">
                     <input
@@ -2941,7 +3061,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                         }));
                       }}
                       placeholder="Account Name"
-                      className="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-white font-mono text-slate-900"
+                      className="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
                     />
                     {draftEscrowAccounts.bankAccounts.length > 1 && (
                       <button
@@ -2963,32 +3083,32 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               ))}
 
               {/* Add Bank Account Inline */}
-              <div className="p-3 rounded-xl border border-dashed border-[#E2E8F0] bg-white grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+              <div className="p-3 rounded-xl border border-dashed border-[#E4E4E7] bg-white grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
                 <input
                   type="text"
                   value={newBankName}
                   onChange={(e) => setNewBankName(e.target.value)}
                   placeholder="New Bank (e.g. Zenith MFB)"
-                  className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-900"
+                  className="px-2.5 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B]"
                 />
                 <input
                   type="text"
                   value={newBankNumber}
                   onChange={(e) => setNewBankNumber(e.target.value)}
                   placeholder="Account Number"
-                  className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-slate-900"
+                  className="px-2.5 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-[#09090B]"
                 />
                 <input
                   type="text"
                   value={newBankAccountName}
                   onChange={(e) => setNewBankAccountName(e.target.value)}
                   placeholder="Account Title"
-                  className="px-2.5 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-slate-900"
+                  className="px-2.5 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-[#09090B]"
                 />
                 <button
                   type="button"
                   onClick={handleAddDraftBankAccount}
-                  className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                  className="px-3 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Bank</span>
@@ -2997,8 +3117,8 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
             </div>
 
             {/* Official Mobile Money */}
-            <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
-              <div className="font-mono text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+            <div className="space-y-2 pt-2 border-t border-[#E4E4E7]">
+              <div className="font-mono text-[10px] font-bold uppercase text-zinc-500 flex items-center gap-1.5">
                 <Smartphone className="w-3.5 h-3.5 text-blue-600" />
                 <span>Official Mobile Money Number</span>
               </div>
@@ -3014,7 +3134,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                     }))
                   }
                   placeholder="Provider"
-                  className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-900 font-bold"
+                  className="px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B] font-bold"
                 />
                 <input
                   type="text"
@@ -3027,7 +3147,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                     }))
                   }
                   placeholder="MoMo Number"
-                  className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono font-bold text-slate-900"
+                  className="px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
                 />
                 <input
                   type="text"
@@ -3040,20 +3160,20 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                     }))
                   }
                   placeholder="Account Title"
-                  className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-slate-900"
+                  className="px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-[#09090B]"
                 />
               </div>
             </div>
 
             {/* Official USDT/USDC Crypto Wallets */}
-            <div className="space-y-2 pt-2 border-t border-[#E2E8F0]">
-              <div className="font-mono text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+            <div className="space-y-2 pt-2 border-t border-[#E4E4E7]">
+              <div className="font-mono text-[10px] font-bold uppercase text-zinc-500 flex items-center gap-1.5">
                 <Wallet className="w-3.5 h-3.5 text-emerald-600" />
                 <span>Official Central Crypto Wallets (USDT / USDC)</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">TRC20 Central Address</label>
+                  <label className="block font-bold text-zinc-700 mb-1">TRC20 Central Address</label>
                   <input
                     type="text"
                     aria-label="TRC20 Central Wallet Address"
@@ -3064,11 +3184,11 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                         crypto: { ...prev.crypto, trc20Address: e.target.value },
                       }))
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-[11px] text-slate-900"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-[11px] text-[#09090B]"
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">ERC20 Central Address</label>
+                  <label className="block font-bold text-zinc-700 mb-1">ERC20 Central Address</label>
                   <input
                     type="text"
                     aria-label="ERC20 Central Wallet Address"
@@ -3079,17 +3199,17 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                         crypto: { ...prev.crypto, erc20Address: e.target.value },
                       }))
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-[11px] text-slate-900"
+                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-[11px] text-[#09090B]"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E2E8F0]">
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E4E4E7]">
               <button
                 type="button"
                 onClick={() => setConfigAccountsModalOpen(false)}
-                className="px-4 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+                className="px-4 py-2 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] font-bold text-zinc-700 cursor-pointer"
               >
                 Cancel
               </button>

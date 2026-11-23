@@ -77,12 +77,16 @@ function AppContent() {
     currentRoute.startsWith('/admin/mbite') ||
     currentRoute === '/app/admin/escrow' ||
     currentRoute === '/app/admin/disputes' ||
+    currentRoute === '/app/admin/payouts' ||
     currentRoute === '/app/dashboard/support' ||
     currentRoute === '/app/admin/support' ||
     currentRoute === '/app/dashboard/orders' ||
     currentRoute === '/app/dashboard/settings' ||
     currentRoute === '/app/dashboard/settings/escrow' ||
     currentRoute === '/app/dashboard/settings/branding' ||
+    currentRoute === '/app/dashboard/settings/domain' ||
+    currentRoute === '/app/dashboard/settings/team' ||
+    currentRoute === '/app/dashboard/wallet' ||
     currentRoute === '/app/dashboard/delivery' ||
     currentRoute === '/app/dashboard/marketing' ||
     currentRoute === '/app/dashboard/social' ||

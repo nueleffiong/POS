@@ -57,7 +57,19 @@ export interface StandaloneMbiteCoupon {
   usageCount: number;
 }
 
-export type StandaloneMbiteAccentColor = 'emerald' | 'indigo' | 'slate' | 'rose' | 'amber';
+export type StandaloneMbiteAccentColor =
+  | 'emerald'
+  | 'cobalt'
+  | 'indigo'
+  | 'violet'
+  | 'fuchsia'
+  | 'rose'
+  | 'crimson'
+  | 'terracotta'
+  | 'amber'
+  | 'teal'
+  | 'forest'
+  | 'slate';
 export type StandaloneMbiteCatalogLayout = 'grid' | 'list';
 
 export interface StandaloneMbiteBrandingConfig {
@@ -73,6 +85,7 @@ export interface MbiteBrandThemePalette {
   id: StandaloneMbiteAccentColor;
   label: string;
   hex: string;
+  swatchClass: string;
   description: string;
   primaryButtonClass: string;
   activeTabClass: string;
@@ -656,9 +669,10 @@ export const MBITE_BRAND_ACCENT_THEMES: Record<StandaloneMbiteAccentColor, Mbite
   {
     emerald: {
       id: 'emerald',
-      label: 'Emerald Green',
+      label: 'Emerald',
       hex: '#059669',
-      description: 'Signature WhatsApp commerce & verified fintech green',
+      swatchClass: 'bg-emerald-600',
+      description: 'WhatsApp commerce & fintech green',
       primaryButtonClass: 'bg-emerald-600 hover:bg-emerald-700 text-white',
       activeTabClass: 'bg-emerald-600 text-white border-emerald-600',
       iconBgClass: 'bg-emerald-600 text-white',
@@ -667,11 +681,26 @@ export const MBITE_BRAND_ACCENT_THEMES: Record<StandaloneMbiteAccentColor, Mbite
       subtleSurfaceClass: 'bg-emerald-50/70 border-emerald-200 text-emerald-950',
       ringFocusClass: 'focus:ring-emerald-500',
     },
+    cobalt: {
+      id: 'cobalt',
+      label: 'Electric Cobalt',
+      hex: '#2563EB',
+      swatchClass: 'bg-[#2563EB]',
+      description: 'Spatial fintech, tech & gadgets',
+      primaryButtonClass: 'bg-[#2563EB] hover:bg-blue-700 text-white',
+      activeTabClass: 'bg-[#2563EB] text-white border-[#2563EB]',
+      iconBgClass: 'bg-[#2563EB] text-white',
+      accentTextClass: 'text-[#2563EB]',
+      tickerBarClass: 'bg-blue-950 text-blue-100 border-blue-800',
+      subtleSurfaceClass: 'bg-[#EFF6FF] border-[#BFDBFE] text-blue-950',
+      ringFocusClass: 'focus:ring-[#2563EB]',
+    },
     indigo: {
       id: 'indigo',
       label: 'Indigo',
       hex: '#4F46E5',
-      description: 'Modern Stripe-style SaaS, electronics & luxury retail',
+      swatchClass: 'bg-indigo-600',
+      description: 'Modern retail & electronics',
       primaryButtonClass: 'bg-indigo-600 hover:bg-indigo-700 text-white',
       activeTabClass: 'bg-indigo-600 text-white border-indigo-600',
       iconBgClass: 'bg-indigo-600 text-white',
@@ -680,24 +709,40 @@ export const MBITE_BRAND_ACCENT_THEMES: Record<StandaloneMbiteAccentColor, Mbite
       subtleSurfaceClass: 'bg-indigo-50/70 border-indigo-200 text-indigo-950',
       ringFocusClass: 'focus:ring-indigo-500',
     },
-    slate: {
-      id: 'slate',
-      label: 'Slate',
-      hex: '#0F172A',
-      description: 'Minimalist monochrome boutique & high-fashion editorial',
-      primaryButtonClass: 'bg-[#0F172A] hover:bg-slate-800 text-white',
-      activeTabClass: 'bg-[#0F172A] text-white border-[#0F172A]',
-      iconBgClass: 'bg-[#0F172A] text-white',
-      accentTextClass: 'text-slate-900',
-      tickerBarClass: 'bg-slate-900 text-slate-100 border-slate-700',
-      subtleSurfaceClass: 'bg-slate-100/80 border-slate-300 text-slate-900',
-      ringFocusClass: 'focus:ring-slate-700',
+    violet: {
+      id: 'violet',
+      label: 'Royal Violet',
+      hex: '#7C3AED',
+      swatchClass: 'bg-violet-600',
+      description: 'Creator drops & fragrance studios',
+      primaryButtonClass: 'bg-violet-600 hover:bg-violet-700 text-white',
+      activeTabClass: 'bg-violet-600 text-white border-violet-600',
+      iconBgClass: 'bg-violet-600 text-white',
+      accentTextClass: 'text-violet-700',
+      tickerBarClass: 'bg-violet-950 text-violet-100 border-violet-800',
+      subtleSurfaceClass: 'bg-violet-50/70 border-violet-200 text-violet-950',
+      ringFocusClass: 'focus:ring-violet-500',
+    },
+    fuchsia: {
+      id: 'fuchsia',
+      label: 'Orchid Fuchsia',
+      hex: '#C026D3',
+      swatchClass: 'bg-fuchsia-600',
+      description: 'Glam boutiques & hair ateliers',
+      primaryButtonClass: 'bg-fuchsia-600 hover:bg-fuchsia-700 text-white',
+      activeTabClass: 'bg-fuchsia-600 text-white border-fuchsia-600',
+      iconBgClass: 'bg-fuchsia-600 text-white',
+      accentTextClass: 'text-fuchsia-700',
+      tickerBarClass: 'bg-fuchsia-950 text-fuchsia-100 border-fuchsia-800',
+      subtleSurfaceClass: 'bg-fuchsia-50/70 border-fuchsia-200 text-fuchsia-950',
+      ringFocusClass: 'focus:ring-fuchsia-500',
     },
     rose: {
       id: 'rose',
       label: 'Rose',
       hex: '#E11D48',
-      description: 'Vibrant beauty, cosmetics, skincare & bridal fashion',
+      swatchClass: 'bg-rose-600',
+      description: 'Beauty, skincare & bridal fashion',
       primaryButtonClass: 'bg-rose-600 hover:bg-rose-700 text-white',
       activeTabClass: 'bg-rose-600 text-white border-rose-600',
       iconBgClass: 'bg-rose-600 text-white',
@@ -706,11 +751,40 @@ export const MBITE_BRAND_ACCENT_THEMES: Record<StandaloneMbiteAccentColor, Mbite
       subtleSurfaceClass: 'bg-rose-50/70 border-rose-200 text-rose-950',
       ringFocusClass: 'focus:ring-rose-500',
     },
+    crimson: {
+      id: 'crimson',
+      label: 'Crimson',
+      hex: '#DC2626',
+      swatchClass: 'bg-red-600',
+      description: 'Streetwear, sneakers & flash drops',
+      primaryButtonClass: 'bg-red-600 hover:bg-red-700 text-white',
+      activeTabClass: 'bg-red-600 text-white border-red-600',
+      iconBgClass: 'bg-red-600 text-white',
+      accentTextClass: 'text-red-700',
+      tickerBarClass: 'bg-red-950 text-red-100 border-red-800',
+      subtleSurfaceClass: 'bg-red-50/70 border-red-200 text-red-950',
+      ringFocusClass: 'focus:ring-red-500',
+    },
+    terracotta: {
+      id: 'terracotta',
+      label: 'Terracotta',
+      hex: '#EA580C',
+      swatchClass: 'bg-orange-600',
+      description: 'Artisanal food, home & ceramics',
+      primaryButtonClass: 'bg-orange-600 hover:bg-orange-700 text-white',
+      activeTabClass: 'bg-orange-600 text-white border-orange-600',
+      iconBgClass: 'bg-orange-600 text-white',
+      accentTextClass: 'text-orange-700',
+      tickerBarClass: 'bg-orange-950 text-orange-100 border-orange-800',
+      subtleSurfaceClass: 'bg-orange-50/70 border-orange-200 text-orange-950',
+      ringFocusClass: 'focus:ring-orange-500',
+    },
     amber: {
       id: 'amber',
       label: 'Amber',
       hex: '#D97706',
-      description: 'Warm artisanal food, fragrances, supermarkets & lifestyle',
+      swatchClass: 'bg-amber-600',
+      description: 'Oud fragrances & warm lifestyle',
       primaryButtonClass: 'bg-amber-600 hover:bg-amber-700 text-white',
       activeTabClass: 'bg-amber-600 text-white border-amber-600',
       iconBgClass: 'bg-amber-600 text-white',
@@ -718,6 +792,48 @@ export const MBITE_BRAND_ACCENT_THEMES: Record<StandaloneMbiteAccentColor, Mbite
       tickerBarClass: 'bg-amber-950 text-amber-100 border-amber-800',
       subtleSurfaceClass: 'bg-amber-50/70 border-amber-200 text-amber-950',
       ringFocusClass: 'focus:ring-amber-500',
+    },
+    teal: {
+      id: 'teal',
+      label: 'Ocean Teal',
+      hex: '#0D9488',
+      swatchClass: 'bg-teal-600',
+      description: 'Wellness, pharmacy & organic spa',
+      primaryButtonClass: 'bg-teal-600 hover:bg-teal-700 text-white',
+      activeTabClass: 'bg-teal-600 text-white border-teal-600',
+      iconBgClass: 'bg-teal-600 text-white',
+      accentTextClass: 'text-teal-700',
+      tickerBarClass: 'bg-teal-950 text-teal-100 border-teal-800',
+      subtleSurfaceClass: 'bg-teal-50/70 border-teal-200 text-teal-950',
+      ringFocusClass: 'focus:ring-teal-500',
+    },
+    forest: {
+      id: 'forest',
+      label: 'Deep Forest',
+      hex: '#166534',
+      swatchClass: 'bg-green-800',
+      description: 'Quiet luxury & botanical goods',
+      primaryButtonClass: 'bg-green-800 hover:bg-green-900 text-white',
+      activeTabClass: 'bg-green-800 text-white border-green-800',
+      iconBgClass: 'bg-green-800 text-white',
+      accentTextClass: 'text-green-800',
+      tickerBarClass: 'bg-green-950 text-green-100 border-green-900',
+      subtleSurfaceClass: 'bg-green-50/70 border-green-200 text-green-950',
+      ringFocusClass: 'focus:ring-green-800',
+    },
+    slate: {
+      id: 'slate',
+      label: 'Obsidian',
+      hex: '#09090B',
+      swatchClass: 'bg-[#09090B]',
+      description: 'Minimalist editorial monochrome',
+      primaryButtonClass: 'bg-[#09090B] hover:bg-zinc-800 text-white',
+      activeTabClass: 'bg-[#09090B] text-white border-[#09090B]',
+      iconBgClass: 'bg-[#09090B] text-white',
+      accentTextClass: 'text-[#09090B]',
+      tickerBarClass: 'bg-[#09090B] text-zinc-100 border-zinc-800',
+      subtleSurfaceClass: 'bg-[#F4F4F5] border-zinc-300 text-[#09090B]',
+      ringFocusClass: 'focus:ring-zinc-700',
     },
   };
 
@@ -1468,6 +1584,13 @@ export const INITIAL_STANDALONE_VENDORS: StandaloneMbiteVendor[] = [
       bannerText: '⚡ Weekend Clearance: Use code SAVE10 for 10% off!',
       coupons: DEFAULT_MBITE_MARKETING_CONFIG.coupons.map((c) => ({ ...c })),
     },
+    brandingConfig: {
+      primaryAccentColor: 'emerald',
+      headerBannerUrl: '/src/assets/images/zara_store_editorial_banner_1795385510624.jpg',
+      catalogLayout: 'grid',
+      announcementTicker: '⚡ Weekend Clearance: Use code SAVE10 for 10% off!',
+      announcementEnabled: true,
+    },
     escrowEnabled: true,
   },
   {
@@ -1595,7 +1718,7 @@ export const INITIAL_STANDALONE_PRODUCTS: StandaloneMbiteProduct[] = [
     stock: 24,
     inStock: true,
     description: 'Warm spicy cinnamon, vanilla & praline luxury Arabian fragrance. 24-hour projection.',
-    imageUrl: 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/src/assets/images/product_oud_khamrah_1795385509999.jpg',
   },
   {
     id: 'mb-prod-2',
@@ -1607,7 +1730,7 @@ export const INITIAL_STANDALONE_PRODUCTS: StandaloneMbiteProduct[] = [
     stock: 12,
     inStock: true,
     description: 'Hand-dyed pure silk co-ord set tailored for brunch and destination events.',
-    imageUrl: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/src/assets/images/product_adire_silk_kaftan_1795385509895.jpg',
   },
   {
     id: 'mb-prod-3',
@@ -1619,7 +1742,7 @@ export const INITIAL_STANDALONE_PRODUCTS: StandaloneMbiteProduct[] = [
     stock: 18,
     inStock: true,
     description: 'Amber floral & cedarwood decant in a gold refillable travel case.',
-    imageUrl: 'https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/src/assets/images/product_baccarat_atomizer_1795385509862.jpg',
   },
   {
     id: 'mb-prod-4',
@@ -1631,7 +1754,7 @@ export const INITIAL_STANDALONE_PRODUCTS: StandaloneMbiteProduct[] = [
     stock: 30,
     inStock: true,
     description: 'Brightening serum and barrier hydration kit for radiant tropical skin.',
-    imageUrl: 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/src/assets/images/product_glass_skin_serum_1795385509352.jpg',
   },
   {
     id: 'mb-prod-5',
@@ -1643,7 +1766,7 @@ export const INITIAL_STANDALONE_PRODUCTS: StandaloneMbiteProduct[] = [
     stock: 8,
     inStock: true,
     description: 'Soft Nappa leather slip-on mules in champagne gold (Sizes 38-42).',
-    imageUrl: 'https://images.unsplash.com/photo-1543163521-1bf539c55dd2?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/src/assets/images/product_champagne_mules_1795385508603.jpg',
   },
   {
     id: 'mb-prod-6',
@@ -1655,7 +1778,7 @@ export const INITIAL_STANDALONE_PRODUCTS: StandaloneMbiteProduct[] = [
     stock: 0,
     inStock: false,
     description: 'Electric rechargeable bakhoor diffuser with complimentary sandalwood chips.',
-    imageUrl: 'https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/src/assets/images/product_bakhoor_burner_1795385510723.jpg',
   },
   {
     id: 'mb-prod-7',

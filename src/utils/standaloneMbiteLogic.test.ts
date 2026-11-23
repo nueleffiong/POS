@@ -733,11 +733,23 @@ describe('Standalone Mbite Storefront SaaS & Anti-Fraud KYC Logic', () => {
   });
 
   it('persists vendor UI customization & branding settings (accent color, header banner, catalog layout, and announcement ticker)', () => {
-    assert.equal(Object.keys(MBITE_BRAND_ACCENT_THEMES).length, 5);
+    assert.equal(Object.keys(MBITE_BRAND_ACCENT_THEMES).length, 12);
     const roseTheme = getMbiteBrandThemePalette('rose');
     assert.equal(roseTheme.id, 'rose');
     assert.equal(roseTheme.label, 'Rose');
     assert.ok(roseTheme.primaryButtonClass.includes('bg-rose-600'));
+
+    const cobaltTheme = getMbiteBrandThemePalette('cobalt');
+    assert.equal(cobaltTheme.id, 'cobalt');
+    assert.equal(cobaltTheme.hex, '#2563EB');
+
+    const violetTheme = getMbiteBrandThemePalette('violet');
+    assert.equal(violetTheme.id, 'violet');
+    assert.ok(violetTheme.primaryButtonClass.includes('bg-violet-600'));
+
+    const forestTheme = getMbiteBrandThemePalette('forest');
+    assert.equal(forestTheme.id, 'forest');
+    assert.ok(forestTheme.primaryButtonClass.includes('bg-green-800'));
 
     const fallbackTheme = getMbiteBrandThemePalette(undefined);
     assert.equal(fallbackTheme.id, 'emerald');
@@ -746,7 +758,7 @@ describe('Standalone Mbite Storefront SaaS & Anti-Fraud KYC Logic', () => {
       INITIAL_STANDALONE_VENDORS,
       'zara-luxe-lagos',
       {
-        primaryAccentColor: 'rose',
+        primaryAccentColor: 'cobalt',
         headerBannerUrl: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1400&q=80',
         catalogLayout: 'list',
         announcementTicker: 'Lagos Same-Day Delivery active | WhatsApp Orders Open',
@@ -755,7 +767,7 @@ describe('Standalone Mbite Storefront SaaS & Anti-Fraud KYC Logic', () => {
     );
 
     const zara = updatedVendors.find((v) => v.storeSlug === 'zara-luxe-lagos')!;
-    assert.equal(zara.brandingConfig?.primaryAccentColor, 'rose');
+    assert.equal(zara.brandingConfig?.primaryAccentColor, 'cobalt');
     assert.equal(zara.brandingConfig?.catalogLayout, 'list');
     assert.equal(
       zara.brandingConfig?.headerBannerUrl,

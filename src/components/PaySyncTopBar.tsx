@@ -472,7 +472,7 @@ export const PaySyncTopBar: React.FC = () => {
                 setIsQueueDrawerOpen(true);
               }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/90 hover:bg-amber-900 border border-amber-500/50 text-amber-300 text-[11px] font-bold transition cursor-pointer font-mono tabular-nums shrink-0"
-              title="Open Parked Orders Queue Drawer (/app/pos/queue)"
+              title="Open Parked Orders Queue Drawer"
             >
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
               <span>Active Queue ({parkedOrders.length})</span>

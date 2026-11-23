@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Lock,
   MessageSquare,
+  Package,
   PackageCheck,
   Search,
   Send,
@@ -59,23 +60,25 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
 
   if (!order) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-[#E2E8F0] p-7 space-y-5 shadow-xs">
+      <div className="min-h-screen bg-[#F7F7F5] text-[#09090B] flex flex-col items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-[#E4E4E7] p-7 space-y-5 shadow-xs">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-slate-100 border border-[#E2E8F0] flex items-center justify-center text-slate-700 shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex items-center justify-center text-[#09090B] shrink-0">
               <Search className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-base font-extrabold text-slate-900">Order Reference Not Found</h1>
-              <p className="font-mono text-xs text-slate-500">
+              <h1 className="text-base font-bold tracking-[-0.02em] text-[#09090B]">
+                Order Reference Not Found
+              </h1>
+              <p className="font-mono text-xs text-zinc-500">
                 Requested ID: #{requestedOrderId || 'UNKNOWN'}
               </p>
             </div>
           </div>
 
-          <p className="text-xs text-slate-600 leading-relaxed">
+          <p className="text-xs text-zinc-600 leading-relaxed">
             We could not locate that Mbite order in this browser session. Enter a valid Order
-            Number (such as <span className="font-mono font-bold text-slate-800">MB-89402</span>)
+            Reference (such as <span className="font-mono font-semibold text-[#09090B]">MB-89402</span>)
             or return to the vendor storefront.
           </p>
 
@@ -92,11 +95,11 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
               value={fallbackLookup}
               onChange={(e) => setFallbackLookup(e.target.value)}
               placeholder="e.g. MB-89402"
-              className="flex-1 px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white font-mono text-xs text-slate-900 uppercase"
+              className="flex-1 px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] font-mono text-xs text-[#09090B] uppercase"
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer"
             >
               Find
             </button>
@@ -105,10 +108,10 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
           <button
             type="button"
             onClick={() => onNavigateToStore('zara-luxe-lagos')}
-            className="w-full py-2.5 px-4 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Mbite Storefront</span>
+            <span>Back to Storefront</span>
           </button>
         </div>
       </div>
@@ -129,27 +132,14 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
   const isDelivered = statusInfo.statusKey === 'delivered';
   const isRefunded = statusInfo.statusKey === 'refunded';
 
-  const statusBadgeClasses =
+  const statusTextColor =
     statusInfo.statusKey === 'delivered'
-      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
-      : statusInfo.statusKey === 'refunded'
-      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+      ? 'text-[#10B981]'
       : statusInfo.statusKey === 'disputed'
-      ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+      ? 'text-rose-600'
       : statusInfo.statusKey === 'dispatched'
-      ? 'bg-sky-500/20 border-sky-400/40 text-sky-200'
-      : statusInfo.statusKey === 'escrow_secured'
-      ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
-      : 'bg-amber-500/20 border-amber-400/40 text-amber-200';
-
-  const StatusIcon =
-    statusInfo.statusKey === 'delivered'
-      ? CheckCircle2
-      : statusInfo.statusKey === 'disputed'
-      ? ShieldAlert
-      : statusInfo.statusKey === 'dispatched'
-      ? Truck
-      : Lock;
+      ? 'text-[#2563EB]'
+      : 'text-amber-600';
 
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -183,101 +173,99 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
   const stepDeliveredDone = statusInfo.statusKey === 'delivered';
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 pb-16">
-      {/* Top Tracking Header */}
-      <header className="bg-[#0F172A] text-white border-b border-slate-800 px-4 sm:px-6 py-4">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#F7F7F5] text-[#09090B] pb-20">
+      {/* Floating Glass Spatial Capsule Header */}
+      <div className="sticky top-3 z-30 px-4 sm:px-6 pt-3">
+        <header className="max-w-6xl mx-auto rounded-full bg-white/85 backdrop-blur-md border border-[#E4E4E7] px-4 sm:px-5 py-2.5 shadow-sm flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => onNavigateToStore(order.vendorSlug)}
-              className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
+              className="w-8 h-8 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 flex items-center justify-center text-[#09090B] cursor-pointer shrink-0 transition-colors"
               aria-label="Return to storefront"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-3.5 h-3.5" />
             </button>
 
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="inline-flex items-center gap-1.5 text-sm sm:text-base font-extrabold text-white truncate">
-                  <Store className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="truncate">{storeName}</span>
-                </span>
-                <span className="text-slate-500" aria-hidden="true">
-                  /
-                </span>
-                <h1 className="font-mono text-sm sm:text-base font-extrabold text-emerald-300 tracking-tight tabular-nums">
-                  #{order.orderRef}
-                </h1>
-                <span
-                  data-testid="order-live-status-badge"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border font-mono text-[11px] font-bold ${statusBadgeClasses}`}
-                >
-                  <StatusIcon className="w-3.5 h-3.5" />
-                  <span>{statusInfo.label}</span>
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Mbite Order Tracking &amp; Escrow Resolution Portal · Buyer:{' '}
-                <span className="text-slate-200 font-semibold">{order.buyerName}</span>
-              </p>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-sm font-bold tracking-[-0.02em] text-[#09090B] truncate whitespace-nowrap">
+                {storeName}
+              </span>
+              <span className="text-zinc-300 shrink-0" aria-hidden="true">
+                /
+              </span>
+              <h1 className="font-mono text-xs sm:text-sm font-semibold text-[#09090B] tabular-nums whitespace-nowrap shrink-0">
+                {order.orderRef}
+              </h1>
+              <span
+                data-testid="order-live-status-badge"
+                className={`hidden sm:inline-block font-mono text-[11px] font-semibold uppercase tracking-tight whitespace-nowrap shrink-0 ${statusTextColor}`}
+              >
+                [ {statusInfo.label} ]
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             {order.whatsappUrl && (
               <a
                 href={order.whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="px-3.5 py-1.5 rounded-full border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open WhatsApp Order Chat</span>
+                <ExternalLink className="w-3.5 h-3.5 text-[#10B981]" />
+                <span className="hidden sm:inline">WhatsApp Order</span>
+                <span className="sm:hidden">WhatsApp</span>
               </a>
             )}
             <button
               type="button"
               onClick={() => onNavigateToStore(order.vendorSlug)}
-              className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold cursor-pointer whitespace-nowrap"
+              className="px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
             >
-              Back to Storefront
+              Back to Store
             </button>
           </div>
-        </div>
-      </header>
+        </header>
+      </div>
 
-      {/* Main Content Grid */}
+      {/* Main Spatial Content Grid */}
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 7 Columns: Live Timeline + Itemized Receipt + Order-Locked Chat */}
+        {/* Left 7 Columns: Spatial Status Timeline + Receipt + Order-Locked Chat */}
         <div className="lg:col-span-7 space-y-6">
-          {/* Live Status & Shipment Milestone Card */}
+          {/* Spatial Status Timeline & Receipt Card */}
           <section
             aria-label="Live Shipment Status"
-            className="bg-white rounded-xl border border-[#E2E8F0] p-5 sm:p-6 space-y-5"
+            className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-6"
           >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 font-bold">
-                  Live Fulfillment &amp; Vault State
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500">
+                  <span>Order {order.orderRef}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Buyer: {order.buyerName}</span>
                 </div>
-                <h2 className="text-lg font-extrabold text-slate-900 mt-0.5">
+                <h2 className="text-xl font-bold tracking-[-0.02em] text-[#09090B]">
                   {statusInfo.label}
                 </h2>
-                <p className="text-xs text-slate-600 mt-1">{statusInfo.description}</p>
+                <p className="text-xs text-zinc-500 leading-relaxed">
+                  {statusInfo.description}
+                </p>
               </div>
+
               {(order.trackingWaybill || order.dispatchReceiptRef) && (
-                <div className="px-3 py-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-right space-y-0.5">
-                  <span className="text-[10px] font-mono uppercase text-slate-500 block">
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] sm:text-right space-y-0.5 shrink-0">
+                  <span className="font-mono text-[10px] text-zinc-500 uppercase block">
                     {order.courierName || 'Courier Waybill'}
                   </span>
                   {order.trackingWaybill && (
-                    <span className="font-mono text-xs font-bold text-slate-900 tabular-nums block">
+                    <span className="font-mono text-xs font-bold text-[#09090B] tabular-nums block">
                       {order.trackingWaybill}
                     </span>
                   )}
                   {order.dispatchReceiptRef && (
-                    <span className="font-mono text-[10px] text-slate-500 block">
+                    <span className="font-mono text-[10px] text-zinc-500 block">
                       Receipt: {order.dispatchReceiptRef}
                     </span>
                   )}
@@ -285,92 +273,104 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
               )}
             </div>
 
-            {/* 3-Step Horizontal Milestone Tracker */}
-            <div className="grid grid-cols-3 gap-3 pt-2 border-t border-[#E2E8F0]">
-              <div className="space-y-1.5">
+            {/* Step-by-Step Fulfillment Progress Bar */}
+            <div className="grid grid-cols-3 gap-4 pt-5 border-t border-[#E4E4E7]">
+              <div className="space-y-2">
                 <div
-                  className={`h-1.5 rounded-full ${
-                    isDisputed ? 'bg-amber-400' : stepEscrowDone ? 'bg-emerald-600' : 'bg-slate-200'
+                  className={`h-1.5 rounded-full transition-colors ${
+                    isDisputed ? 'bg-amber-400' : stepEscrowDone ? 'bg-[#10B981]' : 'bg-zinc-200'
                   }`}
                 />
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                  <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>{order.escrowProtected ? 'Escrow Secured' : 'Order Logged'}</span>
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#09090B]">
+                  <Lock className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                  <span className="truncate">
+                    {order.escrowProtected ? 'Escrow Secured' : 'Order Logged'}
+                  </span>
                 </div>
-                <p className="text-[11px] text-slate-500">
+                <p className="font-mono text-[11px] text-zinc-500 tabular-nums">
                   {new Date(order.createdAt).toLocaleDateString()}
                 </p>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div
-                  className={`h-1.5 rounded-full ${
+                  className={`h-1.5 rounded-full transition-colors ${
                     isDisputed
                       ? 'bg-rose-500'
                       : stepDispatchedDone
-                      ? 'bg-emerald-600'
-                      : 'bg-slate-200'
+                      ? 'bg-[#10B981]'
+                      : 'bg-zinc-200'
                   }`}
                 />
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#09090B]">
                   <Truck
                     className={`w-3.5 h-3.5 shrink-0 ${
-                      stepDispatchedDone ? 'text-emerald-600' : 'text-slate-400'
+                      stepDispatchedDone ? 'text-[#10B981]' : 'text-zinc-400'
                     }`}
                   />
-                  <span>{isDisputed ? 'Dispute Frozen' : 'Dispatched'}</span>
+                  <span className="truncate">
+                    {isDisputed ? 'Dispute Frozen' : 'Dispatched'}
+                  </span>
                 </div>
-                <p className="text-[11px] text-slate-500">
+                <p className="font-mono text-[11px] text-zinc-500 truncate">
                   {order.dispatchedAt || (stepDispatchedDone ? 'In transit' : 'Awaiting dispatch')}
                 </p>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div
-                  className={`h-1.5 rounded-full ${
-                    stepDeliveredDone ? 'bg-emerald-600' : 'bg-slate-200'
+                  className={`h-1.5 rounded-full transition-colors ${
+                    stepDeliveredDone ? 'bg-[#10B981]' : 'bg-zinc-200'
                   }`}
                 />
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#09090B]">
                   <PackageCheck
                     className={`w-3.5 h-3.5 shrink-0 ${
-                      stepDeliveredDone ? 'text-emerald-600' : 'text-slate-400'
+                      stepDeliveredDone ? 'text-[#10B981]' : 'text-zinc-400'
                     }`}
                   />
-                  <span>Delivered</span>
+                  <span className="truncate">Delivered</span>
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  {order.escrowReleasedAt || (stepDeliveredDone ? 'Settled' : 'Pending confirmation')}
+                <p className="font-mono text-[11px] text-zinc-500 truncate">
+                  {order.escrowReleasedAt || (stepDeliveredDone ? 'Settled' : 'Pending sign-off')}
                 </p>
               </div>
             </div>
 
-            {/* Order Items & Breakdown */}
-            <div className="pt-4 border-t border-[#E2E8F0] space-y-3">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                Order Items &amp; Payment Breakdown
+            {/* Itemized Receipt & Breakdown */}
+            <div className="pt-5 border-t border-[#E4E4E7] space-y-3">
+              <h3 className="text-xs font-bold text-[#09090B]">
+                Order Items &amp; Settlement Breakdown
               </h3>
-              <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]">
+              <div className="divide-y divide-[#E4E4E7] border border-[#E4E4E7] rounded-xl bg-[#F7F7F5]/60">
                 {order.items.map((item, idx) => (
                   <div
                     key={`${item.product.id}-${idx}`}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                    className="px-4 py-3 flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <img
-                        src={item.product.imageUrl}
-                        alt={item.product.name}
-                        referrerPolicy="no-referrer"
-                        className="w-10 h-10 rounded-lg object-cover border border-[#E2E8F0] bg-white shrink-0"
-                      />
+                      <div className="w-11 h-12 rounded-lg border border-[#E4E4E7] bg-white overflow-hidden shrink-0 flex items-center justify-center">
+                        {item.product.imageUrl ? (
+                          <img
+                            src={item.product.imageUrl}
+                            alt={item.product.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Package className="w-4 h-4 text-zinc-400" />
+                        )}
+                      </div>
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 truncate">{item.product.name}</div>
-                        <div className="font-mono text-[11px] text-slate-500">
-                          Qty: {item.quantity} · SKU: {item.product.sku}
+                        <div className="font-semibold text-[#09090B] truncate">
+                          {item.product.name}
+                        </div>
+                        <div className="font-mono text-[11px] text-zinc-500">
+                          {item.product.sku} · Qty {item.quantity}
                         </div>
                       </div>
                     </div>
-                    <div className="font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                    <div className="font-mono font-semibold text-[#09090B] tabular-nums shrink-0">
                       {formatCurrency(item.product.price * item.quantity, currency)}
                     </div>
                   </div>
@@ -378,35 +378,35 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
-                <div className="p-3 rounded-lg border border-[#E2E8F0] bg-white space-y-1">
-                  <div className="font-bold text-slate-500 text-[11px] uppercase">
+                <div className="p-3.5 rounded-xl border border-[#E4E4E7] bg-white space-y-1">
+                  <div className="font-mono text-[10px] text-zinc-500 uppercase">
                     Delivery Destination
                   </div>
-                  <div className="font-semibold text-slate-900">{order.deliveryAddress}</div>
-                  <div className="font-mono text-[11px] text-slate-500">
+                  <div className="font-semibold text-[#09090B]">{order.deliveryAddress}</div>
+                  <div className="font-mono text-[11px] text-zinc-500">
                     {order.deliveryZoneName || 'Standard Delivery'} · {order.buyerPhone}
                   </div>
                 </div>
 
-                <div className="p-3 rounded-lg border border-[#E2E8F0] bg-white space-y-1">
-                  <div className="font-bold text-slate-500 text-[11px] uppercase">
+                <div className="p-3.5 rounded-xl border border-[#E4E4E7] bg-white space-y-1.5">
+                  <div className="font-mono text-[10px] text-zinc-500 uppercase">
                     Payment &amp; Escrow Summary
                   </div>
-                  <div className="flex items-center justify-between text-slate-600">
+                  <div className="flex items-center justify-between text-zinc-600">
                     <span>Method</span>
-                    <span className="font-semibold text-slate-900">
+                    <span className="font-semibold text-[#09090B]">
                       {order.paymentMethod || 'Direct Bank Transfer'}
                     </span>
                   </div>
                   {order.escrowProtected && (
-                    <div className="flex items-center justify-between text-indigo-700 font-semibold">
-                      <span>Mbite Escrow Fee (1%)</span>
+                    <div className="flex items-center justify-between text-[#2563EB] font-semibold">
+                      <span>Escrow Vault Fee (1%)</span>
                       <span className="font-mono tabular-nums">
                         {formatCurrency(order.escrowFee || 0, currency)}
                       </span>
                     </div>
                   )}
-                  <div className="flex items-center justify-between pt-1 border-t border-[#E2E8F0] font-extrabold text-slate-900">
+                  <div className="flex items-center justify-between pt-1.5 border-t border-[#E4E4E7] font-bold text-[#09090B]">
                     <span>Total Order Value</span>
                     <span className="font-mono text-sm tabular-nums">
                       {formatCurrency(order.totalAmount, currency)}
@@ -417,34 +417,34 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
             </div>
           </section>
 
-          {/* Order-Locked Chat Box */}
+          {/* Order-Locked Chat Thread */}
           <section
             aria-label="Order-Locked Buyer and Vendor Chat"
-            className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden"
+            className="bg-white rounded-2xl border border-[#E4E4E7] overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
-                <div>
-                  <h2 className="text-sm font-extrabold text-slate-900">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <MessageSquare className="w-4 h-4 text-[#09090B] shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold tracking-[-0.01em] text-[#09090B]">
                     Order-Locked Chat Thread
                   </h2>
-                  <p className="text-[11px] text-slate-500">
-                    End-to-end record between buyer &amp; {storeName} locked to{' '}
-                    <span className="font-mono font-bold text-slate-700">#{order.orderRef}</span>
+                  <p className="text-[11px] text-zinc-500 truncate">
+                    Encrypted record between you &amp; {storeName} ·{' '}
+                    <span className="font-mono font-semibold text-[#09090B]">{order.orderRef}</span>
                   </p>
                 </div>
               </div>
-              <span className="font-mono text-[10px] font-bold uppercase text-slate-500">
-                {messages.length} {messages.length === 1 ? 'Message' : 'Messages'}
+              <span className="font-mono text-[11px] text-zinc-500 shrink-0 tabular-nums">
+                {messages.length} {messages.length === 1 ? 'msg' : 'msgs'}
               </span>
             </div>
 
-            <div className="p-5 space-y-3 bg-[#F8FAFC] max-h-80 overflow-y-auto">
+            <div className="p-5 space-y-3 bg-[#F7F7F5] max-h-80 overflow-y-auto">
               {messages.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-500">
-                  No messages yet for #{order.orderRef}. Ask the vendor for courier updates or
-                  share delivery instructions below.
+                <div className="py-8 text-center text-xs text-zinc-500">
+                  No messages yet for {order.orderRef}. Ask the vendor for courier updates or share
+                  delivery instructions below.
                 </div>
               ) : (
                 messages.map((msg) => {
@@ -458,20 +458,20 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                       }`}
                     >
                       <div
-                        className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs border ${
+                        className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs border ${
                           isSystem
-                            ? 'bg-slate-100 border-[#E2E8F0] text-slate-700 text-center w-full'
+                            ? 'bg-white border-[#E4E4E7] text-zinc-600 text-center w-full'
                             : isBuyer
-                            ? 'bg-[#0F172A] border-[#0F172A] text-white'
-                            : 'bg-white border-[#E2E8F0] text-slate-800'
+                            ? 'bg-[#09090B] border-[#09090B] text-white'
+                            : 'bg-white border-[#E4E4E7] text-[#09090B]'
                         }`}
                       >
                         <div
                           className={`flex items-center gap-2 text-[10px] font-mono mb-1 ${
-                            isBuyer ? 'text-emerald-300' : 'text-slate-500'
+                            isBuyer ? 'text-zinc-400' : 'text-zinc-500'
                           }`}
                         >
-                          <span className="font-bold uppercase">{msg.senderName}</span>
+                          <span className="font-semibold">{msg.senderName}</span>
                           <span aria-hidden="true">·</span>
                           <span>{msg.createdAt}</span>
                         </div>
@@ -485,157 +485,161 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
 
             <form
               onSubmit={handleChatSubmit}
-              className="p-4 bg-white border-t border-[#E2E8F0] flex items-center gap-2.5"
+              className="p-4 bg-white border-t border-[#E4E4E7] flex items-center gap-2.5"
             >
               <input
                 type="text"
                 aria-label="Message vendor about this order"
                 value={chatDraft}
                 onChange={(e) => setChatDraft(e.target.value)}
-                placeholder={`Message ${storeName} about #${order.orderRef}...`}
-                className="flex-1 px-3.5 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-xs text-slate-900"
+                placeholder={`Message ${storeName} about ${order.orderRef}...`}
+                className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] text-xs text-[#09090B]"
               />
               <button
                 type="submit"
                 disabled={!chatDraft.trim()}
-                className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Send Message</span>
+                <span>Send</span>
               </button>
             </form>
           </section>
         </div>
 
-        {/* Right 5 Columns: Escrow Actions Card + Verified Vendor Trust Info */}
+        {/* Right 5 Columns: Locked Escrow Vault Card + Verified Store Info */}
         <div className="lg:col-span-5 space-y-6">
           <section
             aria-label="Mbite Escrow Actions"
-            className="bg-white rounded-xl border border-[#E2E8F0] p-5 sm:p-6 space-y-4"
+            className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-5"
           >
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-700 shrink-0">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-sm font-extrabold text-slate-900">
-                  Mbite Escrow Buyer Protection
-                </h2>
-                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                  {order.escrowProtected
-                    ? 'Your payment is protected in Mbite’s neutral settlement vault until you confirm delivery.'
-                    : 'Direct WhatsApp transfer checkout without Escrow Vault hold.'}
-                </p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl border border-[#2563EB]/25 bg-[#2563EB]/[0.05] flex items-center justify-center text-[#2563EB] shrink-0">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold tracking-[-0.01em] text-[#09090B]">
+                    Mbite Escrow Vault
+                  </h2>
+                  <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                    {order.escrowProtected
+                      ? 'Funds stay safely locked in Mbite’s central settlement vault until you confirm delivery.'
+                      : 'Direct WhatsApp transfer checkout without Escrow Vault hold.'}
+                  </p>
+                </div>
               </div>
             </div>
 
             {isEscrowActive && (
-              <div className="space-y-3 pt-2 border-t border-[#E2E8F0]">
-                <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-600 font-semibold">Protected Vault Balance</span>
-                    <span className="font-mono font-extrabold text-slate-900 text-sm tabular-nums">
+              <div className="space-y-4 pt-4 border-t border-[#E4E4E7]">
+                <div className="p-4 rounded-xl border border-[#2563EB]/30 bg-[#2563EB]/[0.03] space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-600 font-medium">Locked Principal</span>
+                    <span className="font-mono font-bold text-[#09090B] text-base tabular-nums">
                       {formatCurrency(order.totalAmount, currency)}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
-                    <span>Smart Vault ID: {order.vaultId || `VLT-${order.orderRef}`}</span>
-                    <span>
-                      Status:{' '}
-                      {order.paymentStatus === 'escrow_funded' || order.escrowStatus === 'escrow_funded'
-                        ? 'escrow_funded'
-                        : 'escrow_held'}
+                  <div className="flex items-center justify-between font-mono text-[11px] text-zinc-500">
+                    <span>Vault ID: {order.vaultId || `VLT-${order.orderRef}`}</span>
+                    <span className="text-[#10B981] font-semibold">
+                      {order.paymentStatus === 'escrow_funded' ||
+                      order.escrowStatus === 'escrow_funded'
+                        ? '[ FUNDED ]'
+                        : '[ HELD ]'}
                     </span>
                   </div>
                   {(order.transferReceiptRef || order.escrowProofAttachmentName) && (
-                    <div className="pt-1.5 border-t border-[#E2E8F0] font-mono text-[10px] text-indigo-800 space-y-0.5">
+                    <div className="pt-2 border-t border-[#2563EB]/15 font-mono text-[10px] text-zinc-600 space-y-0.5">
                       {order.transferReceiptRef && (
                         <div>Payment Ref: {order.transferReceiptRef}</div>
                       )}
                       {order.escrowProofAttachmentName && (
-                        <div>Proof Uploaded: {order.escrowProofAttachmentName}</div>
+                        <div>Proof Attached: {order.escrowProofAttachmentName}</div>
                       )}
                     </div>
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onConfirmDeliveryRelease(order.id)}
-                  className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition"
-                >
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>Confirm Delivery &amp; Release Funds</span>
-                </button>
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onConfirmDeliveryRelease(order.id)}
+                    className="w-full py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+                    <span>Confirm Delivery &amp; Release Funds</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setIsDisputeModalOpen(true)}
-                  className="w-full py-2.5 px-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition"
-                >
-                  <ShieldAlert className="w-4 h-4 shrink-0" />
-                  <span>Open Dispute / Report Issue</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsDisputeModalOpen(true)}
+                    className="w-full py-2.5 px-4 rounded-xl border border-[#E4E4E7] bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-zinc-700 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    <span>Open Dispute</span>
+                  </button>
+                </div>
               </div>
             )}
 
             {isDelivered && (
-              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5 text-xs">
-                <div className="flex items-center justify-between gap-2 font-extrabold text-emerald-900">
+              <div className="p-4 rounded-xl border border-[#10B981]/30 bg-[#10B981]/[0.05] space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2 font-bold text-[#09090B]">
                   <span className="inline-flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Settled / Completed</span>
+                    <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
+                    <span>Delivered &amp; Settled</span>
                   </span>
-                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-900">
-                    RELEASED
+                  <span className="font-mono text-[10px] font-semibold text-[#10B981]">
+                    [ RELEASED ]
                   </span>
                 </div>
-                <p className="text-emerald-800 leading-relaxed">
+                <p className="text-zinc-600 leading-relaxed">
                   {order.escrowProtected
-                    ? `Smart Vault released held principal to ${storeName}${
+                    ? `Escrow Vault released held principal to ${storeName}${
                         order.escrowReleasedAt ? ` on ${order.escrowReleasedAt}` : ''
                       }.`
-                    : 'Payment verified and order marked Settled / Completed.'}
+                    : 'Payment verified and order marked delivered.'}
                 </p>
               </div>
             )}
 
             {isRefunded && (
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
-                <div className="flex items-center justify-between gap-2 font-extrabold text-amber-950">
+              <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/70 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2 font-bold text-[#09090B]">
                   <span className="inline-flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-amber-700" />
-                    <span>Refunded to Buyer (From Smart Vault)</span>
+                    <ShieldCheck className="w-4 h-4 text-amber-600" />
+                    <span>Refunded from Escrow Vault</span>
                   </span>
-                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 uppercase">
-                    refunded
+                  <span className="font-mono text-[10px] font-semibold text-amber-700">
+                    [ REFUNDED ]
                   </span>
                 </div>
-                <p className="text-amber-900 leading-relaxed">
-                  Mbite Super Admin Arbitration Desk ruled in favor of the buyer and refunded the held principal from the Escrow Smart Vault.
+                <p className="text-zinc-700 leading-relaxed">
+                  Mbite Arbitration ruled in favor of the buyer and refunded the held principal from the Escrow Vault.
                 </p>
               </div>
             )}
 
             {isDisputed && (
-              <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-1.5 font-extrabold text-rose-900">
+              <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/70 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-1.5 font-bold text-rose-950">
                   <span className="inline-flex items-center gap-1.5">
                     <ShieldAlert className="w-4 h-4 text-rose-600" />
-                    <span>Dispute Opened — Escrow Payout Frozen</span>
+                    <span>Dispute Open — Vault Frozen</span>
                   </span>
-                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-900">
-                    escrow_frozen
+                  <span className="font-mono text-[10px] font-semibold text-rose-700">
+                    [ FROZEN ]
                   </span>
                 </div>
-                <div className="text-rose-800 space-y-1">
+                <div className="text-rose-900/90 space-y-1">
                   <div>
-                    <span className="font-bold">Reason:</span>{' '}
+                    <span className="font-semibold">Reason:</span>{' '}
                     {order.escrowDisputeReason || 'Delivery inspection requested'}
                   </div>
                   {order.escrowDisputeEvidence && (
                     <div>
-                      <span className="font-bold">Evidence Notes:</span>{' '}
+                      <span className="font-semibold">Evidence:</span>{' '}
                       {order.escrowDisputeEvidence}
                     </div>
                   )}
@@ -646,7 +650,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                   )}
                   {order.escrowDisputedAt && (
                     <div className="font-mono text-[11px] text-rose-700">
-                      Logged: {order.escrowDisputedAt} · Formal Support Ticket Opened
+                      Logged {order.escrowDisputedAt} · Support Ticket Active
                     </div>
                   )}
                 </div>
@@ -654,37 +658,40 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
             )}
 
             {!order.escrowProtected && !isDelivered && !isDisputed && !isRefunded && (
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-xs">
-                <div className="font-extrabold text-amber-900">
+              <div className="p-4 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] space-y-1.5 text-xs">
+                <div className="font-bold text-[#09090B]">
                   Pending WhatsApp Transfer Verification
                 </div>
-                <p className="text-amber-800 leading-relaxed">
-                  Send your transfer receipt directly to {storeName} on WhatsApp so the merchant
-                  can confirm payment and dispatch your items.
+                <p className="text-zinc-600 leading-relaxed">
+                  Share your payment receipt directly with {storeName} on WhatsApp so the merchant
+                  can confirm payment and dispatch your order.
                 </p>
               </div>
             )}
           </section>
 
-          {/* Verified Vendor Settlement Details Card */}
+          {/* Verified Merchant Settlement Details */}
           {vendor && (
             <section
               aria-label="Verified Storefront Details"
-              className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-3 text-xs"
+              className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-3 text-xs"
             >
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-900">{vendor.storeName}</span>
-                <span className="font-mono text-[10px] font-bold text-emerald-700 uppercase">
-                  {vendor.kycStatus === 'verified' ? 'KYC Verified Vendor' : 'Pending KYC'}
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-[#09090B] inline-flex items-center gap-1.5">
+                  <Store className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>{vendor.storeName}</span>
+                </span>
+                <span className="font-mono text-[10px] font-semibold text-[#10B981]">
+                  {vendor.kycStatus === 'verified' ? '[ KYC VERIFIED ]' : '[ PENDING KYC ]'}
                 </span>
               </div>
-              <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1 font-mono text-[11px] text-slate-700">
+              <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-1 font-mono text-[11px] text-zinc-600">
                 <div>
-                  Bank: <strong className="text-slate-900">{vendor.bankDetails.bankName}</strong>
+                  Bank: <strong className="text-[#09090B]">{vendor.bankDetails.bankName}</strong>
                 </div>
                 <div>
                   Account:{' '}
-                  <strong className="text-slate-900">{vendor.bankDetails.accountNumber}</strong>
+                  <strong className="text-[#09090B]">{vendor.bankDetails.accountNumber}</strong>
                 </div>
                 <div>Name: {vendor.bankDetails.accountName}</div>
                 <div>WhatsApp: {vendor.whatsappPhone}</div>
@@ -700,47 +707,50 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
           role="dialog"
           aria-modal="true"
           aria-label="Open Dispute / Report Issue"
-          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#09090B]/50 backdrop-blur-[2px] flex items-center justify-center p-4"
         >
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-lg w-full overflow-hidden">
-            <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between">
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <ShieldAlert className="w-5 h-5 text-rose-400" />
+                <ShieldAlert className="w-4 h-4 text-rose-600" />
                 <div>
-                  <span className="font-mono text-[10px] uppercase text-rose-300 font-bold block">
-                    Escrow Dispute Resolution · #{order.orderRef}
+                  <span className="font-mono text-[10px] text-rose-600 font-semibold block">
+                    Escrow Dispute Resolution · {order.orderRef}
                   </span>
-                  <h3 className="text-sm font-extrabold">Open Dispute / Report Issue</h3>
+                  <h3 className="text-sm font-bold text-[#09090B]">Open Dispute</h3>
                 </div>
               </div>
               <button
                 type="button"
                 aria-label="Close dispute modal"
                 onClick={() => setIsDisputeModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                className="w-8 h-8 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-zinc-600 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleDisputeSubmit} className="p-5 space-y-4 text-xs">
-              <p className="text-slate-600 leading-relaxed">
+            <form onSubmit={handleDisputeSubmit} className="p-6 space-y-4 text-xs">
+              <p className="text-zinc-600 leading-relaxed">
                 Opening a dispute immediately freezes{' '}
-                <span className="font-mono font-bold text-slate-900">
+                <span className="font-mono font-semibold text-[#09090B]">
                   {formatCurrency(order.totalAmount, currency)}
                 </span>{' '}
-                in Mbite’s Escrow Vault while our Trust &amp; Safety team investigates your claim.
+                in Mbite&apos;s Central Escrow Vault while our Trust &amp; Safety team reviews your claim.
               </p>
 
               <div>
-                <label htmlFor="mbite-dispute-reason" className="block font-bold text-slate-800 mb-1.5">
+                <label
+                  htmlFor="mbite-dispute-reason"
+                  className="block font-semibold text-[#09090B] mb-1.5"
+                >
                   Dispute Reason *
                 </label>
                 <select
                   id="mbite-dispute-reason"
                   value={disputeReason}
                   onChange={(e) => setDisputeReason(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900 font-semibold"
+                  className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] text-[#09090B] font-medium"
                 >
                   {MBITE_DISPUTE_REASONS.map((reason) => (
                     <option key={reason} value={reason}>
@@ -753,7 +763,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
               <div>
                 <label
                   htmlFor="mbite-dispute-evidence"
-                  className="block font-bold text-slate-800 mb-1.5"
+                  className="block font-semibold text-[#09090B] mb-1.5"
                 >
                   Evidence &amp; Detailed Explanation *
                 </label>
@@ -766,24 +776,24 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                     setDisputeEvidence(e.target.value);
                     if (disputeFormError) setDisputeFormError(null);
                   }}
-                  placeholder="Describe what happened and reference any courier waybill, unboxing video, or WhatsApp chat details..."
-                  className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white text-slate-900"
+                  placeholder="Describe what happened and reference any courier waybill, unboxing video, or chat details..."
+                  className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] text-[#09090B]"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="mbite-dispute-file"
-                  className="block font-bold text-slate-800 mb-1.5"
+                  className="block font-semibold text-[#09090B] mb-1.5"
                 >
                   Attach Evidence Photo / Receipt (Optional)
                 </label>
                 <label
                   htmlFor="mbite-dispute-file"
-                  className="flex items-center justify-between px-3.5 py-2.5 rounded-lg border border-dashed border-slate-300 bg-[#F8FAFC] hover:bg-slate-100 cursor-pointer"
+                  className="flex items-center justify-between px-3.5 py-2.5 rounded-lg border border-dashed border-zinc-300 bg-[#F7F7F5] hover:bg-zinc-100 cursor-pointer"
                 >
-                  <span className="inline-flex items-center gap-2 text-slate-700 font-medium truncate">
-                    <Upload className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span className="inline-flex items-center gap-2 text-zinc-700 font-medium truncate">
+                    <Upload className="w-4 h-4 text-zinc-500 shrink-0" />
                     <span className="truncate">
                       {disputeAttachmentName || 'Upload photo, screenshot, or waybill PDF'}
                     </span>
@@ -795,7 +805,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                     onChange={(e) => setDisputeAttachmentName(e.target.files?.[0]?.name)}
                     className="sr-only"
                   />
-                  <span className="font-mono text-[10px] font-bold text-slate-500 uppercase shrink-0 ml-2">
+                  <span className="font-mono text-[10px] font-semibold text-zinc-500 uppercase shrink-0 ml-2">
                     Browse
                   </span>
                 </label>
@@ -807,17 +817,17 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#E2E8F0]">
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E4E4E7]">
                 <button
                   type="button"
                   onClick={() => setIsDisputeModalOpen(false)}
-                  className="px-4 py-2.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 font-bold cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <ShieldAlert className="w-3.5 h-3.5" />
                   <span>Submit Dispute &amp; Freeze Escrow</span>

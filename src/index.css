@@ -15,8 +15,8 @@ html, body {
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background-color: #F8FAFC;
-    color: #0F172A;
+    background-color: #F7F7F5;
+    color: #09090B;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -28,6 +28,13 @@ html, body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Tactile Spatial OS dot-matrix architectural canvas */
+.bg-spatial-dots {
+  background-color: #F7F7F5;
+  background-image: radial-gradient(#D4D4D8 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
 /* Crisp no-scrollbar utility */
@@ -65,18 +72,18 @@ html, body {
   }
 }
 
-/* Custom crisp scrollbars for POS product catalogs */
+/* Custom crisp scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #F1F5F9;
+  background: #F4F4F5;
 }
 ::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+  background: #D4D4D8;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: #A1A1AA;
 }
