@@ -16,6 +16,7 @@ import { MbiteOsLogo } from './MbiteOsLogo';
 import {
   ArrowUpRight,
   BarChart3,
+  Bell,
   BookOpen,
   Building2,
   Check,
@@ -104,6 +105,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     products,
     addToCart,
     formatAmount,
+    cashierAnomalies,
   } = usePaySync();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -122,6 +124,16 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     offlineSyncQueue.filter(
       (item) => item.status === 'pending_sync' || item.status === 'conflict_flagged'
     ).length;
+
+  const unresolvedAlertsCount = useMemo(
+    () => cashierAnomalies.filter((a) => a.status !== 'resolved').length,
+    [cashierAnomalies]
+  );
+
+  const canViewAlertsBell =
+    !isLiteTier &&
+    Boolean(currentUser) &&
+    canAccessModule(currentUser!.role, 'ai_sentinel').allowed;
 
   const sidebarSections = useMemo(
     () => getMbiteOsSidebarSections({ role: currentUser?.role, isLiteTier }),
@@ -667,6 +679,37 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                 </div>
               )}
             </div>
+
+            {/* Subtle Alerts Bell Icon */}
+            {canViewAlertsBell && (
+              <button
+                type="button"
+                data-testid="topbar-alerts-bell"
+                onClick={() => navigateTo('/app/dashboard/ai-sentinel', 'ai_sentinel')}
+                aria-label={
+                  unresolvedAlertsCount > 0
+                    ? `Alerts (${unresolvedAlertsCount} unresolved)`
+                    : 'Alerts'
+                }
+                title={
+                  unresolvedAlertsCount > 0
+                    ? `${unresolvedAlertsCount} unresolved alerts`
+                    : 'Alerts'
+                }
+                className={`relative w-8 h-8 rounded-full border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  activeModule === 'ai_sentinel'
+                    ? 'bg-[#09090B] border-[#09090B] text-white'
+                    : 'bg-white border-[#E4E4E7] text-zinc-600 hover:bg-[#F7F7F5] hover:text-[#09090B]'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {unresolvedAlertsCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#E11D48] text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {unresolvedAlertsCount}
+                  </span>
+                )}
+              </button>
+            )}
 
             {/* Primary Obsidian CTA: Open Register ↗ */}
             <button

@@ -11,13 +11,12 @@ import { SuperAdminModule } from './components/SuperAdminModule';
 import { RegionalPaymentSetupScreen } from './components/RegionalPaymentSetupScreen';
 import { TeamRolesManagementScreen } from './components/TeamRolesManagementScreen';
 import { MerchantBankAccountsScreen } from './components/MerchantBankAccountsScreen';
-import { ShiftAssignmentScreen } from './components/ShiftAssignmentScreen';
+import { SalesAndShiftHistoryModule } from './components/SalesAndShiftHistoryModule';
 import { LoyaltyCampaignsScreen } from './components/LoyaltyCampaignsScreen';
 import { AIAutopilotWatchtowerScreen } from './components/AIAutopilotWatchtowerScreen';
 import { BranchManagementHubScreen } from './components/BranchManagementHubScreen';
 import { HardwarePeripheralsHubScreen } from './components/HardwarePeripheralsHubScreen';
 import { PaySyncAICopilotModule } from './components/copilot/PaySyncAICopilotModule';
-import { FloatingCopilotWidget } from './components/copilot/FloatingCopilotWidget';
 import { MerchantOnboardingModal } from './components/MerchantOnboardingModal';
 import { ThermalReceiptModal } from './components/ThermalReceiptModal';
 import { SupervisorPinModal } from './components/auth/SupervisorPinModal';
@@ -131,7 +130,13 @@ function AppContent() {
   }
 
   // 2. Public Marketing Portal (when route is '/' or user selected landing module while not on /app/*)
-  if (currentRoute === '/' || (activeModule === 'landing' && !currentRoute.startsWith('/app'))) {
+  if (
+    currentRoute === '/' ||
+    (activeModule === 'landing' &&
+      !currentRoute.startsWith('/app') &&
+      !currentRoute.startsWith('/pos') &&
+      currentRoute !== '/dashboard')
+  ) {
     return (
       <div className="min-h-screen bg-[#F7F7F5] text-[#09090B] flex flex-col antialiased relative">
         <LandingPage />
@@ -276,7 +281,7 @@ function AppContent() {
             {(activeModule === 'branches_hub' ||
               activeModule === 'business_profile' ||
               activeModule === 'business_wizard') && <BranchManagementHubScreen />}
-            {activeModule === 'shifts_hub' && <ShiftAssignmentScreen />}
+            {activeModule === 'shifts_hub' && <SalesAndShiftHistoryModule />}
             {activeModule === 'bank_accounts' && <MerchantBankAccountsScreen />}
             {activeModule === 'campaigns_hub' && <LoyaltyCampaignsScreen />}
             {activeModule === 'ai_sentinel' && <AIAutopilotWatchtowerScreen />}
@@ -307,9 +312,6 @@ function AppContent() {
           </>
         )}
       </MbiteOsAppShell>
-
-      {/* Floating Copilot AI Widget across all screens */}
-      <FloatingCopilotWidget />
 
       {/* Global Interactive Modals */}
       <MerchantOnboardingModal />

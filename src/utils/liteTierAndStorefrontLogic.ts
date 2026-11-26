@@ -4,6 +4,11 @@ import {
   formatDeviceSerialLines,
   formatPrescriptionReceiptLines,
 } from './mbiteUpgradesLogic';
+import {
+  buildReceiptCustomerDisplayRows,
+  formatReceiptCustomerBlockLines,
+  resolveOrderCustomerDetails,
+} from './receiptCustomerLogic';
 
 export const LITE_MAX_BRANCHES = 1;
 export const LITE_MAX_SKUS = 300;
@@ -120,6 +125,9 @@ export function formatDigitalReceiptWhatsAppText(ctx: DigitalReceiptContext): st
     ? [`------------------------------`, ...formatPrescriptionReceiptLines(order.prescription)]
     : [];
 
+  const customerDetails = resolveOrderCustomerDetails(order);
+  const customerLines = formatReceiptCustomerBlockLines(customerDetails);
+
   const lines = [
     `*${storeName.toUpperCase()} — OFFICIAL DIGITAL RECEIPT*`,
     `Outlet: ${branchName}`,
@@ -129,6 +137,8 @@ export function formatDigitalReceiptWhatsAppText(ctx: DigitalReceiptContext): st
       timeStyle: 'short',
     })}`,
     `Cashier: ${order.cashierName}`,
+    `------------------------------`,
+    ...customerLines,
     `------------------------------`,
     `*ITEMIZED PURCHASE:*`,
     itemLines,
@@ -187,10 +197,18 @@ export function generateDigitalReceiptHtmlEmail(
     })
     .join('');
 
+  const customerRowsHtml = buildReceiptCustomerDisplayRows(resolveOrderCustomerDetails(order))
+    .map(
+      (r) =>
+        `<div style="font-size:12px;margin:2px 0;"><strong>${r.label}:</strong> ${r.value}</div>`
+    )
+    .join('');
+
   const subject = `Receipt ${order.receiptNumber} from ${storeName} (${fmt(order.totalAmount)})`;
-  const htmlBody = `<div style="font-family:'Plus Jakarta Sans',sans-serif;max-width:480px;margin:0 auto;border:1px solid #E2E8F0;border-radius:12px;padding:20px;background:#FFFFFF;color:#0F172A;">
+  const htmlBody = `<div style="font-family:'Plus Jakarta Sans',sans-serif;max-width:480px;margin:0 auto;border:1px solid #E4E4E7;border-radius:12px;padding:20px;background:#FFFFFF;color:#09090B;">
     <h2 style="margin:0 0 4px;font-size:18px;">${storeName}</h2>
-    <p style="margin:0 0 12px;font-size:12px;color:#64748B;">${branchName} • Receipt ${order.receiptNumber}</p>
+    <p style="margin:0 0 12px;font-size:12px;color:#71717A;">${branchName} • Receipt ${order.receiptNumber}</p>
+    <div style="margin:0 0 12px;padding:10px;background:#F7F7F5;border:1px solid #E4E4E7;border-radius:8px;">${customerRowsHtml}</div>
     <table style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead>
         <tr style="border-bottom:2px solid #0F172A;text-align:left;">

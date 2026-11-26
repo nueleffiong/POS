@@ -32,12 +32,6 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
         section: 'point_of_sale',
       },
       {
-        id: 'shifts_hub',
-        label: 'Sales & Shift History',
-        route: '/app/dashboard/shifts',
-        section: 'point_of_sale',
-      },
-      {
         id: 'cashier',
         label: 'Held Carts',
         route: '/app/pos/queue',
@@ -88,7 +82,7 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
       },
       {
         id: 'owner',
-        label: 'Cash Drawer Audit',
+        label: 'Sales & Reports',
         route: '/app/dashboard',
         section: 'finance_ledger',
       },
@@ -112,7 +106,7 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
       },
       {
         id: 'hardware_hub',
-        label: 'Hardware & Receipt Settings',
+        label: 'Hardware & Receipts',
         route: '/app/dashboard/settings/hardware',
         section: 'workspace',
       },
@@ -161,7 +155,7 @@ export function getMbiteOsBreadcrumb(activeModule: ActiveModule, currentRoute?: 
     case 'cashier':
       return { section: 'Point of Sale', page: 'POS Register Terminal' };
     case 'shifts_hub':
-      return { section: 'Point of Sale', page: 'Sales & Shift History' };
+      return { section: 'Point of Sale', page: 'Sales & Shifts' };
     case 'inventory':
       return { section: 'Inventory & Catalog', page: 'Products & Stock' };
     case 'branches_hub':
@@ -175,13 +169,13 @@ export function getMbiteOsBreadcrumb(activeModule: ActiveModule, currentRoute?: 
     case 'bank_accounts':
       return { section: 'Finance & Ledger', page: 'Transfer Reconciliation' };
     case 'owner':
-      return { section: 'Finance & Ledger', page: 'Cash Drawer Audit & Analytics' };
+      return { section: 'Finance & Ledger', page: 'Sales & Reports' };
     case 'campaigns_hub':
       return { section: 'Workspace', page: 'Customers CRM & Loyalty' };
     case 'team_roles':
       return { section: 'Workspace', page: 'Staff & RBAC Roles' };
     case 'hardware_hub':
-      return { section: 'Workspace', page: 'Hardware & Receipt Settings' };
+      return { section: 'Workspace', page: 'Hardware & Receipts' };
     case 'regional_setup':
       return { section: 'Workspace', page: 'Regional Payment Rails' };
     case 'billing':

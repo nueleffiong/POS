@@ -20,6 +20,11 @@ test('MbiteOS sidebar navigation groups into 4 sections and enforces Cashier RBA
     ['POINT OF SALE', 'INVENTORY & CATALOG', 'FINANCE & LEDGER', 'WORKSPACE']
   );
 
+  const ownerLabels = ownerSections.flatMap((s) => s.items.map((i) => i.label));
+  assert.equal(ownerLabels.includes('Sales & Shifts'), false);
+  assert.ok(ownerLabels.includes('Sales & Reports'));
+  assert.ok(ownerLabels.includes('Hardware & Receipts'));
+
   const cashierSections = getMbiteOsSidebarSections({ role: 'cashier', isLiteTier: false });
   const cashierModuleIds = cashierSections.flatMap((s) => s.items.map((i) => i.id));
   assert.ok(cashierModuleIds.includes('cashier'));

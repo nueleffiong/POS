@@ -1,9 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Order, PharmacyPrescription } from '../types/paysync';
+import { Order, PharmacyPrescription, ReceiptCustomerDetails } from '../types/paysync';
 import {
   formatDeviceSerialLines,
   formatPrescriptionReceiptLines,
 } from '../utils/mbiteUpgradesLogic';
+import {
+  buildReceiptCustomerDisplayRows,
+  resolveOrderCustomerDetails,
+} from '../utils/receiptCustomerLogic';
 
 export type ThermalPaperWidth = '80mm' | '58mm';
 export type PrinterConnectionMode = 'webusb' | 'webbluetooth' | 'webserial' | 'system_print';
@@ -60,6 +64,7 @@ export interface EscPosReceiptPayload {
   paymentMethodLabel: string;
   rrn?: string;
   customerName?: string;
+  customerDetails?: ReceiptCustomerDetails;
   loyaltyPointsEarned?: number;
   customerLoyaltyBalanceAfter?: number;
   currencySymbol?: string;
@@ -232,6 +237,24 @@ export function buildEscPosReceiptBuffer(
   pushLine(formatTwoColumnReceiptLine('Receipt No:', payload.receiptNumber, lineWidth));
   pushLine(formatTwoColumnReceiptLine('Date/Time:', payload.dateTimeFormatted, lineWidth));
   pushLine(formatTwoColumnReceiptLine('Cashier:', payload.cashierName, lineWidth));
+  pushLine(dividerDash);
+
+  // 3B. Universal Customer / Bill To Details
+  const customerRows = buildReceiptCustomerDisplayRows(
+    payload.customerDetails || { fullName: payload.customerName || 'Walk-In Customer' }
+  );
+  pushCmd(ESC_POS_COMMANDS.BOLD_ON);
+  pushLine('CUSTOMER / BILL TO');
+  pushCmd(ESC_POS_COMMANDS.BOLD_OFF);
+  for (const row of customerRows) {
+    const combined = `${row.label}: ${row.value}`;
+    if (combined.length <= lineWidth) {
+      pushLine(combined);
+    } else {
+      pushLine(`${row.label}:`.slice(0, lineWidth));
+      pushLine(`  ${row.value}`.slice(0, lineWidth));
+    }
+  }
   pushLine(dividerDash);
 
   // Shift Bank Account & Terminal Details (Bold Header)
@@ -422,7 +445,8 @@ export function orderToEscPosPayload(
     totalAmount: order.totalAmount,
     paymentMethodLabel: order.paymentMethod.replace(/_/g, ' '),
     rrn: order.rrn,
-    customerName: order.customerName || 'Walk-In Retail Customer',
+    customerName: resolveOrderCustomerDetails(order).fullName,
+    customerDetails: resolveOrderCustomerDetails(order),
     loyaltyPointsEarned: order.loyaltyPointsEarned ?? 0,
     customerLoyaltyBalanceAfter: order.customerLoyaltyBalanceAfter ?? order.loyaltyPointsEarned ?? 0,
     currencySymbol: order.currency === 'USD' ? '$' : order.currency === 'KES' ? 'KSh ' : order.currency === 'GHS' ? 'GH₵ ' : 'NGN ',

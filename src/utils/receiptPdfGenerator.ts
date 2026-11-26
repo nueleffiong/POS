@@ -6,6 +6,10 @@ import {
   formatDeviceSerialLines,
   formatPrescriptionReceiptLines,
 } from './mbiteUpgradesLogic';
+import {
+  buildReceiptCustomerDisplayRows,
+  resolveOrderCustomerDetails,
+} from './receiptCustomerLogic';
 
 export interface ReceiptPdfContext {
   storeName: string;
@@ -167,6 +171,32 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   doc.text((order.orderType as any) === 'dine_in' ? 'DINE-IN' : (order.orderType as any) === 'delivery' ? 'DELIVERY' : 'RETAIL POS', col3, y + 20);
 
   y += 28;
+
+  // 3B. Universal Customer / Bill To Block
+  const customerDetails = resolveOrderCustomerDetails(order);
+  const customerRows = buildReceiptCustomerDisplayRows(customerDetails);
+  const custBoxHeight = Math.max(11, 5.5 + customerRows.length * 4);
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(leftMargin, y, contentWidth, custBoxHeight, 1.5, 1.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text('CUSTOMER / BILL TO:', leftMargin + 3, y + 4.5);
+
+  doc.setFontSize(7.5);
+  customerRows.forEach((row, idx) => {
+    const rowY = y + 8.5 + idx * 3.8;
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(82, 82, 91);
+    doc.text(`${row.label}:`, leftMargin + 3, rowY);
+    doc.setFont('helvetica', idx === 0 ? 'bold' : 'normal');
+    doc.setTextColor(9, 9, 11);
+    doc.text(row.value, leftMargin + 28, rowY, { maxWidth: contentWidth - 31 });
+  });
+
+  y += custBoxHeight + 4;
 
   // 4. Itemized Table using jspdf-autotable (includes IMEI / Serial lines beneath item name)
   const tableRows = order.items.map((item) => {
@@ -373,10 +403,17 @@ export function buildSecurePdfWhatsAppDispatchUrl(
     ? [`--------------------------------`, ...formatPrescriptionReceiptLines(order.prescription)]
     : [];
 
+  const customerDetails = resolveOrderCustomerDetails(order);
+  const customerSummaryLines = buildReceiptCustomerDisplayRows(customerDetails).map(
+    (r) => `${r.label}: ${r.value}`
+  );
+
   const messageLines = [
     `*${storeName.toUpperCase()} — OFFICIAL SECURE RECEIPT*`,
     `Receipt No: *#${order.receiptNumber}*`,
     `Reference ID: \`${digest.referenceId}\``,
+    `--------------------------------`,
+    ...customerSummaryLines,
     `--------------------------------`,
     `Total Paid: *${fmt(order.totalAmount)}*`,
     `Payment Method: ${order.paymentMethod.replace(/_/g, ' ').toUpperCase()}`,

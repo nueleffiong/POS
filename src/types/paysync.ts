@@ -7,9 +7,19 @@ export type BusinessVerticalType =
   | 'qsr_eatery'
   | 'general_retail';
 
+export type AnalyticsVerticalId =
+  | 'general_retail'
+  | 'phones_gadgets'
+  | 'pharmacy'
+  | 'fashion_beauty'
+  | 'supermarket_grocery';
+
 export type AppRoute =
   | '/'
   | '/landing'
+  | '/dashboard'
+  | '/pos/sales-shifts'
+  | '/pos/analytics'
   | '/login'
   | '/admin/login'
   | '/register'
@@ -158,9 +168,21 @@ export interface CustomerProfile {
   fullName: string;
   phoneNumber: string;
   email?: string;
+  address?: string;
+  companyOrTin?: string;
   loyaltyPointsBalance: number;
   totalSpend: number;
   createdAt?: string | number;
+}
+
+export interface ReceiptCustomerDetails {
+  customerId?: string;
+  fullName: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  companyOrTin?: string;
+  receiptNote?: string;
 }
 
 export type LoyaltyCampaignType = 'points_multiplier' | 'discount_tier' | 'gift_card';
@@ -388,6 +410,41 @@ export interface ShiftSession {
   notes?: string;
 }
 
+export interface CashierShiftPaymentTotals {
+  cash: number;
+  bankTransfer: number;
+  cardPos: number;
+  voucher: number;
+  split: number;
+}
+
+export interface CashierShift {
+  id: string;
+  shiftCode: string; // e.g. SHF-2026-014
+  cashierId: string;
+  cashierName: string;
+  registerName: string;
+  branchId?: string;
+  branchName?: string;
+  openedAt: number;
+  closedAt?: number;
+  status: 'open' | 'closed_z_locked';
+  openingFloat: number;
+  declaredCashCount?: number;
+  expectedCashTotal: number;
+  cashVariance?: number; // declared - expected
+  totalsByPayment: CashierShiftPaymentTotals;
+  grossSales: number;
+  discountsTotal: number;
+  refundsVoidsTotal: number;
+  taxCollected: number;
+  transactionCount: number;
+  unitsSoldCount: number;
+  zReportNumber?: number;
+  closedBy?: string;
+  closingNotes?: string;
+}
+
 export interface ShiftReport {
   id: string;
   cashierName: string;
@@ -568,6 +625,7 @@ export interface Order {
   customerId?: string;
   customerName?: string;
   customerPhone?: string;
+  customerDetails?: ReceiptCustomerDetails;
   loyaltyPointsEarned?: number;
   loyaltyPointsRedeemed?: number;
   loyaltyDiscountAmount?: number;
@@ -595,7 +653,19 @@ export interface Order {
   exchangeRateApplied?: number;
   foreignTenderChangeLocal?: number;
   prescription?: PharmacyPrescription;
+  // Sales, Shifts & Multi-Period Vertical Analytics attribution
+  shiftId?: string;
+  cashierId?: string;
+  channel?: 'mbite_pos' | 'mbite_storefront';
+  refundStatus?: 'completed' | 'voided' | 'refunded';
+  voidReason?: string;
+  voidedBy?: string;
+  voidedAt?: number;
+  discountTotal?: number;
+  isDiasporaGift?: boolean;
 }
+
+export type POSReceipt = Order;
 
 export interface VirtualAccount {
   id: string;

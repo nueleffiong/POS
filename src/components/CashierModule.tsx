@@ -1,7 +1,12 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
-import { BusinessVerticalType, PaymentMethod, Product } from '../types/paysync';
+import { BusinessVerticalType, CashierShift, PaymentMethod, Product } from '../types/paysync';
 import { formatNaira } from '../utils/reconciliation';
+import {
+  aggregateShiftItemsSold,
+  exportShiftItemsCsv,
+  exportShiftZReportPdf,
+} from '../utils/salesShiftAnalyticsLogic';
 import { matchProductByBarcode, playScannerBeep } from '../utils/barcodeLogic';
 import {
   BUSINESS_VERTICAL_CONFIGS,
@@ -18,6 +23,13 @@ import {
   validateDeviceUnitForSale,
   validatePharmacyPrescription,
 } from '../utils/mbiteUpgradesLogic';
+import {
+  DEFAULT_WALK_IN_CUSTOMER_NAME,
+  customerProfileToReceiptDetails,
+  isCustomReceiptCustomer,
+  matchCrmCustomersForPos,
+  normalizeReceiptCustomerDetails,
+} from '../utils/receiptCustomerLogic';
 import {
   Search,
   Barcode,
@@ -45,6 +57,8 @@ import {
   Globe,
   FileText,
   Smartphone,
+  User,
+  Pencil,
 } from 'lucide-react';
 import { calculateShiftDiscrepancy } from '../utils/rbacLogic';
 import { useUniversalScanner, playHardwareScannerBeep } from '../services/barcodeScannerEngine';
@@ -106,6 +120,9 @@ export const CashierModule: React.FC = () => {
     customers,
     selectedPosCustomer,
     setSelectedPosCustomer,
+    activeReceiptCustomer,
+    setActiveReceiptCustomer,
+    resetActiveReceiptCustomer,
     registerOrLookupCustomer,
     giftCards,
     lastMultichannelNotification,
@@ -120,6 +137,11 @@ export const CashierModule: React.FC = () => {
     setIsQueueDrawerOpen,
     activeCurrency,
     exchangeRates,
+    orders,
+    currentTenant,
+    activeCashierShift,
+    openCashierShift,
+    closeCashierShiftBlind,
   } = usePaySync();
 
   // Offline-First IndexedDB Vault & Outbox Queue Hook
@@ -152,7 +174,7 @@ export const CashierModule: React.FC = () => {
     return () => window.clearInterval(interval);
   }, [activeBranchId, products, activeShiftSession, registeredBankAccounts, customers, isOffline]);
 
-  // POS Customer Lookup, Loyalty Points Redemption & Gift Card State
+  // POS Customer Details for Receipt, Loyalty Points Redemption & Gift Card State
   const [customerPhoneSearch, setCustomerPhoneSearch] = useState<string>('');
   const [redeemLoyaltyPoints, setRedeemLoyaltyPoints] = useState<boolean>(false);
   const [giftCardCodeInput, setGiftCardCodeInput] = useState<string>('');
@@ -160,6 +182,94 @@ export const CashierModule: React.FC = () => {
     'cash' | 'bank_transfer' | 'moniepoint_pos' | 'split'
   >('cash');
   const [showCrmAndFxExtras, setShowCrmAndFxExtras] = useState<boolean>(false);
+  const [isCustomerPanelOpen, setIsCustomerPanelOpen] = useState<boolean>(false);
+  const [customerCrmQuery, setCustomerCrmQuery] = useState<string>('');
+  const [saveCustomerToCrm, setSaveCustomerToCrm] = useState<boolean>(true);
+  const [customerDraft, setCustomerDraft] = useState<{
+    customerId?: string;
+    fullName: string;
+    phone: string;
+    email: string;
+    companyOrTin: string;
+    address: string;
+    receiptNote: string;
+  }>({
+    fullName: '',
+    phone: '',
+    email: '',
+    companyOrTin: '',
+    address: '',
+    receiptNote: '',
+  });
+
+  const openCustomerDetailsPanel = () => {
+    const current = normalizeReceiptCustomerDetails(activeReceiptCustomer);
+    setCustomerDraft({
+      customerId: current.customerId,
+      fullName: current.fullName === DEFAULT_WALK_IN_CUSTOMER_NAME ? '' : current.fullName,
+      phone: current.phone || '',
+      email: current.email || '',
+      companyOrTin: current.companyOrTin || '',
+      address: current.address || '',
+      receiptNote: current.receiptNote || '',
+    });
+    setCustomerCrmQuery('');
+    setIsCustomerPanelOpen(true);
+  };
+
+  const crmMatchesForReceipt = useMemo(
+    () => matchCrmCustomersForPos(customers, customerCrmQuery, 5),
+    [customers, customerCrmQuery]
+  );
+
+  const handleApplyCustomerDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = normalizeReceiptCustomerDetails({
+      customerId: customerDraft.customerId,
+      fullName: customerDraft.fullName,
+      phone: customerDraft.phone,
+      email: customerDraft.email,
+      companyOrTin: customerDraft.companyOrTin,
+      address: customerDraft.address,
+      receiptNote: customerDraft.receiptNote,
+    });
+
+    let linkedCustomerId = normalized.customerId;
+    if (
+      saveCustomerToCrm &&
+      normalized.fullName !== DEFAULT_WALK_IN_CUSTOMER_NAME &&
+      normalized.phone
+    ) {
+      const saved = await registerOrLookupCustomer({
+        fullName: normalized.fullName,
+        phoneNumber: normalized.phone,
+        email: normalized.email,
+        address: normalized.address,
+        companyOrTin: normalized.companyOrTin,
+      });
+      linkedCustomerId = saved.id;
+    }
+
+    setActiveReceiptCustomer({
+      ...normalized,
+      customerId: linkedCustomerId,
+    });
+    setIsCustomerPanelOpen(false);
+  };
+
+  const handleResetWalkInCustomer = () => {
+    setSelectedPosCustomer(null);
+    resetActiveReceiptCustomer();
+    setCustomerDraft({
+      fullName: '',
+      phone: '',
+      email: '',
+      companyOrTin: '',
+      address: '',
+      receiptNote: '',
+    });
+    setIsCustomerPanelOpen(false);
+  };
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -191,19 +301,28 @@ export const CashierModule: React.FC = () => {
   } = useThermalPrinter();
 
   const [isShiftInitModalOpen, setIsShiftInitModalOpen] = useState(
-    () => !activeShiftSession || activeShiftSession.status !== 'active'
+    () => !activeCashierShift && (!activeShiftSession || activeShiftSession.status !== 'active')
   );
-  const [shiftFloatInput, setShiftFloatInput] = useState('10000');
+  const [shiftFloatInput, setShiftFloatInput] = useState('15000');
+  const [isXReportModalOpen, setIsXReportModalOpen] = useState(false);
   const [isCloseShiftModalOpen, setIsCloseShiftModalOpen] = useState(false);
   const [closeCountedCash, setCloseCountedCash] = useState('');
   const [closeNotes, setCloseNotes] = useState('');
+  const [closeShiftError, setCloseShiftError] = useState<string | null>(null);
+  const [closedZReportResult, setClosedZReportResult] = useState<CashierShift | null>(null);
   const [isLogoutPromptOpen, setIsLogoutPromptOpen] = useState(false);
 
+  const liveShiftItemsSold = useMemo(() => {
+    const targetShift = closedZReportResult || activeCashierShift;
+    if (!targetShift) return [];
+    return aggregateShiftItemsSold(targetShift.id, [...orders, ...offlineQueue]);
+  }, [activeCashierShift, closedZReportResult, orders, offlineQueue]);
+
   useEffect(() => {
-    if (!activeShiftSession || activeShiftSession.status !== 'active') {
+    if (!activeCashierShift && (!activeShiftSession || activeShiftSession.status !== 'active')) {
       setIsShiftInitModalOpen(true);
     }
-  }, [activeShiftSession]);
+  }, [activeCashierShift, activeShiftSession]);
 
   // Pharmacy Prescription (Rx) collapsible panel state
   const [rxPanelOpen, setRxPanelOpen] = useState(false);
@@ -479,7 +598,7 @@ export const CashierModule: React.FC = () => {
 
   const handleCompletePosSale = async () => {
     if (cart.length === 0) return;
-    if (!activeShiftSession || activeShiftSession.status !== 'active') {
+    if (!activeCashierShift) {
       setIsShiftInitModalOpen(true);
       return;
     }
@@ -509,20 +628,29 @@ export const CashierModule: React.FC = () => {
       {/* Compact Tactile Hardware & Active Shift Telemetry Ribbon */}
       <div className="bg-white border-b border-[#E4E4E7] px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7]">
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                activeShiftSession?.status === 'active' ? 'bg-[#10B981]' : 'bg-[#E11D48]'
-              }`}
-            />
-            <span className="font-mono text-[10px] font-bold uppercase text-[#09090B]">
-              {activeShiftSession?.status === 'active'
-                ? `SHIFT ACTIVE · ${activeShiftSession.cashierName}`
-                : 'TILL LOCKED'}
-            </span>
-          </div>
+          {activeCashierShift ? (
+            <div
+              data-testid="active-shift-pill"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#10B981]/[0.08] border border-[#10B981]/30"
+            >
+              <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
+              <span className="text-xs font-semibold text-[#09090B] tabular-nums">
+                On Shift: {activeCashierShift.cashierName} •{' '}
+                <strong className="font-mono">{formatAmount(activeCashierShift.grossSales)} Sold</strong>
+              </span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsShiftInitModalOpen(true)}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-[#E11D48] text-xs font-semibold cursor-pointer"
+            >
+              <span className="w-2 h-2 rounded-full bg-[#E11D48]" />
+              <span>Not on shift — Start Shift</span>
+            </button>
+          )}
 
-          <span className="hidden xl:inline-flex items-center gap-1.5 font-mono text-[10px] text-zinc-500 px-2.5 py-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7]">
+          <span className="hidden xl:inline-flex items-center gap-1.5 font-mono text-[10px] text-zinc-500 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7]">
             <span>VAULT:</span>
             <strong className="text-[#09090B]">
               {activeShiftSession?.assignedBankName || registeredBankAccounts[0]?.bankName || 'Moniepoint MFB'} ·{' '}
@@ -535,23 +663,23 @@ export const CashierModule: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#10B981]/[0.08] border border-[#10B981]/25 text-[#10B981] font-mono text-[10px] font-bold uppercase hover:bg-[#10B981]/15 transition cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 font-mono text-[10px] font-bold uppercase hover:text-[#09090B] transition cursor-pointer"
           >
-            <Barcode className="w-3 h-3" />
+            <Barcode className="w-3 h-3 text-[#10B981]" />
             <span>SCANNER READY</span>
           </button>
 
           <button
             type="button"
             onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
-            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600 hover:text-[#09090B] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
+            className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600 hover:text-[#09090B] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
           >
             <Printer className="w-3 h-3 text-[#2563EB]" />
             <span>{printerConfig.paperWidth} THERMAL</span>
           </button>
 
           {universalLastScan && (
-            <span className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10px] text-zinc-600">
+            <span className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10px] text-zinc-600">
               LAST: <strong className="text-[#09090B]">{universalLastScan.code}</strong>
             </span>
           )}
@@ -562,17 +690,17 @@ export const CashierModule: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsQueueDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#2563EB]/[0.08] hover:bg-[#2563EB]/15 border border-[#2563EB]/25 text-[#2563EB] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2563EB]/[0.08] hover:bg-[#2563EB]/15 border border-[#2563EB]/25 text-[#2563EB] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
           >
             <Clock className="w-3 h-3" />
-            <span>HELD QUEUE ({parkedOrders.length})</span>
+            <span>HELD ({parkedOrders.length})</span>
           </button>
 
           {/* Local Offline Vault Button */}
           <button
             type="button"
             onClick={() => setIsOutboxDrawerOpen(true)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-mono text-[10px] font-bold uppercase transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-mono text-[10px] font-bold uppercase transition cursor-pointer ${
               isOffline || vaultHealth.pendingOutboxCount > 0
                 ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/30 text-[#E11D48]'
                 : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
@@ -584,7 +712,7 @@ export const CashierModule: React.FC = () => {
                 ? `OUTBOX (${vaultHealth.pendingOutboxCount})`
                 : isOffline
                 ? 'LOCAL VAULT'
-                : 'VAULT SYNCED'}
+                : 'SYNCED'}
             </span>
           </button>
 
@@ -596,36 +724,47 @@ export const CashierModule: React.FC = () => {
               setBarcodeFeedback(`✓ ${res.message}`);
               setTimeout(() => setBarcodeFeedback(null), 3500);
             }}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 font-mono text-[10px] font-bold uppercase transition cursor-pointer"
+            className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 font-mono text-[10px] font-bold uppercase transition cursor-pointer"
             title="Send RJ11 Cash Drawer Kick Pulse"
           >
             <Zap className="w-3 h-3 text-[#2563EB]" />
             <span>KICK DRAWER</span>
           </button>
 
-          {/* Shift Open/Close Action */}
-          {activeShiftSession && activeShiftSession.status === 'active' ? (
-            <button
-              type="button"
-              onClick={() => {
-                const expected = activeShiftSession.startingFloat + activeShiftSession.totalCashSales;
-                setCloseCountedCash(expected.toString());
-                setCloseNotes('');
-                setIsCloseShiftModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-[11px] font-semibold transition cursor-pointer"
-            >
-              <Coins className="w-3 h-3 text-[#10B981]" />
-              <span>End Shift</span>
-            </button>
+          {/* Simple Shift Controls: Check Shift & End Shift */}
+          {activeCashierShift ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsXReportModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] text-xs font-semibold transition cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Check Shift</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCloseCountedCash('');
+                  setCloseNotes('');
+                  setCloseShiftError(null);
+                  setClosedZReportResult(null);
+                  setIsCloseShiftModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
+              >
+                <Coins className="w-3.5 h-3.5 text-[#10B981]" />
+                <span>End Shift</span>
+              </button>
+            </>
           ) : (
             <button
               type="button"
               onClick={() => setIsShiftInitModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#2563EB] hover:bg-blue-700 text-white text-[11px] font-semibold transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
             >
-              <Lock className="w-3 h-3" />
-              <span>Open Shift Float</span>
+              <Lock className="w-3.5 h-3.5 text-[#10B981]" />
+              <span>Start Shift</span>
             </button>
           )}
         </div>
@@ -917,7 +1056,7 @@ export const CashierModule: React.FC = () => {
             </div>
           </div>
 
-          {/* Order Mode + CRM Customer Attachment Pill */}
+          {/* Order Mode + Universal Customer Details for Receipt + Loyalty/FX */}
           <div className="px-5 py-2.5 border-b border-[#E4E4E7] bg-[#F7F7F5]/60 space-y-2 shrink-0">
             <div className="flex items-center justify-between gap-2">
               {/* Order Type Segmented Control */}
@@ -947,28 +1086,309 @@ export const CashierModule: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowCrmAndFxExtras((v) => !v)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
-                  selectedPosCustomer || showCrmAndFxExtras
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                  redeemLoyaltyPoints || giftCardCodeInput || selectedForeignTender !== 'LOCAL' || showCrmAndFxExtras
                     ? 'bg-[#2563EB]/[0.08] border-[#2563EB]/30 text-[#2563EB]'
                     : 'bg-white border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
                 }`}
               >
-                {selectedPosCustomer ? `CRM: ${selectedPosCustomer.fullName}` : '+ Customer / FX'}
+                Loyalty / FX
               </button>
             </div>
+
+            {/* Universal Customer Details for Receipt Bar */}
+            {(() => {
+              const hasCustomCustomer = isCustomReceiptCustomer(activeReceiptCustomer);
+              return (
+                <div
+                  data-testid="pos-customer-details-bar"
+                  className={`rounded-xl border px-3 py-2 transition ${
+                    hasCustomCustomer
+                      ? 'bg-white border-[#2563EB]/35'
+                      : 'bg-white border-[#E4E4E7]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex items-start gap-2">
+                      <div
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                          hasCustomCustomer
+                            ? 'bg-[#2563EB]/[0.1] text-[#2563EB]'
+                            : 'bg-[#F7F7F5] text-zinc-500 border border-[#E4E4E7]'
+                        }`}
+                      >
+                        <User className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                            Receipt Customer:
+                          </span>
+                          <span
+                            data-testid="pos-customer-summary-name"
+                            className="text-xs font-bold text-[#09090B] truncate"
+                          >
+                            {activeReceiptCustomer.fullName}
+                          </span>
+                        </div>
+                        {hasCustomCustomer ? (
+                          <div className="text-[10.5px] text-zinc-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            {activeReceiptCustomer.phone && (
+                              <span className="font-mono text-[#09090B]">
+                                {activeReceiptCustomer.phone}
+                              </span>
+                            )}
+                            {activeReceiptCustomer.companyOrTin && (
+                              <span className="text-[#2563EB] font-medium truncate max-w-[200px]">
+                                {activeReceiptCustomer.companyOrTin}
+                              </span>
+                            )}
+                            {activeReceiptCustomer.receiptNote && (
+                              <span className="text-zinc-500 truncate max-w-[210px]">
+                                Note: {activeReceiptCustomer.receiptNote}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-[10.5px] text-zinc-500 mt-0.5">
+                            1-tap walk-in checkout ready, or attach name, TIN, phone &amp; note.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="pos-customer-details-trigger"
+                        onClick={() =>
+                          isCustomerPanelOpen
+                            ? setIsCustomerPanelOpen(false)
+                            : openCustomerDetailsPanel()
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>{hasCustomCustomer ? 'Edit' : '+ Add Details'}</span>
+                      </button>
+                      {hasCustomCustomer && (
+                        <button
+                          type="button"
+                          data-testid="pos-customer-reset-btn"
+                          onClick={handleResetWalkInCustomer}
+                          className="px-2 py-1 rounded-lg bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-zinc-600 hover:text-[#09090B] text-[11px] font-semibold cursor-pointer transition"
+                          title="Reset to Walk-In Customer"
+                        >
+                          Walk-In
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Collapsible Universal Customer Details Form */}
+                  {isCustomerPanelOpen && (
+                    <form
+                      data-testid="pos-customer-details-panel"
+                      onSubmit={handleApplyCustomerDetails}
+                      className="mt-2.5 pt-2.5 border-t border-[#E4E4E7] space-y-2.5 text-xs"
+                    >
+                      {/* Fast CRM Directory Search */}
+                      <div className="space-y-1.5">
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            data-testid="pos-customer-crm-search"
+                            placeholder="Search saved customers by name, phone, or company..."
+                            value={customerCrmQuery}
+                            onChange={(e) => setCustomerCrmQuery(e.target.value)}
+                            className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-[#E4E4E7] rounded-lg bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none"
+                          />
+                        </div>
+                        {customerCrmQuery.trim() && crmMatchesForReceipt.length > 0 && (
+                          <div className="rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] divide-y divide-[#E4E4E7] max-h-28 overflow-y-auto">
+                            {crmMatchesForReceipt.map((c) => (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() => {
+                                  const details = customerProfileToReceiptDetails(c);
+                                  setSelectedPosCustomer(c);
+                                  setCustomerDraft({
+                                    customerId: c.id,
+                                    fullName: details.fullName,
+                                    phone: details.phone || '',
+                                    email: details.email || '',
+                                    companyOrTin: details.companyOrTin || '',
+                                    address: details.address || '',
+                                    receiptNote: customerDraft.receiptNote,
+                                  });
+                                  setCustomerCrmQuery('');
+                                }}
+                                className="w-full px-2.5 py-1.5 text-left hover:bg-white flex items-center justify-between gap-2 cursor-pointer"
+                              >
+                                <span className="font-semibold text-[#09090B] truncate">
+                                  {c.fullName}
+                                </span>
+                                <span className="font-mono text-[10.5px] text-zinc-500 shrink-0">
+                                  {c.phoneNumber}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-zinc-500 mb-0.5">
+                            Customer Name
+                          </label>
+                          <input
+                            type="text"
+                            data-testid="pos-customer-name-input"
+                            placeholder="e.g. Adaeze Nwosu"
+                            value={customerDraft.fullName}
+                            onChange={(e) =>
+                              setCustomerDraft((d) => ({ ...d, fullName: e.target.value }))
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs border border-[#E4E4E7] rounded-lg bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-zinc-500 mb-0.5">
+                            Phone / WhatsApp
+                          </label>
+                          <input
+                            type="tel"
+                            data-testid="pos-customer-phone-input"
+                            placeholder="e.g. 08094455667"
+                            value={customerDraft.phone}
+                            onChange={(e) =>
+                              setCustomerDraft((d) => ({ ...d, phone: e.target.value }))
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs font-mono border border-[#E4E4E7] rounded-lg bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-zinc-500 mb-0.5">
+                            Email (Optional)
+                          </label>
+                          <input
+                            type="email"
+                            data-testid="pos-customer-email-input"
+                            placeholder="name@company.com"
+                            value={customerDraft.email}
+                            onChange={(e) =>
+                              setCustomerDraft((d) => ({ ...d, email: e.target.value }))
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs border border-[#E4E4E7] rounded-lg bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-zinc-500 mb-0.5">
+                            Company Name / TIN (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            data-testid="pos-customer-company-input"
+                            placeholder="e.g. Apex Ltd · TIN 1094821"
+                            value={customerDraft.companyOrTin}
+                            onChange={(e) =>
+                              setCustomerDraft((d) => ({ ...d, companyOrTin: e.target.value }))
+                            }
+                            className="w-full px-2.5 py-1.5 text-xs border border-[#E4E4E7] rounded-lg bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-zinc-500 mb-0.5">
+                          Billing / Delivery Address (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          data-testid="pos-customer-address-input"
+                          placeholder="e.g. 12 Admiralty Way, Lekki Phase 1"
+                          value={customerDraft.address}
+                          onChange={(e) =>
+                            setCustomerDraft((d) => ({ ...d, address: e.target.value }))
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs border border-[#E4E4E7] rounded-lg bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-zinc-500 mb-0.5">
+                          Receipt Note (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          data-testid="pos-customer-note-input"
+                          placeholder="e.g. PO #402, 6-Month Warranty, Picked up by driver"
+                          value={customerDraft.receiptNote}
+                          onChange={(e) =>
+                            setCustomerDraft((d) => ({ ...d, receiptNote: e.target.value }))
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs border border-[#E4E4E7] rounded-lg bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={saveCustomerToCrm}
+                            onChange={(e) => setSaveCustomerToCrm(e.target.checked)}
+                            className="rounded border-zinc-300 cursor-pointer"
+                          />
+                          <span>Save to CRM</span>
+                        </label>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setIsCustomerPanelOpen(false)}
+                            className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-600 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            data-testid="pos-customer-apply-btn"
+                            className="px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Apply to Receipt
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              );
+            })()}
 
             {showCrmAndFxExtras && (
               <div className="p-3 rounded-xl bg-white border border-[#E4E4E7] space-y-2.5 text-xs">
                 <select
-                  aria-label="Attach CRM customer"
+                  aria-label="Attach CRM loyalty customer"
                   value={selectedPosCustomer?.id || ''}
                   onChange={(e) => {
                     const found = customers.find((c) => c.id === e.target.value) || null;
                     setSelectedPosCustomer(found);
+                    if (found) {
+                      setActiveReceiptCustomer({
+                        ...customerProfileToReceiptDetails(found),
+                        receiptNote: activeReceiptCustomer.receiptNote,
+                      });
+                    }
                   }}
                   className="w-full text-xs font-medium border border-[#E4E4E7] rounded-lg px-2.5 py-1.5 bg-[#F7F7F5]"
                 >
-                  <option value="">Walk-in Customer (No Loyalty Tag)</option>
+                  <option value="">Walk-In Customer (No Loyalty Tag)</option>
                   {customers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.fullName} · {c.phoneNumber} ({c.loyaltyPointsBalance} pts)
@@ -979,19 +1399,20 @@ export const CashierModule: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <input
                     type="text"
-                    placeholder="Tag phone (0803...)"
+                    placeholder="Quick tag phone (0803...)"
                     value={customerPhoneSearch}
                     onChange={(e) => setCustomerPhoneSearch(e.target.value)}
                     className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-[#E4E4E7] rounded-lg bg-[#F7F7F5]"
                   />
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       if (!customerPhoneSearch.trim()) return;
-                      registerOrLookupCustomer({
+                      const tagged = await registerOrLookupCustomer({
                         fullName: `VIP (${customerPhoneSearch.slice(-4)})`,
                         phoneNumber: customerPhoneSearch.trim(),
                       });
+                      setActiveReceiptCustomer(customerProfileToReceiptDetails(tagged));
                       setCustomerPhoneSearch('');
                     }}
                     className="px-2.5 py-1.5 rounded-lg bg-[#09090B] text-white text-[11px] font-semibold cursor-pointer"
@@ -1758,85 +2179,79 @@ export const CashierModule: React.FC = () => {
         mode="imei"
       />
 
-      {/* Shift Float Initialization Modal */}
+      {/* Start Shift Modal (One Simple Question) */}
       {isShiftInitModalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#09090B]/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-[#E4E4E7] space-y-4">
-            <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#10B981]/[0.1] border border-[#10B981]/30 text-[#10B981] flex items-center justify-center">
-                  <Coins className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-[#09090B] text-sm">Initialize Cash Drawer Float</h3>
-                  <p className="font-mono text-[10px] uppercase text-zinc-500">
-                    TILL OPENING DECLARATION
-                  </p>
-                </div>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Start Shift"
+          className="fixed inset-0 z-50 bg-[#09090B]/45 flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#E4E4E7] space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-[#09090B]">Start Shift</h3>
+                <p className="text-xs text-zinc-500 mt-1">
+                  {currentUser?.name || 'Blessing Okon'} · {activeBranch.name}
+                </p>
               </div>
               <button
                 type="button"
+                aria-label="Close Start Shift modal"
                 onClick={() => setIsShiftInitModalOpen(false)}
-                className="text-zinc-400 hover:text-[#09090B] cursor-pointer"
+                className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="bg-[#F7F7F5] p-3.5 rounded-xl border border-[#E4E4E7] text-xs space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-zinc-500">Cashier:</span>
-                <strong className="text-[#09090B]">{currentUser?.name || 'Blessing Okon'}</strong>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500">Branch:</span>
-                <strong className="text-[#09090B]">{activeBranch.name}</strong>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-700 mb-1">
-                Declared Starting Cash Float (₦) *
+            <div className="space-y-3">
+              <label
+                htmlFor="opening-float-input"
+                className="block text-sm font-semibold text-[#09090B]"
+              >
+                How much starting cash is in your drawer?
               </label>
               <input
+                id="opening-float-input"
                 type="number"
                 min={0}
-                max={500000}
+                max={2000000}
                 value={shiftFloatInput}
                 onChange={(e) => setShiftFloatInput(e.target.value)}
-                className="w-full font-mono text-xl font-bold px-3 py-2 border border-[#E4E4E7] bg-[#F7F7F5] rounded-xl focus:bg-white focus:outline-none focus:border-[#09090B]"
+                className="w-full font-mono text-2xl font-bold px-4 py-3 border border-[#E4E4E7] bg-[#F7F7F5] rounded-xl focus:bg-white focus:outline-none focus:border-[#09090B] tabular-nums"
               />
+              <div className="grid grid-cols-4 gap-2 text-xs">
+                {['5000', '10000', '15000', '25000'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setShiftFloatInput(preset)}
+                    className={`py-2 px-2 rounded-lg border font-mono font-semibold transition cursor-pointer ${
+                      shiftFloatInput === preset
+                        ? 'border-[#09090B] bg-[#09090B] text-white'
+                        : 'border-[#E4E4E7] bg-[#F7F7F5] text-zinc-700 hover:bg-zinc-200/70'
+                    }`}
+                  >
+                    ₦{Number(preset).toLocaleString()}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="grid grid-cols-4 gap-2 text-xs">
-              {['5000', '10000', '20000', '50000'].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setShiftFloatInput(preset)}
-                  className={`py-1.5 px-2 rounded-lg border font-mono font-semibold transition cursor-pointer ${
-                    shiftFloatInput === preset
-                      ? 'border-[#09090B] bg-[#09090B] text-white'
-                      : 'border-[#E4E4E7] bg-[#F7F7F5] text-zinc-700'
-                  }`}
-                >
-                  ₦{Number(preset).toLocaleString()}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E4E4E7]">
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E4E4E7]">
               <button
                 type="button"
                 onClick={() => setIsShiftInitModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:bg-[#F7F7F5] rounded-xl cursor-pointer"
+                className="px-4 py-2.5 text-xs font-semibold text-zinc-600 hover:bg-[#F7F7F5] rounded-xl cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  const floatAmount = Number(shiftFloatInput) || 0;
+                  const floatAmount = Math.max(0, Number(shiftFloatInput) || 0);
+                  openCashierShift(floatAmount, 'Checkout Counter #01');
                   startCashierShift({
                     startingFloat: floatAmount,
                     counterName: 'Checkout Counter #01',
@@ -1844,188 +2259,418 @@ export const CashierModule: React.FC = () => {
                   });
                   setIsShiftInitModalOpen(false);
                 }}
-                className="px-5 py-2 text-xs font-bold bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl transition cursor-pointer tactile-btn-shadow"
+                className="px-5 py-2.5 text-xs font-bold bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl transition cursor-pointer tactile-btn-shadow"
               >
-                Open Till &amp; Start Shift
+                Start My Shift
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Shift Closing & Cash Drawer Reconciliation Slide-Over Drawer */}
-      {isCloseShiftModalOpen && activeShiftSession && (
+      {/* Check Shift Total Modal (Plain-English Live Summary) */}
+      {isXReportModalOpen && activeCashierShift && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="End Shift and Reconcile Drawer"
-          className="fixed inset-0 z-50 bg-[#09090B]/50 backdrop-blur-[2px] flex justify-end"
+          aria-label="Check Shift Total"
+          className="fixed inset-0 z-50 bg-[#09090B]/45 flex items-center justify-center p-4"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setIsCloseShiftModalOpen(false);
+            if (e.target === e.currentTarget) setIsXReportModalOpen(false);
           }}
         >
-          <aside className="w-full max-w-md h-full bg-white border-l border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
-            <div className="p-5 border-b border-[#E4E4E7] flex items-center justify-between">
+          <div className="w-full max-w-lg max-h-[90vh] bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="p-6 border-b border-[#E4E4E7] flex items-start justify-between gap-3">
               <div>
-                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
-                  SHIFT RECONCILIATION
-                </span>
-                <h3 className="font-bold text-[#09090B] text-base tracking-tight">
-                  End Shift &amp; Close Drawer
-                </h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-lg font-bold text-[#09090B]">Check Shift Total</h3>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#10B981]">
+                    <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                    On Shift Now
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-500 mt-1">
+                  {activeCashierShift.cashierName} · {activeCashierShift.registerName}
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setIsCloseShiftModalOpen(false)}
+                aria-label="Close Check Shift modal"
+                onClick={() => setIsXReportModalOpen(false)}
                 className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {(() => {
-              const expectedCash = activeShiftSession.startingFloat + activeShiftSession.totalCashSales;
-              const counted = Number(closeCountedCash) || 0;
-              const { discrepancyType, formattedVariance, isFlaggedAuditRequired } =
-                calculateShiftDiscrepancy(expectedCash, counted);
-
-              return (
-                <div className="p-5 flex-1 overflow-y-auto space-y-4 text-xs">
-                  <div className="bg-[#F7F7F5] p-4 rounded-2xl border border-[#E4E4E7] space-y-2 font-mono">
-                    <div className="flex justify-between">
-                      <span className="text-zinc-500">CASHIER</span>
-                      <strong className="text-[#09090B]">{activeShiftSession.cashierName}</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-zinc-500">OPENING FLOAT</span>
-                      <strong className="text-[#09090B]">
-                        ₦{activeShiftSession.startingFloat.toLocaleString()}
-                      </strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-zinc-500">SHIFT CASH SALES</span>
-                      <strong className="text-[#10B981]">
-                        +₦{activeShiftSession.totalCashSales.toLocaleString()}
-                      </strong>
-                    </div>
-                    <div className="flex justify-between border-t border-[#E4E4E7] pt-2 text-sm">
-                      <span className="text-[#09090B] font-bold">EXPECTED IN TILL</span>
-                      <span className="text-[#09090B] font-extrabold">
-                        ₦{expectedCash.toLocaleString()}
-                      </span>
-                    </div>
+            <div className="p-6 flex-1 overflow-y-auto space-y-5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
+                  <div className="text-zinc-500 font-medium">Total Sold So Far</div>
+                  <div className="font-mono text-xl font-extrabold text-[#09090B] tabular-nums mt-1">
+                    {formatAmount(activeCashierShift.grossSales)}
                   </div>
-
-                  <div>
-                    <label className="block font-semibold text-zinc-700 mb-1">
-                      Counted Physical Cash in Drawer (₦) *
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={closeCountedCash}
-                      onChange={(e) => setCloseCountedCash(e.target.value)}
-                      className="w-full font-mono text-xl font-bold px-3 py-2 border border-[#E4E4E7] bg-[#F7F7F5] rounded-xl focus:bg-white focus:outline-none"
-                    />
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    {activeCashierShift.transactionCount} sales •{' '}
+                    {activeCashierShift.unitsSoldCount} items
                   </div>
+                </div>
+                <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
+                  <div className="text-zinc-500 font-medium">Expected Cash in Drawer</div>
+                  <div className="font-mono text-xl font-extrabold text-[#09090B] tabular-nums mt-1">
+                    {formatAmount(activeCashierShift.expectedCashTotal)}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    Starting Cash {formatAmount(activeCashierShift.openingFloat)} + Cash{' '}
+                    {formatAmount(activeCashierShift.totalsByPayment.cash)}
+                  </div>
+                </div>
+              </div>
 
-                  <div
-                    className={`p-3 rounded-xl border flex items-center justify-between font-mono font-bold ${
-                      discrepancyType === 'balanced'
-                        ? 'bg-[#10B981]/[0.08] border-[#10B981]/30 text-[#10B981]'
-                        : discrepancyType === 'shortage'
-                        ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/30 text-[#E11D48]'
-                        : 'bg-[#2563EB]/[0.08] border-[#2563EB]/30 text-[#2563EB]'
-                    }`}
+              <div className="rounded-xl border border-[#E4E4E7] divide-y divide-[#E4E4E7]">
+                <div className="px-4 py-2.5 bg-[#F7F7F5] font-semibold text-zinc-600">
+                  How Customers Paid This Shift
+                </div>
+                <div className="px-4 py-2.5 flex justify-between">
+                  <span className="text-zinc-600">Cash</span>
+                  <strong className="font-mono text-[#09090B] tabular-nums">
+                    {formatAmount(activeCashierShift.totalsByPayment.cash)}
+                  </strong>
+                </div>
+                <div className="px-4 py-2.5 flex justify-between">
+                  <span className="text-zinc-600">Bank Transfer</span>
+                  <strong className="font-mono text-[#2563EB] tabular-nums">
+                    {formatAmount(activeCashierShift.totalsByPayment.bankTransfer)}
+                  </strong>
+                </div>
+                <div className="px-4 py-2.5 flex justify-between">
+                  <span className="text-zinc-600">Card / POS</span>
+                  <strong className="font-mono text-[#09090B] tabular-nums">
+                    {formatAmount(activeCashierShift.totalsByPayment.cardPos)}
+                  </strong>
+                </div>
+                {activeCashierShift.refundsVoidsTotal > 0 && (
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-zinc-600">Refunds &amp; Cancelled Sales</span>
+                    <strong className="font-mono text-[#E11D48] tabular-nums">
+                      -{formatAmount(activeCashierShift.refundsVoidsTotal)}
+                    </strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-semibold text-[#09090B]">
+                  Items Sold So Far ({liveShiftItemsSold.length})
+                </div>
+                {liveShiftItemsSold.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-center text-zinc-500">
+                    No items sold yet in this shift.
+                  </div>
+                ) : (
+                  <div className="border border-[#E4E4E7] rounded-xl overflow-hidden">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#F7F7F5] border-b border-[#E4E4E7] text-zinc-500 font-semibold">
+                        <tr>
+                          <th className="py-2 px-3">Item Name</th>
+                          <th className="py-2 px-2 text-right">Qty</th>
+                          <th className="py-2 px-3 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E4E4E7]">
+                        {liveShiftItemsSold.map((item) => (
+                          <tr key={item.sku}>
+                            <td className="py-2 px-3 font-medium text-[#09090B]">
+                              {item.productName}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono tabular-nums">
+                              {item.qtySold}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono font-bold tabular-nums">
+                              {formatAmount(item.totalRevenue)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-[#E4E4E7] bg-[#F7F7F5] flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  exportShiftZReportPdf({
+                    storeName: currentTenant.businessName,
+                    shift: activeCashierShift,
+                    items: liveShiftItemsSold,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E4E4E7] hover:bg-zinc-50 text-[#09090B] text-xs font-semibold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Shift Summary</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsXReportModalOpen(false);
+                  setCloseCountedCash('');
+                  setCloseNotes('');
+                  setCloseShiftError(null);
+                  setClosedZReportResult(null);
+                  setIsCloseShiftModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-bold cursor-pointer tactile-btn-shadow"
+              >
+                <span>End Shift &amp; Count Cash</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* End Shift & Count Cash Modal (3 Simple Steps on One Small Card) */}
+      {isCloseShiftModalOpen && (activeCashierShift || closedZReportResult) && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="End Shift and Count Cash"
+          className="fixed inset-0 z-50 bg-[#09090B]/45 flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setIsCloseShiftModalOpen(false);
+              setClosedZReportResult(null);
+            }
+          }}
+        >
+          <div className="w-full max-w-md bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl overflow-hidden">
+            <div className="p-6 border-b border-[#E4E4E7] flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-[#09090B]">
+                  {closedZReportResult ? 'Shift Ended' : 'End Shift & Count Cash'}
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  {closedZReportResult
+                    ? `${closedZReportResult.cashierName} · ${closedZReportResult.transactionCount} sales`
+                    : `${activeCashierShift?.cashierName} · Count Cash in Drawer`}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close End Shift modal"
+                onClick={() => {
+                  setIsCloseShiftModalOpen(false);
+                  setClosedZReportResult(null);
+                }}
+                className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!closedZReportResult && activeCashierShift ? (
+              /* STEP 1 & 2: COUNT PHYSICAL CASH -> CHECK & END SHIFT */
+              <div className="p-6 space-y-5 text-xs">
+                <p className="text-sm text-zinc-700 leading-relaxed">
+                  Count the physical cash in your drawer and type the total below.
+                </p>
+
+                <div>
+                  <label
+                    htmlFor="blind-cash-count-input"
+                    className="block text-xs font-semibold text-zinc-600 mb-1.5"
                   >
-                    <span>VARIANCE</span>
-                    <span>{formattedVariance}</span>
-                  </div>
-
-                  {isFlaggedAuditRequired && (
-                    <div className="p-3 bg-[#E11D48]/[0.08] border border-[#E11D48]/25 rounded-xl text-[#E11D48] flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span>Discrepancy exceeds ₦2,000 threshold. Supervisor note required.</span>
-                    </div>
+                    Cash Counted in Drawer (₦)
+                  </label>
+                  <input
+                    id="blind-cash-count-input"
+                    type="number"
+                    min={0}
+                    autoFocus
+                    placeholder="0"
+                    value={closeCountedCash}
+                    onChange={(e) => {
+                      setCloseCountedCash(e.target.value);
+                      if (closeShiftError) setCloseShiftError(null);
+                    }}
+                    className="w-full font-mono text-2xl font-bold px-4 py-3 border border-[#E4E4E7] bg-[#F7F7F5] rounded-xl focus:bg-white focus:border-[#09090B] focus:outline-none tabular-nums"
+                  />
+                  {closeShiftError && (
+                    <p className="mt-1.5 text-xs font-semibold text-[#E11D48]">
+                      {closeShiftError}
+                    </p>
                   )}
+                </div>
 
-                  <div>
-                    <label className="block font-semibold text-zinc-700 mb-1">
-                      Handover Notes
-                    </label>
-                    <input
-                      type="text"
-                      value={closeNotes}
-                      onChange={(e) => setCloseNotes(e.target.value)}
-                      placeholder="e.g. All terminal batch slips balanced."
-                      className="w-full px-3 py-2 border border-[#E4E4E7] bg-[#F7F7F5] rounded-xl focus:bg-white focus:outline-none"
-                    />
+                <div>
+                  <label
+                    htmlFor="shift-closing-notes-input"
+                    className="block text-xs font-semibold text-zinc-600 mb-1.5"
+                  >
+                    Note (Optional)
+                  </label>
+                  <input
+                    id="shift-closing-notes-input"
+                    type="text"
+                    value={closeNotes}
+                    onChange={(e) => setCloseNotes(e.target.value)}
+                    placeholder="e.g. All POS slips saved in drawer"
+                    className="w-full px-3.5 py-2.5 border border-[#E4E4E7] bg-[#F7F7F5] rounded-xl focus:bg-white focus:outline-none text-xs"
+                  />
+                </div>
+
+                {(vaultHealth.pendingOutboxCount > 0 || offlineQueue.length > 0) && (
+                  <div className="p-3.5 rounded-xl bg-[#E11D48]/[0.06] border border-[#E11D48]/25 space-y-2">
+                    <div className="font-semibold text-[#E11D48]">
+                      {Math.max(vaultHealth.pendingOutboxCount, offlineQueue.length)} offline sale(s)
+                      waiting to sync
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (isOffline) toggleOffline();
+                        else await syncOfflineQueueWithNibss();
+                      }}
+                      className="w-full px-3 py-2 rounded-lg bg-[#10B981] text-white font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Sync Offline Sales Now</span>
+                    </button>
                   </div>
+                )}
 
-                  {(vaultHealth.pendingOutboxCount > 0 || offlineQueue.length > 0) && (
-                    <div className="p-3.5 rounded-xl bg-[#E11D48]/[0.06] border border-[#E11D48]/25 space-y-2.5">
-                      <div className="font-bold text-[#E11D48]">
-                        {Math.max(vaultHealth.pendingOutboxCount, offlineQueue.length)} Unsynced
-                        Offline Sale(s) in Local Outbox
+                <div className="pt-2 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsCloseShiftModalOpen(false)}
+                    className="px-4 py-2.5 rounded-xl text-zinc-600 hover:bg-[#F7F7F5] font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (closeCountedCash.trim() === '' || Number(closeCountedCash) < 0) {
+                        setCloseShiftError('Please type the cash amount you counted in the drawer.');
+                        return;
+                      }
+                      const counted = Number(closeCountedCash);
+                      const locked = closeCashierShiftBlind(
+                        counted,
+                        closeNotes.trim() || undefined
+                      );
+                      endCashierShift(counted, closeNotes);
+                      if (locked?.closedShift) {
+                        setClosedZReportResult(locked.closedShift);
+                      } else {
+                        setIsCloseShiftModalOpen(false);
+                      }
+                    }}
+                    className="px-5 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-bold cursor-pointer tactile-btn-shadow"
+                  >
+                    Check &amp; End Shift
+                  </button>
+                </div>
+              </div>
+            ) : closedZReportResult ? (
+              /* STEP 3: PLAIN-ENGLISH RESULT CARD */
+              <div className="p-6 space-y-5 text-sm">
+                {(() => {
+                  const variance = closedZReportResult.cashVariance ?? 0;
+                  const isBalanced = variance === 0;
+                  const isOver = variance > 0;
+                  return (
+                    <div
+                      data-testid="z-report-variance-badge"
+                      className={`p-5 rounded-2xl border space-y-3 ${
+                        isBalanced
+                          ? 'bg-[#10B981]/[0.08] border-[#10B981]/30'
+                          : isOver
+                          ? 'bg-[#2563EB]/[0.08] border-[#2563EB]/30'
+                          : 'bg-[#E11D48]/[0.08] border-[#E11D48]/30'
+                      }`}
+                    >
+                      <div className="space-y-2 text-xs">
+                        <div className="flex justify-between text-zinc-600">
+                          <span>Expected Cash</span>
+                          <strong className="font-mono text-[#09090B] tabular-nums">
+                            {formatAmount(closedZReportResult.expectedCashTotal)}
+                          </strong>
+                        </div>
+                        <div className="flex justify-between text-zinc-600">
+                          <span>You Counted</span>
+                          <strong className="font-mono text-[#09090B] tabular-nums">
+                            {formatAmount(closedZReportResult.declaredCashCount ?? 0)}
+                          </strong>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (isOffline) toggleOffline();
-                          else await syncOfflineQueueWithNibss();
-                        }}
-                        className="w-full px-3 py-2 rounded-lg bg-[#10B981] text-white font-semibold flex items-center justify-between cursor-pointer"
-                      >
-                        <span>Sync Pending Offline Sales Now</span>
-                        <RefreshCw className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          exportOfflineBackup(activeShiftSession, 'json');
-                          exportOfflineBackup(activeShiftSession, 'csv');
-                          endCashierShift(
-                            counted,
-                            `${closeNotes ? closeNotes + ' | ' : ''}[OFFLINE BACKUP EXPORTED]`
-                          );
-                          setIsCloseShiftModalOpen(false);
-                        }}
-                        className="w-full px-3 py-2 rounded-lg bg-[#09090B] text-white font-semibold flex items-center justify-between cursor-pointer"
-                      >
-                        <span>Export Encrypted Backup (.JSON/.CSV) &amp; Close</span>
-                        <Download className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
 
-                  <div className="pt-3 border-t border-[#E4E4E7] flex flex-col gap-2">
+                      <div
+                        className={`pt-3 border-t border-current/15 font-bold text-base ${
+                          isBalanced
+                            ? 'text-[#10B981]'
+                            : isOver
+                            ? 'text-[#2563EB]'
+                            : 'text-[#E11D48]'
+                        }`}
+                      >
+                        Result:{' '}
+                        {isBalanced
+                          ? '✓ Cash Matched Perfectly'
+                          : isOver
+                          ? `Extra ${formatAmount(variance)}`
+                          : `Short by ${formatAmount(Math.abs(variance))}`}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="flex flex-col gap-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportShiftZReportPdf({
+                        storeName: currentTenant.businessName,
+                        shift: closedZReportResult,
+                        items: liveShiftItemsSold,
+                      });
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-bold flex items-center justify-center gap-2 cursor-pointer tactile-btn-shadow"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Print Shift Summary</span>
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => {
-                        endCashierShift(counted, closeNotes);
                         setIsCloseShiftModalOpen(false);
+                        setClosedZReportResult(null);
                       }}
-                      className="w-full py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-bold cursor-pointer tactile-btn-shadow"
+                      className="py-2.5 rounded-xl bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-[#09090B] font-semibold cursor-pointer"
                     >
-                      Finalize &amp; Clock Out
+                      Done
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        endCashierShift(counted, closeNotes);
                         setIsCloseShiftModalOpen(false);
-                        logout();
+                        setClosedZReportResult(null);
+                        setIsShiftInitModalOpen(true);
                       }}
-                      className="w-full py-2.5 rounded-xl bg-[#E11D48] hover:bg-rose-700 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="py-2.5 rounded-xl bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-[#2563EB] font-semibold cursor-pointer"
                     >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Finalize &amp; Sign Out</span>
+                      Start New Shift
                     </button>
                   </div>
                 </div>
-              );
-            })()}
-          </aside>
+              </div>
+            ) : null}
+          </div>
         </div>
       )}
 
@@ -2058,16 +2703,16 @@ export const CashierModule: React.FC = () => {
 
       {/* Active Shift Logout Warning Prompt */}
       {isLogoutPromptOpen && (
-        <div className="fixed inset-0 z-50 bg-[#09090B]/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-[#E4E4E7] space-y-4">
+        <div className="fixed inset-0 z-50 bg-[#09090B]/45 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#E4E4E7] space-y-4">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] flex items-center justify-center shrink-0">
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-[#09090B]">Active Cash Drawer Open</h3>
+                <h3 className="text-base font-bold text-[#09090B]">Your Shift Is Still Open</h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Reconcile physical cash (Float:{' '}
+                  Count your cash (Starting Cash:{' '}
                   <strong>₦{activeShiftSession?.startingFloat.toLocaleString()}</strong>) before
                   signing out.
                 </p>
@@ -2079,17 +2724,15 @@ export const CashierModule: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setIsLogoutPromptOpen(false);
-                  if (activeShiftSession) {
-                    const expected =
-                      activeShiftSession.startingFloat + activeShiftSession.totalCashSales;
-                    setCloseCountedCash(expected.toString());
-                    setCloseNotes('');
-                    setIsCloseShiftModalOpen(true);
-                  }
+                  setCloseCountedCash('');
+                  setCloseNotes('');
+                  setCloseShiftError(null);
+                  setClosedZReportResult(null);
+                  setIsCloseShiftModalOpen(true);
                 }}
                 className="flex-1 px-4 py-2.5 text-xs font-bold bg-[#09090B] text-white rounded-xl cursor-pointer"
               >
-                Reconcile Drawer First
+                End Shift First
               </button>
               <button
                 type="button"
@@ -2099,7 +2742,7 @@ export const CashierModule: React.FC = () => {
                 }}
                 className="px-4 py-2.5 text-xs font-bold text-[#E11D48] bg-[#E11D48]/[0.08] border border-[#E11D48]/25 rounded-xl cursor-pointer"
               >
-                Force Sign Out
+                Sign Out Anyway
               </button>
             </div>
           </div>

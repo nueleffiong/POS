@@ -47,13 +47,29 @@ import {
   DeviceSerialUnit,
   InventoryMovement,
   PharmacyPrescription,
+  AnalyticsVerticalId,
+  CashierShift,
+  ReceiptCustomerDetails,
 } from '../types/paysync';
+import {
+  DEFAULT_WALK_IN_CUSTOMER_NAME,
+  customerProfileToReceiptDetails,
+  isCustomReceiptCustomer,
+  normalizeReceiptCustomerDetails,
+} from '../utils/receiptCustomerLogic';
 import {
   buildGrnIdempotencyKey,
   markProductDeviceUnitsSold,
   parseDeviceUnitsFromText,
   resolveExpenseCategoryLabel,
 } from '../utils/mbiteUpgradesLogic';
+import {
+  buildSeedShiftsAndOrders,
+  closeShiftWithBlindCount,
+  mapAnalyticsToBusinessVertical,
+  mapBusinessVerticalToAnalytics,
+  recomputeShiftMetrics,
+} from '../utils/salesShiftAnalyticsLogic';
 import {
   BUSINESS_VERTICAL_CONFIGS,
   parseInventoryCsvContent,
@@ -472,7 +488,21 @@ interface PaySyncContextType {
   customers: CustomerProfile[];
   selectedPosCustomer: CustomerProfile | null;
   setSelectedPosCustomer: (customer: CustomerProfile | null) => void;
-  registerOrLookupCustomer: (params: { fullName: string; phoneNumber: string; email?: string }) => Promise<CustomerProfile>;
+  activeReceiptCustomer: ReceiptCustomerDetails;
+  setActiveReceiptCustomer: (details: ReceiptCustomerDetails) => void;
+  resetActiveReceiptCustomer: () => void;
+  updateReceiptCustomerDetails: (
+    orderId: string,
+    details: ReceiptCustomerDetails,
+    options?: { saveToCrm?: boolean }
+  ) => Order | null;
+  registerOrLookupCustomer: (params: {
+    fullName: string;
+    phoneNumber: string;
+    email?: string;
+    address?: string;
+    companyOrTin?: string;
+  }) => Promise<CustomerProfile>;
   loyaltyCampaigns: LoyaltyCampaign[];
   createLoyaltyCampaign: (params: {
     campaignName: string;
@@ -644,6 +674,28 @@ interface PaySyncContextType {
   ) => { session: ShiftSession; discrepancy: number; isBalanced: boolean };
   isShiftActive: boolean;
 
+  // Sales History, Cashier X/Z Shifts & Multi-Period Vertical Analytics Engine
+  storeProfileVertical: AnalyticsVerticalId;
+  setStoreProfileVertical: (v: AnalyticsVerticalId) => void;
+  cashierShifts: CashierShift[];
+  activeCashierShift: CashierShift | null;
+  openCashierShift: (openingFloat: number, registerName?: string) => CashierShift;
+  closeCashierShiftBlind: (
+    declaredCashCount: number,
+    closingNotes?: string
+  ) => {
+    closedShift: CashierShift;
+    expectedCashTotal: number;
+    declaredCashCount: number;
+    cashVariance: number;
+    varianceStatus: 'BALANCED' | 'OVER' | 'SHORT';
+  } | null;
+  voidOrRefundOrder: (
+    orderId: string,
+    reason: string,
+    mode?: 'voided' | 'refunded'
+  ) => { ok: boolean; error?: string };
+
   // Module 8: Advanced AI Intelligence Suite (Margins, Anomalies & Loyalty)
   marginThreshold: number;
   setMarginThreshold: (val: number) => void;
@@ -755,7 +807,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (window.location.pathname === '/app/dashboard/ledger-stream') {
         return 'ledger_stream';
       }
-      if (window.location.pathname === '/app/dashboard/shifts') {
+      if (
+        window.location.pathname === '/app/dashboard/shifts' ||
+        window.location.pathname === '/pos/sales-shifts'
+      ) {
         return 'shifts_hub';
       }
       if (window.location.pathname === '/app/dashboard/campaigns') {
@@ -810,8 +865,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (window.location.pathname.startsWith('/store/')) {
         return 'public_storefront';
       }
-      if (window.location.pathname.startsWith('/app/dashboard')) {
-        return 'shifts_hub';
+      if (
+        window.location.pathname === '/dashboard' ||
+        window.location.pathname === '/pos/analytics' ||
+        window.location.pathname === '/app/dashboard' ||
+        window.location.pathname.startsWith('/app/dashboard')
+      ) {
+        return 'owner';
       }
       if (
         window.location.pathname === '/app/pos' ||
@@ -937,6 +997,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path === '/app/dashboard/settings/regional-setup' ||
         path === '/app/dashboard/settings/team-roles' ||
         path === '/app/pos' ||
+        path === '/pos/sales-shifts' ||
+        path === '/pos/analytics' ||
+        path === '/dashboard' ||
         path.startsWith('/app') ||
         path.startsWith('/store/') ||
         path.startsWith('/admin/mbite') ||
@@ -1019,8 +1082,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveModule('business_profile');
     } else if (route === '/app/dashboard/inventory') {
       setActiveModule('inventory');
-    } else if (route === '/app/dashboard/shifts') {
+    } else if (route === '/app/dashboard/shifts' || route === '/pos/sales-shifts') {
       setActiveModule('shifts_hub');
+    } else if (route === '/app/dashboard' || route === '/dashboard' || route === '/pos/analytics') {
+      setActiveModule('owner');
     } else if (route === '/app/dashboard/campaigns') {
       setActiveModule('campaigns_hub');
     } else if (route === '/app/dashboard/ai-sentinel') {
@@ -1319,8 +1384,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [activeOrderType, setActiveOrderType] = useState<'retail' | 'dine_in' | 'takeaway'>('retail');
   const [firebaseIdToken, setFirebaseIdToken] = useState<string | null>(null);
 
-  // Sales Orders & Transfers
-  const [orders, setOrders] = useState<Order[]>([
+  // Sales Orders & Transfers (persisted to localStorage with seed fallback)
+  const [orders, setOrders] = useState<Order[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_orders_v2');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return [
     {
       id: 'ord-1042',
       receiptNumber: 'REC-1042',
@@ -1421,14 +1498,113 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       grossProfit: 5600,
       auditFlag: 'normal',
     },
-  ]);
+    ...buildSeedShiftsAndOrders(INITIAL_PRODUCTS).seedOrders,
+    ];
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_orders_v2', JSON.stringify(orders));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  }, [orders]);
+
+  const [rawCashierShifts, setRawCashierShifts] = useState<CashierShift[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_cashier_shifts_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return buildSeedShiftsAndOrders(INITIAL_PRODUCTS).seedShifts;
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_cashier_shifts_v1', JSON.stringify(rawCashierShifts));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  }, [rawCashierShifts]);
+
+  const cashierShifts: CashierShift[] = React.useMemo(
+    () => rawCashierShifts.map((s) => recomputeShiftMetrics(s, orders)),
+    [rawCashierShifts, orders]
+  );
+
+  const activeCashierShift: CashierShift | null = React.useMemo(() => {
+    const openForUser = cashierShifts.find(
+      (s) =>
+        s.status === 'open' &&
+        (s.cashierId === currentUser?.id ||
+          s.cashierName.toLowerCase() === (currentUser?.name || '').toLowerCase())
+    );
+    return openForUser || cashierShifts.find((s) => s.status === 'open') || null;
+  }, [cashierShifts, currentUser]);
 
   const [transfers, setTransfers] = useState<IncomingTransfer[]>(INITIAL_TRANSFERS);
   const [virtualAccounts, setVirtualAccounts] = useState<VirtualAccount[]>(INITIAL_VIRTUAL_ACCOUNTS);
   const [settlementAccounts, setSettlementAccounts] = useState<MerchantSettlementAccount[]>(INITIAL_SETTLEMENT_ACCOUNTS);
   const [registeredBankAccounts, setRegisteredBankAccounts] = useState<RegisteredBankAccount[]>(INITIAL_REGISTERED_BANK_ACCOUNTS);
-  const [customers, setCustomers] = useState<CustomerProfile[]>(INITIAL_CUSTOMERS);
-  const [selectedPosCustomer, setSelectedPosCustomer] = useState<CustomerProfile | null>(INITIAL_CUSTOMERS[0]);
+  const [customers, setCustomers] = useState<CustomerProfile[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_customers_v2');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return INITIAL_CUSTOMERS;
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_customers_v2', JSON.stringify(customers));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  }, [customers]);
+
+  const [selectedPosCustomer, setSelectedPosCustomerState] = useState<CustomerProfile | null>(null);
+  const [activeReceiptCustomer, setActiveReceiptCustomerState] = useState<ReceiptCustomerDetails>({
+    fullName: DEFAULT_WALK_IN_CUSTOMER_NAME,
+  });
+
+  const setActiveReceiptCustomer = (details: ReceiptCustomerDetails) => {
+    setActiveReceiptCustomerState(normalizeReceiptCustomerDetails(details));
+  };
+
+  const resetActiveReceiptCustomer = () => {
+    setSelectedPosCustomerState(null);
+    setActiveReceiptCustomerState({ fullName: DEFAULT_WALK_IN_CUSTOMER_NAME });
+  };
+
+  const setSelectedPosCustomer = (customer: CustomerProfile | null) => {
+    setSelectedPosCustomerState(customer);
+    if (customer) {
+      setActiveReceiptCustomerState((prev) =>
+        customerProfileToReceiptDetails(customer, prev.receiptNote)
+      );
+    } else {
+      setActiveReceiptCustomerState({ fullName: DEFAULT_WALK_IN_CUSTOMER_NAME });
+    }
+  };
   const [loyaltyCampaigns, setLoyaltyCampaigns] = useState<LoyaltyCampaign[]>(INITIAL_LOYALTY_CAMPAIGNS);
   const [giftCards, setGiftCards] = useState<GiftCard[]>(INITIAL_GIFT_CARDS);
   const [aiAutopilotInsights, setAiAutopilotInsights] = useState<AIAutopilotInsight[]>(INITIAL_AI_AUTOPILOT_INSIGHTS);
@@ -1477,7 +1653,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const activeBranch = branches.find((b) => b.id === activeBranchId) || branches[0];
 
   // Multi-Vertical Business Type & CSV Bulk Import State
-  const [businessVertical, setBusinessVerticalState] = useState<BusinessVerticalType>('supermarket');
+  const [businessVertical, setBusinessVerticalState] = useState<BusinessVerticalType>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('mbiteos_vertical_v1') as AnalyticsVerticalId | null;
+      if (saved) return mapAnalyticsToBusinessVertical(saved);
+    }
+    return 'supermarket';
+  });
+  const storeProfileVertical: AnalyticsVerticalId = mapBusinessVerticalToAnalytics(businessVertical);
+  const setStoreProfileVertical = (v: AnalyticsVerticalId) => {
+    const mapped = mapAnalyticsToBusinessVertical(v);
+    setBusinessVerticalState(mapped);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_vertical_v1', v);
+      } catch {
+        // ignore
+      }
+    }
+  };
   const [customCategories, setCustomCategories] = useState<string[]>([
     'Antibiotics & Analgesics',
     'Vitamins & Supplements',
@@ -1924,6 +2118,28 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     setActiveShiftSession(newSession);
     setShiftSessions((prev) => [newSession, ...prev]);
+    const nextShiftNum = rawCashierShifts.length + 11;
+    const syncedCashierShift: CashierShift = {
+      id: newSession.id,
+      shiftCode: `SHF-${new Date().getFullYear()}-${String(nextShiftNum).padStart(3, '0')}`,
+      cashierId: newSession.cashierId,
+      cashierName: newSession.cashierName,
+      registerName: `${newSession.branchName} · ${terminalLabel}`,
+      branchId: newSession.branchId,
+      branchName: newSession.branchName,
+      openedAt: newSession.clockInTime,
+      status: 'open',
+      openingFloat: params.startingFloat,
+      expectedCashTotal: params.startingFloat,
+      totalsByPayment: { cash: 0, bankTransfer: 0, cardPos: 0, voucher: 0, split: 0 },
+      grossSales: 0,
+      discountsTotal: 0,
+      refundsVoidsTotal: 0,
+      taxCollected: 0,
+      transactionCount: 0,
+      unitsSoldCount: 0,
+    };
+    setRawCashierShifts((prev) => [syncedCashierShift, ...prev]);
     setSyncToast(
       `Shift Active: ${newSession.cashierName} bound to ${terminalLabel} & ${newSession.assignedBankName} (${newSession.assignedBankAccountNumber}) • Float ₦${params.startingFloat.toLocaleString()}`
     );
@@ -1952,7 +2168,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     notes?: string
   ): { session: ShiftSession; discrepancy: number; isBalanced: boolean } => {
     const current = activeShiftSession;
-    const expected = current ? current.startingFloat + current.totalCashSales : actualCashCounted;
+    const expected =
+      activeCashierShift?.expectedCashTotal ??
+      (current ? current.startingFloat + current.totalCashSales : actualCashCounted);
     const { discrepancy, discrepancyType } = calculateShiftDiscrepancy(expected, actualCashCounted);
 
     const closedSession: ShiftSession = current
@@ -1964,7 +2182,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           cashDiscrepancy: discrepancy,
           discrepancyType,
           status: 'closed',
-          notes: notes || 'Physical drawer count signed off.',
+          notes: notes || 'Physical cash count saved.',
         }
       : {
           id: `shf-sess-${Date.now()}`,
@@ -1979,12 +2197,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           totalCashSales: 0,
           totalTransferSales: 0,
           totalPosSales: 0,
-          expectedCash: 10000,
+          expectedCash: expected,
           actualCashCounted,
           cashDiscrepancy: discrepancy,
           discrepancyType,
           status: 'closed',
-          notes: notes || 'Physical drawer count signed off.',
+          notes: notes || 'Physical cash count saved.',
         };
 
     setActiveShiftSession(null);
@@ -2017,22 +2235,26 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       posSales: closedSession.totalPosSales,
       transferSales: closedSession.totalTransferSales,
       status: discrepancy === 0 ? 'closed' : 'flagged',
-      notes: notes || `Physical drawer reconciliation: ${discrepancyType}`,
+      notes: notes || `Cash check: ${discrepancyType}`,
       riskLevel: Math.abs(discrepancy) >= 2000 ? 'High Priority Audit Required' : 'Low Risk',
     };
     setShiftReports((prev) => [report, ...prev]);
 
     setSyncToast(
-      `Shift ended: Drawer ${
+      `Shift ended: ${
         discrepancy === 0
-          ? 'balanced'
-          : `${discrepancy < 0 ? 'shortage' : 'excess'} ₦${Math.abs(discrepancy).toLocaleString()}`
+          ? 'Cash matched'
+          : discrepancy < 0
+          ? `Short by ₦${Math.abs(discrepancy).toLocaleString()}`
+          : `Extra ₦${Math.abs(discrepancy).toLocaleString()}`
       }.`
     );
     speakAlert(
       discrepancy === 0
-        ? 'Shift closed. Cash drawer is perfectly balanced.'
-        : `Shift closed. Discrepancy of ${Math.abs(discrepancy).toLocaleString()} Naira recorded.`
+        ? 'Shift ended. Cash matched perfectly.'
+        : discrepancy < 0
+        ? `Shift ended. Cash is short by ${Math.abs(discrepancy).toLocaleString()} Naira.`
+        : `Shift ended. Extra ${Math.abs(discrepancy).toLocaleString()} Naira recorded.`
     );
 
     return {
@@ -2040,6 +2262,159 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       discrepancy,
       isBalanced: discrepancy === 0,
     };
+  };
+
+  const openCashierShift = (openingFloat: number, registerName?: string): CashierShift => {
+    const cleanFloat = Math.max(0, Number(openingFloat) || 0);
+    const cashierId = currentUser?.id || 'stf-1';
+    const cashierName = currentUser?.name || 'Blessing Okon';
+    const nextSeq = rawCashierShifts.length + 11;
+    const shiftCode = `SHF-${new Date().getFullYear()}-${String(nextSeq).padStart(3, '0')}`;
+    const regName = registerName?.trim() || `${activeBranch.name} · Till #01`;
+    const newShift: CashierShift = {
+      id: `shf-${Date.now()}`,
+      shiftCode,
+      cashierId,
+      cashierName,
+      registerName: regName,
+      branchId: activeBranchId,
+      branchName: activeBranch.name,
+      openedAt: Date.now(),
+      status: 'open',
+      openingFloat: cleanFloat,
+      expectedCashTotal: cleanFloat,
+      totalsByPayment: { cash: 0, bankTransfer: 0, cardPos: 0, voucher: 0, split: 0 },
+      grossSales: 0,
+      discountsTotal: 0,
+      refundsVoidsTotal: 0,
+      taxCollected: 0,
+      transactionCount: 0,
+      unitsSoldCount: 0,
+    };
+    setRawCashierShifts((prev) => [newShift, ...prev]);
+    setActiveShiftSession({
+      id: newShift.id,
+      cashierId,
+      cashierName,
+      branchId: activeBranchId,
+      branchName: activeBranch.name,
+      counterName: regName,
+      assignedBankName: registeredBankAccounts[0]?.bankName || 'Moniepoint MFB',
+      assignedBankAccountNumber: registeredBankAccounts[0]?.accountNumber || '8093829104',
+      terminalIdentifier: regName,
+      clockInTime: newShift.openedAt,
+      startingFloat: cleanFloat,
+      totalCashSales: 0,
+      totalTransferSales: 0,
+      totalPosSales: 0,
+      expectedCash: cleanFloat,
+      status: 'active',
+    });
+    setSyncToast(`Shift ${shiftCode} opened for ${cashierName} · Opening Float ₦${cleanFloat.toLocaleString()}`);
+    return newShift;
+  };
+
+  const closeCashierShiftBlind = (declaredCashCount: number, closingNotes?: string) => {
+    const openTarget = activeCashierShift;
+    if (!openTarget) return null;
+    const maxZ = rawCashierShifts.reduce((m, s) => Math.max(m, s.zReportNumber || 0), 13);
+    const result = closeShiftWithBlindCount({
+      shift: openTarget,
+      orders,
+      declaredCashCount,
+      nextZReportNumber: maxZ + 1,
+      closedBy: currentUser?.name || openTarget.cashierName,
+      closingNotes,
+    });
+    setRawCashierShifts((prev) =>
+      prev.map((s) => (s.id === openTarget.id ? result.closedShift : s))
+    );
+    setActiveShiftSession(null);
+    setSyncToast(
+      `Z-Report #${result.closedShift.zReportNumber} locked (${result.varianceStatus}${
+        result.cashVariance !== 0
+          ? ` ${result.cashVariance > 0 ? '+' : '-'}₦${Math.abs(result.cashVariance).toLocaleString()}`
+          : ''
+      })`
+    );
+    return result;
+  };
+
+  const voidOrRefundOrder = (
+    orderId: string,
+    reason: string,
+    mode: 'voided' | 'refunded' = 'voided'
+  ): { ok: boolean; error?: string } => {
+    const role = currentUser?.role;
+    if (role !== 'owner' && role !== 'manager' && role !== 'supervisor' && role !== 'paysyncos_internal_admin') {
+      return { ok: false, error: 'Manager or Store Owner authorization required to void/refund sales.' };
+    }
+    const cleanReason = reason.trim();
+    if (!cleanReason) {
+      return { ok: false, error: 'A mandatory reason is required to void or refund a receipt.' };
+    }
+    const targetOrder = orders.find((o) => o.id === orderId);
+    if (!targetOrder) {
+      return { ok: false, error: 'Receipt not found.' };
+    }
+    if (targetOrder.status === 'voided' || targetOrder.refundStatus === 'voided' || targetOrder.refundStatus === 'refunded') {
+      return { ok: false, error: 'This receipt has already been voided or refunded.' };
+    }
+
+    const actor = currentUser?.name || 'Store Manager';
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              status: 'voided',
+              refundStatus: mode,
+              voidReason: cleanReason,
+              voidedBy: actor,
+              voidedAt: Date.now(),
+            }
+          : o
+      )
+    );
+
+    // Restore product stock and release sold IMEI/Serial units back to available
+    setProducts((prev) =>
+      prev.map((prod) => {
+        const matched = targetOrder.items.filter((i) => i.product.id === prod.id || i.product.sku === prod.sku);
+        if (matched.length === 0) return prod;
+        const qtyRestore = matched.reduce((s, i) => s + i.quantity, 0);
+        const restoredUnits = prod.deviceUnits?.map((u) =>
+          u.soldReceiptId === targetOrder.receiptNumber
+            ? { ...u, status: 'available' as const, soldReceiptId: undefined }
+            : u
+        );
+        return {
+          ...prod,
+          stock: prod.stock + qtyRestore,
+          deviceUnits: restoredUnits,
+        };
+      })
+    );
+
+    setAuditLogs((prev) => [
+      {
+        id: `aud-void-${Date.now()}`,
+        timestamp: Date.now(),
+        actionType: 'cart_void',
+        authorizedBy: actor,
+        supervisorPinMasked: 'RBAC',
+        cashierName: targetOrder.cashierName,
+        branchName: activeBranch.name,
+        details: `${mode.toUpperCase()} Receipt #${targetOrder.receiptNumber}: ${cleanReason} (Stock restored)`,
+        amount: targetOrder.totalAmount,
+      },
+      ...prev,
+    ]);
+
+    setSyncToast(
+      `Receipt #${targetOrder.receiptNumber} ${mode === 'refunded' ? 'refunded' : 'voided'} & stock restored.`
+    );
+    return { ok: true };
   };
 
   const closeShiftReport = (report: Omit<ShiftReport, 'id'>) => {
@@ -2607,6 +2982,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const clearCart = () => {
     setCart([]);
     setActivePrescription(null);
+    resetActiveReceiptCustomer();
   };
   const toggleVat = () => setIsVatApplied((prev) => !prev);
 
@@ -2781,20 +3157,39 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // CHECKOUT COMPLETION (REACTIVE ACROSS ALL MODULES!)
   const completeCheckout = (newOrder: Order) => {
-    const shiftIdForTx = activeShiftSession?.id || 'shift-01';
+    const shiftIdForTx = activeCashierShift?.id || activeShiftSession?.id || 'shf-2026-014';
     const generatedClientTxId =
       newOrder.clientTxId ||
       generateClientTxId(activeBranchId, shiftIdForTx, newOrder.createdAt || Date.now());
     const generatedSyncToken =
       newOrder.syncTokenShort || formatShortSyncToken(generatedClientTxId);
 
+    const resolvedCustomerDetails = normalizeReceiptCustomerDetails(
+      newOrder.customerDetails ||
+        (isCustomReceiptCustomer(activeReceiptCustomer) ? activeReceiptCustomer : undefined),
+      {
+        customerId: newOrder.customerId || selectedPosCustomer?.id,
+        customerName: newOrder.customerName || selectedPosCustomer?.fullName,
+        customerPhone: newOrder.customerPhone || selectedPosCustomer?.phoneNumber,
+      }
+    );
+
     const finalizedOrder: Order = {
       ...newOrder,
+      shiftId: newOrder.shiftId || shiftIdForTx,
+      cashierId: newOrder.cashierId || activeCashierShift?.cashierId || currentUser?.id || 'stf-1',
+      cashierName: newOrder.cashierName || activeCashierShift?.cashierName || currentUser?.name || 'Blessing Okon',
+      channel: newOrder.channel || 'mbite_pos',
+      refundStatus: newOrder.refundStatus || 'completed',
       orderType: newOrder.orderType || activeOrderType,
       currency: newOrder.currency || activeCurrency,
       countryCode: newOrder.countryCode || selectedCountry,
       taxRatePercent: newOrder.taxRatePercent ?? regionalTax.ratePercent,
       prescription: newOrder.prescription || activePrescription || undefined,
+      customerDetails: resolvedCustomerDetails,
+      customerId: resolvedCustomerDetails.customerId || newOrder.customerId,
+      customerName: resolvedCustomerDetails.fullName,
+      customerPhone: resolvedCustomerDetails.phone || newOrder.customerPhone,
       ...(isOffline
         ? {
             isOffline: true,
@@ -2823,6 +3218,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           provider: finalizedOrder.senderBank || finalizedOrder.paymentMethod,
           referenceOrRrn: finalizedOrder.rrn || finalizedOrder.sessionId || `REF-${Date.now()}`,
           verified: true,
+          customerDetails: finalizedOrder.customerDetails,
           prescription: finalizedOrder.prescription,
           lineItems: finalizedOrder.items.map((item) => ({
             itemName: item.product.name,
@@ -3453,12 +3849,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             fullName: row.full_name || row.fullName,
             phoneNumber: row.phone_number || row.phoneNumber,
             email: row.email || '',
+            address: row.address || undefined,
+            companyOrTin: row.company_or_tin || row.companyOrTin || undefined,
             loyaltyPointsBalance: Number(row.loyalty_points_balance ?? row.loyaltyPointsBalance ?? 0),
             totalSpend: Number(row.total_spend ?? row.totalSpend ?? 0),
             createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
           }));
-          setCustomers(mappedCustomers);
-          setSelectedPosCustomer(mappedCustomers[0]);
+          setCustomers((prev) => {
+            const byPhone = new Map<string, CustomerProfile>();
+            for (const c of mappedCustomers) byPhone.set(c.phoneNumber, c);
+            for (const local of prev) {
+              const serverMatch = byPhone.get(local.phoneNumber);
+              byPhone.set(local.phoneNumber, serverMatch ? { ...serverMatch, ...local } : local);
+            }
+            return Array.from(byPhone.values());
+          });
         }
         if (data.loyaltyCampaigns && data.loyaltyCampaigns.length > 0) {
           const mappedCampaigns: LoyaltyCampaign[] = data.loyaltyCampaigns.map((row: any) => ({
@@ -4275,13 +4680,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     fullName: string;
     phoneNumber: string;
     email?: string;
+    address?: string;
+    companyOrTin?: string;
   }): Promise<CustomerProfile> => {
     const cleanPhone = params.phoneNumber.trim();
-    const existingLocal = customers.find((c) => c.phoneNumber === cleanPhone);
+    const existingLocal = cleanPhone
+      ? customers.find((c) => c.phoneNumber === cleanPhone)
+      : undefined;
     if (existingLocal) {
-      setSelectedPosCustomer(existingLocal);
-      setSyncToast(`Customer tagged: ${existingLocal.fullName} (${existingLocal.loyaltyPointsBalance} pts)`);
-      return existingLocal;
+      const enriched: CustomerProfile = {
+        ...existingLocal,
+        fullName: params.fullName.trim() || existingLocal.fullName,
+        email: params.email?.trim() || existingLocal.email,
+        address: params.address?.trim() || existingLocal.address,
+        companyOrTin: params.companyOrTin?.trim() || existingLocal.companyOrTin,
+      };
+      setCustomers((prev) => prev.map((c) => (c.id === enriched.id ? enriched : c)));
+      setSelectedPosCustomer(enriched);
+      setSyncToast(`Customer tagged: ${enriched.fullName} (${enriched.loyaltyPointsBalance} pts)`);
+      return enriched;
     }
 
     try {
@@ -4304,6 +4721,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           fullName: raw.full_name || params.fullName,
           phoneNumber: raw.phone_number || cleanPhone,
           email: raw.email || params.email || '',
+          address: params.address?.trim() || undefined,
+          companyOrTin: params.companyOrTin?.trim() || undefined,
           loyaltyPointsBalance: Number(raw.loyalty_points_balance ?? 100),
           totalSpend: Number(raw.total_spend ?? 0),
           createdAt: Date.now(),
@@ -4323,6 +4742,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       fullName: params.fullName,
       phoneNumber: cleanPhone,
       email: params.email || '',
+      address: params.address?.trim() || undefined,
+      companyOrTin: params.companyOrTin?.trim() || undefined,
       loyaltyPointsBalance: 100,
       totalSpend: 0,
       createdAt: Date.now(),
@@ -4331,6 +4752,74 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSelectedPosCustomer(fallbackCustomer);
     setSyncToast(`Customer enrolled: ${fallbackCustomer.fullName} (+100 welcome pts)`);
     return fallbackCustomer;
+  };
+
+  const updateReceiptCustomerDetails = (
+    orderId: string,
+    details: ReceiptCustomerDetails,
+    options?: { saveToCrm?: boolean }
+  ): Order | null => {
+    let normalized = normalizeReceiptCustomerDetails(details);
+
+    if (
+      options?.saveToCrm &&
+      isCustomReceiptCustomer(normalized) &&
+      (normalized.phone || normalized.fullName !== DEFAULT_WALK_IN_CUSTOMER_NAME)
+    ) {
+      const existing = normalized.customerId
+        ? customers.find((c) => c.id === normalized.customerId)
+        : normalized.phone
+        ? customers.find((c) => c.phoneNumber === normalized.phone)
+        : undefined;
+
+      if (existing) {
+        const updatedProfile: CustomerProfile = {
+          ...existing,
+          fullName: normalized.fullName,
+          phoneNumber: normalized.phone || existing.phoneNumber,
+          email: normalized.email || existing.email,
+          address: normalized.address || existing.address,
+          companyOrTin: normalized.companyOrTin || existing.companyOrTin,
+        };
+        setCustomers((prev) => prev.map((c) => (c.id === existing.id ? updatedProfile : c)));
+        normalized = { ...normalized, customerId: existing.id };
+      } else {
+        const createdProfile: CustomerProfile = {
+          id: `cust-${Date.now()}`,
+          orgId: '11111111-1111-4111-8111-111111111111',
+          fullName: normalized.fullName,
+          phoneNumber: normalized.phone || '',
+          email: normalized.email || '',
+          address: normalized.address,
+          companyOrTin: normalized.companyOrTin,
+          loyaltyPointsBalance: 100,
+          totalSpend: 0,
+          createdAt: Date.now(),
+        };
+        setCustomers((prev) => [createdProfile, ...prev]);
+        normalized = { ...normalized, customerId: createdProfile.id };
+      }
+    }
+
+    let updatedTarget: Order | null = null;
+    const applyPatch = (o: Order): Order => {
+      if (o.id !== orderId) return o;
+      const patched: Order = {
+        ...o,
+        customerDetails: normalized,
+        customerId: normalized.customerId || o.customerId,
+        customerName: normalized.fullName,
+        customerPhone: normalized.phone,
+      };
+      updatedTarget = patched;
+      return patched;
+    };
+
+    setOrders((prev) => prev.map(applyPatch));
+    setOfflineQueue((prev) => prev.map(applyPatch));
+    setReceiptModalOrder((prev) => (prev && prev.id === orderId ? applyPatch(prev) : prev));
+    setSyncToast(`Customer details updated for receipt (${normalized.fullName}).`);
+    return updatedTarget;
   };
 
   const createLoyaltyCampaign = async (params: {
@@ -4663,11 +5152,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }).catch(() => {});
     }
 
+    const resolvedReceiptCustomer = isCustomReceiptCustomer(activeReceiptCustomer)
+      ? normalizeReceiptCustomerDetails({
+          ...activeReceiptCustomer,
+          customerId: activeReceiptCustomer.customerId || activeCustomer?.id,
+        })
+      : activeCustomer
+        ? customerProfileToReceiptDetails(activeCustomer)
+        : normalizeReceiptCustomerDetails(undefined);
+
     // 4. Trigger Automated Multichannel Notification (SMS, Email, WhatsApp)
     const multichannel = buildMultichannelReceiptNotification({
       storeName: currentTenant.businessName,
-      customerName: activeCustomer?.fullName || 'Walk-In Customer',
-      customerPhone: activeCustomer?.phoneNumber || '08030000000',
+      customerName: resolvedReceiptCustomer.fullName,
+      customerPhone: resolvedReceiptCustomer.phone || activeCustomer?.phoneNumber || '08030000000',
       receiptNumber,
       amountPaid: finalPayableAmount,
       pointsEarned,
@@ -4680,7 +5178,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       emailDispatched: true,
       whatsappDispatched: true,
       summaryText: multichannel.smsText,
-      customerName: activeCustomer?.fullName,
+      customerName: resolvedReceiptCustomer.fullName,
     });
 
     const finalizedOrder: Order = {
@@ -4703,16 +5201,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       webhookReference: `POS_CONFIRMED_${Date.now().toString().slice(-6)}`,
       sessionId: generateSessionId(),
       rrn: generateRRN(),
-      senderName: activeCustomer?.fullName || 'POS Terminal Customer',
+      senderName: resolvedReceiptCustomer.fullName,
       senderBank: shiftBank?.bankName || 'Moniepoint MFB',
       posFee: fee,
       netSettlement: calculateNetSettlement(finalPayableAmount, fee),
       cogsAmount: cogs,
       grossProfit: finalPayableAmount - cogs,
       auditFlag: 'normal',
-      customerId: activeCustomer?.id,
-      customerName: activeCustomer?.fullName,
-      customerPhone: activeCustomer?.phoneNumber,
+      customerId: resolvedReceiptCustomer.customerId || activeCustomer?.id,
+      customerName: resolvedReceiptCustomer.fullName,
+      customerPhone: resolvedReceiptCustomer.phone || activeCustomer?.phoneNumber,
+      customerDetails: resolvedReceiptCustomer,
       loyaltyPointsEarned: pointsEarned,
       loyaltyPointsRedeemed: pointsRedeemed,
       loyaltyDiscountAmount: loyaltyDiscountNaira,
@@ -5941,6 +6440,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         customers,
         selectedPosCustomer,
         setSelectedPosCustomer,
+        activeReceiptCustomer,
+        setActiveReceiptCustomer,
+        resetActiveReceiptCustomer,
+        updateReceiptCustomerDetails,
         registerOrLookupCustomer,
         loyaltyCampaigns,
         createLoyaltyCampaign,
@@ -6013,7 +6516,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         shiftSessions,
         startCashierShift,
         endCashierShift,
-        isShiftActive: !!activeShiftSession && activeShiftSession.status === 'active',
+        isShiftActive: !!activeCashierShift || (!!activeShiftSession && activeShiftSession.status === 'active'),
+        storeProfileVertical,
+        setStoreProfileVertical,
+        cashierShifts,
+        activeCashierShift,
+        openCashierShift,
+        closeCashierShiftBlind,
+        voidOrRefundOrder,
         marginThreshold,
         setMarginThreshold,
         updateShelfPriceOneClick,

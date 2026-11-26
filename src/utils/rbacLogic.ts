@@ -210,9 +210,9 @@ export function canAccessRoute(
     };
   }
 
-  // POS route is open to cashier, supervisor, manager, owner, paysyncos_internal_admin
-  if (route === '/app/pos') {
-    return { allowed: true, redirectTo: '/app/pos' };
+  // POS & own Sales/Shift History route is open to cashier, supervisor, manager, owner, paysyncos_internal_admin
+  if (route === '/app/pos' || route === '/pos/sales-shifts') {
+    return { allowed: true, redirectTo: route };
   }
 
   // General dashboard requires non-cashier roles
@@ -321,6 +321,7 @@ export function canAccessModule(
     module === 'landing' ||
     module === 'onboarding' ||
     module === 'cashier' ||
+    module === 'shifts_hub' ||
     module === 'billing' ||
     module === 'public_storefront'
   ) {
@@ -377,7 +378,6 @@ export function canAccessModule(
       module === 'storefront_settings' ||
       module === 'team_roles' ||
       module === 'copilot' ||
-      module === 'shifts_hub' ||
       module === 'branches_hub' ||
       module === 'business_profile' ||
       module === 'business_wizard' ||
@@ -481,6 +481,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     'business_wizard',
     'bookkeeping',
     'owner',
+    'regional_setup',
     'team_roles',
     'billing',
     'copilot',

@@ -1,10 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Order } from '../types/paysync';
 import { formatCurrency } from '../utils/paymentAdapters';
 import {
-  buildWhatsAppReceiptUrl,
   formatDigitalReceiptWhatsAppText,
-  generateDigitalReceiptHtmlEmail,
 } from '../utils/liteTierAndStorefrontLogic';
 import {
   downloadReceiptPdf,
@@ -13,6 +11,12 @@ import {
   computeTamperProofHash,
 } from '../utils/receiptPdfGenerator';
 import { formatDeviceSerialLines } from '../utils/mbiteUpgradesLogic';
+import {
+  DEFAULT_WALK_IN_CUSTOMER_NAME,
+  buildReceiptCustomerDisplayRows,
+  normalizeReceiptCustomerDetails,
+  resolveOrderCustomerDetails,
+} from '../utils/receiptCustomerLogic';
 import {
   Printer,
   CheckCircle,
@@ -31,7 +35,8 @@ import {
   Check,
   Download,
   Lock,
-  FileCheck,
+  User,
+  Pencil,
 } from 'lucide-react';
 import { useThermalPrinter, ThermalPaperWidth } from '../services/thermalPrinterEngine';
 import { usePaySync } from '../context/PaySyncContext';
@@ -50,16 +55,16 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     printOrderReceipt,
   } = useThermalPrinter();
 
-  const { currentTenant, activeBranch, subscription } = usePaySync();
+  const { currentTenant, activeBranch, subscription, updateReceiptCustomerDetails } = usePaySync();
+
+  const resolvedCustomer = order ? resolveOrderCustomerDetails(order) : null;
 
   const [printStatusMsg, setPrintStatusMsg] = useState<string | null>(null);
-  const [activeDigitalPanel, setActiveDigitalPanel] = useState<'whatsapp' | 'email' | null>(
-    subscription.tier === 'Starter' ? 'whatsapp' : null
-  );
-  const [whatsappPhone, setWhatsappPhone] = useState<string>(
-    order?.customerPhone || '+2348031234567'
-  );
-  const [customerEmail, setCustomerEmail] = useState<string>('customer@gmail.com');
+  const [activeDigitalPanel, setActiveDigitalPanel] = useState<
+    'whatsapp' | 'email' | 'customer' | null
+  >(subscription.tier === 'Starter' ? 'whatsapp' : null);
+  const [whatsappPhone, setWhatsappPhone] = useState<string>(resolvedCustomer?.phone || '');
+  const [customerEmail, setCustomerEmail] = useState<string>(resolvedCustomer?.email || '');
   const [whatsappDispatchedUrl, setWhatsappDispatchedUrl] = useState<string | null>(null);
   const [emailDispatchedHtml, setEmailDispatchedHtml] = useState<{
     subject: string;
@@ -68,7 +73,63 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
   } | null>(null);
   const [copiedWaReceipt, setCopiedWaReceipt] = useState(false);
 
-  if (!order) return null;
+  // Post-checkout inline customer editor draft
+  const [editDraft, setEditDraft] = useState({
+    fullName: '',
+    phone: '',
+    email: '',
+    companyOrTin: '',
+    address: '',
+    receiptNote: '',
+  });
+  const [saveEditedToCrm, setSaveEditedToCrm] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (!order) return;
+    const current = resolveOrderCustomerDetails(order);
+    setWhatsappPhone(current.phone || '');
+    setCustomerEmail(current.email || '');
+    setEditDraft({
+      fullName: current.fullName === DEFAULT_WALK_IN_CUSTOMER_NAME ? '' : current.fullName,
+      phone: current.phone || '',
+      email: current.email || '',
+      companyOrTin: current.companyOrTin || '',
+      address: current.address || '',
+      receiptNote: current.receiptNote || '',
+    });
+  }, [
+    order?.id,
+    order?.customerName,
+    order?.customerPhone,
+    order?.customerDetails?.fullName,
+    order?.customerDetails?.phone,
+    order?.customerDetails?.email,
+    order?.customerDetails?.companyOrTin,
+    order?.customerDetails?.address,
+    order?.customerDetails?.receiptNote,
+  ]);
+
+  if (!order || !resolvedCustomer) return null;
+
+  const customerRows = buildReceiptCustomerDisplayRows(resolvedCustomer);
+
+  const handleSaveCustomerEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated = normalizeReceiptCustomerDetails({
+      customerId: resolvedCustomer.customerId,
+      fullName: editDraft.fullName,
+      phone: editDraft.phone,
+      email: editDraft.email,
+      companyOrTin: editDraft.companyOrTin,
+      address: editDraft.address,
+      receiptNote: editDraft.receiptNote,
+    });
+    updateReceiptCustomerDetails(order.id, updated, { saveToCrm: saveEditedToCrm });
+    setWhatsappPhone(updated.phone || '');
+    setCustomerEmail(updated.email || '');
+    setActiveDigitalPanel(null);
+    setPrintStatusMsg(`✓ Receipt customer updated: ${updated.fullName}`);
+  };
 
   const storeName = currentTenant?.businessName || 'MbiteOS Retail & Hospitality';
   const branchName = activeBranch?.name || 'Main Store Outlet';
@@ -170,7 +231,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
   const is58mm = printerConfig.paperWidth === '58mm';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090B]/60 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090B]/50">
       <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[94vh] flex flex-col overflow-hidden border border-[#E4E4E7]">
         {/* Modal Header */}
         <div className="px-5 py-3.5 bg-[#09090B] text-white flex items-center justify-between shrink-0">
@@ -241,54 +302,185 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                data-testid="receipt-edit-customer-btn"
                 onClick={() =>
-                  setActiveDigitalPanel(activeDigitalPanel === 'whatsapp' ? null : 'whatsapp')
+                  setActiveDigitalPanel(activeDigitalPanel === 'customer' ? null : 'customer')
                 }
-                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer border ${
-                  activeDigitalPanel === 'whatsapp'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300'
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                  activeDigitalPanel === 'customer'
+                    ? 'bg-[#09090B] text-white border-[#09090B]'
+                    : 'bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border-[#E4E4E7]'
                 }`}
               >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>Send Secure PDF via WhatsApp</span>
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit Customer</span>
               </button>
 
               <button
                 type="button"
+                data-testid="receipt-whatsapp-panel-btn"
+                onClick={() =>
+                  setActiveDigitalPanel(activeDigitalPanel === 'whatsapp' ? null : 'whatsapp')
+                }
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                  activeDigitalPanel === 'whatsapp'
+                    ? 'bg-[#10B981] text-white border-[#10B981]'
+                    : 'bg-[#10B981]/[0.08] hover:bg-[#10B981]/15 text-[#09090B] border-[#10B981]/30'
+                }`}
+              >
+                <MessageSquare
+                  className={`w-3.5 h-3.5 ${
+                    activeDigitalPanel === 'whatsapp' ? 'text-white' : 'text-[#10B981]'
+                  }`}
+                />
+                <span>WhatsApp PDF</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="receipt-email-panel-btn"
                 onClick={() =>
                   setActiveDigitalPanel(activeDigitalPanel === 'email' ? null : 'email')
                 }
-                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer border ${
                   activeDigitalPanel === 'email'
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-blue-50 hover:bg-blue-100 text-blue-900 border-blue-300'
+                    ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                    : 'bg-[#2563EB]/[0.08] hover:bg-[#2563EB]/15 text-[#09090B] border-[#2563EB]/30'
                 }`}
               >
-                <Mail className="w-3.5 h-3.5" />
-                <span>Email Secure PDF Receipt</span>
+                <Mail
+                  className={`w-3.5 h-3.5 ${
+                    activeDigitalPanel === 'email' ? 'text-white' : 'text-[#2563EB]'
+                  }`}
+                />
+                <span>Email PDF</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleDownloadPdfReceipt}
-                className="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 inline-flex items-center gap-1.5 cursor-pointer transition"
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
                 title="Download client-side generated tamper-proof PDF"
               >
-                <Download className="w-3.5 h-3.5 text-indigo-600" />
+                <Download className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>Download PDF</span>
               </button>
 
               <button
                 type="button"
                 onClick={handlePrint}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F8FAFC] hover:bg-slate-100 text-slate-800 border border-[#E2E8F0] inline-flex items-center gap-1.5 cursor-pointer transition"
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
               >
-                <Printer className="w-3.5 h-3.5 text-slate-600" />
-                <span>Print / ESC/POS</span>
+                <Printer className="w-3.5 h-3.5 text-zinc-600" />
+                <span>Print</span>
               </button>
             </div>
           </div>
+
+          {/* Inline Post-Checkout Customer Details Editor */}
+          {activeDigitalPanel === 'customer' && (
+            <form
+              data-testid="receipt-edit-customer-panel"
+              onSubmit={handleSaveCustomerEdit}
+              className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2.5 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
+                  <User className="w-3 h-3 text-[#2563EB]" />
+                  <span>Edit Customer Details on Receipt</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveDigitalPanel(null)}
+                  className="text-zinc-400 hover:text-[#09090B] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  data-testid="receipt-edit-name-input"
+                  placeholder="Customer Name (leave blank for Walk-In)"
+                  value={editDraft.fullName}
+                  onChange={(e) => setEditDraft((d) => ({ ...d, fullName: e.target.value }))}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-xs text-[#09090B] focus:border-[#09090B] focus:outline-none"
+                />
+                <input
+                  type="tel"
+                  data-testid="receipt-edit-phone-input"
+                  placeholder="Phone / WhatsApp"
+                  value={editDraft.phone}
+                  onChange={(e) => setEditDraft((d) => ({ ...d, phone: e.target.value }))}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white font-mono text-xs text-[#09090B] focus:border-[#09090B] focus:outline-none"
+                />
+                <input
+                  type="email"
+                  data-testid="receipt-edit-email-input"
+                  placeholder="Email (optional)"
+                  value={editDraft.email}
+                  onChange={(e) => setEditDraft((d) => ({ ...d, email: e.target.value }))}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-xs text-[#09090B] focus:border-[#09090B] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  data-testid="receipt-edit-company-input"
+                  placeholder="Company Name / TIN (optional)"
+                  value={editDraft.companyOrTin}
+                  onChange={(e) => setEditDraft((d) => ({ ...d, companyOrTin: e.target.value }))}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-xs text-[#09090B] focus:border-[#09090B] focus:outline-none"
+                />
+              </div>
+
+              <input
+                type="text"
+                data-testid="receipt-edit-address-input"
+                placeholder="Billing / Delivery Address (optional)"
+                value={editDraft.address}
+                onChange={(e) => setEditDraft((d) => ({ ...d, address: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-xs text-[#09090B] focus:border-[#09090B] focus:outline-none"
+              />
+
+              <input
+                type="text"
+                data-testid="receipt-edit-note-input"
+                placeholder="Receipt Note (e.g. PO #402, Picked up by driver)"
+                value={editDraft.receiptNote}
+                onChange={(e) => setEditDraft((d) => ({ ...d, receiptNote: e.target.value }))}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-xs text-[#09090B] focus:border-[#09090B] focus:outline-none"
+              />
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={saveEditedToCrm}
+                    onChange={(e) => setSaveEditedToCrm(e.target.checked)}
+                    className="rounded cursor-pointer"
+                  />
+                  <span>Save to CRM</span>
+                </label>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setActiveDigitalPanel(null)}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-zinc-600 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="receipt-save-customer-btn"
+                    className="px-3.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Save Changes
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
 
           {/* WhatsApp Input & Dispatch Prompt */}
           {activeDigitalPanel === 'whatsapp' && (
@@ -449,6 +641,33 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
               </div>
             </div>
 
+            {/* Structured Customer / Bill To Block */}
+            <div
+              data-testid="receipt-customer-details-block"
+              className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px]"
+            >
+              <div className="font-bold uppercase text-[10px] text-slate-500 flex items-center gap-1">
+                <User className="w-3 h-3 text-[#2563EB]" />
+                <span>Customer / Bill To:</span>
+              </div>
+              {customerRows.map((row) => (
+                <div key={row.key} className="flex justify-between gap-2">
+                  <span className="text-slate-500 shrink-0">{row.label}:</span>
+                  <span
+                    className={`text-right break-words ${
+                      row.key === 'fullName'
+                        ? 'font-bold text-slate-900'
+                        : row.key === 'companyOrTin' || row.key === 'phone'
+                          ? 'font-semibold text-slate-900'
+                          : 'text-slate-800'
+                    }`}
+                  >
+                    {row.value}
+                  </span>
+                </div>
+              ))}
+            </div>
+
             {/* Itemized Table + Captured IMEI / Serial Numbers */}
             <div className="py-3 border-b border-dashed border-slate-400">
               <div className="flex justify-between text-[10px] text-slate-500 font-bold uppercase pb-1 border-b border-slate-200">
@@ -578,10 +797,10 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-600">Customer:</span>
-                <span className="font-bold text-slate-900">
-                  {order.customerName
-                    ? `${order.customerName} (${order.customerPhone || ''})`
-                    : 'Walk-In Retail Customer'}
+                <span className="font-bold text-slate-900 text-right">
+                  {resolvedCustomer.phone
+                    ? `${resolvedCustomer.fullName} (${resolvedCustomer.phone})`
+                    : resolvedCustomer.fullName}
                 </span>
               </div>
               <div className="flex justify-between text-emerald-700 font-bold tabular-nums">
@@ -658,11 +877,11 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
         </div>
 
         {/* Modal Footer Controls */}
-        <div className="p-4 bg-white border-t border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="px-5 py-3.5 bg-white border-t border-[#E4E4E7] flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={handleKickDrawer}
-            className="px-3 py-2 text-xs font-bold text-[#09090B] bg-[#F7F7F5] hover:bg-zinc-200/70 rounded-xl border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 text-xs font-bold text-[#09090B] bg-[#F7F7F5] hover:bg-zinc-200/70 rounded-xl border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
             title="Send RJ11 Cash Drawer Kick Pulse (0x1B 0x70 0x00 0x19 0xFA)"
           >
             <Zap className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -670,14 +889,6 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
           </button>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleDownloadPdfReceipt}
-              className="px-3.5 py-2 text-xs font-bold text-[#2563EB] bg-[#2563EB]/[0.08] hover:bg-[#2563EB]/15 rounded-xl border border-[#2563EB]/25 transition-colors cursor-pointer inline-flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download PDF</span>
-            </button>
             <button
               type="button"
               onClick={onClose}
@@ -688,10 +899,10 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
             <button
               type="button"
               onClick={handlePrint}
-              className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#09090B] hover:bg-zinc-800 rounded-xl transition-all cursor-pointer tactile-btn-shadow"
+              className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#09090B] hover:bg-zinc-800 rounded-xl transition-colors cursor-pointer tactile-btn-shadow"
             >
               <Printer className="w-4 h-4" />
-              <span>Print / Save PDF ({printerConfig.paperWidth})</span>
+              <span>Print Receipt ({printerConfig.paperWidth})</span>
             </button>
           </div>
         </div>
