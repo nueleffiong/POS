@@ -7,6 +7,11 @@ import { Server as SocketIOServer } from 'socket.io';
 import { createServer as createViteServer } from 'vite';
 import { requireAuth, AuthRequest } from './src/middleware/auth.ts';
 import {
+  computeWebhookHmacSha512,
+  mbiteEscrowEngine,
+} from './src/services/mbiteEscrowWebhookEngine.ts';
+import { mbitePspVault } from './src/services/mbitePspSecretVault.ts';
+import {
   getOrCreateUser,
   getPaySyncCoreSnapshot,
   createShiftSessionRecord,
@@ -57,7 +62,18 @@ async function startServer() {
 
   const PORT = 3000;
 
-  app.use(express.json());
+  // Bind live Vault PIN_PEPPER resolver into the 4-digit delivery PIN engine
+  mbiteEscrowEngine.setPinPepperResolver(
+    () => mbitePspVault.resolveServerSecret('PIN_PEPPER').value
+  );
+
+  app.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      },
+    })
+  );
 
   // Real-Time Socket.io Connection & Subscriptions
   io.on('connection', (socket) => {
@@ -694,6 +710,480 @@ async function startServer() {
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Failed to process batch payout' });
     }
+  });
+
+  // ============================================================================
+  // MBITE DYNAMIC VIRTUAL ACCOUNT ESCROW, 4-DIGIT PIN & NO-APP RIDER DISPATCH API
+  // ============================================================================
+
+  // Register a dynamic virtual account checkout order on the server ledger
+  app.post('/api/mbite/orders', (req, res) => {
+    try {
+      const body = req.body || {};
+      if (!body.orderRef || !body.virtualAccountNumber) {
+        return res.status(400).json({
+          ok: false,
+          error: 'orderRef and virtualAccountNumber are required.',
+        });
+      }
+      const order = mbiteEscrowEngine.registerOrder({
+        id: body.id,
+        orderRef: String(body.orderRef),
+        vendorSlug: String(body.vendorSlug || 'zara-luxe-lagos'),
+        storeName: String(body.storeName || 'Mbite Merchant'),
+        buyerName: String(body.buyerName || 'Mbite Buyer'),
+        buyerPhone: String(body.buyerPhone || ''),
+        deliveryAddress: String(body.deliveryAddress || ''),
+        settlementCurrency: body.settlementCurrency || 'NGN',
+        displayAmount: Number(body.displayAmount || 0),
+        totalPayableKobo: Number(body.totalPayableKobo || 100),
+        escrowPrincipalKobo: Number(body.escrowPrincipalKobo || body.totalPayableKobo || 100),
+        escrowFeeKobo: Number(body.escrowFeeKobo || 0),
+        virtualAccountNumber: String(body.virtualAccountNumber),
+        virtualAccountBank: String(body.virtualAccountBank || 'Moniepoint Microfinance Bank'),
+        virtualAccountExpiresAt: String(
+          body.virtualAccountExpiresAt || new Date(Date.now() + 30 * 60 * 1000).toISOString()
+        ),
+        isGift: Boolean(body.isGift),
+        payerName: body.payerName,
+        payerContact: body.payerContact,
+        recipientName: body.recipientName,
+        recipientPhone: body.recipientPhone,
+        recipientAddress: body.recipientAddress,
+        giftNote: body.giftNote,
+        pinRouting: body.pinRouting === 'payer' ? 'payer' : 'recipient',
+      });
+      return res.json({ ok: true, order });
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, error: error.message || 'Failed to register order' });
+    }
+  });
+
+  // ============================================================================
+  // SUPER ADMIN PSP WEBHOOK RAILS & ZERO-READ ENCRYPTED SECRET VAULT API
+  // ============================================================================
+
+  // Public non-secret active PSP provider summary for storefront checkout routing
+  app.get('/api/mbite/psp-config/public', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      ok: true,
+      ...mbitePspVault.getPublicActiveProviderSummary(),
+    });
+  });
+
+  // Non-sensitive Vault lock/claim status (never returns any secrets or hashes)
+  app.get('/api/admin/psp-secrets/auth-status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      ok: true,
+      ...mbitePspVault.getAuthStatus(),
+    });
+  });
+
+  // Unlock or one-time first-run claim for Super Admin Encrypted Secret Vault
+  app.post('/api/admin/psp-secrets/unlock', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body || {};
+    const result = mbitePspVault.unlockOrClaimSuperAdminSession({
+      passcode: String(body.passcode || ''),
+      actorEmail: body.actorEmail ? String(body.actorEmail) : undefined,
+      role: body.role === 'merchant' ? 'merchant' : 'super_admin',
+    });
+
+    if (!result.ok) {
+      return res.status(result.statusCode).json({
+        ok: false,
+        error: result.error,
+      });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      token: result.token,
+      expiresAt: result.expiresAt,
+      actorEmail: result.actorEmail,
+      claimed: result.claimed,
+    });
+  });
+
+  // GET: Authenticated Super Admin Secret Health Check (NEVER returns raw secret values)
+  app.get('/api/admin/psp-secrets', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authCheck = mbitePspVault.verifySuperAdminBearerHeader(req.headers.authorization);
+    if (!authCheck.ok) {
+      return res.status(authCheck.statusCode).json({
+        ok: false,
+        error: authCheck.error,
+      });
+    }
+    return res.status(200).json(mbitePspVault.getHealthSnapshot());
+  });
+
+  // POST: Authenticated Super Admin Write-Only Secret Rotation & Active Provider Switching
+  app.post('/api/admin/psp-secrets', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authCheck = mbitePspVault.verifySuperAdminBearerHeader(req.headers.authorization);
+    if (!authCheck.ok || !authCheck.session) {
+      return res.status(authCheck.statusCode).json({
+        ok: false,
+        error: authCheck.error,
+      });
+    }
+
+    const body = req.body || {};
+    const action = String(body.action || '');
+
+    if (action === 'rotate_secret') {
+      const result = mbitePspVault.rotateSecret({
+        keyName: String(body.key_name || ''),
+        secretValue: String(body.secret_value || ''),
+        actorId: authCheck.session.actorId,
+        actorLabel: authCheck.session.actorEmail,
+      });
+      if (!result.ok || !result.snapshot) {
+        return res.status(result.statusCode).json({
+          ok: false,
+          error: result.error,
+        });
+      }
+      return res.status(200).json(result.snapshot);
+    }
+
+    if (action === 'update_provider') {
+      const result = mbitePspVault.updateProviderConfig({
+        activeProvider: String(body.active_provider || ''),
+        paystackPublicKey:
+          body.paystack_public_key !== undefined
+            ? String(body.paystack_public_key)
+            : undefined,
+        monnifyContractCode:
+          body.monnify_contract_code !== undefined
+            ? String(body.monnify_contract_code)
+            : undefined,
+        monnifyBaseUrl:
+          body.monnify_base_url !== undefined ? String(body.monnify_base_url) : undefined,
+        actorId: authCheck.session.actorId,
+        actorLabel: authCheck.session.actorEmail,
+      });
+      if (!result.ok || !result.snapshot) {
+        return res.status(result.statusCode).json({
+          ok: false,
+          error: result.error,
+        });
+      }
+      io.to('ledger:global').emit(
+        'mbite:psp_provider_updated',
+        mbitePspVault.getPublicActiveProviderSummary()
+      );
+      return res.status(200).json(result.snapshot);
+    }
+
+    return res.status(400).json({
+      ok: false,
+      error: 'Unsupported action. Expected rotate_secret or update_provider.',
+    });
+  });
+
+  // Production-grade Dual-Provider Virtual Account NIBSS Webhook
+  // Supports Paystack (x-paystack-signature), Monnify (monnify-signature), and Sandbox (x-mbite-signature)
+  app.post('/api/webhooks/virtual-account', (req, res) => {
+    const reqWithRaw = req as express.Request & { rawBody?: Buffer };
+    const rawBody = reqWithRaw.rawBody || Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+
+    const sigCheck = mbitePspVault.verifyIncomingWebhookSignature({
+      rawBody,
+      headers: req.headers,
+      sandboxSecretFallback: mbiteEscrowEngine.getWebhookSecret(),
+    });
+
+    if (!sigCheck.ok || !sigCheck.provider) {
+      return res.status(sigCheck.statusCode).json({
+        ok: false,
+        code: 'INVALID_WEBHOOK_SIGNATURE',
+        error: sigCheck.error || 'Webhook HMAC-SHA512 signature verification failed.',
+      });
+    }
+
+    // Normalize Paystack, Monnify, or Sandbox payload structure
+    const body = req.body || {};
+    let normalizedPayload = body;
+    if (sigCheck.provider === 'paystack' && body.data) {
+      normalizedPayload = {
+        event: body.event || 'charge.success',
+        provider: 'Paystack',
+        nibss_session_id: String(body.data.reference || body.data.id || body.nibss_session_id || ''),
+        virtual_account_number: String(
+          body.data.authorization?.receiver_bank_account_number ||
+            body.data.metadata?.virtual_account_number ||
+            body.virtual_account_number ||
+            ''
+        ),
+        amount_kobo: Number(body.data.amount || body.amount_kobo || 0),
+        order_ref: body.data.metadata?.order_ref || body.order_ref,
+      };
+    } else if (sigCheck.provider === 'monnify' && body.eventData) {
+      const amountNgn = Number(body.eventData.amountPaid || 0);
+      normalizedPayload = {
+        event: body.eventType || 'SUCCESSFUL_TRANSACTION',
+        provider: 'Monnify',
+        nibss_session_id: String(
+          body.eventData.transactionReference ||
+            body.eventData.paymentReference ||
+            body.nibss_session_id ||
+            ''
+        ),
+        virtual_account_number: String(
+          body.eventData.destinationAccountInformation?.accountNumber ||
+            body.eventData.accountDetails?.accountNumber ||
+            body.virtual_account_number ||
+            ''
+        ),
+        amount_kobo: amountNgn > 0 ? Math.round(amountNgn * 100) : Number(body.amount_kobo || 0),
+        order_ref: body.eventData.metaData?.order_ref || body.order_ref,
+      };
+    }
+
+    const result = mbiteEscrowEngine.processVirtualAccountWebhook({
+      rawBody,
+      signatureHeader: undefined,
+      preVerifiedSignature: true,
+      payload: normalizedPayload,
+    });
+
+    if (!result.ok) {
+      return res.status(result.statusCode).json({
+        ok: false,
+        code: result.code,
+        error: result.error,
+      });
+    }
+
+    if (!result.idempotentReplay && result.order) {
+      io.to('ledger:global').emit('mbite:order_updated', {
+        order: result.order,
+        wallet: result.wallet,
+      });
+      if (result.wallet) {
+        io.to('ledger:global').emit('mbite:wallet_updated', result.wallet);
+      }
+    }
+
+    return res.status(200).json({
+      ok: true,
+      provider: sigCheck.provider,
+      code: result.code,
+      idempotent_replay: Boolean(result.idempotentReplay),
+      order: result.order,
+      wallet: result.wallet,
+      plain_pin_routed_to: result.plainPinRoutedTo,
+    });
+  });
+
+  // Sandbox / Demo Instant Bank Webhook Simulator (signs server-side with HMAC-SHA512; never exposes secret)
+  app.post('/api/mbite/webhooks/simulate', (req, res) => {
+    if (process.env.NODE_ENV === 'production' && process.env.MBITE_DEMO_MODE !== 'true') {
+      return res.status(403).json({
+        ok: false,
+        error: 'Sandbox webhook simulator is disabled in production mode.',
+      });
+    }
+
+    const body = req.body || {};
+    const virtualAccountNumber = String(body.virtual_account_number || '').trim();
+    const orderRef = body.order_ref ? String(body.order_ref).trim() : undefined;
+    const provider = String(body.provider || 'Moniepoint').trim();
+    const amountKobo = Number(body.amount_kobo || 0);
+    const nibssSessionId =
+      String(body.nibss_session_id || '').trim() ||
+      `000013${new Date().toISOString().replace(/\D/g, '').slice(2, 14)}${Math.floor(
+        100000 + Math.random() * 900000
+      )}`;
+
+    const webhookPayload = {
+      event: 'virtual_account.credit',
+      provider,
+      nibss_session_id: nibssSessionId,
+      virtual_account_number: virtualAccountNumber,
+      order_ref: orderRef,
+      amount_kobo: amountKobo,
+      settled_at: new Date().toISOString(),
+    };
+
+    const rawBody = Buffer.from(JSON.stringify(webhookPayload), 'utf8');
+    const serverSignature = computeWebhookHmacSha512(
+      rawBody,
+      mbiteEscrowEngine.getWebhookSecret()
+    );
+
+    const result = mbiteEscrowEngine.processVirtualAccountWebhook({
+      rawBody,
+      signatureHeader: serverSignature,
+      payload: webhookPayload,
+    });
+
+    if (!result.ok) {
+      return res.status(result.statusCode).json({
+        ok: false,
+        code: result.code,
+        error: result.error,
+      });
+    }
+
+    if (!result.idempotentReplay && result.order) {
+      io.to('ledger:global').emit('mbite:order_updated', {
+        order: result.order,
+        wallet: result.wallet,
+      });
+      if (result.wallet) {
+        io.to('ledger:global').emit('mbite:wallet_updated', result.wallet);
+      }
+    }
+
+    return res.status(200).json({
+      ok: true,
+      code: result.code,
+      idempotent_replay: Boolean(result.idempotentReplay),
+      nibss_session_id: nibssSessionId,
+      order: result.order,
+      wallet: result.wallet,
+      plain_pin_routed_to: result.plainPinRoutedTo,
+    });
+  });
+
+  // Fetch live server escrow state for /order/[order_id]
+  app.get('/api/mbite/orders/:orderRef', (req, res) => {
+    const { order, dispatch } = mbiteEscrowEngine.getOrderByRefOrId(req.params.orderRef);
+    if (!order) {
+      return res.status(404).json({ ok: false, error: 'Order not found on server ledger.' });
+    }
+    return res.json({ ok: true, order, dispatch });
+  });
+
+  // Fetch live merchant escrow wallet snapshot
+  app.get('/api/mbite/wallets/:vendorSlug', (req, res) => {
+    const wallet = mbiteEscrowEngine.getWalletByVendor(req.params.vendorSlug);
+    return res.json({ ok: true, wallet });
+  });
+
+  // Generate Tokenized No-App Local Bike Rider Web-Link (/dispatch/[token])
+  app.post('/api/mbite/dispatches', (req, res) => {
+    const { orderRefOrId, riderName, riderPhone } = req.body || {};
+    if (!orderRefOrId || !riderName || !riderPhone) {
+      return res.status(400).json({
+        ok: false,
+        error: 'orderRefOrId, riderName, and riderPhone are required.',
+      });
+    }
+    const created = mbiteEscrowEngine.createRiderDispatch({
+      orderRefOrId: String(orderRefOrId),
+      riderName: String(riderName),
+      riderPhone: String(riderPhone),
+    });
+    if (!created.ok || !created.dispatch || !created.order) {
+      return res.status(400).json({ ok: false, error: created.error || 'Dispatch creation failed.' });
+    }
+
+    const dispatchUrl = `https://mbite.store/dispatch/${created.dispatch.dispatchToken}`;
+    io.to('ledger:global').emit('mbite:order_updated', {
+      order: created.order,
+      dispatch: { ...created.dispatch, dispatchUrl },
+    });
+
+    return res.json({
+      ok: true,
+      dispatch: { ...created.dispatch, dispatchUrl },
+      order: created.order,
+    });
+  });
+
+  // Public Mobile Rider Dispatch Portal Payload (Zero Login Required; never exposes PIN or hash)
+  app.get('/api/mbite/dispatches/:token', (req, res) => {
+    const payload = mbiteEscrowEngine.getPublicRiderDispatch(req.params.token);
+    if (!payload) {
+      return res.status(404).json({ ok: false, error: 'Rider dispatch link not found or expired.' });
+    }
+    return res.json({ ok: true, dispatch: payload });
+  });
+
+  // Step 1 on /dispatch/[token]: Rider confirms package pickup -> in_transit
+  app.post('/api/mbite/dispatches/:token/pickup', (req, res) => {
+    const result = mbiteEscrowEngine.markDispatchPickedUp(req.params.token);
+    if (!result.ok || !result.order || !result.dispatch) {
+      return res.status(result.statusCode).json({ ok: false, error: result.error });
+    }
+    const publicDispatch = mbiteEscrowEngine.getPublicRiderDispatch(req.params.token);
+    io.to('ledger:global').emit('mbite:order_updated', {
+      order: result.order,
+      dispatch: {
+        ...result.dispatch,
+        dispatchUrl: `https://mbite.store/dispatch/${result.dispatch.dispatchToken}`,
+      },
+    });
+    return res.json({
+      ok: true,
+      dispatch: publicDispatch,
+      order: result.order,
+    });
+  });
+
+  // Step 2 on /dispatch/[token]: 4-Digit Delivery PIN Verification + GPS Capture + Atomic Escrow Release
+  app.post('/api/mbite/dispatches/:token/verify-pin', (req, res) => {
+    const { pin, lat, lng } = req.body || {};
+    const cleanPin = String(pin || '').replace(/\D/g, '');
+    if (cleanPin.length !== 4) {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_PIN',
+        error: 'Enter the exact 4-digit delivery PIN provided by the recipient.',
+      });
+    }
+
+    const result = mbiteEscrowEngine.verifyRiderPinAndRelease({
+      dispatchToken: req.params.token,
+      plainPin: cleanPin,
+      lat: typeof lat === 'number' ? lat : null,
+      lng: typeof lng === 'number' ? lng : null,
+    });
+
+    const publicDispatch = mbiteEscrowEngine.getPublicRiderDispatch(req.params.token);
+
+    if (result.order) {
+      io.to('ledger:global').emit('mbite:order_updated', {
+        order: result.order,
+        dispatch: result.dispatch
+          ? {
+              ...result.dispatch,
+              dispatchUrl: `https://mbite.store/dispatch/${result.dispatch.dispatchToken}`,
+            }
+          : undefined,
+        wallet: result.wallet,
+      });
+    }
+    if (result.ok && result.wallet) {
+      io.to('ledger:global').emit('mbite:wallet_updated', result.wallet);
+    }
+
+    if (!result.ok) {
+      return res.status(result.statusCode).json({
+        ok: false,
+        code: result.code,
+        error: result.error,
+        pin_attempts: result.pinAttempts,
+        remaining_attempts: result.remainingAttempts,
+        pin_locked: Boolean(result.pinLocked),
+        dispatch: publicDispatch,
+      });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      code: result.code,
+      released_amount_kobo: result.releasedAmountKobo,
+      released_amount_ngn: Math.round((result.releasedAmountKobo || 0) / 100),
+      dispatch: publicDispatch,
+      wallet: result.wallet,
+    });
   });
 
   // Vite middleware for development

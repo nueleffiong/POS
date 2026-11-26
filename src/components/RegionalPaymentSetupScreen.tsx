@@ -930,7 +930,7 @@ export const RegionalPaymentSetupScreen: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <Lock className="w-4 h-4 text-emerald-400" />
                   <span>
-                    Regional configuration locked & active payment adapters updated in PaySyncProvider for{' '}
+                    Regional configuration locked &amp; active payment adapters updated in MbiteOS Workspace for{' '}
                     {REGIONAL_SETUP_COUNTRIES.find((c) => c.code === wizardCountry)?.name}.
                   </span>
                 </div>

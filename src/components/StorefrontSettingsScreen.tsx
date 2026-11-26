@@ -201,7 +201,7 @@ export const StorefrontSettingsScreen: React.FC = () => {
           </div>
 
           <p className="text-xs sm:text-sm text-slate-600 max-w-3xl pt-1">
-            Zero-duplicate inventory sync: update prices or quantities once in PaySyncOS and they immediately update on your mobile storefront. Customers order via WhatsApp with pre-calculated totals and delivery notes.
+            Zero-duplicate inventory sync: update prices or quantities once in MbiteOS and they immediately update on your mobile storefront. Customers order via WhatsApp with pre-calculated totals and delivery notes.
           </p>
         </div>
 

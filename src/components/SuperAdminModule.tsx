@@ -261,7 +261,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     });
 
     setProvisionModalOpen(false);
-    speakAlert(`New tenant ${newStoreForm.businessName} provisioned on PaySyncOS.`);
+    speakAlert(`New tenant ${newStoreForm.businessName} provisioned on MbiteOS.`);
   };
 
   const handleEnrollNewAgent = async (e: React.FormEvent) => {
@@ -270,7 +270,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     await registerNewSalesAgent({
       fullName: newAgentForm.fullName.trim(),
       phoneNumber: newAgentForm.phoneNumber.trim() || '08030009999',
-      email: newAgentForm.email.trim() || 'partner@paysyncos.africa',
+      email: newAgentForm.email.trim() || 'partner@mbiteos.com',
       referralCode: newAgentForm.referralCode.trim().toUpperCase(),
       tier: newAgentForm.tier,
       bankName: newAgentForm.bankName,
@@ -324,7 +324,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
             </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-            PaySyncOS Platform HQ &amp; Field Partner Settlement Center
+            MbiteOS Platform HQ &amp; Field Partner Settlement Center
           </h1>
           <p className="text-xs text-slate-300 max-w-2xl">
             Monitor platform MRR, manage multi-branch merchant subscriptions, audit field sales agent store leads, and execute weekly Naira commission payouts.
@@ -1644,7 +1644,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                     onChange={(e) =>
                       setNewAgentForm({ ...newAgentForm, email: e.target.value })
                     }
-                    placeholder="rep@paysyncos.africa"
+                    placeholder="rep@mbiteos.com"
                     className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0]"
                   />
                 </div>
@@ -2127,7 +2127,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   Delete Merchant Organization?
                 </h3>
                 <p className="text-xs text-rose-600">
-                  Permanent removal from PaySyncOS Cloud Directory
+                  Permanent removal from MbiteOS Cloud Directory
                 </p>
               </div>
             </div>

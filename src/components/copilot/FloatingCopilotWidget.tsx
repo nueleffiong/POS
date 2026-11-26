@@ -66,7 +66,7 @@ export const FloatingCopilotWidget: React.FC = () => {
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <h3 className="font-bold text-sm tracking-tight">PaySync AI Copilot</h3>
+                    <h3 className="font-bold text-sm tracking-tight">MbiteOS AI Copilot</h3>
                     <span className="w-2 h-2 rounded-full bg-emerald-400" />
                   </div>
                   <p className="text-[10px] text-slate-400">Autonomous Nigerian Retail Partner</p>

@@ -58,12 +58,15 @@ export type AppRoute =
   | '/admin/mbite/escrow'
   | '/admin/mbite/disputes'
   | '/admin/mbite/payouts'
+  | '/admin/mbite/vault'
   | '/app/admin/escrow'
   | '/app/admin/disputes'
   | '/app/admin/payouts'
+  | '/app/admin/vault'
   | '/app/admin/mbite/escrow'
   | '/app/admin/mbite/disputes'
   | '/app/admin/mbite/payouts'
+  | '/app/admin/mbite/vault'
   | '/mbite'
   | '/mbite/register'
   | '/mbite/login'
@@ -418,6 +421,41 @@ export interface ShiftReport {
   };
 }
 
+export type VatCategory = 'standard_7_5' | 'zero_rated' | 'exempt';
+
+export interface DeviceSerialUnit {
+  id: string;
+  imei?: string;
+  serialNumber?: string;
+  status: 'available' | 'sold';
+  soldReceiptId?: string;
+  addedAt?: number;
+}
+
+export interface PharmacyPrescription {
+  patientName: string;
+  rxReference?: string;
+  prescribingDoctor?: string;
+  dispensingPharmacist: string;
+  dosageInstructions: string;
+  attachedItemSkus?: string[];
+  createdAt?: number;
+}
+
+export interface InventoryMovement {
+  id: string;
+  idempotencyKey: string;
+  type: 'restock' | 'sale' | 'adjustment';
+  sku: string;
+  productId?: string;
+  productName: string;
+  quantityDelta: number;
+  referenceId: string;
+  supplierName?: string;
+  timestamp: number;
+  notes?: string;
+}
+
 export interface Product {
   id: string;
   sku: string;
@@ -428,6 +466,9 @@ export interface Product {
   previousCostPrice?: number;
   sellingPrice: number;
   price: number; // Aliased for POS compatibility
+  storefrontPrice?: number;
+  vatCategory?: VatCategory;
+  syncToStorefront?: boolean;
   stock: number;
   branchId?: string;
   branchStock?: Record<string, number> & {
@@ -442,6 +483,7 @@ export interface Product {
   batchNumber?: string;
   expiryDate: string;
   requiresSerialTracking?: boolean;
+  deviceUnits?: DeviceSerialUnit[];
   variantMetadata?: Record<string, string>;
   totalUnitsSold?: number;
   totalRevenueGenerated?: number;
@@ -459,6 +501,11 @@ export interface CartItem {
   quantity: number;
   unitType?: 'single' | 'carton';
   serialOrImeiNumber?: string;
+  selectedDeviceUnits?: {
+    unitId?: string;
+    imei?: string;
+    serialNumber?: string;
+  }[];
 }
 
 export type CountryCode = 'NG' | 'KE' | 'GH' | 'ZA' | 'UK' | 'EU' | 'GLOBAL';
@@ -547,6 +594,7 @@ export interface Order {
   foreignTenderAmount?: number;
   exchangeRateApplied?: number;
   foreignTenderChangeLocal?: number;
+  prescription?: PharmacyPrescription;
 }
 
 export interface VirtualAccount {
@@ -614,10 +662,15 @@ export interface PurchaseOrderGRN {
   notes?: string;
   items: {
     productId: string;
+    sku?: string;
     productName: string;
+    category?: string;
+    sellingPrice?: number;
+    isNewSku?: boolean;
     quantityReceived: number;
     costPerUnit: number;
     totalCost?: number;
+    imeiSerials?: string[];
   }[];
 }
 
@@ -663,7 +716,12 @@ export interface OperatingExpense {
     | 'Cashier & Staff Wages'
     | 'Store Rent & Plaza Levies'
     | 'Shop Maintenance & Repairs'
-    | 'Packaging & Nylon Bags';
+    | 'Packaging & Nylon Bags'
+    | 'Others'
+    | string;
+  customCategory?: string;
+  hasVatInvoice?: boolean;
+  inputVatAmount?: number;
   description: string;
   amount: number;
   accountPaidFrom: 'Moniepoint MFB' | 'OPay Merchant' | 'Cash Drawer' | 'General Safe';
@@ -684,6 +742,8 @@ export interface CustomerDebt {
   invoiceRef: string;
   dueDate: string;
   dateIssued?: string;
+  daysOverdue?: number;
+  notes?: string;
   status: 'active' | 'cleared' | 'overdue';
 }
 

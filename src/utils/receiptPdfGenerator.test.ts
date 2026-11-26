@@ -77,7 +77,7 @@ describe('Secure PDF Receipt Generator', () => {
     assert.equal(digest1.transactionHash, digest2.transactionHash);
     assert.ok(digest1.referenceId.startsWith('TX-SEC-IKJ-20261112-9901-'));
     assert.ok(digest1.transactionHash.startsWith('SHA256:'));
-    assert.ok(digest1.securityDisclaimer.includes('PaySyncOS'));
+    assert.ok(digest1.securityDisclaimer.includes('MbiteOS'));
   });
 
   test('generateReceiptPdf creates a valid jsPDF document without errors', () => {

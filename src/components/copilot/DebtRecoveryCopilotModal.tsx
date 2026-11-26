@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { usePaySync } from '../../context/PaySyncContext';
 import {
   getDebtAgingBuckets,
@@ -6,38 +6,51 @@ import {
 } from '../../utils/aiCopilotLogic';
 import { CustomerDebt } from '../../types/paysync';
 import {
-  MessageSquare,
-  Clock,
-  Send,
   Copy,
   Check,
-  ShieldCheck,
   X,
   CreditCard,
-  Building2,
-  AlertOctagon,
   Sparkles,
+  UserPlus,
+  CheckCircle2,
 } from 'lucide-react';
-import { formatNaira } from '../../utils/reconciliation';
+import { formatCurrency } from '../../utils/paymentAdapters';
+import { AddManualDebtorDrawer } from './AddManualDebtorDrawer';
 
 export const DebtRecoveryCopilotModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   targetDebt?: CustomerDebt | null;
 }> = ({ isOpen, onClose, targetDebt = null }) => {
-  const { customerDebts, currentTenant, recordDebtRepayment } = usePaySync();
-  const { buckets, totalOutstanding, overdueCount } = getDebtAgingBuckets(customerDebts);
+  const {
+    customerDebts,
+    currentTenant,
+    recordDebtRepayment,
+    markDebtSettled,
+    activeCurrency,
+  } = usePaySync();
+  const { buckets, totalOutstanding } = getDebtAgingBuckets(customerDebts);
 
-  const [activeDebt, setActiveDebt] = useState<CustomerDebt | null>(
-    targetDebt || (customerDebts.length > 0 ? customerDebts[0] : null)
+  const [activeDebtId, setActiveDebtId] = useState<string | null>(
+    targetDebt?.id || (customerDebts.length > 0 ? customerDebts[0].id : null)
   );
   const [tone, setTone] = useState<'friendly' | 'formal' | 'urgent'>('friendly');
   const [copied, setCopied] = useState(false);
-  const [repaymentSimulated, setRepaymentSimulated] = useState(false);
+  const [partialAmount, setPartialAmount] = useState('');
+  const [addDrawerOpen, setAddDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (targetDebt?.id) {
+      setActiveDebtId(targetDebt.id);
+    }
+  }, [targetDebt]);
 
   if (!isOpen) return null;
 
-  const currentSelected = activeDebt || customerDebts[0];
+  const currentSelected =
+    customerDebts.find((d) => d.id === activeDebtId) || customerDebts[0] || null;
+
+  const fmt = (v: number) => formatCurrency(v, activeCurrency);
 
   const reminderText = currentSelected
     ? generateDebtReminderMessage(
@@ -47,7 +60,7 @@ export const DebtRecoveryCopilotModal: React.FC<{
         'Moniepoint MFB',
         tone
       )
-    : '';
+    : 'Add a customer debtor account to generate WhatsApp settlement reminders.';
 
   const handleCopy = () => {
     navigator.clipboard?.writeText(reminderText);
@@ -55,196 +68,278 @@ export const DebtRecoveryCopilotModal: React.FC<{
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleSimulatePayment = () => {
+  const handleRecordPartial = () => {
     if (!currentSelected) return;
-    setRepaymentSimulated(true);
-    setTimeout(() => {
-      recordDebtRepayment(currentSelected.id, currentSelected.balanceDue);
-      setRepaymentSimulated(false);
-      onClose();
-    }, 1200);
+    const amt = Number(partialAmount);
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    recordDebtRepayment(currentSelected.id, Math.min(amt, currentSelected.balanceDue));
+    setPartialAmount('');
+  };
+
+  const handleMarkSettled = () => {
+    if (!currentSelected || currentSelected.balanceDue <= 0) return;
+    markDebtSettled(currentSelected.id);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden max-h-[92vh] flex flex-col animate-in zoom-in-95 duration-150">
-        {/* Header */}
-        <div className="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-purple-600 text-white flex items-center justify-center shadow-xs">
-              <Sparkles className="w-4 h-4" />
+    <>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090B]/60 backdrop-blur-[2px]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Agent 3 Credit and Debt Recovery Copilot"
+      >
+        <div className="bg-white rounded-2xl shadow-2xl border border-[#E4E4E7] w-full max-w-3xl overflow-hidden max-h-[92vh] flex flex-col">
+          {/* Header */}
+          <div className="px-5 py-4 bg-white border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#09090B] text-white flex items-center justify-center">
+                <Sparkles className="w-4 h-4 text-[#10B981]" />
+              </div>
+              <div>
+                <h3 className="font-bold text-sm tracking-tight text-[#09090B]">
+                  Agent 3: Credit &amp; Debt Recovery Copilot
+                </h3>
+                <p className="font-mono text-[10px] uppercase text-zinc-500">
+                  AGING BUCKETS · WHATSAPP REMINDERS · MANUAL DEBTOR ENTRY
+                </p>
+              </div>
             </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAddDrawerOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer tactile-btn-shadow"
+              >
+                <UserPlus className="w-3.5 h-3.5 text-[#10B981]" />
+                <span>+ Add Debtor Manually</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Close Debt Recovery Copilot"
+                onClick={onClose}
+                className="w-8 h-8 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Content Body */}
+          <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 text-xs bg-[#F7F7F5]/60">
+            {/* Aging Buckets Overview (Tactile Spatial OS — Zero Amber/Gold) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  CUSTOMER DEBT AGING ANALYSIS
+                </span>
+                <span className="text-zinc-600 font-medium">
+                  Total Outstanding:{' '}
+                  <strong className="text-[#E11D48] font-mono font-bold tabular-nums">
+                    {fmt(totalOutstanding)}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3.5 bg-white border border-[#E4E4E7] rounded-xl">
+                  <div className="font-mono text-[10px] uppercase text-[#10B981] font-bold">
+                    0–7 DAYS (CURRENT)
+                  </div>
+                  <div className="text-base font-bold text-[#09090B] font-mono tabular-nums mt-1">
+                    {fmt(buckets.recent.total)}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    {buckets.recent.count} Account(s)
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-white border border-[#E4E4E7] rounded-xl">
+                  <div className="font-mono text-[10px] uppercase text-[#2563EB] font-bold">
+                    8–14 DAYS (FOLLOW-UP)
+                  </div>
+                  <div className="text-base font-bold text-[#09090B] font-mono tabular-nums mt-1">
+                    {fmt(buckets.moderate.total)}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    {buckets.moderate.count} Account(s)
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-white border border-[#E4E4E7] rounded-xl">
+                  <div className="font-mono text-[10px] uppercase text-[#E11D48] font-bold">
+                    15–30+ DAYS (OVERDUE)
+                  </div>
+                  <div className="text-base font-bold text-[#09090B] font-mono tabular-nums mt-1">
+                    {fmt(buckets.overdue.total)}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    {buckets.overdue.count} Overdue Account(s)
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Select Customer Debtor */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  SELECT DEBTOR ACCOUNT ({customerDebts.length})
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {customerDebts.map((d) => {
+                  const isSelected = currentSelected?.id === d.id;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => setActiveDebtId(d.id)}
+                      className={`p-3 rounded-xl border text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+                        isSelected
+                          ? 'border-[#2563EB] bg-[#2563EB]/[0.05]'
+                          : 'border-[#E4E4E7] bg-white hover:border-zinc-300'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#09090B] text-xs truncate">
+                          {d.customerName}
+                        </div>
+                        <div className="text-[10px] text-zinc-500 font-mono truncate">
+                          {d.invoiceRef} · {d.phone || d.phoneNumber}
+                        </div>
+                        {d.notes && (
+                          <div className="text-[10px] text-zinc-500 truncate mt-0.5">{d.notes}</div>
+                        )}
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`font-mono font-bold tabular-nums ${
+                            d.balanceDue > 0 ? 'text-[#E11D48]' : 'text-[#10B981]'
+                          }`}
+                        >
+                          {fmt(d.balanceDue)}
+                        </div>
+                        <span
+                          className={`inline-block mt-0.5 font-mono text-[9px] px-1.5 py-0.5 rounded font-bold uppercase border ${
+                            d.status === 'cleared'
+                              ? 'bg-[#10B981]/[0.08] text-[#10B981] border-[#10B981]/25'
+                              : d.status === 'overdue'
+                              ? 'bg-[#E11D48]/[0.08] text-[#E11D48] border-[#E11D48]/25'
+                              : 'bg-[#2563EB]/[0.08] text-[#2563EB] border-[#2563EB]/25'
+                          }`}
+                        >
+                          {d.status}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Tone Selector */}
             <div>
-              <h3 className="font-bold text-sm tracking-tight">
-                AGENT 3: Customer Credit & Debt Recovery Copilot
-              </h3>
-              <p className="text-xs text-slate-400">
-                Automated debt aging buckets & polite WhatsApp settlement recovery
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Content Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-6 flex-1 text-xs">
-          {/* Aging Buckets Overview */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="font-bold text-slate-700 uppercase tracking-wider text-[11px]">
-                Customer Debt Aging Analysis
-              </span>
-              <span className="text-slate-500 font-semibold">
-                Total Outstanding:{' '}
-                <strong className="text-rose-600 font-mono tabular-nums">
-                  {formatNaira(totalOutstanding)}
-                </strong>
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
-                <div className="text-[10px] text-emerald-700 font-semibold">0–7 Days (Current)</div>
-                <div className="text-base font-black text-emerald-900 font-mono tabular-nums mt-0.5">
-                  {formatNaira(buckets.recent.total)}
-                </div>
-                <div className="text-[10px] text-emerald-600 mt-1">{buckets.recent.count} Customers</div>
+              <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-2">
+                WHATSAPP REMINDER TONE
               </div>
-
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl">
-                <div className="text-[10px] text-amber-700 font-semibold">8–14 Days (Follow-up)</div>
-                <div className="text-base font-black text-amber-900 font-mono tabular-nums mt-0.5">
-                  {formatNaira(buckets.moderate.total)}
-                </div>
-                <div className="text-[10px] text-amber-600 mt-1">{buckets.moderate.count} Customers</div>
-              </div>
-
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl">
-                <div className="text-[10px] text-rose-700 font-semibold">15–30+ Days (High Risk)</div>
-                <div className="text-base font-black text-rose-900 font-mono tabular-nums mt-0.5">
-                  {formatNaira(buckets.overdue.total)}
-                </div>
-                <div className="text-[10px] text-rose-600 mt-1">{buckets.overdue.count} Overdue Account(s)</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Select Customer Debtor */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-2">
-              Select Customer Account to Follow Up:
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {customerDebts.map((d) => {
-                const isSelected = currentSelected?.id === d.id;
-                return (
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'friendly', label: 'Friendly Courtesy', desc: 'Gentle, high-retention tone' },
+                  { id: 'formal', label: 'Formal Notice', desc: 'Account statement format' },
+                  { id: 'urgent', label: 'Urgent Settlement', desc: 'Overdue collection notice' },
+                ].map((t) => (
                   <button
-                    key={d.id}
+                    key={t.id}
                     type="button"
-                    onClick={() => setActiveDebt(d)}
-                    className={`p-3 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
-                      isSelected
-                        ? 'border-blue-600 bg-blue-50/70 shadow-xs'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    onClick={() => setTone(t.id as 'friendly' | 'formal' | 'urgent')}
+                    className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                      tone === t.id
+                        ? 'border-[#2563EB] bg-[#2563EB]/[0.06] text-[#09090B]'
+                        : 'border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700'
                     }`}
                   >
-                    <div>
-                      <div className="font-bold text-slate-900 text-xs">{d.customerName}</div>
-                      <div className="text-[10px] text-slate-500 font-mono">
-                        Inv: {d.invoiceRef} • {d.phone || d.phoneNumber}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-mono font-bold text-rose-600 tabular-nums">
-                        {formatNaira(d.balanceDue)}
-                      </div>
-                      <span
-                        className={`text-[9px] px-1.5 py-0.2 rounded-full font-bold uppercase ${
-                          d.status === 'overdue'
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {d.status}
-                      </span>
-                    </div>
+                    <div className="text-xs font-bold">{t.label}</div>
+                    <div className="text-[10px] text-zinc-500">{t.desc}</div>
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
-          </div>
 
-          {/* Tone Selector */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-2">
-              Select AI Reminder Tone:
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { id: 'friendly', label: 'Friendly Courtesy', desc: 'Gentle, high-retention tone' },
-                { id: 'formal', label: 'Formal Store Notice', desc: 'Professional account statement' },
-                { id: 'urgent', label: 'Urgent Settlement', desc: 'Overdue high-risk collection' },
-              ].map((t) => (
+            {/* Formatted Message Preview */}
+            <div>
+              <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1.5">
+                WHATSAPP REMINDER PREVIEW
+              </div>
+              <div className="p-3.5 bg-[#09090B] text-zinc-100 font-mono text-[11px] rounded-xl whitespace-pre-wrap leading-relaxed border border-zinc-800 max-h-40 overflow-y-auto">
+                {reminderText}
+              </div>
+            </div>
+
+            {/* Actions: Copy Reminder + Partial Repayment + Mark Settled */}
+            <div className="p-4 rounded-xl bg-white border border-[#E4E4E7] space-y-3">
+              {currentSelected && currentSelected.balanceDue > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    max={currentSelected.balanceDue}
+                    value={partialAmount}
+                    onChange={(e) => setPartialAmount(e.target.value)}
+                    placeholder={`Partial repayment (max ${currentSelected.balanceDue})`}
+                    className="flex-1 min-w-[180px] px-3 py-2 bg-[#F7F7F5] border border-[#E4E4E7] rounded-xl font-mono text-xs text-[#09090B] focus:bg-white focus:border-[#2563EB] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!partialAmount || Number(partialAmount) <= 0}
+                    onClick={handleRecordPartial}
+                    className="px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-40 text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>Record Repayment</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
-                  key={t.id}
                   type="button"
-                  onClick={() => setTone(t.id as any)}
-                  className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                    tone === t.id
-                      ? 'border-purple-600 bg-purple-50 text-purple-900 font-bold'
-                      : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                  }`}
+                  onClick={handleCopy}
+                  className="py-2.5 px-3 rounded-xl bg-white hover:bg-[#F7F7F5] text-[#09090B] font-semibold text-xs border border-[#E4E4E7] transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <div className="text-xs">{t.label}</div>
-                  <div className="text-[10px] text-slate-500 font-normal">{t.desc}</div>
+                  {copied ? (
+                    <Check className="w-4 h-4 text-[#10B981]" />
+                  ) : (
+                    <Copy className="w-4 h-4 text-[#2563EB]" />
+                  )}
+                  <span>{copied ? 'WhatsApp Reminder Copied' : 'Generate & Copy WhatsApp Reminder'}</span>
                 </button>
-              ))}
+
+                <button
+                  type="button"
+                  disabled={!currentSelected || currentSelected.balanceDue <= 0}
+                  onClick={handleMarkSettled}
+                  className="py-2.5 px-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-500 text-white font-semibold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer tactile-btn-shadow"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
+                  <span>
+                    {currentSelected && currentSelected.balanceDue > 0
+                      ? `Mark Settled (${fmt(currentSelected.balanceDue)})`
+                      : 'Account Cleared'}
+                  </span>
+                </button>
+              </div>
             </div>
-          </div>
-
-          {/* Formatted Message Preview */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-              WhatsApp Message Preview (With Instant Moniepoint Transfer Link)
-            </label>
-            <div className="p-3.5 bg-[#0B2B26] text-emerald-200 font-mono text-xs rounded-xl whitespace-pre-wrap leading-relaxed border border-emerald-900 max-h-44 overflow-y-auto">
-              {reminderText}
-            </div>
-          </div>
-
-          {/* Actions */}
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs border border-slate-300 transition flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-              <span>{copied ? 'Copied to Clipboard!' : 'Copy WhatsApp Reminder'}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={repaymentSimulated}
-              onClick={handleSimulatePayment}
-              className="py-2.5 px-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <CreditCard className="w-4 h-4" />
-              <span>
-                {repaymentSimulated
-                  ? 'Verifying Incoming Transfer...'
-                  : `[Demo] Simulate Customer Transfer (${formatNaira(currentSelected?.balanceDue || 0)})`}
-              </span>
-            </button>
           </div>
         </div>
       </div>
-    </div>
+
+      <AddManualDebtorDrawer
+        isOpen={addDrawerOpen}
+        onClose={() => setAddDrawerOpen(false)}
+        onCreated={(created) => setActiveDebtId(created.id)}
+      />
+    </>
   );
 };

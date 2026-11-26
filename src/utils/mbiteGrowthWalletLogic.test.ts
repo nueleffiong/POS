@@ -191,6 +191,30 @@ test('Mbite Custom Domains, Team RBAC, Escrow Wallet & Super Admin Payout Approv
       });
       // 70,000 + 32,500 credited back = 102,500
       assert.equal(afterRejectSummary.availableForWithdrawal, 102500);
+
+      // Multi-currency GBP Diaspora order released -> credits merchant NGN wallet in NGN (not raw 20)
+      const gbpReleasedOrder = {
+        ...INITIAL_STANDALONE_ORDERS[0],
+        id: 'ord-gbp-gift-1',
+        orderRef: 'MB-GBP-99',
+        vendorSlug: zara.storeSlug,
+        currency: 'GBP',
+        totalAmount: 20.19,
+        escrowFee: 0.19,
+        escrowProtected: true,
+        paymentStatus: 'paid' as const,
+        escrowStatus: 'released' as const,
+      };
+      const withGbpSummary = computeVendorEscrowWalletSummary({
+        vendorSlug: zara.storeSlug,
+        orders: [...INITIAL_STANDALONE_ORDERS, gbpReleasedOrder],
+        payoutRequests: INITIAL_MBITE_PAYOUT_REQUESTS,
+        vendorCurrency: 'NGN',
+      });
+      assert.ok(
+        withGbpSummary.availableForWithdrawal > 160000,
+        `Expected GBP order to credit ~₦40,506 into NGN wallet, got ${withGbpSummary.availableForWithdrawal}`
+      );
     }
   );
 });

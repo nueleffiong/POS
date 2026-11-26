@@ -45,7 +45,7 @@ export const MerchantOnboardingModal: React.FC = () => {
     });
 
     setSubmitted(true);
-    speakAlert(`Welcome to PaySync, ${formData.businessName}. Your terminal cloud switch is ready.`);
+    speakAlert(`Welcome to MbiteOS, ${formData.businessName}. Your terminal cloud switch is ready.`);
 
     setTimeout(() => {
       setOnboardingModalOpen(false);
@@ -64,7 +64,7 @@ export const MerchantOnboardingModal: React.FC = () => {
               <Store className="w-4 h-4 text-white" />
             </div>
             <div>
-              <h3 className="font-bold text-base">Start 14-Day PaySync Trial</h3>
+              <h3 className="font-bold text-base">Start 14-Day MbiteOS Trial</h3>
               <p className="text-xs text-blue-200">No credit card or setup fee required</p>
             </div>
           </div>
@@ -230,7 +230,7 @@ export const MerchantOnboardingModal: React.FC = () => {
             <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 flex items-start gap-2.5 text-slate-600">
               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               <p className="text-[11px] leading-relaxed">
-                <span className="font-semibold text-slate-900">Anti-Fake Alert Guarantee:</span> PaySync locks receipt
+                <span className="font-semibold text-slate-900">Anti-Fake Alert Guarantee:</span> MbiteOS locks receipt
                 printing until the money hits your Moniepoint/OPay account. No more cashier phone calls.
               </p>
             </div>

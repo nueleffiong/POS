@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import { usePaySync } from '../../context/PaySyncContext';
+import { MbiteOsLogo } from '../MbiteOsLogo';
 import {
-  ShieldCheck,
   Mail,
   Lock,
   ArrowRight,
   ArrowLeft,
   CheckCircle,
-  KeyRound,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -53,31 +52,26 @@ export const ForgotPasswordView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F7F7F5] bg-spatial-dots-16 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md px-4 mb-4">
         <button
           type="button"
           onClick={() => navigateTo('/app/login')}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-blue-600 transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-[#09090B] transition cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Back to Sign In</span>
         </button>
       </div>
 
-      <div className="sm:mx-auto sm:w-full sm:max-w-md px-4">
-        <div className="flex items-center justify-center gap-2 mb-2">
-          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20">
-            <KeyRound className="w-5 h-5" />
-          </div>
-          <span className="text-2xl font-black tracking-tight text-slate-900">
-            Pay<span className="text-blue-600">Sync</span> <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">SECURITY</span>
-          </span>
+      <div className="sm:mx-auto sm:w-full sm:max-w-md px-4 text-center">
+        <div className="flex items-center justify-center mb-3">
+          <MbiteOsLogo size="md" badge="SECURITY" />
         </div>
-        <h2 className="text-center text-xl font-bold tracking-tight text-slate-900">
+        <h2 className="text-center text-xl font-bold tracking-[-0.03em] text-[#09090B]">
           Reset Account Password
         </h2>
-        <p className="mt-1 text-center text-xs text-slate-500">
+        <p className="mt-1 text-center text-xs text-zinc-500">
           {step === 'request_otp' && 'Enter your business email or WhatsApp phone for instant OTP verification.'}
           {step === 'verify_otp' && 'Enter the 6-digit verification code sent to your phone/email.'}
           {step === 'reset_success' && 'Your password has been successfully updated.'}
@@ -85,9 +79,9 @@ export const ForgotPasswordView: React.FC = () => {
       </div>
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-md px-4">
-        <div className="bg-white py-8 px-6 shadow-xl shadow-slate-200/50 rounded-2xl border border-slate-200 sm:px-8">
+        <div className="bg-white py-8 px-6 rounded-2xl border border-[#E4E4E7] spatial-card sm:px-8">
           {error && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">
+            <div className="mb-4 p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-xs text-[#E11D48] font-semibold">
               {error}
             </div>
           )}

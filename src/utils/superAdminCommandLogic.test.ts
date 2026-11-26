@@ -14,10 +14,13 @@ import {
 import { TenantMerchant } from '../types/paysync';
 
 describe('Super Admin Login, Agent Auth & Consolidated Command Tower Logic', () => {
-  it('strictly restricts /admin/login to @paysyncos.com emails or whitelisted admin IDs', () => {
-    const validStaff = validateInternalSuperAdminLogin('admin@paysyncos.com');
-    assert.equal(validStaff.allowed, true);
-    assert.equal(validStaff.errorMessage, null);
+  it('strictly restricts /admin/login to @mbiteos.com (and legacy @paysyncos.com) emails or whitelisted admin IDs', () => {
+    const validMbiteStaff = validateInternalSuperAdminLogin('admin@mbiteos.com');
+    assert.equal(validMbiteStaff.allowed, true);
+    assert.equal(validMbiteStaff.errorMessage, null);
+
+    const validLegacyStaff = validateInternalSuperAdminLogin('admin@paysyncos.com');
+    assert.equal(validLegacyStaff.allowed, true);
 
     const validWhitelistedId = validateInternalSuperAdminLogin(
       'custom@domain.com',
@@ -30,7 +33,7 @@ describe('Super Admin Login, Agent Auth & Consolidated Command Tower Logic', () 
     );
     assert.equal(rejectedMerchant.allowed, false);
     assert.ok(
-      rejectedMerchant.errorMessage?.includes('@paysyncos.com')
+      rejectedMerchant.errorMessage?.includes('@mbiteos.com')
     );
   });
 

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { usePaySync } from '../../context/PaySyncContext';
+import { MbiteOsLogo } from '../MbiteOsLogo';
 import {
-  ShieldCheck,
   Building2,
   User,
   Phone,
@@ -51,7 +51,7 @@ export const SignupView: React.FC = () => {
       return;
     }
     if (!termsAgreed) {
-      setError('Please accept the PaySync service and NIBSS data switch terms');
+      setError('Please accept the MbiteOS service and NIBSS data switch terms');
       return;
     }
 
@@ -70,41 +70,36 @@ export const SignupView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center py-10 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#F7F7F5] bg-spatial-dots-16 flex flex-col justify-center py-10 sm:px-6 lg:px-8">
       {/* Return to Public Portal link */}
       <div className="sm:mx-auto sm:w-full sm:max-w-lg px-4 mb-4">
         <button
           type="button"
           onClick={() => navigateTo('/')}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-blue-600 transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-[#09090B] transition cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to PaySync Public Portal</span>
+          <span>Back to MbiteOS</span>
         </button>
       </div>
 
-      <div className="sm:mx-auto sm:w-full sm:max-w-lg px-4">
-        <div className="flex items-center justify-center gap-2 mb-2">
-          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <span className="text-2xl font-black tracking-tight text-slate-900">
-            Pay<span className="text-blue-600">Sync</span> <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">POS</span>
-          </span>
+      <div className="sm:mx-auto sm:w-full sm:max-w-lg px-4 text-center">
+        <div className="flex items-center justify-center mb-3">
+          <MbiteOsLogo size="md" badge="RETAIL OS" />
         </div>
-        <h2 className="text-center text-xl font-bold tracking-tight text-slate-900">
+        <h2 className="text-center text-xl font-bold tracking-[-0.03em] text-[#09090B]">
           Start Your 14-Day Free Merchant Trial
         </h2>
-        <p className="mt-1 text-center text-xs text-slate-500">
-          Join 850+ Nigerian supermarkets & pharmacies eliminating fake alerts.
+        <p className="mt-1 text-center text-xs text-zinc-500">
+          Join 850+ supermarkets, pharmacies & boutiques running offline-first on MbiteOS.
         </p>
       </div>
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-lg px-4">
-        <div className="bg-white py-8 px-6 shadow-xl shadow-slate-200/50 rounded-2xl border border-slate-200 sm:px-8">
+        <div className="bg-white py-8 px-6 rounded-2xl border border-[#E4E4E7] spatial-card sm:px-8">
           <form className="space-y-4" onSubmit={handleSubmit}>
             {error && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">
+              <div className="p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-xs text-[#E11D48] font-semibold">
                 {error}
               </div>
             )}
@@ -285,10 +280,10 @@ export const SignupView: React.FC = () => {
                   type="checkbox"
                   checked={termsAgreed}
                   onChange={(e) => setTermsAgreed(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  className="mt-0.5 w-4 h-4 rounded border-zinc-300 text-[#09090B] focus:ring-[#2563EB]"
                 />
-                <span className="text-[11px] text-slate-600 leading-tight">
-                  I agree to the PaySync POS merchant service terms, automated Monnify/OPay webhook settlement rules, and 14-day free trial conditions.
+                <span className="text-[11px] text-zinc-600 leading-tight">
+                  I agree to the MbiteOS merchant service terms, automated Monnify/OPay webhook settlement rules, and 14-day free trial conditions.
                 </span>
               </label>
             </div>
@@ -296,7 +291,7 @@ export const SignupView: React.FC = () => {
             <div className="pt-2">
               <button
                 type="submit"
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl shadow-md bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs transition tactile-btn-shadow cursor-pointer"
               >
                 <span>Provision Merchant Store & Launch POS</span>
                 <ArrowRight className="w-4 h-4" />

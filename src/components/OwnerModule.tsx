@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
+import { MbiteOsBentoKpiStrip } from './MbiteOsBentoKpiStrip';
 import { TerminalDevice, Order, StaffMember, StaffRole } from '../types/paysync';
 import { formatNaira } from '../utils/reconciliation';
 import { speakAlert } from '../utils/speech';
@@ -36,7 +37,6 @@ import {
   Percent,
   HeartHandshake,
 } from 'lucide-react';
-import { MarginSentinelBanner } from './copilot/MarginSentinelBanner';
 import { CashierAnomalyFeedTab } from './copilot/CashierAnomalyFeedTab';
 import { CustomerRetentionTab } from './copilot/CustomerRetentionTab';
 import { PaymentRailsHardwareHub } from './PaymentRailsHardwareHub';
@@ -301,7 +301,6 @@ export const OwnerModule: React.FC = () => {
             <span>Generate WhatsApp Shift Closing</span>
           </button>
 
-          {/* Add Staff Button */}
           <button
             type="button"
             onClick={() => {
@@ -312,16 +311,16 @@ export const OwnerModule: React.FC = () => {
               }));
               setStaffModalOpen(true);
             }}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 text-[#10B981]" />
             <span>Add New Staff</span>
           </button>
         </div>
       </div>
 
-      {/* MODULE 8 - AGENT 2: INFLATION & MARGIN SENTINEL BANNER */}
-      <MarginSentinelBanner />
+      {/* 4-Card Bento KPI Telemetry Strip */}
+      <MbiteOsBentoKpiStrip />
 
       {/* Main Module Tabs Navigation */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
@@ -670,7 +669,7 @@ export const OwnerModule: React.FC = () => {
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : shf.cashVariance < 0
                                 ? 'bg-rose-100 text-rose-800'
-                                : 'bg-amber-100 text-amber-800'
+                                : 'bg-[#2563EB]/10 text-[#2563EB]'
                             }`}
                           >
                             {shf.cashVariance === 0
@@ -686,7 +685,7 @@ export const OwnerModule: React.FC = () => {
                               riskEval.riskLevel === 'High Priority Audit Required'
                                 ? 'bg-rose-100 text-rose-800 border-rose-300'
                                 : riskEval.riskLevel === 'Medium Risk'
-                                ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                ? 'bg-[#2563EB]/10 text-[#2563EB] border-[#2563EB]/30'
                                 : 'bg-emerald-100 text-emerald-800 border-emerald-300'
                             }`}
                           >
@@ -725,7 +724,7 @@ export const OwnerModule: React.FC = () => {
                       ? 'bg-emerald-100 text-emerald-800'
                       : cashDiscrepancy < 0
                       ? 'bg-rose-100 text-rose-800'
-                      : 'bg-amber-100 text-amber-800'
+                      : 'bg-[#2563EB]/10 text-[#2563EB]'
                   }`}
                 >
                   {cashDiscrepancy === 0 ? (
@@ -740,7 +739,7 @@ export const OwnerModule: React.FC = () => {
                     </>
                   ) : (
                     <>
-                      <AlertTriangle className="w-4 h-4 text-amber-600" />
+                      <AlertTriangle className="w-4 h-4 text-[#2563EB]" />
                       <span>Cash Excess: +{formatNaira(cashDiscrepancy)}</span>
                     </>
                   )}
@@ -1058,7 +1057,7 @@ export const OwnerModule: React.FC = () => {
                             log.actionType === 'cart_void'
                               ? 'bg-rose-100 text-rose-800'
                               : log.actionType === 'item_deletion'
-                              ? 'bg-amber-100 text-amber-800'
+                              ? 'bg-[#E11D48]/10 text-[#E11D48]'
                               : log.actionType === 'custom_discount'
                               ? 'bg-blue-100 text-blue-800'
                               : 'bg-slate-100 text-slate-800'
@@ -1386,7 +1385,7 @@ export const OwnerModule: React.FC = () => {
           <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-slate-200 animate-fadeIn">
             <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <KeyRound className="w-5 h-5 text-amber-400" />
+                <KeyRound className="w-5 h-5 text-[#10B981]" />
                 <h3 className="font-bold text-sm">Reset Security PIN</h3>
               </div>
               <button

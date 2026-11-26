@@ -82,7 +82,7 @@ describe('PaySyncOS Landing Page & Knowledge Hub Logic Tests', () => {
   it('generateSoftwareApplicationSchema produces valid JSON-LD structure', () => {
     const schema = generateSoftwareApplicationSchema();
     assert.strictEqual(schema['@type'], 'SoftwareApplication');
-    assert.strictEqual(schema.name, 'PaySyncOS');
+    assert.strictEqual(schema.name, 'MbiteOS');
     assert.strictEqual(schema['@context'], 'https://schema.org');
   });
 

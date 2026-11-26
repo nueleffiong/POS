@@ -1,4 +1,8 @@
-import type { StandaloneMbiteOrder, StandaloneMbiteVendor } from './standaloneMbiteLogic';
+import {
+  convertMbiteAmount,
+  type StandaloneMbiteOrder,
+  type StandaloneMbiteVendor,
+} from './standaloneMbiteLogic';
 import { getNormalizedEscrowStatus, getOrderVaultPrincipal } from './escrow';
 
 // ============================================================================
@@ -733,12 +737,14 @@ export function computeVendorEscrowWalletSummary(params: {
   orders: StandaloneMbiteOrder[];
   payoutRequests: MbitePayoutRequest[];
   historicalReleases?: MbiteHistoricalEscrowRelease[];
+  vendorCurrency?: string;
 }): MbiteVendorWalletSummary {
   const {
     vendorSlug,
     orders,
     payoutRequests,
     historicalReleases = INITIAL_MBITE_HISTORICAL_RELEASES,
+    vendorCurrency = 'NGN',
   } = params;
 
   const vendorOrders = orders.filter(
@@ -752,7 +758,17 @@ export function computeVendorEscrowWalletSummary(params: {
 
   for (const order of vendorOrders) {
     const status = getNormalizedEscrowStatus(order);
-    const principal = getOrderVaultPrincipal(order);
+    const rawPrincipal = getOrderVaultPrincipal(order);
+    const orderCurr = (order.currency || vendorCurrency).toUpperCase();
+    const targetCurr = (vendorCurrency || 'NGN').toUpperCase();
+    const principal =
+      orderCurr !== targetCurr
+        ? convertMbiteAmount({
+            amountInBase: rawPrincipal,
+            fromCurrency: orderCurr,
+            toCurrency: targetCurr,
+          })
+        : rawPrincipal;
 
     if (
       status === 'escrow_funded' ||

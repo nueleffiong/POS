@@ -74,9 +74,18 @@ import { MbiteBuyerOrderTrackingView } from './MbiteBuyerOrderTrackingView';
 import { MbiteTrackOrderModal } from './MbiteTrackOrderModal';
 import { MbiteVendorOrderChatDrawer } from './MbiteVendorOrderChatDrawer';
 import { MbiteStorefrontBagDrawer } from './MbiteStorefrontBagDrawer';
+import { io as createSocketClient } from 'socket.io-client';
 import { MbiteLandingPage } from './MbiteLandingPage';
 import { MbiteDashboardWorkspaceShell } from './MbiteDashboardWorkspaceShell';
 import { MbiteDashboardOverviewTab } from './MbiteDashboardOverviewTab';
+import { MbiteRiderDispatchPortal } from './MbiteRiderDispatchPortal';
+import {
+  buildRiderWhatsAppDispatchUrl,
+  toNgnKobo,
+  type MbiteDiasporaGiftPayload,
+  type MbiteDynamicVirtualAccount,
+  type MbiteSettlementCurrency,
+} from '../../utils/mbiteVirtualEscrowLogic';
 import {
   INITIAL_MBITE_TEAM_MEMBERS,
   INITIAL_MBITE_PAYOUT_CONFIG,
@@ -147,6 +156,7 @@ import {
   LayoutGrid,
   List,
   Share2,
+  Gift,
 } from 'lucide-react';
 
 interface StandaloneMbiteAppProps {
@@ -191,7 +201,7 @@ const NIGERIAN_BANKS = [
 
 const STANDALONE_FAQ_ITEMS = [
   {
-    q: 'Do I need a PaySyncOS POS terminal to use Mbite Storefront?',
+    q: 'Do I need an MbiteOS POS terminal to use Mbite Storefront?',
     a: 'No! Mbite Storefront is a 100% standalone SaaS built specifically for independent WhatsApp, Instagram, and Facebook vendors. You only need your smartphone.',
   },
   {
@@ -473,6 +483,103 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     };
     window.addEventListener('storage', handleStorageSync);
     return () => window.removeEventListener('storage', handleStorageSync);
+  }, []);
+
+  // Real-Time Socket.IO listener for instant NIBSS webhook & rider 4-digit PIN escrow releases
+  useEffect(() => {
+    let socket: ReturnType<typeof createSocketClient> | null = null;
+    try {
+      socket = createSocketClient({
+        transports: ['websocket', 'polling'],
+        reconnectionAttempts: 5,
+      });
+
+      socket.on('mbite:order_updated', (payload: any) => {
+        const srvOrder = payload?.order;
+        const srvDispatch = payload?.dispatch;
+        if (!srvOrder?.orderRef) return;
+
+        setOrders((prev) => {
+          const exists = prev.some(
+            (o) =>
+              o.orderRef.toUpperCase() === String(srvOrder.orderRef).toUpperCase() ||
+              o.id === srvOrder.id
+          );
+          if (!exists) return prev;
+          return prev.map((o) => {
+            if (
+              o.orderRef.toUpperCase() !== String(srvOrder.orderRef).toUpperCase() &&
+              o.id !== srvOrder.id
+            ) {
+              return o;
+            }
+            const nextReleased = srvOrder.status === 'delivered_released';
+            const nextInTransit = srvOrder.status === 'in_transit';
+            return {
+              ...o,
+              paymentStatus: nextReleased
+                ? 'paid'
+                : srvOrder.status === 'escrow_funded' || nextInTransit
+                ? 'escrow_funded'
+                : o.paymentStatus,
+              escrowStatus: nextReleased
+                ? 'released'
+                : srvOrder.status === 'escrow_funded' || nextInTransit
+                ? 'escrow_funded'
+                : o.escrowStatus,
+              fulfillmentStatus: nextReleased
+                ? 'delivered'
+                : nextInTransit
+                ? 'dispatched'
+                : o.fulfillmentStatus,
+              settlementStatusLabel: nextReleased ? 'Settled / Completed' : o.settlementStatusLabel,
+              escrowReleasedAt: nextReleased
+                ? srvDispatch?.deliveredAt || formatSupportTimestamp(new Date())
+                : o.escrowReleasedAt,
+              dispatchedAt: nextInTransit
+                ? srvDispatch?.pickedUpAt || o.dispatchedAt
+                : o.dispatchedAt,
+              nibssSessionId: srvOrder.nibssSessionId || o.nibssSessionId,
+              deliveryPinDisplay: srvOrder.buyerNotifiedPin || o.deliveryPinDisplay,
+              pinDeliveredTo: srvOrder.pinDeliveredTo || o.pinDeliveredTo,
+              pinAttempts: typeof srvOrder.pinAttempts === 'number' ? srvOrder.pinAttempts : o.pinAttempts,
+              pinLocked: typeof srvOrder.pinLocked === 'boolean' ? srvOrder.pinLocked : o.pinLocked,
+              auditTrail: Array.isArray(srvOrder.auditTrail) ? srvOrder.auditTrail : o.auditTrail,
+              riderDispatch: srvDispatch
+                ? {
+                    id: srvDispatch.id,
+                    orderId: o.id,
+                    orderRef: o.orderRef,
+                    dispatchToken: srvDispatch.dispatchToken,
+                    dispatchUrl:
+                      srvDispatch.dispatchUrl ||
+                      `https://mbite.store/dispatch/${srvDispatch.dispatchToken}`,
+                    riderName: srvDispatch.riderName,
+                    riderPhone: srvDispatch.riderPhone,
+                    pickedUpAt: srvDispatch.pickedUpAt,
+                    deliveredAt: srvDispatch.deliveredAt,
+                    dropoffLat: srvDispatch.dropoffLat,
+                    dropoffLng: srvDispatch.dropoffLng,
+                    createdAt: srvDispatch.createdAt,
+                  }
+                : o.riderDispatch,
+            };
+          });
+        });
+
+        if (srvOrder.status === 'delivered_released') {
+          showToast(
+            `✓ Rider PIN verified for #${srvOrder.orderRef} — Escrow released to Available Balance!`
+          );
+        }
+      });
+    } catch {
+      // ignore socket setup failure in offline environments
+    }
+
+    return () => {
+      socket?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -929,6 +1036,92 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   const [inlineCourierInput, setInlineCourierInput] = useState('DHL Express Nigeria');
   const [inlineWaybillInput, setInlineWaybillInput] = useState('');
   const [inlineReceiptInput, setInlineReceiptInput] = useState('');
+  const [riderNameInput, setRiderNameInput] = useState('');
+  const [riderPhoneInput, setRiderPhoneInput] = useState('');
+  const [riderDispatchBusy, setRiderDispatchBusy] = useState(false);
+  const [copiedDispatchToken, setCopiedDispatchToken] = useState<string | null>(null);
+  const [webhookSimulating, setWebhookSimulating] = useState(false);
+  const [webhookSimError, setWebhookSimError] = useState<string | null>(null);
+
+  const handleAssignIndependentBikeRider = async (ord: StandaloneMbiteOrder) => {
+    if (!riderNameInput.trim() || !riderPhoneInput.trim() || riderDispatchBusy) return;
+    setRiderDispatchBusy(true);
+    try {
+      // Ensure order is hydrated on the server ledger before issuing a dispatch token
+      const principalNgn = Math.max(100, ord.vaultHeldPrincipal || ord.totalAmount - (ord.escrowFee || 0));
+      await fetch('/api/mbite/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: ord.id,
+          orderRef: ord.orderRef,
+          vendorSlug: ord.vendorSlug,
+          storeName: activeVendor.storeName,
+          buyerName: ord.buyerName,
+          buyerPhone: ord.buyerPhone,
+          deliveryAddress: ord.deliveryAddress,
+          settlementCurrency: ord.settlementCurrency || ord.currency || 'NGN',
+          displayAmount: ord.totalAmount,
+          totalPayableKobo: toNgnKobo(ord.totalAmount, ord.settlementCurrency || ord.currency || 'NGN'),
+          escrowPrincipalKobo: toNgnKobo(principalNgn, ord.settlementCurrency || ord.currency || 'NGN'),
+          escrowFeeKobo: toNgnKobo(ord.escrowFee || 0, ord.settlementCurrency || ord.currency || 'NGN'),
+          virtualAccountNumber: ord.virtualAccountNumber || `82${ord.orderRef.replace(/\D/g, '').padEnd(8, '0').slice(0, 8)}`,
+          virtualAccountBank: ord.virtualAccountBank || 'Moniepoint Microfinance Bank',
+          isGift: Boolean(ord.isGift),
+          payerName: ord.payerName,
+          payerContact: ord.payerContact,
+          recipientName: ord.recipientName,
+          recipientPhone: ord.recipientPhone,
+          recipientAddress: ord.recipientAddress,
+          giftNote: ord.giftNote,
+          pinRouting: ord.pinRouting || 'recipient',
+        }),
+      });
+
+      const res = await fetch('/api/mbite/dispatches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderRefOrId: ord.orderRef,
+          riderName: riderNameInput.trim(),
+          riderPhone: riderPhoneInput.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.dispatch) {
+        showToast(`✗ ${data.error || 'Could not generate rider dispatch link.'}`);
+        return;
+      }
+
+      setOrders((prev) =>
+        prev.map((item) => {
+          if (item.id !== ord.id) return item;
+          return {
+            ...item,
+            courierName: data.dispatch.riderName,
+            riderDispatch: {
+              id: data.dispatch.id,
+              orderId: item.id,
+              orderRef: item.orderRef,
+              dispatchToken: data.dispatch.dispatchToken,
+              dispatchUrl: data.dispatch.dispatchUrl,
+              riderName: data.dispatch.riderName,
+              riderPhone: data.dispatch.riderPhone,
+              createdAt: data.dispatch.createdAt,
+            },
+            auditTrail: data.order?.auditTrail || item.auditTrail,
+          };
+        })
+      );
+      setRiderNameInput('');
+      setRiderPhoneInput('');
+      showToast(`✓ Generated tokenized rider link for ${data.dispatch.riderName} (#${ord.orderRef})`);
+    } catch {
+      showToast('✗ Network error generating tokenized rider link.');
+    } finally {
+      setRiderDispatchBusy(false);
+    }
+  };
 
   const filteredVendorOrders = useMemo(() => {
     const q = orderRecoverySearch.trim().toLowerCase();
@@ -1327,7 +1520,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   } | null>(null);
   const [cryptoCopiedFeedback, setCryptoCopiedFeedback] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [escrowSelected, setEscrowSelected] = useState(false);
+  const [escrowSelected, setEscrowSelected] = useState(true);
   const [escrowPaymentReference, setEscrowPaymentReference] = useState('');
   const [escrowProofFileName, setEscrowProofFileName] = useState('');
   const [escrowProofError, setEscrowProofError] = useState<string | null>(null);
@@ -1460,12 +1653,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     normalizedPath === '/app/admin/escrow' ||
     normalizedPath === '/app/admin/disputes' ||
     normalizedPath === '/app/admin/payouts' ||
+    normalizedPath === '/app/admin/vault' ||
     normalizedPath.startsWith('/mbite/admin');
   const isLandingRoute = normalizedPath === '/mbite';
   const isRegisterRoute = normalizedPath === '/mbite/register';
   const isLoginRoute = normalizedPath === '/mbite/login';
   const isOrderTrackingRoute =
     normalizedPath.startsWith('/order/') || normalizedPath.startsWith('/mbite/order/');
+  const isRiderDispatchRoute = normalizedPath.startsWith('/dispatch/');
   const isDashboardRoute =
     normalizedPath.startsWith('/mbite/dashboard') ||
     normalizedPath === '/app/dashboard/support' ||
@@ -1618,8 +1813,16 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   }, [activePublicZones, selectedDeliveryZoneId]);
 
   useEffect(() => {
-    const allowed = publicStoreVendor.acceptedCurrencies || ['NGN'];
-    if (!allowed.includes(selectedStoreCurrency as StandaloneMbiteFiatCurrency)) {
+    const allowed = Array.from(
+      new Set([
+        ...(publicStoreVendor.acceptedCurrencies || ['NGN']),
+        'NGN',
+        'USD',
+        'GBP',
+        'USDT',
+      ])
+    );
+    if (!allowed.includes(selectedStoreCurrency)) {
       setSelectedStoreCurrency(allowed[0] || publicStoreVendor.currency || 'NGN');
     }
   }, [publicStoreVendor, selectedStoreCurrency]);
@@ -1964,6 +2167,227 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     onNavigate(`/order/${payload.orderRef}`);
   };
 
+  // Sandbox / Demo Instant Bank Webhook Auto-Verify Checkout Flow
+  const handleSimulateInstantBankWebhook = async (params: {
+    virtualAccount: MbiteDynamicVirtualAccount;
+    settlementCurrency: MbiteSettlementCurrency;
+    gift: MbiteDiasporaGiftPayload;
+  }) => {
+    if (buyerCart.length === 0 || webhookSimulating) return;
+    setWebhookSimulating(true);
+    setWebhookSimError(null);
+
+    try {
+      const effectiveBuyerName = params.gift.isGift
+        ? params.gift.payerName || 'Diaspora Sender'
+        : buyerName.trim() || 'Mbite Escrow Buyer';
+      const effectiveBuyerPhone = params.gift.isGift
+        ? params.gift.payerContact || '+44 7700 900111'
+        : buyerPhone.trim() || '0803 123 4567';
+      const effectiveDeliveryAddress = params.gift.isGift
+        ? params.gift.recipientAddress || 'Lagos Doorstep Delivery'
+        : buyerAddress.trim() || 'Lagos Doorstep Delivery';
+
+      const payload = formatStandaloneMbiteWhatsAppCheckout({
+        vendor: publicStoreVendor,
+        buyerName: effectiveBuyerName,
+        buyerPhone: effectiveBuyerPhone,
+        deliveryAddress: effectiveDeliveryAddress,
+        buyerNote: params.gift.isGift ? params.gift.giftNote : buyerNote.trim(),
+        items: buyerCart,
+        displayCurrency: params.settlementCurrency,
+        paymentMethod:
+          params.settlementCurrency === 'USDT'
+            ? 'USDT/USDC Crypto Payment'
+            : 'Direct Bank Transfer',
+        cryptoNetwork: selectedCryptoNetwork,
+        deliveryZone: selectedDeliveryZone,
+        couponCode: appliedPromoCode,
+        escrowSelected: true,
+        platformEscrowAccounts,
+        initialEscrowStatus: 'escrow_funded',
+      });
+
+      const orderId = `mb-ord-${Date.now()}`;
+      const totalPayableKobo = toNgnKobo(payload.totalAmount, params.settlementCurrency);
+      const escrowFeeKobo = toNgnKobo(payload.escrowFee, params.settlementCurrency);
+      const escrowPrincipalKobo = Math.max(100, totalPayableKobo - escrowFeeKobo);
+
+      // 1. Register pending order with Dynamic Virtual Account on server
+      const regRes = await fetch('/api/mbite/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: orderId,
+          orderRef: payload.orderRef,
+          vendorSlug: publicStoreVendor.storeSlug,
+          storeName: publicStoreVendor.storeName,
+          buyerName: effectiveBuyerName,
+          buyerPhone: effectiveBuyerPhone,
+          deliveryAddress: effectiveDeliveryAddress,
+          settlementCurrency: params.settlementCurrency,
+          displayAmount: payload.totalAmount,
+          totalPayableKobo,
+          escrowPrincipalKobo,
+          escrowFeeKobo,
+          virtualAccountNumber: params.virtualAccount.accountNumber,
+          virtualAccountBank: params.virtualAccount.bankName,
+          virtualAccountExpiresAt: params.virtualAccount.expiresAtIso,
+          isGift: params.gift.isGift,
+          payerName: params.gift.payerName,
+          payerContact: params.gift.payerContact,
+          recipientName: params.gift.recipientName,
+          recipientPhone: params.gift.recipientPhone,
+          recipientAddress: params.gift.recipientAddress,
+          giftNote: params.gift.giftNote,
+          pinRouting: params.gift.pinRouting,
+        }),
+      });
+      const regData = await regRes.json();
+      if (!regRes.ok || !regData.ok) {
+        throw new Error(regData.error || 'Failed to register virtual account order.');
+      }
+
+      // 2. Trigger server-signed HMAC-SHA512 NIBSS webhook simulation
+      const simRes = await fetch('/api/mbite/webhooks/simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: params.virtualAccount.provider,
+          virtual_account_number: params.virtualAccount.accountNumber,
+          order_ref: payload.orderRef,
+          amount_kobo: totalPayableKobo,
+        }),
+      });
+      const simData = await simRes.json();
+      if (!simRes.ok || !simData.ok || !simData.order) {
+        throw new Error(simData.error || 'NIBSS webhook auto-verification failed.');
+      }
+
+      const timestampNow = formatSupportTimestamp(new Date());
+      const srvOrder = simData.order;
+
+      const newOrder: StandaloneMbiteOrder = {
+        id: srvOrder.id || orderId,
+        orderRef: payload.orderRef,
+        vendorSlug: publicStoreVendor.storeSlug,
+        buyerName: effectiveBuyerName,
+        buyerPhone: effectiveBuyerPhone,
+        deliveryAddress: effectiveDeliveryAddress,
+        buyerNote: params.gift.isGift ? params.gift.giftNote : buyerNote.trim(),
+        items: buyerCart,
+        totalAmount: payload.totalAmount,
+        paymentStatus: 'escrow_funded',
+        currency: params.settlementCurrency,
+        settlementCurrency: params.settlementCurrency,
+        paymentMethod:
+          params.settlementCurrency === 'USDT'
+            ? 'USDT/USDC Crypto Payment'
+            : 'Direct Bank Transfer',
+        cryptoNetwork:
+          params.settlementCurrency === 'USDT' ? selectedCryptoNetwork : undefined,
+        deliveryZoneName: selectedDeliveryZone?.name || 'Store Pickup (Free)',
+        deliveryFee: payload.deliveryFee,
+        couponCode: payload.appliedCouponCode || undefined,
+        discountAmount: payload.discountAmount,
+        escrowProtected: true,
+        escrowFee: payload.escrowFee,
+        escrowStatus: 'escrow_funded',
+        escrowFundedAt: timestampNow,
+        vaultId: payload.splitRouting?.vaultId || `VLT-${payload.orderRef}`,
+        vaultHeldPrincipal: Math.max(0, payload.totalAmount - payload.escrowFee),
+        platformFeeCaptured: payload.escrowFee,
+        transferReceiptRef: simData.nibss_session_id,
+        virtualAccountNumber: params.virtualAccount.accountNumber,
+        virtualAccountBank: params.virtualAccount.bankName,
+        virtualAccountExpiresAt: params.virtualAccount.expiresAtIso,
+        nibssSessionId: simData.nibss_session_id,
+        deliveryPinHash: srvOrder.deliveryPinHash,
+        deliveryPinDisplay: srvOrder.buyerNotifiedPin,
+        pinDeliveredTo: simData.plain_pin_routed_to || srvOrder.pinDeliveredTo,
+        pinAttempts: 0,
+        pinLocked: false,
+        isGift: params.gift.isGift,
+        payerName: params.gift.isGift ? params.gift.payerName : undefined,
+        payerContact: params.gift.isGift ? params.gift.payerContact : undefined,
+        recipientName: params.gift.isGift ? params.gift.recipientName : undefined,
+        recipientPhone: params.gift.isGift ? params.gift.recipientPhone : undefined,
+        recipientAddress: params.gift.isGift ? params.gift.recipientAddress : undefined,
+        giftNote: params.gift.isGift ? params.gift.giftNote : undefined,
+        pinRouting: params.gift.pinRouting,
+        auditTrail: srvOrder.auditTrail || [],
+        fulfillmentStatus: 'escrow_secured',
+        whatsappMessageText: payload.messageText,
+        whatsappUrl: payload.whatsappUrl,
+        orderMessages: [
+          {
+            id: `ord-msg-wh-${Date.now()}`,
+            senderRole: 'system',
+            senderName: 'Mbite Escrow Vault',
+            body: `Auto-verified via ${params.virtualAccount.provider} NIBSS Webhook (Session: ${simData.nibss_session_id}). 4-Digit Delivery PIN routed to ${simData.plain_pin_routed_to || effectiveBuyerName}.`,
+            createdAt: timestampNow,
+          },
+        ],
+        createdAt: Date.now(),
+      };
+
+      const nextOrders = [newOrder, ...orders];
+      setOrders(nextOrders);
+      try {
+        localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(nextOrders));
+      } catch {
+        // ignore storage quota error
+      }
+
+      setCartDrawerOpen(false);
+      setSocialQuickCheckoutModalOpen(false);
+      showToast(
+        `✓ Instant NIBSS Webhook verified (#${payload.orderRef}) — 4-Digit Delivery PIN issued!`
+      );
+      onNavigate(`/order/${payload.orderRef}`);
+    } catch (err: any) {
+      setWebhookSimError(err?.message || 'Unable to simulate NIBSS webhook.');
+    } finally {
+      setWebhookSimulating(false);
+    }
+  };
+
+  // ============================================================================
+  // VIEW 00: NO-APP LOCAL BIKE RIDER MOBILE PORTAL (/dispatch/[token])
+  // ============================================================================
+  if (isRiderDispatchRoute) {
+    const dispatchToken = normalizedPath.replace(/^\/dispatch\//, '').split('/')[0] || '';
+    return (
+      <MbiteRiderDispatchPortal
+        dispatchToken={dispatchToken}
+        onOrderReleased={({ orderRef, dropoffLat, dropoffLng, deliveredAt }) => {
+          setOrders((prev) =>
+            prev.map((o) => {
+              if (o.orderRef.toUpperCase() !== orderRef.toUpperCase()) return o;
+              return {
+                ...o,
+                paymentStatus: 'paid',
+                escrowStatus: 'released',
+                fulfillmentStatus: 'delivered',
+                settlementStatusLabel: 'Settled / Completed',
+                escrowReleasedAt: deliveredAt || formatSupportTimestamp(new Date()),
+                riderDispatch: o.riderDispatch
+                  ? {
+                      ...o.riderDispatch,
+                      deliveredAt: deliveredAt || formatSupportTimestamp(new Date()),
+                      dropoffLat,
+                      dropoffLng,
+                    }
+                  : o.riderDispatch,
+              };
+            })
+          );
+        }}
+        onNavigate={onNavigate}
+      />
+    );
+  }
+
   // ============================================================================
   // VIEW 0A: BUYER ORDER TRACKING & DISPUTE PORTAL (/order/[order_id])
   // ============================================================================
@@ -2018,6 +2442,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           if (clean) onNavigate(`/order/${clean}`);
         }}
         onNavigateToStore={(slug) => onNavigate(`/mbite/${slug}`)}
+        onOpenRiderPortal={(token) => onNavigate(`/dispatch/${token}`)}
       />
     );
   }
@@ -3193,7 +3618,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   <span className="text-[11px] font-bold uppercase text-zinc-500">
                     Pending WhatsApp Transfers
                   </span>
-                  <div className="font-mono text-2xl font-black text-amber-600 tabular-nums">
+                  <div className="font-mono text-2xl font-black text-[#2563EB] tabular-nums">
                     {pendingRecoveryCount}
                   </div>
                   <span className="text-[11px] text-zinc-500 block">
@@ -3217,11 +3642,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
                 <div className="px-5 py-4 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-extrabold text-[#09090B]">
-                      Orders &amp; Automated WhatsApp Cart Recovery
+                    <h2 className="text-sm font-extrabold tracking-tight text-[#09090B]">
+                      Orders, Bike Rider Dispatch &amp; Cart Recovery
                     </h2>
                     <p className="text-xs text-zinc-500">
-                      Every WhatsApp checkout is logged as <span className="font-mono font-bold text-amber-700">Pending WhatsApp Transfer</span> until verified. Follow up in 1 click to recover abandoned bags.
+                      Assign tokenized No-App Rider Links to <span className="font-mono font-bold text-[#2563EB]">ESCROW_FUNDED</span> orders for instant 4-digit PIN settlement, or follow up on pending bags in 1 click.
                     </p>
                   </div>
 
@@ -3261,16 +3686,16 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
+                <div data-testid="merchant-orders-table-scroll" className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
-                        <th className="py-2.5 px-4">Order Ref</th>
-                        <th className="py-2.5 px-4">Customer</th>
-                        <th className="py-2.5 px-4">Items &amp; Channel</th>
-                        <th className="py-2.5 px-4 text-right">Amount</th>
-                        <th className="py-2.5 px-4 text-center">Status</th>
-                        <th className="py-2.5 px-4 text-right">Recovery &amp; Actions</th>
+                        <th className="py-2.5 px-3">Order Ref</th>
+                        <th className="py-2.5 px-3">Customer</th>
+                        <th className="py-2.5 px-3">Items &amp; Channel</th>
+                        <th className="py-2.5 px-3 text-right">Amount</th>
+                        <th className="py-2.5 px-3 text-center">Status</th>
+                        <th className="py-2.5 px-3 text-right">Recovery &amp; Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E4E4E7]">
@@ -3303,17 +3728,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           const isDispatchFormOpen = inlineDispatchOrderId === ord.id;
                           return (
                             <React.Fragment key={ord.id}>
-                              <tr className="hover:bg-[#F7F7F5]">
-                                <td className="py-3 px-4 font-mono font-bold text-[#09090B] whitespace-nowrap">
+                              <tr className="hover:bg-[#F7F7F5] align-top">
+                                <td className="py-3 px-3 font-mono font-bold text-[#09090B] whitespace-nowrap">
                                   <div>#{ord.orderRef}</div>
                                   {ord.reminderSentAt && (
-                                    <div className="text-[10px] text-emerald-700 flex items-center gap-1 mt-0.5">
+                                    <div className="text-[10px] text-[#10B981] flex items-center gap-1 mt-0.5">
                                       <Clock className="w-3 h-3" />
                                       <span>Reminded {ord.reminderSentAt}</span>
                                     </div>
                                   )}
                                   {ord.escrowProtected && (
-                                    <div className="text-[10px] text-indigo-700 flex items-center gap-1 mt-0.5">
+                                    <div className="text-[10px] text-[#2563EB] flex items-center gap-1 mt-0.5">
                                       <ShieldCheck className="w-3 h-3" />
                                       <span>
                                         {ord.escrowStatus === 'released'
@@ -3327,90 +3752,192 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                     </div>
                                   )}
                                 </td>
-                                <td className="py-3 px-4">
-                                  <div className="font-bold text-[#09090B]">{ord.buyerName}</div>
-                                  <div className="font-mono text-[11px] text-zinc-500">
+                                <td className="py-3 px-3 max-w-[155px]">
+                                  <div className="font-bold text-[#09090B] truncate">{ord.buyerName}</div>
+                                  <div className="font-mono text-[11px] text-zinc-500 truncate">
                                     {ord.buyerPhone}
                                   </div>
                                 </td>
-                                <td className="py-3 px-4 text-zinc-600">
+                                <td className="py-3 px-3 text-zinc-600 max-w-[300px]">
                                   <div className="font-medium text-zinc-800 line-clamp-1">
                                     {ord.items.map((i) => `${i.product.name} (x${i.quantity})`).join(', ')}
                                   </div>
-                                  <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
-                                    {ord.paymentMethod || 'Direct Bank Transfer'}
+                                  <div className="font-mono text-[10px] text-zinc-500 mt-0.5 truncate">
+                                    {ord.virtualAccountBank || ord.paymentMethod || 'Direct Bank Transfer'}
                                     {ord.deliveryZoneName ? ` • ${ord.deliveryZoneName}` : ''}
-                                    {ord.couponCode ? ` • Promo: ${ord.couponCode}` : ''}
+                                    {ord.nibssSessionId ? ` • NIBSS ${ord.nibssSessionId.slice(-8)}` : ''}
                                   </div>
-                                  {(ord.courierName || ord.trackingWaybill || ord.dispatchReceiptRef) && (
-                                    <div className="font-mono text-[10px] text-indigo-700 font-semibold mt-1 flex flex-wrap items-center gap-1.5">
-                                      <Truck className="w-3 h-3" />
-                                      <span>
-                                        {ord.courierName || 'Courier'} • Waybill:{' '}
-                                        {ord.trackingWaybill || 'Logged'}
-                                        {ord.dispatchReceiptRef ? ` • Receipt: ${ord.dispatchReceiptRef}` : ''}
-                                      </span>
+                                  {ord.isGift && (
+                                    <div
+                                      data-testid={`merchant-gift-note-banner-${ord.orderRef}`}
+                                      className="mt-2 p-2.5 rounded-xl border border-[#2563EB]/30 bg-[#2563EB]/[0.04] space-y-1"
+                                    >
+                                      <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                                        <Gift className="w-3.5 h-3.5 shrink-0" />
+                                        <span>GIFT ORDER · PRINTED GIFT CARD NOTE</span>
+                                      </div>
+                                      <p className="text-[11px] font-medium text-[#09090B] italic leading-snug">
+                                        &ldquo;{ord.giftNote || 'Gift order — omit price on printed packing slip.'}&rdquo;
+                                      </p>
+                                      <div className="font-mono text-[10px] text-zinc-600">
+                                        Recipient: {ord.recipientName || ord.buyerName} ({ord.recipientPhone || ord.buyerPhone}) · PIN →{' '}
+                                        {ord.pinRouting === 'payer' ? 'Payer' : 'Recipient'}
+                                      </div>
                                     </div>
                                   )}
+                                  {ord.riderDispatch && (
+                                    <div className="mt-2 p-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] space-y-1.5 max-w-md">
+                                      <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                                        <span className="font-bold text-[#09090B] inline-flex items-center gap-1">
+                                          <Truck className="w-3 h-3 text-[#2563EB]" />
+                                          <span>
+                                            Rider: {ord.riderDispatch.riderName} ({ord.riderDispatch.riderPhone})
+                                          </span>
+                                        </span>
+                                        <span className="text-[#10B981] font-bold">
+                                          {ord.riderDispatch.deliveredAt
+                                            ? '● PIN VERIFIED'
+                                            : ord.riderDispatch.pickedUpAt
+                                            ? '● IN_TRANSIT'
+                                            : '● LINK READY'}
+                                        </span>
+                                      </div>
+                                      <div className="font-mono text-[10px] text-[#2563EB] truncate">
+                                        {ord.riderDispatch.dispatchUrl}
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            navigator.clipboard
+                                              ?.writeText(ord.riderDispatch!.dispatchUrl)
+                                              .catch(() => {});
+                                            setCopiedDispatchToken(ord.riderDispatch!.dispatchToken);
+                                            setTimeout(() => setCopiedDispatchToken(null), 2000);
+                                          }}
+                                          className="px-2 py-1 rounded-md border border-[#E4E4E7] bg-white hover:bg-zinc-100 font-mono text-[10px] font-bold text-[#09090B] inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                          {copiedDispatchToken === ord.riderDispatch.dispatchToken ? (
+                                            <>
+                                              <Check className="w-3 h-3 text-[#10B981]" />
+                                              <span>Copied</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Copy className="w-3 h-3" />
+                                              <span>Copy Link</span>
+                                            </>
+                                          )}
+                                        </button>
+                                        <a
+                                          href={buildRiderWhatsAppDispatchUrl({
+                                            riderName: ord.riderDispatch.riderName,
+                                            riderPhone: ord.riderDispatch.riderPhone,
+                                            orderRef: ord.orderRef,
+                                            storeName: activeVendor.storeName,
+                                            recipientName: ord.recipientName || ord.buyerName,
+                                            deliveryAddress: ord.recipientAddress || ord.deliveryAddress,
+                                            dispatchUrl: ord.riderDispatch.dispatchUrl,
+                                            isGift: ord.isGift,
+                                          })}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="px-2 py-1 rounded-md bg-[#10B981] hover:bg-emerald-600 text-white font-mono text-[10px] font-bold inline-flex items-center gap-1"
+                                        >
+                                          <MessageCircle className="w-3 h-3" />
+                                          <span>Send via WhatsApp</span>
+                                        </a>
+                                        <button
+                                          type="button"
+                                          data-testid={`open-rider-portal-${ord.orderRef}`}
+                                          onClick={() =>
+                                            onNavigate(`/dispatch/${ord.riderDispatch!.dispatchToken}`)
+                                          }
+                                          className="px-2 py-1 rounded-md bg-[#09090B] hover:bg-zinc-800 text-white font-mono text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <ExternalLink className="w-3 h-3" />
+                                          <span>Open Rider Link</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                  {!ord.riderDispatch &&
+                                    (ord.courierName || ord.trackingWaybill || ord.dispatchReceiptRef) && (
+                                      <div className="font-mono text-[10px] text-[#2563EB] font-semibold mt-1 flex flex-wrap items-center gap-1.5">
+                                        <Truck className="w-3 h-3" />
+                                        <span>
+                                          {ord.courierName || 'Courier'} • Waybill:{' '}
+                                          {ord.trackingWaybill || 'Logged'}
+                                          {ord.dispatchReceiptRef
+                                            ? ` • Receipt: ${ord.dispatchReceiptRef}`
+                                            : ''}
+                                        </span>
+                                      </div>
+                                    )}
                                 </td>
-                                <td className="py-3 px-4 text-right font-mono font-extrabold text-[#09090B] tabular-nums whitespace-nowrap">
+                                <td className="py-3 px-3 text-right font-mono font-extrabold text-[#09090B] tabular-nums whitespace-nowrap">
                                   {formatCurrency(ord.totalAmount, orderCurrency)}
                                 </td>
-                                <td className="py-3 px-4 text-center whitespace-nowrap">
+                                <td className="py-3 px-3 text-center whitespace-nowrap">
                                   <span
-                                    className={`px-2.5 py-1 rounded font-mono text-[10px] font-bold border inline-flex items-center gap-1 ${
+                                    className={`px-2 py-1 rounded font-mono text-[10px] font-bold border inline-flex items-center gap-1 ${
                                       ord.paymentStatus === 'paid'
-                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        ? 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/30'
                                         : isEscrowFrozen
-                                        ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                        ? 'bg-[#E11D48]/10 text-[#E11D48] border-[#E11D48]/30'
                                         : isEscrowRefunded
                                         ? 'bg-[#F4F4F5] text-zinc-700 border-zinc-300'
                                         : isEscrowHeld
-                                        ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                        ? 'bg-[#2563EB]/10 text-[#2563EB] border-[#2563EB]/30'
+                                        : 'bg-[#F7F7F5] text-zinc-700 border-[#E4E4E7]'
                                     }`}
                                   >
                                     {ord.paymentStatus === 'paid'
                                       ? ord.escrowProtected
-                                        ? 'Settled / Completed'
+                                        ? '● DELIVERED & RELEASED'
                                         : 'PAID'
                                       : isEscrowFrozen
-                                      ? 'escrow_frozen'
+                                      ? '● ESCROW FROZEN'
                                       : isEscrowRefunded
-                                      ? 'Refunded'
+                                      ? 'REFUNDED'
                                       : isEscrowHeld
-                                      ? 'Secured in Escrow'
+                                      ? ord.fulfillmentStatus === 'dispatched'
+                                        ? '● IN_TRANSIT'
+                                        : '● ESCROW_FUNDED'
                                       : ord.paymentStatus === 'Pending WhatsApp Transfer'
-                                      ? 'Pending WhatsApp Transfer'
-                                      : 'Pending Payment'}
+                                      ? 'PENDING TRANSFER'
+                                      : 'PENDING PAYMENT'}
                                   </span>
                                 </td>
-                                <td className="py-3 px-4 text-right whitespace-nowrap">
-                                  <div className="inline-flex items-center justify-end gap-2">
+                                <td className="py-3 px-3 text-right">
+                                  <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-[185px] max-w-[260px] ml-auto">
                                     <button
                                       type="button"
                                       onClick={() => handleOpenVendorOrderChat(ord.id)}
                                       aria-label={`Order Chat for #${ord.orderRef}`}
-                                      className={`px-2.5 py-1.5 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                                      className={`px-2 py-1.5 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
                                         ord.unreadByVendor
-                                          ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
+                                          ? 'border-[#10B981]/40 bg-[#10B981]/10 hover:bg-[#10B981]/15 text-[#09090B]'
                                           : 'border-[#E4E4E7] bg-white hover:bg-[#F4F4F5] text-zinc-800'
                                       }`}
                                     >
-                                      <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                                      <MessageSquare className="w-3 h-3 text-[#10B981]" />
                                       <span>
-                                        Order Chat ({ord.orderMessages?.length || 0})
+                                        Chat ({ord.orderMessages?.length || 0})
                                         {ord.unreadByVendor ? ' · New' : ''}
                                       </span>
                                     </button>
                                     {(isEscrowHeld || isEscrowFrozen || ord.escrowProtected) && (
                                       <button
                                         type="button"
+                                        data-testid={`assign-rider-toggle-${ord.orderRef}`}
                                         onClick={() => {
                                           if (isDispatchFormOpen) {
                                             setInlineDispatchOrderId(null);
                                           } else {
                                             setInlineDispatchOrderId(ord.id);
+                                            setRiderNameInput(ord.riderDispatch?.riderName || '');
+                                            setRiderPhoneInput(ord.riderDispatch?.riderPhone || '');
                                             setInlineCourierInput(
                                               ord.courierName || 'DHL Express Nigeria'
                                             );
@@ -3418,11 +3945,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                             setInlineReceiptInput(ord.dispatchReceiptRef || '');
                                           }
                                         }}
-                                        className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-bold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition"
+                                        className="px-2 py-1.5 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.06] hover:bg-[#2563EB]/10 text-[#2563EB] font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
                                       >
-                                        <Truck className="w-3.5 h-3.5 text-indigo-600" />
+                                        <Truck className="w-3 h-3 text-[#2563EB]" />
                                         <span>
-                                          {ord.trackingWaybill ? 'Update Waybill' : 'Log Dispatch / Waybill'}
+                                          {ord.riderDispatch ? 'Manage Rider' : 'Assign Bike Rider'}
                                         </span>
                                       </button>
                                     )}
@@ -3431,17 +3958,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => handleReleaseEscrowFunds(ord.id)}
-                                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition"
+                                          className="px-2.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer transition tactile-btn-shadow whitespace-nowrap"
                                         >
-                                          <CheckCircle2 className="w-3.5 h-3.5" />
-                                          <span>Confirm Delivery &amp; Release Funds</span>
+                                          <CheckCircle2 className="w-3 h-3 text-[#10B981]" />
+                                          <span>Release Funds</span>
                                         </button>
                                         <button
                                           type="button"
                                           onClick={() => handleFlagEscrowDispute(ord.id)}
-                                          className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] cursor-pointer"
+                                          className="px-2 py-1.5 rounded-lg border border-[#E11D48]/30 bg-[#E11D48]/10 hover:bg-[#E11D48]/15 text-[#E11D48] font-bold text-[11px] cursor-pointer whitespace-nowrap"
                                         >
-                                          Flag Dispute
+                                          Dispute
                                         </button>
                                       </>
                                     )}
@@ -3450,22 +3977,22 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => handleTriggerWhatsAppReminder(ord)}
-                                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition"
+                                          className="px-2.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer transition tactile-btn-shadow whitespace-nowrap"
                                         >
-                                          <MessageCircle className="w-3.5 h-3.5" />
-                                          <span>Send WhatsApp Reminder</span>
+                                          <MessageCircle className="w-3 h-3" />
+                                          <span>WhatsApp Reminder</span>
                                         </button>
                                         <button
                                           type="button"
                                           onClick={() => handleMarkOrderPaid(ord.id)}
-                                          className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F4F4F5] text-zinc-700 font-bold text-[11px] cursor-pointer"
+                                          className="px-2 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F4F4F5] text-zinc-700 font-bold text-[11px] cursor-pointer whitespace-nowrap"
                                         >
                                           Mark Paid
                                         </button>
                                       </>
                                     )}
                                     {!isPending && !isEscrowHeld && !isEscrowFrozen && (
-                                      <span className="font-mono text-[11px] text-emerald-700 font-bold">
+                                      <span className="font-mono text-[10px] text-[#10B981] font-bold whitespace-nowrap">
                                         {isEscrowRefunded ? 'Refunded' : '✓ Settled / Completed'}
                                       </span>
                                     )}
@@ -3473,8 +4000,72 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                 </td>
                               </tr>
                               {isDispatchFormOpen && (
-                                <tr className="bg-indigo-50/40 border-b border-[#E4E4E7]">
-                                  <td colSpan={6} className="px-4 py-3">
+                                <tr className="bg-[#2563EB]/[0.03] border-b border-[#E4E4E7]">
+                                  <td colSpan={6} className="px-4 py-4 space-y-4">
+                                    {/* Assign Independent Bike Rider (Tokenized No-App Web-Link) */}
+                                    <form
+                                      data-testid={`assign-bike-rider-form-${ord.orderRef}`}
+                                      onSubmit={(e) => {
+                                        e.preventDefault();
+                                        handleAssignIndependentBikeRider(ord);
+                                      }}
+                                      className="p-3.5 rounded-xl bg-white border border-[#2563EB]/30 space-y-3"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2">
+                                          <Truck className="w-4 h-4 text-[#2563EB]" />
+                                          <span className="text-xs font-extrabold tracking-tight text-[#09090B]">
+                                            Assign Independent Bike Rider (No-App Web-Link)
+                                          </span>
+                                        </div>
+                                        <span className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                                          ZERO LOGIN · 4-DIGIT PIN RELEASE
+                                        </span>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-end gap-2.5 text-xs">
+                                        <div className="min-w-[180px] flex-1">
+                                          <label className="block font-mono text-[10px] font-bold uppercase text-zinc-600 mb-1">
+                                            Rider Name *
+                                          </label>
+                                          <input
+                                            type="text"
+                                            required
+                                            data-testid="assign-rider-name-input"
+                                            value={riderNameInput}
+                                            onChange={(e) => setRiderNameInput(e.target.value)}
+                                            placeholder="e.g. Tunde Express Bike"
+                                            className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#2563EB] text-[#09090B]"
+                                          />
+                                        </div>
+                                        <div className="min-w-[190px] flex-1">
+                                          <label className="block font-mono text-[10px] font-bold uppercase text-zinc-600 mb-1">
+                                            Rider WhatsApp / SMS Phone *
+                                          </label>
+                                          <input
+                                            type="text"
+                                            required
+                                            data-testid="assign-rider-phone-input"
+                                            value={riderPhoneInput}
+                                            onChange={(e) => setRiderPhoneInput(e.target.value)}
+                                            placeholder="e.g. 0809 551 0921"
+                                            className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#2563EB] font-mono text-[#09090B]"
+                                          />
+                                        </div>
+                                        <button
+                                          type="submit"
+                                          data-testid="generate-rider-link-btn"
+                                          disabled={riderDispatchBusy}
+                                          className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 text-white font-bold cursor-pointer tactile-btn-shadow whitespace-nowrap"
+                                        >
+                                          {riderDispatchBusy
+                                            ? 'Generating Link...'
+                                            : 'Generate Tokenized Rider Web-Link →'}
+                                        </button>
+                                      </div>
+                                    </form>
+
+                                    {/* Interstate Courier Waybill Fallback */}
                                     <form
                                       onSubmit={(e) => {
                                         e.preventDefault();
@@ -3489,11 +4080,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         });
                                         setInlineDispatchOrderId(null);
                                       }}
-                                      className="flex flex-wrap items-end gap-2.5 text-xs"
+                                      className="flex flex-wrap items-end gap-2.5 text-xs pt-2 border-t border-[#E4E4E7]"
                                     >
-                                      <div className="min-w-[170px] flex-1">
-                                        <label className="block font-mono text-[10px] font-bold uppercase text-indigo-950 mb-1">
-                                          Courier Partner
+                                      <div className="min-w-[160px] flex-1">
+                                        <label className="block font-mono text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                                          Interstate Courier Partner
                                         </label>
                                         <input
                                           type="text"
@@ -3503,9 +4094,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-[#09090B]"
                                         />
                                       </div>
-                                      <div className="min-w-[180px] flex-1">
-                                        <label className="block font-mono text-[10px] font-bold uppercase text-indigo-950 mb-1">
-                                          Tracking Waybill # *
+                                      <div className="min-w-[160px] flex-1">
+                                        <label className="block font-mono text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                                          Tracking Waybill #
                                         </label>
                                         <input
                                           type="text"
@@ -3516,8 +4107,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
                                         />
                                       </div>
-                                      <div className="min-w-[170px] flex-1">
-                                        <label className="block font-mono text-[10px] font-bold uppercase text-indigo-950 mb-1">
+                                      <div className="min-w-[150px] flex-1">
+                                        <label className="block font-mono text-[10px] font-bold uppercase text-zinc-500 mb-1">
                                           Dispatch Receipt Ref
                                         </label>
                                         <input
@@ -3530,16 +4121,16 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                       </div>
                                       <button
                                         type="submit"
-                                        className="px-3.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white font-bold cursor-pointer"
+                                        className="px-3.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] font-bold cursor-pointer"
                                       >
-                                        Save &amp; Notify Buyer
+                                        Save Waybill
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setInlineDispatchOrderId(null)}
                                         className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-zinc-600 font-bold cursor-pointer"
                                       >
-                                        Cancel
+                                        Close
                                       </button>
                                     </form>
                                   </td>
@@ -5191,6 +5782,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         vendor={publicStoreVendor}
         brandTheme={activeBrandTheme}
         selectedCurrency={selectedStoreCurrency}
+        onSelectCurrency={(cur) => setSelectedStoreCurrency(cur)}
         cart={buyerCart}
         cartCount={buyerCartCount}
         cartTotal={buyerCartTotal}
@@ -5240,6 +5832,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         }}
         escrowProofError={escrowProofError}
         onSubmitOrder={handleBuyerCompleteOrderViaWhatsApp}
+        onSimulateInstantBankWebhook={handleSimulateInstantBankWebhook}
+        webhookSimulating={webhookSimulating}
+        webhookSimError={webhookSimError}
       />
 
       {/* WhatsApp Order Dispatch Modal */}

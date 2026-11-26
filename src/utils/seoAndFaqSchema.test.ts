@@ -8,10 +8,10 @@ import {
 } from './seoAndFaqSchema';
 
 describe('SEO, AEO & FAQ Schema Builders', () => {
-  it('defines exact title, description, and semantic keywords for PaySyncOS', () => {
+  it('defines exact title, description, and semantic keywords for MbiteOS', () => {
     assert.equal(
       PAYSYNCOS_SEO_METADATA.title,
-      'PaySyncOS | The Multi-Vertical Retail & Hospitality POS OS'
+      'MbiteOS | Offline-First Retail POS, Live Inventory & Storefront OS'
     );
     assert.ok(
       PAYSYNCOS_SEO_METADATA.description.includes(
@@ -30,12 +30,12 @@ describe('SEO, AEO & FAQ Schema Builders', () => {
     const schema = buildSoftwareApplicationJsonLd();
     assert.equal(schema['@context'], 'https://schema.org');
     assert.equal(schema['@type'], 'SoftwareApplication');
-    assert.equal(schema.name, 'PaySyncOS');
+    assert.equal(schema.name, 'MbiteOS');
     assert.equal(schema.operatingSystem, 'Web, Android, iOS, Windows, macOS');
     assert.equal(schema.offers['@type'], 'AggregateOffer');
     assert.equal(schema.offers.priceCurrency, 'NGN');
     assert.equal(schema.offers.lowPrice, '6500');
-    assert.equal(schema.offers.highPrice, '25000');
+    assert.equal(schema.offers.highPrice, '45000');
     assert.equal(schema.offers.offerCount, '3');
   });
 
@@ -47,11 +47,11 @@ describe('SEO, AEO & FAQ Schema Builders', () => {
     assert.equal(PAYSYNCOS_FAQ_ITEMS.length, 7);
     assert.equal(
       faqSchema.mainEntity[0].name,
-      'What is PaySyncOS and who is it built for?'
+      'What is MbiteOS and who is it built for?'
     );
     assert.equal(
       faqSchema.mainEntity[6].name,
-      'What hardware (scanners and receipt printers) does PaySyncOS support?'
+      'What hardware (scanners and receipt printers) does MbiteOS support?'
     );
   });
 });

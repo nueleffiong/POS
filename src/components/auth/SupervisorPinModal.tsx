@@ -70,20 +70,20 @@ export const SupervisorPinModal: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+        <div className="p-4 bg-[#09090B] text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center border border-rose-500/30">
-              <ShieldAlert className="w-4 h-4 text-rose-400" />
+            <div className="w-8 h-8 rounded-lg bg-[#E11D48]/20 text-[#E11D48] flex items-center justify-center border border-[#E11D48]/30">
+              <ShieldAlert className="w-4 h-4 text-[#E11D48]" />
             </div>
             <div>
               <h3 className="text-sm font-bold tracking-tight">Supervisor Authorization</h3>
-              <p className="text-[11px] text-slate-400">Strict Dual-Control Security Guard</p>
+              <p className="text-[11px] text-zinc-400">MbiteOS Dual-Control Security Guard</p>
             </div>
           </div>
           <button
             type="button"
             onClick={closeSupervisorModal}
-            className="w-7 h-7 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center transition"
+            className="w-7 h-7 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -91,18 +91,18 @@ export const SupervisorPinModal: React.FC = () => {
 
         {/* Content */}
         <div className="p-5 space-y-4">
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 space-y-1">
-            <div className="font-bold flex items-center gap-1.5 text-amber-950">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+          <div className="bg-[#E11D48]/[0.06] border border-[#E11D48]/25 rounded-xl p-3 text-xs text-[#09090B] space-y-1">
+            <div className="font-bold flex items-center gap-1.5 text-[#E11D48]">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />
               <span>{supervisorModalState.title}</span>
             </div>
-            <p className="text-[11px] text-amber-800 leading-relaxed">
+            <p className="text-[11px] text-zinc-700 leading-relaxed">
               {supervisorModalState.actionDescription}
             </p>
             {supervisorModalState.amount !== undefined && (
-              <div className="pt-1 text-xs font-semibold text-amber-950">
+              <div className="pt-1 text-xs font-semibold text-[#09090B]">
                 Impact Value:{' '}
-                <span className="font-mono tabular-nums font-bold text-rose-600">
+                <span className="font-mono tabular-nums font-bold text-[#E11D48]">
                   {formatNaira(supervisorModalState.amount)}
                 </span>
               </div>

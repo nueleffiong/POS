@@ -6,6 +6,12 @@ import {
 } from './salesAgentLogic';
 
 export const WHITELISTED_INTERNAL_ADMIN_EMAILS = [
+  'admin@mbiteos.com',
+  'superadmin@mbiteos.com',
+  'founders@mbiteos.com',
+  'payouts@mbiteos.com',
+  'ops@mbiteos.com',
+  'admin@mbiteos.africa',
   'admin@paysyncos.com',
   'superadmin@paysyncos.com',
   'founders@paysyncos.com',
@@ -28,7 +34,7 @@ export interface InternalAdminAuthValidation {
 
 /**
  * Validates that a login attempt on /admin/login belongs strictly to an internal
- * @paysyncos.com staff email or a whitelisted internal admin user ID.
+ * @mbiteos.com (or legacy @paysyncos.com) staff email or a whitelisted internal admin user ID.
  */
 export function validateInternalSuperAdminLogin(
   emailInput: string,
@@ -49,20 +55,21 @@ export function validateInternalSuperAdminLogin(
       allowed: false,
       normalizedEmail,
       errorMessage:
-        'Please enter a valid internal @paysyncos.com team email address.',
+        'Please enter a valid internal @mbiteos.com team email address.',
     };
   }
 
-  const isPaysyncDomain =
+  const isInternalDomain =
+    normalizedEmail.endsWith('@mbiteos.com') ||
     normalizedEmail.endsWith('@paysyncos.com') ||
     WHITELISTED_INTERNAL_ADMIN_EMAILS.includes(normalizedEmail);
 
-  if (!isPaysyncDomain) {
+  if (!isInternalDomain) {
     return {
       allowed: false,
       normalizedEmail,
       errorMessage:
-        'Access Restricted: Team Portal login is strictly limited to internal @paysyncos.com staff accounts.',
+        'Access Restricted: Team Portal login is strictly limited to internal @mbiteos.com staff accounts.',
     };
   }
 

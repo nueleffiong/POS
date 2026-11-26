@@ -1,5 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Order } from '../types/paysync';
+import { Order, PharmacyPrescription } from '../types/paysync';
+import {
+  formatDeviceSerialLines,
+  formatPrescriptionReceiptLines,
+} from '../utils/mbiteUpgradesLogic';
 
 export type ThermalPaperWidth = '80mm' | '58mm';
 export type PrinterConnectionMode = 'webusb' | 'webbluetooth' | 'webserial' | 'system_print';
@@ -45,6 +49,7 @@ export interface EscPosReceiptPayload {
     unitPrice: number;
     lineTotal: number;
     serialOrImeiNumber?: string;
+    deviceSerialLines?: string[];
   }[];
   subtotal: number;
   vatAmount: number;
@@ -61,6 +66,7 @@ export interface EscPosReceiptPayload {
   isMerchantDuplicateCopy?: boolean;
   syncTokenShort?: string;
   isOfflineVerified?: boolean;
+  prescription?: PharmacyPrescription;
 }
 
 /**
@@ -250,15 +256,34 @@ export function buildEscPosReceiptBuffer(
     const totalRight = fmtMoney(item.lineTotal);
     pushLine(formatTwoColumnReceiptLine(qtyPriceLeft, totalRight, lineWidth));
 
-    if (item.serialOrImeiNumber) {
+    const serialLines =
+      item.deviceSerialLines && item.deviceSerialLines.length > 0
+        ? item.deviceSerialLines
+        : item.serialOrImeiNumber
+        ? [`IMEI/SN: ${item.serialOrImeiNumber}`]
+        : [];
+    if (serialLines.length > 0) {
       pushCmd(ESC_POS_COMMANDS.BOLD_ON);
-      const imeiLine = `  [IMEI/SN: ${item.serialOrImeiNumber}]`;
-      pushLine(imeiLine.slice(0, lineWidth));
+      for (const sLine of serialLines) {
+        pushLine(`  ${sLine}`.slice(0, lineWidth));
+      }
       pushCmd(ESC_POS_COMMANDS.BOLD_OFF);
     }
   }
 
   pushLine(dividerDash);
+
+  // 4B. Pharmacy Prescription & Dosage (Rx) Block
+  if (payload.prescription) {
+    const rxLines = formatPrescriptionReceiptLines(payload.prescription);
+    pushCmd(ESC_POS_COMMANDS.BOLD_ON);
+    pushLine(rxLines[0].slice(0, lineWidth));
+    pushCmd(ESC_POS_COMMANDS.BOLD_OFF);
+    for (const rxLine of rxLines.slice(1)) {
+      pushLine(rxLine.slice(0, lineWidth));
+    }
+    pushLine(dividerDash);
+  }
 
   // 5. Totals
   pushLine(formatTwoColumnReceiptLine('Subtotal:', fmtMoney(payload.subtotal), lineWidth));
@@ -364,7 +389,7 @@ export function orderToEscPosPayload(
       : '8093829104');
 
   return {
-    storeName: options?.storeName || 'PAYSYNCOS RETAIL & HOSPITALITY',
+    storeName: options?.storeName || 'MBITEOS RETAIL & HOSPITALITY',
     branchName: options?.branchName || 'Ikeja Flagship Branch',
     branchAddress: options?.branchAddress || '14 Allen Avenue, Ikeja, Lagos',
     tinNumber: '10482910-0001',
@@ -385,12 +410,14 @@ export function orderToEscPosPayload(
         unitPrice,
         lineTotal: unitPrice * item.quantity,
         serialOrImeiNumber: item.serialOrImeiNumber,
+        deviceSerialLines: formatDeviceSerialLines(item),
       };
     }),
     subtotal: order.subtotal,
     vatAmount: order.vatAmount,
     vatPercent: order.taxRatePercent ?? 7.5,
     loyaltyDiscountAmount: order.loyaltyDiscountAmount,
+    prescription: order.prescription,
     giftCardAmountDeducted: order.giftCardAmountDeducted,
     totalAmount: order.totalAmount,
     paymentMethodLabel: order.paymentMethod.replace(/_/g, ' '),
@@ -885,7 +912,7 @@ export class ThermalPrinterService {
   }> {
     this.updateConfig({ paperWidth });
     const samplePayload: EscPosReceiptPayload = {
-      storeName: 'PAYSYNCOS RETAIL & HOSPITALITY',
+      storeName: 'MBITEOS RETAIL & HOSPITALITY',
       branchName: 'Ikeja Flagship Branch (BR-IKJ-01)',
       branchAddress: '14 Allen Avenue, Ikeja, Lagos',
       tinNumber: '10482910-0001',

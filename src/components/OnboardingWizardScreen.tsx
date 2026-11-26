@@ -223,7 +223,7 @@ export const OnboardingWizardScreen: React.FC = () => {
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-base text-slate-900">
-                  PaySyncOS Store Setup Wizard
+                  MbiteOS Store Setup Wizard
                 </span>
                 <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
                   14-Day Free Trial Active
@@ -576,7 +576,7 @@ export const OnboardingWizardScreen: React.FC = () => {
                   Step 4 of 4 • Interactive Guided Walkthrough
                 </span>
                 <h1 className="text-xl font-bold text-slate-900 mt-0.5">
-                  How Your Store Runs on PaySyncOS
+                  How Your Store Runs on MbiteOS
                 </h1>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Review this 3-step operational tour before launching your live POS counter.

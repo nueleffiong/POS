@@ -97,10 +97,13 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
     .filter((g) => !g.isRedeemed)
     .reduce((s, g) => s + g.currentBalance, 0);
 
+  const [inspectedCustomerId, setInspectedCustomerId] = useState<string | null>(null);
+  const inspectedCustomer = customers.find((c) => c.id === inspectedCustomerId) || null;
+
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 pb-28">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] pb-24">
       {/* Header */}
-      <div className="relative bg-white border-b border-[#E2E8F0] px-4 sm:px-6 py-4">
+      <div className="relative bg-white border-b border-[#E4E4E7] px-4 sm:px-6 py-4">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
@@ -123,18 +126,18 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => navigateTo('/app/dashboard/ai-sentinel', 'ai_sentinel')}
-              className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2"
+              className="px-3.5 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2"
             >
-              <Sparkles className="w-4 h-4 text-amber-500" />
-              <span>AI Autopilot Watchtower</span>
+              <Sparkles className="w-4 h-4 text-[#2563EB]" />
+              <span>AI Watchtower</span>
             </button>
             <button
               type="button"
               onClick={() => navigateTo('/app/pos', 'cashier')}
-              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2"
+              className="px-3.5 py-2 bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 tactile-btn-shadow"
             >
-              <span>Test in Cashier POS</span>
-              <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+              <span>Open POS Register</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -405,8 +408,8 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                                 camp.status === 'active'
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : camp.status === 'paused'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-rose-100 text-rose-800'
+                                    ? 'bg-zinc-100 text-zinc-700'
+                                    : 'bg-[#E11D48]/10 text-[#E11D48]'
                               }`}
                             >
                               {camp.status}
@@ -470,21 +473,21 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                               health.severity === 'action_required'
                                 ? 'text-rose-600'
                                 : health.severity === 'warning'
-                                  ? 'text-amber-600'
-                                  : 'text-emerald-600'
+                                  ? 'text-[#2563EB]'
+                                  : 'text-[#10B981]'
                             }`}
                           >
                             {health.utilizationPercent}% Utilized ({formatAmount(health.remainingBudget)} left)
                           </span>
                         </div>
-                        <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                        <div className="w-full h-2 rounded-full bg-zinc-200 overflow-hidden">
                           <div
                             className={`h-full rounded-full ${
                               health.severity === 'action_required'
-                                ? 'bg-rose-500'
+                                ? 'bg-[#E11D48]'
                                 : health.severity === 'warning'
-                                  ? 'bg-amber-500'
-                                  : 'bg-emerald-500'
+                                  ? 'bg-[#2563EB]'
+                                  : 'bg-[#10B981]'
                             }`}
                             style={{ width: `${Math.min(100, health.utilizationPercent)}%` }}
                           />
@@ -580,34 +583,115 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                 </button>
               </form>
 
-              <div className="space-y-2">
+              <div className="divide-y divide-[#E4E4E7] border border-[#E4E4E7] rounded-xl overflow-hidden">
                 {customers.map((c) => (
-                  <div
+                  <button
                     key={c.id}
-                    className="p-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between text-xs"
+                    type="button"
+                    onClick={() => setInspectedCustomerId(c.id)}
+                    className="w-full text-left p-3.5 bg-white hover:bg-[#F7F7F5] flex items-center justify-between text-xs transition cursor-pointer"
                   >
                     <div>
-                      <div className="font-bold text-slate-900">{c.fullName}</div>
-                      <div className="font-mono text-[11px] text-slate-500">
-                        {c.phoneNumber} {c.email ? `• ${c.email}` : ''}
+                      <div className="font-bold text-[#09090B]">{c.fullName}</div>
+                      <div className="font-mono text-[11px] text-zinc-500">
+                        {c.phoneNumber} {c.email ? `· ${c.email}` : ''}
                       </div>
                     </div>
                     <div className="text-right font-mono">
-                      <div className="font-black text-emerald-700">
+                      <div className="font-bold text-[#10B981]">
                         {c.loyaltyPointsBalance.toLocaleString()} pts (₦
                         {(c.loyaltyPointsBalance * 10).toLocaleString()} value)
                       </div>
-                      <div className="text-[11px] text-slate-500">
+                      <div className="text-[11px] text-zinc-500">
                         Lifetime Spend: {formatAmount(c.totalSpend)}
                       </div>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Right-Hand Slide-Over Drawer: Customer CRM Profile & History */}
+      {inspectedCustomer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Customer profile for ${inspectedCustomer.fullName}`}
+          data-testid="crm-customer-drawer"
+          className="fixed inset-0 z-50 bg-[#09090B]/45 backdrop-blur-[2px] flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInspectedCustomerId(null);
+          }}
+        >
+          <aside className="w-full max-w-md h-full bg-white border-l border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  CUSTOMER CRM PROFILE
+                </span>
+                <h3 className="text-base font-bold text-[#09090B] tracking-tight">
+                  {inspectedCustomer.fullName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close customer profile drawer"
+                onClick={() => setInspectedCustomerId(null)}
+                className="px-2 py-1 rounded-lg border border-[#E4E4E7] text-xs text-zinc-500 hover:text-[#09090B] cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-6 flex-1 overflow-y-auto space-y-5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
+                  <div className="font-mono text-[10px] uppercase text-zinc-500">LOYALTY POINTS</div>
+                  <div className="font-mono text-lg font-extrabold text-[#10B981] mt-1 tabular-nums">
+                    {inspectedCustomer.loyaltyPointsBalance.toLocaleString()} pts
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
+                  <div className="font-mono text-[10px] uppercase text-zinc-500">LIFETIME SPEND</div>
+                  <div className="font-mono text-lg font-extrabold text-[#09090B] mt-1 tabular-nums">
+                    {formatAmount(inspectedCustomer.totalSpend)}
+                  </div>
+                </div>
+              </div>
+              <div className="p-4 rounded-xl border border-[#E4E4E7] space-y-2 font-mono">
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">PHONE</span>
+                  <span className="font-semibold text-[#09090B]">{inspectedCustomer.phoneNumber}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">EMAIL</span>
+                  <span className="font-semibold text-[#09090B]">
+                    {inspectedCustomer.email || 'Not provided'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">REDEEMABLE VALUE</span>
+                  <span className="font-semibold text-[#2563EB]">
+                    ₦{(inspectedCustomer.loyaltyPointsBalance * 10).toLocaleString()}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectedCustomerId(null);
+                  navigateTo('/app/pos', 'cashier');
+                }}
+                className="w-full py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold cursor-pointer tactile-btn-shadow"
+              >
+                Ring Sale for Customer in POS →
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 };

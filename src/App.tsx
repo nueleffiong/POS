@@ -1,6 +1,6 @@
 import React from 'react';
 import { PaySyncProvider, usePaySync } from './context/PaySyncContext';
-import { PaySyncTopBar } from './components/PaySyncTopBar';
+import { MbiteOsAppShell } from './components/MbiteOsAppShell';
 import { LandingPage } from './components/LandingPage';
 import { CashierModule } from './components/CashierModule';
 import { InventoryModule } from './components/InventoryModule';
@@ -73,11 +73,13 @@ function AppContent() {
     currentRoute === '/mbite' ||
     currentRoute.startsWith('/mbite/') ||
     currentRoute.startsWith('/order/') ||
+    currentRoute.startsWith('/dispatch/') ||
     currentRoute.startsWith('/app/admin/mbite') ||
     currentRoute.startsWith('/admin/mbite') ||
     currentRoute === '/app/admin/escrow' ||
     currentRoute === '/app/admin/disputes' ||
     currentRoute === '/app/admin/payouts' ||
+    currentRoute === '/app/admin/vault' ||
     currentRoute === '/app/dashboard/support' ||
     currentRoute === '/app/admin/support' ||
     currentRoute === '/app/dashboard/orders' ||
@@ -131,7 +133,7 @@ function AppContent() {
   // 2. Public Marketing Portal (when route is '/' or user selected landing module while not on /app/*)
   if (currentRoute === '/' || (activeModule === 'landing' && !currentRoute.startsWith('/app'))) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col antialiased relative">
+      <div className="min-h-screen bg-[#F7F7F5] text-[#09090B] flex flex-col antialiased relative">
         <LandingPage />
         <MerchantOnboardingModal />
       </div>
@@ -150,35 +152,32 @@ function AppContent() {
   const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900 flex flex-col antialiased relative">
-      {/* Anchor floating corner notification banner (clears interactive header dropdowns) */}
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] flex flex-col antialiased relative">
+      {/* Anchor floating corner notification banner */}
       <GlobalCornerToast />
 
-      {/* Persistent Global Workspace, Branch & Role Switcher Bar */}
-      <PaySyncTopBar />
-
-      {/* Main Active Module View with Route & Subscription Enforcement */}
-      <main className="flex-1 w-full min-w-0 pb-28 overflow-x-hidden">
+      {/* Tactile Spatial OS Workspace Shell (240px Sidebar Rail + 56px Floating Top Command Bar) */}
+      <MbiteOsAppShell>
         {guardResult.isRestrictedAgentPortal403 ? (
           <div className="max-w-xl mx-auto px-4 py-16">
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-8 text-center space-y-4 shadow-xs">
-              <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-8 text-center space-y-4 spatial-card">
+              <div className="w-12 h-12 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/25 text-[#E11D48] flex items-center justify-center mx-auto">
                 <ShieldAlert className="w-6 h-6" />
               </div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800 font-mono text-[11px] font-bold uppercase">
-                403 Forbidden • Access Restricted
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#E11D48]/[0.08] border border-[#E11D48]/25 text-[#E11D48] font-mono text-[10px] font-bold uppercase">
+                403 FORBIDDEN • ACCESS RESTRICTED
               </div>
-              <h1 className="text-xl font-bold text-slate-900">
+              <h1 className="text-xl font-bold tracking-tight text-[#09090B]">
                 Sales Agent Portal Restricted
               </h1>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                The Sales Agent Portal, field lead logging, and partner commission tracking are strictly isolated to authenticated Sales Agents and PaySyncOS Internal Super Admins. Standard store owners and cashier accounts cannot access partner earnings or referral management.
+              <p className="text-xs text-zinc-600 leading-relaxed">
+                The Sales Agent Portal, field lead logging, and partner commission tracking are strictly isolated to authenticated Sales Agents and MbiteOS Internal Super Admins. Standard store owners and cashier accounts cannot access partner earnings or referral management.
               </p>
               <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => navigateTo('/app/dashboard', 'owner')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-bold transition cursor-pointer tactile-btn-shadow"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Return to Branch Dashboard</span>
@@ -186,7 +185,7 @@ function AppContent() {
                 <button
                   type="button"
                   onClick={() => navigateTo('/login')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-[#E2E8F0] bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-bold transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] text-xs font-bold transition cursor-pointer"
                 >
                   <span>Switch Account / Sign In</span>
                 </button>
@@ -195,24 +194,24 @@ function AppContent() {
           </div>
         ) : guardResult.isRestrictedSuperAdmin404 ? (
           <div className="max-w-xl mx-auto px-4 py-16">
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-8 text-center space-y-4 shadow-xs">
-              <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-8 text-center space-y-4 spatial-card">
+              <div className="w-12 h-12 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/25 text-[#E11D48] flex items-center justify-center mx-auto">
                 <ShieldAlert className="w-6 h-6" />
               </div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px] font-bold uppercase">
-                404 Not Found • Restricted Internal Route
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 font-mono text-[10px] font-bold uppercase">
+                404 NOT FOUND • RESTRICTED INTERNAL ROUTE
               </div>
-              <h1 className="text-xl font-bold text-slate-900">
+              <h1 className="text-xl font-bold tracking-tight text-[#09090B]">
                 Super Admin Authorization Required
               </h1>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Global platform billing overviews and sales agent payout approvals are restricted strictly to internal PaySyncOS administrators. Standard merchant and branch accounts are isolated to their own organization.
+              <p className="text-xs text-zinc-600 leading-relaxed">
+                Global platform billing overviews and sales agent payout approvals are restricted strictly to internal MbiteOS administrators. Standard merchant and branch accounts are isolated to their own organization.
               </p>
               <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => navigateTo('/app/dashboard', 'owner')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-bold transition cursor-pointer tactile-btn-shadow"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Return to Branch Dashboard</span>
@@ -220,7 +219,7 @@ function AppContent() {
                 <button
                   type="button"
                   onClick={() => navigateTo('/admin/login')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-[#E2E8F0] bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-bold transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] text-xs font-bold transition cursor-pointer"
                 >
                   <span>Sign In via Team Portal</span>
                 </button>
@@ -231,17 +230,17 @@ function AppContent() {
           <SaaSBillingModule />
         ) : activeModule === 'ai_sentinel' && !tierEntitlements.allowAiSentinel ? (
           <div className="max-w-xl mx-auto px-4 py-16">
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-8 text-center space-y-4 shadow-xs">
-              <div className="w-12 h-12 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-8 text-center space-y-4 spatial-card">
+              <div className="w-12 h-12 rounded-xl bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] flex items-center justify-center mx-auto">
                 <Lock className="w-6 h-6" />
               </div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-mono text-[11px] font-bold uppercase">
-                Lite Plan Restriction • Pro Feature Locked
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] font-mono text-[10px] font-bold uppercase">
+                LITE PLAN RESTRICTION • PRO FEATURE LOCKED
               </div>
-              <h1 className="text-xl font-bold text-slate-900">
+              <h1 className="text-xl font-bold tracking-tight text-[#09090B]">
                 Upgrade to Pro Plan to Unlock AI Autopilot Sentinel
               </h1>
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs text-zinc-600 leading-relaxed">
                 Your store is currently on the <strong>Lite Plan (₦6,500/mo)</strong>, which includes 1 branch, 2 cashier logins, and up to 300 SKUs. Upgrade to the <strong>Pro Plan (₦15,000/mo)</strong> to unlock real-time cashier anomaly detection, multi-branch switching, and multi-vertical inventory guardrails.
               </p>
               <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
@@ -256,15 +255,15 @@ function AppContent() {
                       terminalsIncluded: 5,
                     })
                   }
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-bold transition cursor-pointer tactile-btn-shadow"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <Sparkles className="w-3.5 h-3.5 text-[#10B981]" />
                   <span>Instant Upgrade to Pro Plan (₦15,000/mo)</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => navigateTo('/app/billing', 'billing')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] text-xs font-bold transition cursor-pointer"
                 >
                   <span>View Billing &amp; Plans</span>
                 </button>
@@ -307,7 +306,7 @@ function AppContent() {
             )}
           </>
         )}
-      </main>
+      </MbiteOsAppShell>
 
       {/* Floating Copilot AI Widget across all screens */}
       <FloatingCopilotWidget />

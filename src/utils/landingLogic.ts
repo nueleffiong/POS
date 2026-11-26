@@ -216,10 +216,10 @@ export interface FAQItem {
 export const LANDING_FAQS: FAQItem[] = [
   {
     id: 'fake-alerts',
-    question: 'How does PaySyncOS prevent fake bank alerts and transfer fraud?',
-    shortAnswer: 'PaySyncOS locks checkout receipts until an authenticated server-side webhook with HMAC-SHA512 signature is verified directly from NIBSS, Moniepoint, or GTBank.',
+    question: 'How does MbiteOS prevent fake bank alerts and transfer fraud?',
+    shortAnswer: 'MbiteOS locks checkout receipts until an authenticated server-side webhook with HMAC-SHA512 signature is verified directly from NIBSS, Moniepoint, or GTBank.',
     detailedAnswer:
-      'Unlike traditional retail counters where cashiers inspect SMS text messages on customers’ phones, PaySyncOS generates a dynamic, single-use NUBAN virtual account for every checkout basket. When the customer transfers funds, the acquiring switch (Moniepoint, OPay, or Squad) fires a real-time HTTPS webhook directly into PaySyncOS with an HMAC-SHA512 cryptographic signature. The system verifies the mathematical hash against your private merchant secret key before releasing the thermal receipt. If an SMS arrives but the webhook does not clear, the till remains securely locked.',
+      'Unlike traditional retail counters where cashiers inspect SMS text messages on customers’ phones, MbiteOS generates a dynamic, single-use NUBAN virtual account for every checkout basket. When the customer transfers funds, the acquiring switch (Moniepoint, OPay, or Squad) fires a real-time HTTPS webhook directly into MbiteOS with an HMAC-SHA512 cryptographic signature. The system verifies the mathematical hash against your private merchant secret key before releasing the thermal receipt. If an SMS arrives but the webhook does not clear, the till remains securely locked.',
     tag: 'Anti-Fraud & Hardware Security',
   },
   {
@@ -227,23 +227,23 @@ export const LANDING_FAQS: FAQItem[] = [
     question: "Can cashiers see the store's main bank balance or profit margins?",
     shortAnswer: 'No. Strict Role-Based Access Control (RBAC) completely masks store profit margins, cost prices, bank balances, and gateway credentials from cashiers.',
     detailedAnswer:
-      'PaySyncOS enforces zero-trust permission boundaries. Cashiers operate inside an isolated checkout till view (/app/pos). In their cart and product catalog, all wholesale cost prices (COGS), gross margins, and net profits are masked with asterisks or hidden entirely. Cashiers only have visibility into their active shift drawer starting float and local sales totals. Consolidated profit & loss statements, multi-branch revenue, and bank payouts are strictly restricted to authenticated Business Owners and Branch Managers.',
+      'MbiteOS enforces zero-trust permission boundaries. Cashiers operate inside an isolated checkout till view (/app/pos). In their cart and product catalog, all wholesale cost prices (COGS), gross margins, and net profits are masked with asterisks or hidden entirely. Cashiers only have visibility into their active shift drawer starting float and local sales totals. Consolidated profit & loss statements, multi-branch revenue, and bank payouts are strictly restricted to authenticated Business Owners and Branch Managers.',
     tag: 'RBAC & Operational Security',
   },
   {
     id: 'african-gateways',
     question: 'Which payment gateways and mobile money providers are supported across Africa?',
-    shortAnswer: 'PaySyncOS natively integrates with Moniepoint, OPay, and Squad in Nigeria; Safaricom M-Pesa in Kenya; and MTN MoMo and Telecel Cash in Ghana.',
+    shortAnswer: 'MbiteOS natively integrates with Moniepoint, OPay, and Squad in Nigeria; Safaricom M-Pesa in Kenya; and MTN MoMo and Telecel Cash in Ghana.',
     detailedAnswer:
       'We support direct regional payment rails tailored to African consumer commerce. In Nigeria, we connect with Monnify/Moniepoint Collections & POS push, OPay merchant till push, and Squad GTCO direct clearing. In Kenya, we provide native Safaricom M-Pesa STK Push prompts and C2B Buy Goods Till Number validation. In Ghana, we support MTN MoMo and Telecel Cash collections. Merchants can toggle active regional payment adapters on the fly based on their store country profile.',
     tag: 'Pan-African Payment Rails',
   },
   {
     id: 'offline-mode',
-    question: 'Does PaySyncOS work during internet provider (ISP) blackouts?',
-    shortAnswer: 'Yes. PaySyncOS is built offline-first using client-side IndexedDB persistence, queuing sales locally and auto-synchronizing when connection restores.',
+    question: 'Does MbiteOS work during internet provider (ISP) blackouts?',
+    shortAnswer: 'Yes. MbiteOS is built offline-first using client-side IndexedDB persistence, queuing sales locally and auto-synchronizing when connection restores.',
     detailedAnswer:
-      'Retail and hospitality cannot stop because an optic fiber line was severed. When PaySyncOS detects offline network conditions, it seamlessly toggles to Offline Mode. Cashiers can continue barcode scanning, processing cash drawer sales, and printing local queue tokens. Transaction payloads are cryptographically serialized in client IndexedDB storage. The moment 4G or fiber connectivity is restored, the background sync engine replays the offline batch with idempotent deduplication.',
+      'Retail and hospitality cannot stop because an optic fiber line was severed. When MbiteOS detects offline network conditions, it seamlessly toggles to Offline Mode. Cashiers can continue barcode scanning, processing cash drawer sales, and printing local queue tokens. Transaction payloads are cryptographically serialized in client IndexedDB storage. The moment 4G or fiber connectivity is restored, the background sync engine replays the offline batch with idempotent deduplication.',
     tag: 'Offline Resilience',
   },
   {
@@ -251,15 +251,15 @@ export const LANDING_FAQS: FAQItem[] = [
     question: 'How do physical POS hardware terminals connect to checkout counters?',
     shortAnswer: 'POS hardware is bound to counters via encrypted Cloud ECR push over serial number bindings, eliminating manual cashier typing mistakes.',
     detailedAnswer:
-      'Rather than cashiers manually punching numbers into a physical Android POS terminal—which causes 15% to 20% keying errors during rush hours—PaySyncOS uses Cloud ECR (Electronic Cash Register) push. Cashiers simply click "Push to Terminal", and the POS software beams the exact cart total and invoice ID to the registered serial number (e.g., MP-8839201). The terminal screen wakes up instantly asking the customer to insert their chip card or tap via NFC.',
+      'Rather than cashiers manually punching numbers into a physical Android POS terminal—which causes 15% to 20% keying errors during rush hours—MbiteOS uses Cloud ECR (Electronic Cash Register) push. Cashiers simply click "Push to Terminal", and the POS software beams the exact cart total and invoice ID to the registered serial number (e.g., MP-8839201). The terminal screen wakes up instantly asking the customer to insert their chip card or tap via NFC.',
     tag: 'Hardware Cloud ECR',
   },
   {
     id: 'mca-loans',
-    question: 'What are the requirements to access PaySync Merchant Cash Advance working capital loans?',
-    shortAnswer: 'Access is automated based on verified daily transaction turnover through PaySync payment webhooks—no collateral or physical paperwork required.',
+    question: 'What are the requirements to access MbiteOS Merchant Cash Advance working capital loans?',
+    shortAnswer: 'Access is automated based on verified daily transaction turnover through MbiteOS payment webhooks—no collateral or physical paperwork required.',
     detailedAnswer:
-      'Traditional African commercial banks demand landed property and months of paper statements. PaySync Retail Capital uses algorithmic underwriting built directly on your verified daily POS sales and NIBSS transfer throughput. Stores demonstrating at least 45 consecutive days of active counter volume automatically receive instant credit line approvals of up to ₦15,000,000 ($10,000) for stock restocks, with flexible daily micro-remittances tied to daily sales.',
+      'Traditional African commercial banks demand landed property and months of paper statements. MbiteOS Retail Capital uses algorithmic underwriting built directly on your verified daily POS sales and NIBSS transfer throughput. Stores demonstrating at least 45 consecutive days of active counter volume automatically receive instant credit line approvals of up to ₦15,000,000 ($10,000) for stock restocks, with flexible daily micro-remittances tied to daily sales.',
     tag: 'Embedded Working Capital',
   },
 ];
@@ -307,7 +307,7 @@ export function generateSoftwareApplicationSchema() {
   return {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
-    name: 'PaySyncOS',
+    name: 'MbiteOS',
     applicationCategory: 'BusinessApplication',
     operatingSystem: 'Web, Android, iOS',
     description: 'Pan-African Retail and Hospitality Operating System with instant Moniepoint, OPay, Squad, M-Pesa, and MTN MoMo payment confirmation and zero fake alerts.',

@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MBITE_OS_NAME,
+  computeWorkspaceTelemetryKpis,
+  filterQuickJumpMatches,
+  getMbiteOsBreadcrumb,
+  getMbiteOsSidebarSections,
+  getStockBadgeState,
+} from './mbiteOsBrand';
+import type { Order, Product } from '../types/paysync';
+
+test('MbiteOS sidebar navigation groups into 4 sections and enforces Cashier RBAC', () => {
+  assert.equal(MBITE_OS_NAME, 'MbiteOS');
+
+  const ownerSections = getMbiteOsSidebarSections({ role: 'owner', isLiteTier: false });
+  assert.equal(ownerSections.length, 4);
+  assert.deepEqual(
+    ownerSections.map((s) => s.title),
+    ['POINT OF SALE', 'INVENTORY & CATALOG', 'FINANCE & LEDGER', 'WORKSPACE']
+  );
+
+  const cashierSections = getMbiteOsSidebarSections({ role: 'cashier', isLiteTier: false });
+  const cashierModuleIds = cashierSections.flatMap((s) => s.items.map((i) => i.id));
+  assert.ok(cashierModuleIds.includes('cashier'));
+  assert.equal(cashierModuleIds.includes('team_roles'), false);
+  assert.equal(cashierModuleIds.includes('bookkeeping'), false);
+});
+
+test('Breadcrumb resolver maps active modules and held-cart route cleanly', () => {
+  assert.deepEqual(getMbiteOsBreadcrumb('cashier', '/app/pos'), {
+    section: 'Point of Sale',
+    page: 'POS Register Terminal',
+  });
+  assert.deepEqual(getMbiteOsBreadcrumb('cashier', '/app/pos/queue'), {
+    section: 'Point of Sale',
+    page: 'Held Carts Queue',
+  });
+  assert.deepEqual(getMbiteOsBreadcrumb('inventory'), {
+    section: 'Inventory & Catalog',
+    page: 'Products & Stock',
+  });
+  assert.deepEqual(getMbiteOsBreadcrumb('team_roles'), {
+    section: 'Workspace',
+    page: 'Staff & RBAC Roles',
+  });
+});
+
+test('Workspace Bento KPI Telemetry computes gross sales, cash vs transfer split, low stock, and offline queue', () => {
+  const sampleOrders = [
+    { id: '1', totalAmount: 20000, paymentMethod: 'cash', status: 'paid' },
+    { id: '2', totalAmount: 80000, paymentMethod: 'bank_transfer', status: 'paid' },
+    { id: '3', totalAmount: 15000, paymentMethod: 'cash', status: 'voided' },
+  ] as unknown as Order[];
+
+  const sampleProducts = [
+    { id: 'p1', stock: 14, reorderLevel: 5 },
+    { id: 'p2', stock: 2, reorderLevel: 5 },
+    { id: 'p3', stock: 0, reorderLevel: 4 },
+  ] as unknown as Product[];
+
+  const kpis = computeWorkspaceTelemetryKpis({
+    orders: sampleOrders,
+    products: sampleProducts,
+    pendingOfflineSyncCount: 3,
+  });
+
+  assert.equal(kpis.todaysGrossSales, 100000);
+  assert.equal(kpis.cashSalesTotal, 20000);
+  assert.equal(kpis.transferAndCardTotal, 80000);
+  assert.equal(kpis.cashSharePct, 20);
+  assert.equal(kpis.lowStockCount, 2);
+  assert.equal(kpis.outOfStockCount, 1);
+  assert.equal(kpis.pendingOfflineSyncCount, 3);
+});
+
+test('Stock badge classifier and Command-K quick jump match SKUs, barcodes, and modules', () => {
+  assert.deepEqual(getStockBadgeState(14, 5), {
+    label: '14 LEFT',
+    tone: 'neutral',
+    isLow: false,
+  });
+  assert.deepEqual(getStockBadgeState(2, 5), {
+    label: 'LOW: 2',
+    tone: 'crimson',
+    isLow: true,
+  });
+  assert.deepEqual(getStockBadgeState(0, 5), {
+    label: 'OUT: 0',
+    tone: 'crimson',
+    isLow: true,
+  });
+
+  const sampleProducts = [
+    {
+      id: 'p-rice',
+      name: 'Mama Gold Parboiled Rice 50kg',
+      sku: 'RICE-50KG',
+      barcode: '6154000123456',
+      category: 'Food & Grains',
+      stock: 12,
+      reorderLevel: 5,
+    },
+  ] as unknown as Product[];
+
+  const barcodeHits = filterQuickJumpMatches({
+    query: '6154000123456',
+    products: sampleProducts,
+    role: 'owner',
+  });
+  assert.equal(barcodeHits[0]?.type, 'product');
+  assert.equal(barcodeHits[0]?.product?.sku, 'RICE-50KG');
+});

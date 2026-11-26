@@ -7,6 +7,12 @@ import {
   type MbiteArbitrationDecision,
   type PlatformEscrowAccountsConfig,
 } from './escrow';
+import type {
+  MbiteAuditTrailEntry,
+  MbitePinRoutingRule,
+  MbiteRiderDispatchSummary,
+  MbiteSettlementCurrency,
+} from './mbiteVirtualEscrowLogic';
 
 export type StandaloneMbitePlanTier = 'Free' | 'Starter' | 'Pro';
 export type StandaloneMbiteStoreStatus = 'Active' | 'Suspended' | 'Trial';
@@ -248,6 +254,27 @@ export interface StandaloneMbiteOrder {
   orderMessages?: MbiteOrderChatMessage[];
   unreadByVendor?: boolean;
   unreadByBuyer?: boolean;
+  // Dynamic Virtual Account, 4-Digit Delivery PIN, No-App Rider Dispatch & Diaspora Gifting
+  virtualAccountNumber?: string;
+  virtualAccountBank?: string;
+  virtualAccountExpiresAt?: string;
+  nibssSessionId?: string;
+  deliveryPinHash?: string;
+  deliveryPinDisplay?: string;
+  pinDeliveredTo?: string;
+  pinAttempts?: number;
+  pinLocked?: boolean;
+  isGift?: boolean;
+  payerName?: string;
+  payerContact?: string;
+  recipientName?: string;
+  recipientPhone?: string;
+  recipientAddress?: string;
+  giftNote?: string;
+  pinRouting?: MbitePinRoutingRule;
+  settlementCurrency?: MbiteSettlementCurrency;
+  riderDispatch?: MbiteRiderDispatchSummary;
+  auditTrail?: MbiteAuditTrailEntry[];
 }
 
 export interface StandaloneMbitePricingPlan {
@@ -2029,6 +2056,61 @@ export const INITIAL_STANDALONE_ORDERS: StandaloneMbiteOrder[] = [
     ],
     unreadByVendor: true,
     unreadByBuyer: false,
+    virtualAccountNumber: '8294021184',
+    virtualAccountBank: 'Moniepoint Microfinance Bank',
+    virtualAccountExpiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    nibssSessionId: '00001326112312104489402001',
+    deliveryPinDisplay: '4829',
+    pinDeliveredTo: 'Ngozi Eze (0805 612 8840)',
+    pinAttempts: 0,
+    pinLocked: false,
+    isGift: true,
+    payerName: 'Chinedu Eze (London, UK)',
+    payerContact: '+44 7700 900412',
+    recipientName: 'Ngozi Eze',
+    recipientPhone: '0805 612 8840',
+    recipientAddress: '19 Bourdillon Rd, Ikoyi, Lagos',
+    giftNote:
+      'Happy Anniversary Ngozi! Enjoy this Emerald Adire Silk Kaftan — sent with love from London.',
+    pinRouting: 'recipient',
+    settlementCurrency: 'NGN',
+    riderDispatch: {
+      id: 'dsp-rec-89402',
+      orderId: 'mb-ord-105',
+      orderRef: 'MB-89402',
+      dispatchToken: 'dsp-mb89402-live',
+      dispatchUrl: 'https://mbite.store/dispatch/dsp-mb89402-live',
+      riderName: 'Seyi Dispatch Rider',
+      riderPhone: '0809 551 0921',
+      pickedUpAt: '2026-11-13 13:15:22',
+      createdAt: '2026-11-13 13:02:10',
+    },
+    auditTrail: [
+      {
+        id: 'aud-89402-1',
+        timestamp: '2026-11-13 12:10:04',
+        event: 'VIRTUAL_ACCOUNT_FUNDED',
+        actor: 'Moniepoint NIBSS Rail',
+        detail: 'Auto-verified ₦65,650 via Session 00001326112312104489402001.',
+        tone: 'mint',
+      },
+      {
+        id: 'aud-89402-2',
+        timestamp: '2026-11-13 12:10:05',
+        event: 'GIFT_PIN_ROUTED',
+        actor: 'Mbite Escrow Vault',
+        detail: '4-digit salted SHA-256 delivery PIN issued to Ngozi Eze (0805 612 8840).',
+        tone: 'cobalt',
+      },
+      {
+        id: 'aud-89402-3',
+        timestamp: '2026-11-13 13:15:22',
+        event: 'RIDER_PICKUP_CONFIRMED',
+        actor: 'Seyi Dispatch Rider',
+        detail: 'Package picked up from Zara Luxe & Scents Lagos (in_transit).',
+        tone: 'cobalt',
+      },
+    ],
     createdAt: Date.now() - 3600000 * 1,
   },
   {

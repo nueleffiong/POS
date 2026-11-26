@@ -110,7 +110,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
 ━━━━━━━━━━━━━━━━━━━━━
 ⚠️ Discrepancy / Fake Alert Anomalies: 0
 🔒 Cryptographic Webhook State: 100% Verified
-- SettleFlow PaySync POS Gateway`;
+- MbiteOS POS Gateway`;
 
   const handleCopyWhatsApp = () => {
     navigator.clipboard.writeText(whatsAppSummaryText);

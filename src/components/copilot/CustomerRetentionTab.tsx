@@ -28,7 +28,7 @@ export const CustomerRetentionTab: React.FC = () => {
     'all' | 'At Risk of Churn' | 'Due Soon' | 'Active Regular'
   >('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [storeBrandLabel, setStoreBrandLabel] = useState<string>('PaySync Supermarket');
+  const [storeBrandLabel, setStoreBrandLabel] = useState<string>('MbiteOS Supermarket');
 
   const retentionSummary = evaluateCustomerRetention(customerRetentionProfiles);
 
@@ -80,8 +80,8 @@ export const CustomerRetentionTab: React.FC = () => {
               onChange={(e) => setStoreBrandLabel(e.target.value)}
               className="font-bold text-emerald-300 bg-transparent focus:outline-none cursor-pointer"
             >
-              <option value="PaySync Supermarket" className="text-slate-900">
-                PaySync Supermarket
+              <option value="MbiteOS Supermarket" className="text-slate-900">
+                MbiteOS Supermarket
               </option>
               <option value={currentTenant.businessName} className="text-slate-900">
                 {currentTenant.businessName}

@@ -1,15 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   MBITE_DISPUTE_REASONS,
   StandaloneMbiteOrder,
   StandaloneMbiteVendor,
+  convertMbiteAmount,
   getMbiteOrderTrackingBadge,
 } from '../../utils/standaloneMbiteLogic';
 import { formatCurrency } from '../../utils/currency';
 import {
   ArrowLeft,
   CheckCircle2,
+  Clock,
   ExternalLink,
+  Eye,
+  EyeOff,
+  Gift,
+  KeyRound,
   Lock,
   MessageSquare,
   Package,
@@ -38,6 +44,7 @@ interface MbiteBuyerOrderTrackingViewProps {
   onSendOrderChatMessage: (orderId: string, body: string, buyerName: string) => void;
   onLookupOrder: (orderRefInput: string) => void;
   onNavigateToStore: (slug: string) => void;
+  onOpenRiderPortal?: (dispatchToken: string) => void;
 }
 
 export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewProps> = ({
@@ -49,6 +56,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
   onSendOrderChatMessage,
   onLookupOrder,
   onNavigateToStore,
+  onOpenRiderPortal,
 }) => {
   const [chatDraft, setChatDraft] = useState('');
   const [isDisputeModalOpen, setIsDisputeModalOpen] = useState(false);
@@ -57,17 +65,40 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
   const [disputeAttachmentName, setDisputeAttachmentName] = useState<string | undefined>(undefined);
   const [disputeFormError, setDisputeFormError] = useState<string | null>(null);
   const [fallbackLookup, setFallbackLookup] = useState('');
+  const [isPinRevealed, setIsPinRevealed] = useState(false);
+  const [liveServerOrder, setLiveServerOrder] = useState<any | null>(null);
+  const [liveServerDispatch, setLiveServerDispatch] = useState<any | null>(null);
+
+  useEffect(() => {
+    const refToFetch = order?.orderRef || requestedOrderId;
+    if (!refToFetch) return;
+    let cancelled = false;
+    fetch(`/api/mbite/orders/${encodeURIComponent(refToFetch)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.ok && data.order) {
+          setLiveServerOrder(data.order);
+          setLiveServerDispatch(data.dispatch || null);
+        }
+      })
+      .catch(() => {
+        // Non-blocking sync
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [order?.orderRef, requestedOrderId, order?.paymentStatus, order?.fulfillmentStatus]);
 
   if (!order) {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] text-[#09090B] flex flex-col items-center justify-center p-4">
+      <div className="min-h-screen bg-spatial-dots-16 text-[#09090B] flex flex-col items-center justify-center p-4">
         <div className="max-w-md w-full bg-white rounded-2xl border border-[#E4E4E7] p-7 space-y-5 shadow-xs">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex items-center justify-center text-[#09090B] shrink-0">
               <Search className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-base font-bold tracking-[-0.02em] text-[#09090B]">
+              <h1 className="text-base font-bold tracking-tight text-[#09090B]">
                 Order Reference Not Found
               </h1>
               <p className="font-mono text-xs text-zinc-500">
@@ -99,7 +130,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer tactile-btn-shadow"
             >
               Find
             </button>
@@ -119,27 +150,60 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
   }
 
   const storeName = vendor?.storeName || order.vendorSlug;
-  const currency = order.currency || vendor?.currency || 'NGN';
+  const currency = order.settlementCurrency || order.currency || vendor?.currency || 'NGN';
   const statusInfo = getMbiteOrderTrackingBadge(order);
-  const isEscrowActive =
-    Boolean(order.escrowProtected) &&
-    (order.paymentStatus === 'escrow_held' || order.paymentStatus === 'escrow_funded') &&
-    order.escrowStatus !== 'released' &&
-    order.escrowStatus !== 'disputed' &&
-    order.escrowStatus !== 'escrow_frozen' &&
-    order.escrowStatus !== 'refunded';
-  const isDisputed = statusInfo.statusKey === 'disputed';
-  const isDelivered = statusInfo.statusKey === 'delivered';
-  const isRefunded = statusInfo.statusKey === 'refunded';
 
-  const statusTextColor =
-    statusInfo.statusKey === 'delivered'
-      ? 'text-[#10B981]'
-      : statusInfo.statusKey === 'disputed'
-      ? 'text-rose-600'
-      : statusInfo.statusKey === 'dispatched'
-      ? 'text-[#2563EB]'
-      : 'text-amber-600';
+  const serverStatus = liveServerOrder?.status as string | undefined;
+  const isDisputed = statusInfo.statusKey === 'disputed' || serverStatus === 'disputed';
+  const isDelivered =
+    statusInfo.statusKey === 'delivered' || serverStatus === 'delivered_released';
+  const isRefunded = statusInfo.statusKey === 'refunded' || serverStatus === 'refunded';
+  const isInTransit =
+    !isDelivered &&
+    !isDisputed &&
+    !isRefunded &&
+    (statusInfo.statusKey === 'dispatched' || serverStatus === 'in_transit');
+
+  const isEscrowActive =
+    Boolean(order.escrowProtected) && !isDelivered && !isDisputed && !isRefunded;
+
+  const liveBadgeText = isDelivered
+    ? '● DELIVERED & RELEASED'
+    : isDisputed
+    ? '● ESCROW FROZEN // DISPUTE'
+    : isRefunded
+    ? '● REFUNDED'
+    : isInTransit
+    ? '● IN_TRANSIT'
+    : order.escrowProtected
+    ? '● ESCROW_FUNDED'
+    : '● PENDING TRANSFER';
+
+  const statusTextColor = isDelivered
+    ? 'text-[#10B981]'
+    : isDisputed
+    ? 'text-[#E11D48]'
+    : isInTransit
+    ? 'text-[#2563EB]'
+    : order.escrowProtected
+    ? 'text-[#10B981]'
+    : 'text-zinc-600';
+
+  const effectivePin =
+    liveServerOrder?.buyerNotifiedPin || order.deliveryPinDisplay || undefined;
+  const effectiveNibssRef =
+    liveServerOrder?.nibssSessionId || order.nibssSessionId || order.transferReceiptRef;
+  const effectivePinDeliveredTo =
+    liveServerOrder?.pinDeliveredTo ||
+    order.pinDeliveredTo ||
+    (order.isGift && order.pinRouting === 'payer'
+      ? `${order.payerName || order.buyerName} (Gift Payer)`
+      : `${order.recipientName || order.buyerName}${order.isGift ? ' (Gift Recipient)' : ''}`);
+  const effectiveAuditTrail =
+    (liveServerOrder?.auditTrail?.length ? liveServerOrder.auditTrail : order.auditTrail) || [];
+  const effectiveDispatchToken =
+    liveServerDispatch?.dispatchToken || order.riderDispatch?.dispatchToken;
+  const isPinLocked = Boolean(liveServerOrder?.pinLocked || order.pinLocked);
 
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,12 +232,11 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
 
   const messages = order.orderMessages || [];
   const stepEscrowDone = true;
-  const stepDispatchedDone =
-    statusInfo.statusKey === 'dispatched' || statusInfo.statusKey === 'delivered';
-  const stepDeliveredDone = statusInfo.statusKey === 'delivered';
+  const stepDispatchedDone = isInTransit || isDelivered;
+  const stepDeliveredDone = isDelivered;
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] text-[#09090B] pb-20">
+    <div className="min-h-screen bg-spatial-dots-16 text-[#09090B] pb-20">
       {/* Floating Glass Spatial Capsule Header */}
       <div className="sticky top-3 z-30 px-4 sm:px-6 pt-3">
         <header className="max-w-6xl mx-auto rounded-full bg-white/85 backdrop-blur-md border border-[#E4E4E7] px-4 sm:px-5 py-2.5 shadow-sm flex items-center justify-between gap-4">
@@ -188,7 +251,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
             </button>
 
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="text-sm font-bold tracking-[-0.02em] text-[#09090B] truncate whitespace-nowrap">
+              <span className="text-sm font-bold tracking-tight text-[#09090B] truncate whitespace-nowrap">
                 {storeName}
               </span>
               <span className="text-zinc-300 shrink-0" aria-hidden="true">
@@ -199,9 +262,9 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
               </h1>
               <span
                 data-testid="order-live-status-badge"
-                className={`hidden sm:inline-block font-mono text-[11px] font-semibold uppercase tracking-tight whitespace-nowrap shrink-0 ${statusTextColor}`}
+                className={`hidden sm:inline-block font-mono text-[11px] font-bold uppercase tracking-tight whitespace-nowrap shrink-0 ${statusTextColor}`}
               >
-                [ {statusInfo.label} ]
+                {liveBadgeText}
               </span>
             </div>
           </div>
@@ -222,7 +285,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
             <button
               type="button"
               onClick={() => onNavigateToStore(order.vendorSlug)}
-              className="px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+              className="px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors tactile-btn-shadow"
             >
               Back to Store
             </button>
@@ -232,60 +295,92 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
 
       {/* Main Spatial Content Grid */}
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 7 Columns: Spatial Status Timeline + Receipt + Order-Locked Chat */}
+        {/* Left 7 Columns: Status Timeline + Gift Note + Receipt + Audit Trail + Chat */}
         <div className="lg:col-span-7 space-y-6">
           {/* Spatial Status Timeline & Receipt Card */}
           <section
             aria-label="Live Shipment Status"
-            className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-6"
+            className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-6 shadow-xs"
           >
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-              <div className="space-y-1 min-w-0 flex-1">
+              <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500">
                   <span>Order {order.orderRef}</span>
                   <span aria-hidden="true">·</span>
-                  <span>Buyer: {order.buyerName}</span>
+                  <span className={`font-bold ${statusTextColor}`}>{liveBadgeText}</span>
                 </div>
-                <h2 className="text-xl font-bold tracking-[-0.02em] text-[#09090B]">
-                  {statusInfo.label}
+                <h2 className="text-xl font-bold tracking-tight text-[#09090B]">
+                  {isDelivered
+                    ? 'Delivered & Escrow Released'
+                    : isInTransit
+                    ? 'Rider In Transit with Package'
+                    : isDisputed
+                    ? 'Escrow Frozen — Dispute Under Review'
+                    : 'Escrow Funded via NIBSS Rail'}
                 </h2>
                 <p className="text-xs text-zinc-500 leading-relaxed">
                   {statusInfo.description}
                 </p>
               </div>
 
-              {(order.trackingWaybill || order.dispatchReceiptRef) && (
+              {effectiveNibssRef && (
                 <div className="px-3.5 py-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] sm:text-right space-y-0.5 shrink-0">
-                  <span className="font-mono text-[10px] text-zinc-500 uppercase block">
-                    {order.courierName || 'Courier Waybill'}
+                  <span className="font-mono text-[10px] text-[#10B981] font-bold uppercase block">
+                    VERIFIED NIBSS SESSION
                   </span>
-                  {order.trackingWaybill && (
-                    <span className="font-mono text-xs font-bold text-[#09090B] tabular-nums block">
-                      {order.trackingWaybill}
-                    </span>
-                  )}
-                  {order.dispatchReceiptRef && (
+                  <span
+                    data-testid="order-nibss-session-ref"
+                    className="font-mono text-[11px] font-bold text-[#09090B] tabular-nums block"
+                  >
+                    {effectiveNibssRef}
+                  </span>
+                  {order.virtualAccountNumber && (
                     <span className="font-mono text-[10px] text-zinc-500 block">
-                      Receipt: {order.dispatchReceiptRef}
+                      VA: {order.virtualAccountNumber}
                     </span>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Step-by-Step Fulfillment Progress Bar */}
+            {/* Cobalt Diaspora Gift Card Banner if Gift Order */}
+            {order.isGift && (
+              <div
+                data-testid="order-gift-card-summary"
+                className="p-4 rounded-xl border border-[#2563EB]/30 bg-[#2563EB]/[0.04] space-y-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#09090B]">
+                    <Gift className="w-4 h-4 text-[#2563EB]" />
+                    <span>Diaspora Gift Delivery</span>
+                  </span>
+                  <span className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                    PIN ROUTING: {order.pinRouting === 'payer' ? 'PAYER (SURPRISE)' : 'RECIPIENT'}
+                  </span>
+                </div>
+                {order.giftNote && (
+                  <p className="italic text-[#09090B] bg-white px-3 py-2 rounded-lg border border-[#2563EB]/20">
+                    &ldquo;{order.giftNote}&rdquo;
+                  </p>
+                )}
+                <div className="font-mono text-[10px] text-zinc-600 flex flex-wrap gap-x-4 gap-y-1">
+                  <span>From: {order.payerName || order.buyerName}</span>
+                  <span>To: {order.recipientName || order.buyerName}</span>
+                </div>
+              </div>
+            )}
+
+            {/* Step-by-Step Fulfillment Progress Bar (Zero Amber/Gold) */}
             <div className="grid grid-cols-3 gap-4 pt-5 border-t border-[#E4E4E7]">
               <div className="space-y-2">
                 <div
                   className={`h-1.5 rounded-full transition-colors ${
-                    isDisputed ? 'bg-amber-400' : stepEscrowDone ? 'bg-[#10B981]' : 'bg-zinc-200'
+                    isDisputed ? 'bg-[#E11D48]' : stepEscrowDone ? 'bg-[#10B981]' : 'bg-zinc-200'
                   }`}
                 />
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[#09090B]">
                   <Lock className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                  <span className="truncate">
-                    {order.escrowProtected ? 'Escrow Secured' : 'Order Logged'}
-                  </span>
+                  <span className="truncate">Escrow Funded</span>
                 </div>
                 <p className="font-mono text-[11px] text-zinc-500 tabular-nums">
                   {new Date(order.createdAt).toLocaleDateString()}
@@ -296,24 +391,27 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                 <div
                   className={`h-1.5 rounded-full transition-colors ${
                     isDisputed
-                      ? 'bg-rose-500'
+                      ? 'bg-[#E11D48]'
                       : stepDispatchedDone
-                      ? 'bg-[#10B981]'
+                      ? 'bg-[#2563EB]'
                       : 'bg-zinc-200'
                   }`}
                 />
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[#09090B]">
                   <Truck
                     className={`w-3.5 h-3.5 shrink-0 ${
-                      stepDispatchedDone ? 'text-[#10B981]' : 'text-zinc-400'
+                      stepDispatchedDone ? 'text-[#2563EB]' : 'text-zinc-400'
                     }`}
                   />
                   <span className="truncate">
-                    {isDisputed ? 'Dispute Frozen' : 'Dispatched'}
+                    {isDisputed ? 'Dispute Frozen' : 'In Transit'}
                   </span>
                 </div>
                 <p className="font-mono text-[11px] text-zinc-500 truncate">
-                  {order.dispatchedAt || (stepDispatchedDone ? 'In transit' : 'Awaiting dispatch')}
+                  {liveServerDispatch?.pickedUpAt ||
+                    order.riderDispatch?.pickedUpAt ||
+                    order.dispatchedAt ||
+                    (stepDispatchedDone ? 'Picked up by rider' : 'Awaiting rider')}
                 </p>
               </div>
 
@@ -329,10 +427,12 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                       stepDeliveredDone ? 'text-[#10B981]' : 'text-zinc-400'
                     }`}
                   />
-                  <span className="truncate">Delivered</span>
+                  <span className="truncate">PIN Released</span>
                 </div>
                 <p className="font-mono text-[11px] text-zinc-500 truncate">
-                  {order.escrowReleasedAt || (stepDeliveredDone ? 'Settled' : 'Pending sign-off')}
+                  {liveServerDispatch?.deliveredAt ||
+                    order.escrowReleasedAt ||
+                    (stepDeliveredDone ? 'Settled' : 'Awaiting PIN')}
                 </p>
               </div>
             </div>
@@ -371,7 +471,14 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                       </div>
                     </div>
                     <div className="font-mono font-semibold text-[#09090B] tabular-nums shrink-0">
-                      {formatCurrency(item.product.price * item.quantity, currency)}
+                      {formatCurrency(
+                        convertMbiteAmount({
+                          amountInBase: item.product.price * item.quantity,
+                          fromCurrency: vendor?.currency || 'NGN',
+                          toCurrency: currency,
+                        }),
+                        currency
+                      )}
                     </div>
                   </div>
                 ))}
@@ -382,9 +489,15 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                   <div className="font-mono text-[10px] text-zinc-500 uppercase">
                     Delivery Destination
                   </div>
-                  <div className="font-semibold text-[#09090B]">{order.deliveryAddress}</div>
+                  <div className="font-semibold text-[#09090B]">
+                    {order.isGift && order.recipientAddress
+                      ? order.recipientAddress
+                      : order.deliveryAddress}
+                  </div>
                   <div className="font-mono text-[11px] text-zinc-500">
-                    {order.deliveryZoneName || 'Standard Delivery'} · {order.buyerPhone}
+                    {order.isGift && order.recipientName
+                      ? `${order.recipientName} · ${order.recipientPhone}`
+                      : `${order.deliveryZoneName || 'Standard Delivery'} · ${order.buyerPhone}`}
                   </div>
                 </div>
 
@@ -393,9 +506,9 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                     Payment &amp; Escrow Summary
                   </div>
                   <div className="flex items-center justify-between text-zinc-600">
-                    <span>Method</span>
+                    <span>Rail</span>
                     <span className="font-semibold text-[#09090B]">
-                      {order.paymentMethod || 'Direct Bank Transfer'}
+                      {order.virtualAccountBank || order.paymentMethod || 'Moniepoint NIBSS'}
                     </span>
                   </div>
                   {order.escrowProtected && (
@@ -417,16 +530,75 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
             </div>
           </section>
 
+          {/* Live Fulfillment Audit Trail (Monospace Timestamped Log) */}
+          <section
+            aria-label="Live Fulfillment Audit Trail"
+            data-testid="live-fulfillment-audit-trail"
+            className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-4 shadow-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#2563EB]" />
+                <h2 className="text-sm font-bold tracking-tight text-[#09090B]">
+                  Live Fulfillment Audit Trail
+                </h2>
+              </div>
+              <span className="font-mono text-[10px] uppercase text-zinc-500">
+                IMMUTABLE LEDGER
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {effectiveAuditTrail.length === 0 ? (
+                <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[11px] text-zinc-500">
+                  {new Date(order.createdAt).toISOString().replace('T', ' ').slice(0, 19)} ·
+                  ORDER_INITIALIZED · {order.orderRef}
+                </div>
+              ) : (
+                effectiveAuditTrail.map((entry: any) => {
+                  const dotClass =
+                    entry.tone === 'mint'
+                      ? 'bg-[#10B981]'
+                      : entry.tone === 'cobalt'
+                      ? 'bg-[#2563EB]'
+                      : entry.tone === 'crimson'
+                      ? 'bg-[#E11D48]'
+                      : 'bg-[#09090B]';
+                  return (
+                    <div
+                      key={entry.id}
+                      className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex items-start gap-3"
+                    >
+                      <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${dotClass}`} />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                          <span className="font-bold text-[#09090B] uppercase">
+                            {entry.event}
+                          </span>
+                          <span className="text-zinc-500 tabular-nums">{entry.timestamp}</span>
+                        </div>
+                        <p className="text-xs text-zinc-700 leading-relaxed">{entry.detail}</p>
+                        <div className="font-mono text-[10px] text-zinc-500">
+                          Actor: {entry.actor}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+
           {/* Order-Locked Chat Thread */}
           <section
             aria-label="Order-Locked Buyer and Vendor Chat"
-            className="bg-white rounded-2xl border border-[#E4E4E7] overflow-hidden"
+            className="bg-white rounded-2xl border border-[#E4E4E7] overflow-hidden shadow-xs"
           >
             <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <MessageSquare className="w-4 h-4 text-[#09090B] shrink-0" />
                 <div className="min-w-0">
-                  <h2 className="text-sm font-bold tracking-[-0.01em] text-[#09090B]">
+                  <h2 className="text-sm font-bold tracking-tight text-[#09090B]">
                     Order-Locked Chat Thread
                   </h2>
                   <p className="text-[11px] text-zinc-500 truncate">
@@ -498,7 +670,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
               <button
                 type="submit"
                 disabled={!chatDraft.trim()}
-                className="px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                className="px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors tactile-btn-shadow"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Send</span>
@@ -507,27 +679,102 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
           </section>
         </div>
 
-        {/* Right 5 Columns: Locked Escrow Vault Card + Verified Store Info */}
+        {/* Right 5 Columns: High-Contrast Obsidian 4-Digit Delivery PIN Card + Escrow Vault Actions */}
         <div className="lg:col-span-5 space-y-6">
+          {/* High-Contrast Obsidian 4-Digit Delivery PIN Card */}
+          {order.escrowProtected && effectivePin && (
+            <section
+              aria-label="4-Digit Delivery PIN"
+              data-testid="buyer-delivery-pin-card"
+              className="bg-[#09090B] text-white rounded-2xl border border-zinc-800 p-6 space-y-4 shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-[#10B981]" />
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    4-DIGIT DELIVERY PIN
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="toggle-reveal-pin-btn"
+                  onClick={() => setIsPinRevealed((prev) => !prev)}
+                  className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 font-mono text-[10px] font-bold text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  {isPinRevealed ? (
+                    <>
+                      <EyeOff className="w-3 h-3 text-zinc-400" />
+                      <span>Hide PIN</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-3 h-3 text-[#10B981]" />
+                      <span>Reveal PIN</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="py-4 px-3 rounded-xl bg-zinc-950 border border-zinc-800 text-center">
+                <div
+                  data-testid="buyer-pin-value"
+                  className="font-mono text-4xl font-extrabold tracking-[0.45em] pl-[0.45em] text-white tabular-nums select-all"
+                >
+                  {isPinRevealed ? effectivePin : '••••'}
+                </div>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between font-mono text-[10px] text-zinc-400">
+                  <span>ROUTED TO</span>
+                  <span className="text-zinc-200 font-semibold truncate max-w-[230px]">
+                    {effectivePinDeliveredTo}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-300 leading-relaxed bg-zinc-900/90 border border-zinc-800 rounded-xl p-3">
+                  Only give this 4-digit PIN to the bike rider <strong>AFTER</strong> inspecting
+                  your package. Entering this PIN releases escrow immediately.
+                </p>
+              </div>
+
+              {isPinLocked && (
+                <div className="p-3 rounded-xl bg-[#E11D48]/15 border border-[#E11D48]/40 text-[11px] font-semibold text-rose-200">
+                  Rider keypad locked after 3 wrong PIN tries. Use &ldquo;Confirm Delivery
+                  Manually&rdquo; below once you inspect the package.
+                </div>
+              )}
+
+              {effectiveDispatchToken && onOpenRiderPortal && !isDelivered && (
+                <button
+                  type="button"
+                  onClick={() => onOpenRiderPortal(effectiveDispatchToken)}
+                  className="w-full py-2.5 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 font-mono text-[11px] font-semibold text-zinc-200 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Truck className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Preview Rider Drop-Off Link (/dispatch/{effectiveDispatchToken})</span>
+                </button>
+              )}
+            </section>
+          )}
+
+          {/* Mbite Escrow Vault & Manual Fallback Controls */}
           <section
             aria-label="Mbite Escrow Actions"
-            className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-5"
+            className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-5 shadow-xs"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl border border-[#2563EB]/25 bg-[#2563EB]/[0.05] flex items-center justify-center text-[#2563EB] shrink-0">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold tracking-[-0.01em] text-[#09090B]">
-                    Mbite Escrow Vault
-                  </h2>
-                  <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-                    {order.escrowProtected
-                      ? 'Funds stay safely locked in Mbite’s central settlement vault until you confirm delivery.'
-                      : 'Direct WhatsApp transfer checkout without Escrow Vault hold.'}
-                  </p>
-                </div>
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl border border-[#2563EB]/25 bg-[#2563EB]/[0.05] flex items-center justify-center text-[#2563EB] shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold tracking-tight text-[#09090B]">
+                  Mbite Escrow Vault
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                  {order.escrowProtected
+                    ? 'Funds stay safely locked in Mbite’s central settlement vault until delivery PIN verification or manual release.'
+                    : 'Direct WhatsApp transfer checkout without Escrow Vault hold.'}
+                </p>
               </div>
             </div>
 
@@ -543,20 +790,12 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                   <div className="flex items-center justify-between font-mono text-[11px] text-zinc-500">
                     <span>Vault ID: {order.vaultId || `VLT-${order.orderRef}`}</span>
                     <span className="text-[#10B981] font-semibold">
-                      {order.paymentStatus === 'escrow_funded' ||
-                      order.escrowStatus === 'escrow_funded'
-                        ? '[ FUNDED ]'
-                        : '[ HELD ]'}
+                      {isInTransit ? '[ IN_TRANSIT ]' : '[ ESCROW_FUNDED ]'}
                     </span>
                   </div>
-                  {(order.transferReceiptRef || order.escrowProofAttachmentName) && (
-                    <div className="pt-2 border-t border-[#2563EB]/15 font-mono text-[10px] text-zinc-600 space-y-0.5">
-                      {order.transferReceiptRef && (
-                        <div>Payment Ref: {order.transferReceiptRef}</div>
-                      )}
-                      {order.escrowProofAttachmentName && (
-                        <div>Proof Attached: {order.escrowProofAttachmentName}</div>
-                      )}
+                  {effectiveNibssRef && (
+                    <div className="pt-2 border-t border-[#2563EB]/15 font-mono text-[10px] text-zinc-600">
+                      NIBSS Ref: {effectiveNibssRef}
                     </div>
                   )}
                 </div>
@@ -564,20 +803,21 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                 <div className="space-y-2.5">
                   <button
                     type="button"
+                    data-testid="confirm-delivery-manually-btn"
                     onClick={() => onConfirmDeliveryRelease(order.id)}
-                    className="w-full py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    className="w-full py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors tactile-btn-shadow"
                   >
                     <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
-                    <span>Confirm Delivery &amp; Release Funds</span>
+                    <span>Confirm Delivery Manually</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setIsDisputeModalOpen(true)}
-                    className="w-full py-2.5 px-4 rounded-xl border border-[#E4E4E7] bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-zinc-700 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    className="w-full py-2.5 px-4 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#E11D48]/[0.05] hover:border-[#E11D48]/30 hover:text-[#E11D48] text-zinc-700 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                   >
                     <ShieldAlert className="w-4 h-4 shrink-0" />
-                    <span>Open Dispute</span>
+                    <span>⚠ Open Dispute</span>
                   </button>
                 </div>
               </div>
@@ -588,16 +828,18 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                 <div className="flex items-center justify-between gap-2 font-bold text-[#09090B]">
                   <span className="inline-flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
-                    <span>Delivered &amp; Settled</span>
+                    <span>Delivered &amp; Released</span>
                   </span>
                   <span className="font-mono text-[10px] font-semibold text-[#10B981]">
-                    [ RELEASED ]
+                    [ SETTLED ]
                   </span>
                 </div>
                 <p className="text-zinc-600 leading-relaxed">
                   {order.escrowProtected
                     ? `Escrow Vault released held principal to ${storeName}${
-                        order.escrowReleasedAt ? ` on ${order.escrowReleasedAt}` : ''
+                        liveServerDispatch?.deliveredAt || order.escrowReleasedAt
+                          ? ` on ${liveServerDispatch?.deliveredAt || order.escrowReleasedAt}`
+                          : ''
                       }.`
                     : 'Payment verified and order marked delivered.'}
                 </p>
@@ -605,34 +847,35 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
             )}
 
             {isRefunded && (
-              <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/70 space-y-1.5 text-xs">
+              <div className="p-4 rounded-xl border border-[#2563EB]/30 bg-[#2563EB]/[0.04] space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2 font-bold text-[#09090B]">
                   <span className="inline-flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-amber-600" />
+                    <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
                     <span>Refunded from Escrow Vault</span>
                   </span>
-                  <span className="font-mono text-[10px] font-semibold text-amber-700">
+                  <span className="font-mono text-[10px] font-semibold text-[#2563EB]">
                     [ REFUNDED ]
                   </span>
                 </div>
                 <p className="text-zinc-700 leading-relaxed">
-                  Mbite Arbitration ruled in favor of the buyer and refunded the held principal from the Escrow Vault.
+                  Mbite Arbitration ruled in favor of the buyer and refunded the held principal
+                  from the Escrow Vault.
                 </p>
               </div>
             )}
 
             {isDisputed && (
-              <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/70 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-1.5 font-bold text-rose-950">
+              <div className="p-4 rounded-xl border border-[#E11D48]/30 bg-[#E11D48]/[0.05] space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-1.5 font-bold text-[#09090B]">
                   <span className="inline-flex items-center gap-1.5">
-                    <ShieldAlert className="w-4 h-4 text-rose-600" />
+                    <ShieldAlert className="w-4 h-4 text-[#E11D48]" />
                     <span>Dispute Open — Vault Frozen</span>
                   </span>
-                  <span className="font-mono text-[10px] font-semibold text-rose-700">
+                  <span className="font-mono text-[10px] font-semibold text-[#E11D48]">
                     [ FROZEN ]
                   </span>
                 </div>
-                <div className="text-rose-900/90 space-y-1">
+                <div className="text-zinc-800 space-y-1">
                   <div>
                     <span className="font-semibold">Reason:</span>{' '}
                     {order.escrowDisputeReason || 'Delivery inspection requested'}
@@ -649,7 +892,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                     </div>
                   )}
                   {order.escrowDisputedAt && (
-                    <div className="font-mono text-[11px] text-rose-700">
+                    <div className="font-mono text-[11px] text-[#E11D48]">
                       Logged {order.escrowDisputedAt} · Support Ticket Active
                     </div>
                   )}
@@ -674,7 +917,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
           {vendor && (
             <section
               aria-label="Verified Storefront Details"
-              className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-3 text-xs"
+              className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-3 text-xs shadow-xs"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-[#09090B] inline-flex items-center gap-1.5">
@@ -712,9 +955,9 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
           <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <ShieldAlert className="w-4 h-4 text-rose-600" />
+                <ShieldAlert className="w-4 h-4 text-[#E11D48]" />
                 <div>
-                  <span className="font-mono text-[10px] text-rose-600 font-semibold block">
+                  <span className="font-mono text-[10px] text-[#E11D48] font-semibold block">
                     Escrow Dispute Resolution · {order.orderRef}
                   </span>
                   <h3 className="text-sm font-bold text-[#09090B]">Open Dispute</h3>
@@ -736,7 +979,8 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                 <span className="font-mono font-semibold text-[#09090B]">
                   {formatCurrency(order.totalAmount, currency)}
                 </span>{' '}
-                in Mbite&apos;s Central Escrow Vault while our Trust &amp; Safety team reviews your claim.
+                in Mbite&apos;s Central Escrow Vault while our Trust &amp; Safety team reviews your
+                claim.
               </p>
 
               <div>
@@ -812,7 +1056,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
               </div>
 
               {disputeFormError && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800">
+                <div className="p-2.5 rounded-lg bg-[#E11D48]/10 border border-[#E11D48]/30 text-[#E11D48]">
                   {disputeFormError}
                 </div>
               )}
@@ -827,7 +1071,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-[#E11D48] hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer tactile-btn-shadow"
                 >
                   <ShieldAlert className="w-3.5 h-3.5" />
                   <span>Submit Dispute &amp; Freeze Escrow</span>

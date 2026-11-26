@@ -4,38 +4,53 @@ import { BusinessVerticalType } from '../types/paysync';
 import { BUSINESS_VERTICAL_CONFIGS } from '../utils/multiVerticalLogic';
 import {
   ArrowRight,
+  Briefcase,
   Building2,
+  Check,
   CheckCircle2,
-  Clock,
+  ChevronDown,
   FileSpreadsheet,
   Gift,
-  Layers,
+  HelpCircle,
   Landmark,
-  MapPin,
+  Layers,
+  Lock,
+  Menu,
   Package,
-  Pill,
   Phone,
+  Pill,
+  Plus,
   Radar,
-  ShieldCheck,
+  RefreshCw,
   Shirt,
   ShoppingCart,
   Smartphone,
-  Sparkles,
   Store,
   UserCheck,
   UtensilsCrossed,
-  Zap,
-  Menu,
+  Wifi,
+  WifiOff,
   X,
-  ChevronDown,
-  HelpCircle,
-  Lock,
-  LogIn,
-  Briefcase,
 } from 'lucide-react';
 import { SEOHead } from './SEOHead';
+import { MbiteOsLogo } from './MbiteOsLogo';
 import { PAYSYNCOS_FAQ_ITEMS } from '../utils/seoAndFaqSchema';
 import { formatNaira } from '../utils/reconciliation';
+
+type SimulatorTab = 'pos' | 'offline' | 'reconcile';
+
+interface SimCartItem {
+  sku: string;
+  name: string;
+  price: number;
+  qty: number;
+}
+
+const SIM_PRODUCTS: Array<{ sku: string; name: string; price: number; stock: string }> = [
+  { sku: 'PEAK_MILK_01', name: 'Peak Milk Tin 400g', price: 3200, stock: '24 LEFT' },
+  { sku: 'GP_PASTA_02', name: 'Golden Penny Spaghetti', price: 1450, stock: '42 LEFT' },
+  { sku: 'MALTINA_6PK', name: 'Maltina Can (6-Pack)', price: 4800, stock: '18 LEFT' },
+];
 
 export const LandingPage: React.FC = () => {
   const {
@@ -45,12 +60,28 @@ export const LandingPage: React.FC = () => {
     bookLiveDemo,
     login,
     loginAsSalesAgent,
-    loginWithDemoAccount,
     publishedPlans,
   } = usePaySync();
-  const [previewVertical, setPreviewVertical] = useState<BusinessVerticalType>(businessVertical || 'supermarket');
+
+  const [previewVertical, setPreviewVertical] = useState<BusinessVerticalType>(
+    businessVertical || 'supermarket'
+  );
+  const [simTab, setSimTab] = useState<SimulatorTab>('pos');
+  const [simCart, setSimCart] = useState<SimCartItem[]>([
+    { sku: 'PEAK_MILK_01', name: 'Peak Milk Tin 400g', price: 3200, qty: 2 },
+    { sku: 'GP_PASTA_02', name: 'Golden Penny Spaghetti', price: 1450, qty: 1 },
+  ]);
+  const [simCheckoutToast, setSimCheckoutToast] = useState<string | null>(null);
+  const [simOfflineQueue, setSimOfflineQueue] = useState<
+    Array<{ id: string; amount: number; method: string; status: 'QUEUED' | 'SYNCED' }>
+  >([
+    { id: 'OFF-9041', amount: 14500, method: 'CASH', status: 'QUEUED' },
+    { id: 'OFF-9042', amount: 28900, method: 'TRANSFER', status: 'QUEUED' },
+  ]);
+  const [simSyncedNow, setSimSyncedNow] = useState(false);
+
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [openFaqIndices, setOpenFaqIndices] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
+  const [openFaqIndices, setOpenFaqIndices] = useState<number[]>([0, 1]);
 
   // Sign-In Modal State
   const [signInModalOpen, setSignInModalOpen] = useState(false);
@@ -70,6 +101,39 @@ export const LandingPage: React.FC = () => {
   const [demoBookedSuccess, setDemoBookedSuccess] = useState(false);
 
   const activeVerticalConfig = BUSINESS_VERTICAL_CONFIGS[previewVertical];
+
+  const simTotal = simCart.reduce((acc, item) => acc + item.price * item.qty, 0);
+
+  const handleSimAddProduct = (prod: (typeof SIM_PRODUCTS)[number]) => {
+    setSimCheckoutToast(null);
+    setSimCart((prev) => {
+      const existing = prev.find((i) => i.sku === prod.sku);
+      if (existing) {
+        return prev.map((i) => (i.sku === prod.sku ? { ...i, qty: i.qty + 1 } : i));
+      }
+      return [...prev, { sku: prod.sku, name: prod.name, price: prod.price, qty: 1 }];
+    });
+  };
+
+  const handleSimCompleteSale = () => {
+    if (simCart.length === 0) return;
+    setSimCheckoutToast(`Receipt #MBT-${Math.floor(1000 + Math.random() * 9000)} settled (${formatNaira(simTotal)})`);
+    setSimCart([]);
+  };
+
+  const handleSimFlushQueue = () => {
+    setSimOfflineQueue((prev) => prev.map((q) => ({ ...q, status: 'SYNCED' })));
+    setSimSyncedNow(true);
+  };
+
+  const handleSimAddOfflineSale = () => {
+    setSimSyncedNow(false);
+    const nextNum = 9043 + simOfflineQueue.length;
+    setSimOfflineQueue((prev) => [
+      { id: `OFF-${nextNum}`, amount: 9600, method: 'CASH', status: 'QUEUED' },
+      ...prev,
+    ]);
+  };
 
   const toggleFaqIndex = (idx: number) => {
     setOpenFaqIndices((prev) =>
@@ -113,17 +177,17 @@ export const LandingPage: React.FC = () => {
     { id: 'supermarket', label: 'Supermarkets', icon: <ShoppingCart className="w-3.5 h-3.5" /> },
     { id: 'pharmacy', label: 'Pharmacies', icon: <Pill className="w-3.5 h-3.5" /> },
     { id: 'boutique', label: 'Boutiques', icon: <Shirt className="w-3.5 h-3.5" /> },
-    { id: 'phones_and_gadgets', label: 'Phones & Gadgets', icon: <Smartphone className="w-3.5 h-3.5" /> },
+    { id: 'phones_and_gadgets', label: 'Gadgets', icon: <Smartphone className="w-3.5 h-3.5" /> },
     { id: 'homeware', label: 'Homeware', icon: <Package className="w-3.5 h-3.5" /> },
-    { id: 'qsr_eatery', label: 'QSRs & Eateries', icon: <UtensilsCrossed className="w-3.5 h-3.5" /> },
+    { id: 'qsr_eatery', label: 'QSRs', icon: <UtensilsCrossed className="w-3.5 h-3.5" /> },
   ];
 
-  // Dynamic Tier Plans synchronized from Supabase / Super Admin Pricing Manager
+  // Dynamic Tier Plans synchronized from Super Admin Pricing Manager
   const litePlan = publishedPlans?.find((p) => p.id === 'lite') || {
     id: 'lite',
     tierKey: 'Starter' as const,
     planName: 'Lite Plan (Starter)',
-    badgeText: 'LITE PLAN (STARTER)',
+    badgeText: 'LITE PLAN',
     monthlyPriceNgn: 6500,
     annualPriceNgn: 65000,
     description: 'Ideal for single-branch neighborhood stores with up to 2 cashier logins and 300 SKUs.',
@@ -198,716 +262,807 @@ export const LandingPage: React.FC = () => {
     updatedAtIso: '2026-11-11T00:00:00.000Z',
   };
 
+  const queuedCount = simOfflineQueue.filter((q) => q.status === 'QUEUED').length;
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] font-sans antialiased selection:bg-emerald-600 selection:text-white">
+    <div className="min-h-screen bg-[#F7F7F5] bg-spatial-dots-16 text-[#09090B] font-sans antialiased selection:bg-[#09090B] selection:text-white">
       <SEOHead />
-      {/* Top Global Telemetry Bar */}
-      <div className="h-9 bg-[#0A0F1D] text-slate-300 border-b border-slate-800 px-4 flex items-center justify-between text-[11px] font-mono overflow-x-auto whitespace-nowrap">
-        <div className="flex items-center gap-4">
-          <span className="inline-flex items-center gap-1.5 text-emerald-400 font-semibold">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            PAYSYNCOS MULTI-VERTICAL CORE: ONLINE
-          </span>
-          <span className="text-slate-600">•</span>
-          <span>SHIFT BANK VAULTS: WHITELISTED</span>
-          <span className="text-slate-600 hidden sm:inline">•</span>
-          <span className="hidden sm:inline">CSV BULK SKU PARSER: &lt;5 MINS</span>
-          <span className="text-slate-600 hidden md:inline">•</span>
-          <span className="hidden md:inline text-emerald-300">
-            VERTICALS: SUPERMARKET | PHARMACY | BOUTIQUE | GADGETS | HOMEWARE
-          </span>
-        </div>
-        <div className="flex items-center gap-3 pl-4">
-          <button
-            type="button"
-            onClick={() => navigateTo('/mbite')}
-            className="text-emerald-400 hover:text-emerald-300 font-bold cursor-pointer"
-          >
-            Mbite Standalone Store →
-          </button>
-          <span className="text-slate-600">|</span>
-          <button
-            type="button"
-            onClick={() => navigateTo('/app/pos', 'cashier')}
-            className="text-slate-300 hover:text-white underline cursor-pointer"
-          >
-            Launch Cashier POS
-          </button>
-          <span className="text-slate-600">|</span>
-          <button
-            type="button"
-            onClick={() => navigateTo('/app/dashboard/settings/branches', 'branches_hub')}
-            className="text-emerald-400 hover:text-emerald-300 font-bold cursor-pointer"
-          >
-            Branch &amp; Store Hub →
-          </button>
-        </div>
-      </div>
 
-      {/* Sticky Navigation Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#0F172A] text-white flex items-center justify-center font-mono font-bold text-lg border border-slate-800">
-              ₦
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-lg tracking-tight text-[#0F172A]">PaySyncOS</span>
-                <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                  MULTI-VERTICAL OS
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 hidden sm:block">
-                Retail, Pharmacy, Boutique & Hospitality Infrastructure
-              </p>
-            </div>
-          </div>
+      {/* FLOATING GLASS CAPSULE NAVBAR */}
+      <div className="sticky top-0 z-40 px-4 pt-4 sm:pt-6 pointer-events-none">
+        <header
+          data-testid="landing-capsule-navbar"
+          className="pointer-events-auto max-w-5xl mx-auto rounded-full bg-white/85 backdrop-blur-md border border-[#E4E4E7] px-4 sm:px-5 py-2.5 shadow-sm flex items-center justify-between gap-3"
+        >
+          <MbiteOsLogo badge="OS 2.6" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} />
 
-          <nav className="hidden md:flex items-center gap-6 text-xs font-semibold text-slate-600">
+          <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-zinc-600">
+            <button
+              type="button"
+              onClick={() => scrollToSection('bento-pillars')}
+              className="hover:text-[#09090B] transition cursor-pointer"
+            >
+              Offline POS
+            </button>
             <button
               type="button"
               onClick={() => scrollToSection('features')}
-              className="hover:text-slate-900 transition cursor-pointer"
+              className="hover:text-[#09090B] transition cursor-pointer"
             >
-              Architecture & Verticals
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('workflow')}
-              className="hover:text-slate-900 transition cursor-pointer"
-            >
-              4-Step Workflow
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('testimonials')}
-              className="hover:text-slate-900 transition cursor-pointer"
-            >
-              Customer Proof
+              Verticals
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('pricing')}
-              className="hover:text-slate-900 transition cursor-pointer"
+              className="hover:text-[#09090B] transition cursor-pointer"
             >
-              Pricing (₦6.5k–₦45k)
+              Pricing
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('faq')}
-              className="hover:text-slate-900 transition cursor-pointer"
+              onClick={() => navigateTo('/mbite')}
+              className="hover:text-[#2563EB] transition cursor-pointer"
             >
-              FAQs
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('/app/dashboard/branches', 'branches_hub')}
-              className="hover:text-emerald-700 text-emerald-600 transition cursor-pointer"
-            >
-              Branch Manager Hub
+              Mbite Storefront
             </button>
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => {
                 setSignInError(null);
                 setSignInModalOpen(true);
               }}
-              className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-900 text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
+              className="hidden sm:inline-flex text-xs font-medium text-zinc-600 hover:text-[#09090B] px-2 py-1.5 transition cursor-pointer"
             >
-              <LogIn className="w-3.5 h-3.5 text-blue-600" />
-              <span>Sign In</span>
+              Merchant Login
             </button>
             <button
               type="button"
-              onClick={handleOpenDemoModal}
-              className="px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-bold transition cursor-pointer hidden sm:inline-flex items-center gap-1.5"
+              data-testid="landing-launch-cta"
+              onClick={() => navigateTo('/app/pos', 'cashier')}
+              className="px-4 py-2 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer tactile-btn-shadow whitespace-nowrap"
             >
-              <Phone className="w-3.5 h-3.5 text-blue-700" />
-              <span>Book a Team Demo</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDeployClick()}
-              className="px-3.5 sm:px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
-            >
-              <span>Start 14-Day Free Trial</span>
-              <ArrowRight className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Launch MbiteOS</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               onClick={() => setMobileNavOpen(!mobileNavOpen)}
               aria-label="Toggle mobile navigation"
-              className="md:hidden p-2 rounded-lg border border-[#E2E8F0] bg-white text-slate-800 cursor-pointer"
+              className="md:hidden p-1.5 rounded-full border border-[#E4E4E7] bg-white text-[#09090B] cursor-pointer"
             >
-              {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Mobile Navigation Sheet */}
+        {/* Mobile Capsule Menu */}
         {mobileNavOpen && (
-          <div className="md:hidden border-t border-[#E2E8F0] bg-white px-4 py-3 space-y-2">
-            <div className="grid grid-cols-2 gap-2 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  scrollToSection('features');
-                }}
-                className="p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-left text-slate-800"
-              >
-                Architecture & Verticals
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  scrollToSection('workflow');
-                }}
-                className="p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-left text-slate-800"
-              >
-                4-Step Workflow
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  navigateTo('/app/dashboard/inventory', 'inventory');
-                }}
-                className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-left text-emerald-900"
-              >
-                Bulk CSV Inventory
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  navigateTo('/app/pos', 'cashier');
-                }}
-                className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-left text-blue-900"
-              >
-                Open Cashier POS
-              </button>
-            </div>
+          <div className="pointer-events-auto md:hidden max-w-5xl mx-auto mt-2 rounded-2xl bg-white/95 backdrop-blur-md border border-[#E4E4E7] shadow-lg p-3 grid grid-cols-2 gap-2 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                scrollToSection('bento-pillars');
+              }}
+              className="p-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-left"
+            >
+              Offline POS
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                scrollToSection('pricing');
+              }}
+              className="p-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-left"
+            >
+              Pricing
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                setSignInModalOpen(true);
+              }}
+              className="p-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-left"
+            >
+              Merchant Login
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                navigateTo('/mbite');
+              }}
+              className="p-2.5 rounded-xl bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] text-left"
+            >
+              Mbite Storefront →
+            </button>
           </div>
         )}
-      </header>
+      </div>
 
-      {/* A. HERO SECTION */}
-      <section className="relative border-b border-[#E2E8F0] py-12 lg:py-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-            {/* Left 7 Columns */}
-            <div className="lg:col-span-7 space-y-6">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-white border border-[#E2E8F0] shadow-2xs">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-800">
-                  Multi-Vertical Retail & Hospitality OS
-                </span>
-              </div>
-
-              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-[#0F172A] leading-[1.12]">
-                Run Your Store, Boutique, or Pharmacy With Absolute Precision.
-              </h1>
-
-              <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
-                PaySyncOS replaces messy spreadsheets and manual bookkeeping with shift-bound bank tracking, instant inventory recipe depletion, automated loyalty campaigns, and multi-branch management—all paired with your existing POS terminals.
-              </p>
-
-              {/* Primary & Secondary CTAs */}
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => handleDeployClick(previewVertical)}
-                  className="px-6 py-3.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-sm font-bold transition cursor-pointer inline-flex items-center gap-2 shadow-sm"
-                >
-                  <span>Start 14-Day Free Trial</span>
-                  <ArrowRight className="w-4 h-4 text-emerald-400" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenDemoModal}
-                  className="px-5 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold transition cursor-pointer inline-flex items-center gap-2 shadow-xs"
-                >
-                  <Phone className="w-4 h-4" />
-                  <span>Book a Team Demo</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('/app/dashboard/inventory', 'inventory')}
-                  className="px-4 py-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-                  <span>Try Bulk CSV Inventory Upload</span>
-                </button>
-              </div>
-
-              {/* Metrics Bar */}
-              <div className="pt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3.5 rounded-xl bg-white border border-[#E2E8F0]">
-                  <div className="text-base font-mono font-extrabold text-[#0F172A] tabular-nums">100%</div>
-                  <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
-                    Shift Fraud Eliminated
-                  </div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-white border border-[#E2E8F0]">
-                  <div className="text-base font-mono font-extrabold text-emerald-700 tabular-nums">
-                    3-Min
-                  </div>
-                  <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
-                    Reconciliation Speed
-                  </div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-white border border-[#E2E8F0]">
-                  <div className="text-base font-mono font-extrabold text-blue-700 tabular-nums">
-                    Zero Setup
-                  </div>
-                  <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
-                    Transfer Confusion
-                  </div>
-                </div>
-                <div className="p-3.5 rounded-xl bg-white border border-[#E2E8F0]">
-                  <div className="text-base font-mono font-extrabold text-[#0F172A] tabular-nums">
-                    &lt; 5 Mins
-                  </div>
-                  <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
-                    CSV Inventory Import
-                  </div>
-                </div>
-              </div>
+      {/* A. EDITORIAL SPLIT HERO + INTERACTIVE 3-TAB SIMULATOR DOCK */}
+      <section className="pt-10 pb-14 lg:pt-14 lg:pb-16 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+          {/* Left 6 Columns: Editorial Copy & CTAs */}
+          <div className="lg:col-span-6 space-y-6 pt-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#E4E4E7] shadow-2xs">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
+              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-600">
+                [ OFFLINE-FIRST RETAIL &amp; POS INFRASTRUCTURE ]
+              </span>
             </div>
 
-            {/* Right 5 Columns: Interactive Multi-Vertical OS Inspector */}
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E2E8F0] shadow-xs overflow-hidden">
-              <div className="bg-[#0F172A] text-white p-4 border-b border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
-                    Interactive Store Vertical Preview
-                  </span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                    Click to Switch Mode
-                  </span>
-                </div>
+            <h1 className="text-4xl sm:text-5xl lg:text-[52px] font-extrabold tracking-[-0.035em] text-[#09090B] leading-[1.06]">
+              Run your store with{' '}
+              <span className="text-[#2563EB]">zero-leakage</span> POS &amp; live books.
+            </h1>
 
-                {/* Vertical Selector Pills */}
-                <div className="flex flex-wrap gap-1.5">
-                  {verticalTabs.map((tab) => {
-                    const active = previewVertical === tab.id;
+            <p className="text-[15px] sm:text-base text-zinc-600 leading-relaxed max-w-xl">
+              MbiteOS replaces paper notebooks and spreadsheet stock takes with an offline-resilient POS register, shift-bound bank transfer reconciliation, multi-branch inventory control, and direct Mbite Storefront sync.
+            </p>
+
+            {/* Primary CTA Capsule + Secondary Actions */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => handleDeployClick(previewVertical)}
+                className="px-6 py-3 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition cursor-pointer tactile-btn-shadow"
+              >
+                <span>Start 14-Day Free Trial</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('/app/pos', 'cashier')}
+                className="px-5 py-3 rounded-full bg-white hover:bg-zinc-50 border border-[#E4E4E7] text-[#09090B] text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition cursor-pointer spatial-card"
+              >
+                <ShoppingCart className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Open POS Register</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenDemoModal}
+                className="px-4 py-3 rounded-full text-zinc-600 hover:text-[#09090B] text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>Book Team Demo</span>
+              </button>
+            </div>
+
+            {/* Mono Micro-Proof Strip */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="w-3 h-3 text-[#10B981]" /> OFFLINE INDEXEDDB VAULT
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="w-3 h-3 text-[#10B981]" /> BYOT POS TERMINAL READY
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="w-3 h-3 text-[#10B981]" /> 58MM / 80MM THERMAL RECEIPTS
+              </span>
+            </div>
+          </div>
+
+          {/* Right 6 Columns: Interactive 3-Tab Tactile Spatial Simulator Dock */}
+          <div className="lg:col-span-6">
+            <div
+              data-testid="landing-simulator-dock"
+              className="bg-white rounded-3xl border border-[#E4E4E7] p-5 spatial-card space-y-4"
+            >
+              {/* Dock Top Bar: 3-Tab Pill Switcher + Live Sandbox Badge */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div
+                  role="tablist"
+                  aria-label="MbiteOS Interactive Preview"
+                  className="inline-flex items-center p-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7]"
+                >
+                  {(
+                    [
+                      { id: 'pos', label: 'POS Register' },
+                      { id: 'offline', label: 'Offline Sync Queue' },
+                      { id: 'reconcile', label: 'Daily Reconciliation' },
+                    ] as const
+                  ).map((tab) => {
+                    const active = simTab === tab.id;
                     return (
                       <button
                         key={tab.id}
                         type="button"
-                        onClick={() => setPreviewVertical(tab.id)}
-                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setSimTab(tab.id)}
+                        className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
                           active
-                            ? 'bg-emerald-500 text-slate-950 shadow-2xs'
-                            : 'bg-slate-800/90 text-slate-300 hover:bg-slate-800 hover:text-white'
+                            ? 'bg-white text-[#09090B] shadow-xs border border-[#E4E4E7]'
+                            : 'text-zinc-500 hover:text-[#09090B]'
                         }`}
                       >
-                        {tab.icon}
-                        <span>{tab.label}</span>
+                        {tab.label}
                       </button>
                     );
                   })}
                 </div>
+
+                <span className="font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-[#10B981]/[0.08] border border-[#10B981]/30 text-[#10B981]">
+                  LIVE_SANDBOX
+                </span>
               </div>
 
-              <div className="p-5 space-y-4">
-                <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
-                  <div>
-                    <span
-                      className={`inline-block text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded border ${activeVerticalConfig.badgeColor}`}
-                    >
-                      {activeVerticalConfig.shortTag}
+              {/* TAB 1: POS REGISTER */}
+              {simTab === 'pos' && (
+                <div className="space-y-3.5">
+                  <div className="rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] px-4 py-3 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-[#09090B] tracking-tight">
+                        Ikeja Flagship · Till #01
+                      </div>
+                      <div className="font-mono text-[10px] text-zinc-500">
+                        MBITEOS REGISTER · BARCODE READY
+                      </div>
+                    </div>
+                    <span className="font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-full bg-[#10B981]/[0.1] border border-[#10B981]/30 text-[#10B981]">
+                      ● SHIFT ACTIVE
                     </span>
-                    <h3 className="text-base font-extrabold text-slate-900 mt-1">
-                      {activeVerticalConfig.label}
-                    </h3>
-                    <p className="text-xs text-slate-600 mt-0.5">{activeVerticalConfig.description}</p>
                   </div>
-                </div>
 
-                {/* Live Shift & Branch Manager Telemetry */}
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                    <div className="text-[10px] font-mono uppercase text-slate-500 font-bold">
-                      Whitelisted Shift Vault
-                    </div>
-                    <div className="font-mono font-bold text-slate-900 mt-0.5">
-                      Moniepoint • 8093829104
-                    </div>
-                    <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
-                      Bound: Moniepoint Terminal #1
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-                    <div className="text-[10px] font-mono uppercase text-slate-500 font-bold">
-                      Branch & Manager in Charge
-                    </div>
-                    <div className="font-bold text-slate-900 mt-0.5">Ikeja Flagship Branch</div>
-                    <div className="text-[11px] font-mono text-slate-600 mt-0.5">
-                      Mgr: Babatunde (+234 803 482 9104)
-                    </div>
-                  </div>
-                </div>
-
-                {/* Tailored Catalog Rules Preview */}
-                <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-2">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-slate-700">
-                      Tailored Attribute: <span className="text-emerald-700">{activeVerticalConfig.skuAttributeLabel}</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-slate-500">CSV Pre-Fill Ready</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {activeVerticalConfig.defaultCategories.map((cat) => (
-                      <span
-                        key={cat}
-                        className="text-[10px] font-mono px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-slate-700 font-semibold"
+                  {/* Tactile Product Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {SIM_PRODUCTS.map((prod) => (
+                      <div
+                        key={prod.sku}
+                        className="rounded-2xl bg-white border border-[#E4E4E7] p-3 flex flex-col justify-between gap-2.5 hover:border-[#09090B]/40 transition"
                       >
-                        {cat}
-                      </span>
+                        <div className="h-14 rounded-xl bg-[#09090B] text-white font-mono text-[10px] flex items-center justify-center tracking-wider">
+                          {prod.sku}
+                        </div>
+                        <div>
+                          <div className="text-xs font-bold text-[#09090B] truncate">{prod.name}</div>
+                          <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
+                            {prod.stock}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-1 pt-1">
+                          <span className="font-mono text-xs font-bold text-[#09090B] tabular-nums">
+                            {formatNaira(prod.price)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleSimAddProduct(prod)}
+                            className="px-2.5 py-1 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white font-mono text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <Plus className="w-2.5 h-2.5" /> Add
+                          </button>
+                        </div>
+                      </div>
                     ))}
                   </div>
-                </div>
 
+                  {/* Mini Checkout Strip */}
+                  <div className="rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-mono text-[10px] uppercase text-zinc-500">
+                        ACTIVE CART ({simCart.reduce((s, i) => s + i.qty, 0)} ITEMS)
+                      </div>
+                      <div className="font-mono text-base font-extrabold text-[#09090B] tabular-nums">
+                        {formatNaira(simTotal)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={simCart.length === 0}
+                      onClick={handleSimCompleteSale}
+                      className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer tactile-btn-shadow"
+                    >
+                      Complete Sale →
+                    </button>
+                  </div>
+
+                  {simCheckoutToast && (
+                    <div className="rounded-xl bg-[#10B981]/[0.08] border border-[#10B981]/30 px-3.5 py-2 font-mono text-[11px] font-semibold text-[#10B981] flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{simCheckoutToast}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 2: OFFLINE SYNC QUEUE */}
+              {simTab === 'offline' && (
+                <div className="space-y-3.5">
+                  <div className="rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] px-4 py-3 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      {queuedCount > 0 ? (
+                        <WifiOff className="w-4 h-4 text-[#E11D48]" />
+                      ) : (
+                        <Wifi className="w-4 h-4 text-[#10B981]" />
+                      )}
+                      <div>
+                        <div className="text-xs font-bold text-[#09090B]">
+                          IndexedDB Offline Resilience Queue
+                        </div>
+                        <div className="font-mono text-[10px] text-zinc-500">
+                          ZERO DROPPED RECEIPTS DURING ISP OUTAGES
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono text-[10px] font-bold px-2.5 py-1 rounded-full border ${
+                        queuedCount > 0
+                          ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/30 text-[#E11D48]'
+                          : 'bg-[#10B981]/[0.08] border-[#10B981]/30 text-[#10B981]'
+                      }`}
+                    >
+                      {queuedCount > 0 ? `[ QUEUED: ${queuedCount} ]` : '[ ALL SYNCED ]'}
+                    </span>
+                  </div>
+
+                  <div className="rounded-2xl border border-[#E4E4E7] divide-y divide-[#E4E4E7] overflow-hidden">
+                    {simOfflineQueue.slice(0, 4).map((tx) => (
+                      <div
+                        key={tx.id}
+                        className="px-4 py-2.5 bg-white flex items-center justify-between text-xs"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono font-bold text-[#09090B]">{tx.id}</span>
+                          <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600">
+                            {tx.method}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono font-bold text-[#09090B] tabular-nums">
+                            {formatNaira(tx.amount)}
+                          </span>
+                          <span
+                            className={`font-mono text-[10px] font-bold uppercase ${
+                              tx.status === 'SYNCED' ? 'text-[#10B981]' : 'text-[#E11D48]'
+                            }`}
+                          >
+                            {tx.status}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSimAddOfflineSale}
+                      className="px-3.5 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] text-xs font-semibold cursor-pointer"
+                    >
+                      + Queue Offline Receipt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSimFlushQueue}
+                      className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer tactile-btn-shadow"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Flush Queue to Cloud</span>
+                    </button>
+                  </div>
+
+                  {simSyncedNow && (
+                    <div className="rounded-xl bg-[#10B981]/[0.08] border border-[#10B981]/30 px-3.5 py-2 font-mono text-[11px] font-semibold text-[#10B981]">
+                      ✓ All local IndexedDB receipts synced with cloud ledger.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 3: DAILY RECONCILIATION */}
+              {simTab === 'reconcile' && (
+                <div className="space-y-3.5">
+                  <div className="rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] px-4 py-3 flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-[#09090B]">
+                        Shift #04 · End-of-Day Audit
+                      </div>
+                      <div className="font-mono text-[10px] text-zinc-500">
+                        WHITELISTED BANK VAULT: MONIEPOINT • 8093829104
+                      </div>
+                    </div>
+                    <span className="font-mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-[#10B981]/[0.08] border border-[#10B981]/30 text-[#10B981]">
+                      0.00 VARIANCE
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="rounded-2xl border border-[#E4E4E7] p-3 bg-white">
+                      <div className="font-mono text-[10px] uppercase text-zinc-500">CASH DRAWER</div>
+                      <div className="font-mono text-sm font-extrabold text-[#09090B] tabular-nums mt-1">
+                        ₦214,500
+                      </div>
+                      <div className="font-mono text-[10px] text-[#10B981] mt-0.5">MATCHED</div>
+                    </div>
+                    <div className="rounded-2xl border border-[#E4E4E7] p-3 bg-white">
+                      <div className="font-mono text-[10px] uppercase text-zinc-500">TRANSFERS</div>
+                      <div className="font-mono text-sm font-extrabold text-[#2563EB] tabular-nums mt-1">
+                        ₦486,200
+                      </div>
+                      <div className="font-mono text-[10px] text-[#10B981] mt-0.5">14 ALERTS OK</div>
+                    </div>
+                    <div className="rounded-2xl border border-[#E4E4E7] p-3 bg-white">
+                      <div className="font-mono text-[10px] uppercase text-zinc-500">POS CARD</div>
+                      <div className="font-mono text-sm font-extrabold text-[#09090B] tabular-nums mt-1">
+                        ₦168,000
+                      </div>
+                      <div className="font-mono text-[10px] text-[#10B981] mt-0.5">BYOT SETTLED</div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] px-4 py-3 flex items-center justify-between text-xs">
+                    <span className="font-mono text-[11px] font-semibold text-zinc-600">
+                      TOTAL SHIFT GROSS: <strong className="text-[#09090B]">₦868,700</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('/app/dashboard/ledger-stream', 'bookkeeping')}
+                      className="font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                    >
+                      Inspect Full Ledger →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* B. 4-COLUMN HAIRLINE-BORDERED BENTO STRIP */}
+      <section id="bento-pillars" className="pb-16 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[
+            {
+              code: '01 // OFFLINE POS',
+              accent: 'bg-[#2563EB]/[0.08] text-[#2563EB] border-[#2563EB]/20',
+              title: 'Zero-Downtime Register',
+              copy: 'Keep scanning barcodes and printing thermal receipts even when internet drops. IndexedDB queues auto-sync on reconnect.',
+              footer: 'INDEXEDDB · 58MM/80MM',
+              status: '● ARMED',
+            },
+            {
+              code: '02 // LIVE INVENTORY',
+              accent: 'bg-[#F7F7F5] text-zinc-600 border-[#E4E4E7]',
+              title: 'Multi-Vertical Stock Control',
+              copy: 'Expiry lockouts for pharmacies, IMEI capture for gadgets, size matrices for boutiques, and bulk CSV import in minutes.',
+              footer: 'SKU · BATCH · IMEI',
+              status: '● SYNCED',
+            },
+            {
+              code: '03 // TRANSFER RECONCILIATION',
+              accent: 'bg-[#10B981]/[0.08] text-[#10B981] border-[#10B981]/25',
+              title: 'Eliminate Fake Alerts',
+              copy: 'Bind every cashier shift to whitelisted bank vaults and physical BYOT POS terminals for 3-minute end-of-day sign-offs.',
+              footer: 'CASH · BANK · BYOT POS',
+              status: '● VERIFIED',
+            },
+            {
+              code: '04 // MBITE STOREFRONT SYNC',
+              accent: 'bg-[#F7F7F5] text-zinc-600 border-[#E4E4E7]',
+              title: 'Unified Online & Counter',
+              copy: 'Publish live branch stock directly to your Mbite online storefront with protected Escrow Vault checkout links.',
+              footer: 'POS ⇄ WEB CATALOG',
+              status: '● LIVE',
+            },
+          ].map((pillar) => (
+            <div
+              key={pillar.code}
+              className="rounded-3xl bg-white border border-[#E4E4E7] p-6 spatial-card flex flex-col justify-between gap-6"
+            >
+              <div className="space-y-3">
+                <span
+                  className={`inline-block font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md border ${pillar.accent}`}
+                >
+                  {pillar.code}
+                </span>
+                <h2 className="text-base font-bold tracking-tight text-[#09090B]">
+                  {pillar.title}
+                </h2>
+                <p className="text-xs text-zinc-600 leading-relaxed">{pillar.copy}</p>
+              </div>
+              <div className="pt-3 border-t border-[#E4E4E7] flex items-center justify-between font-mono text-[10px] uppercase">
+                <span className="text-zinc-500">{pillar.footer}</span>
+                <span className="text-[#10B981] font-bold">{pillar.status}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* C. MULTI-VERTICAL RETAIL ARCHITECTURE (#features) */}
+      <section id="features" className="py-16 px-4 sm:px-6 bg-white border-y border-[#E4E4E7]">
+        <div className="max-w-6xl mx-auto space-y-10">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div className="space-y-3 max-w-2xl">
+              <span className="inline-block font-mono text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600">
+                ENGINEERED FOR MODERN RETAIL
+              </span>
+              <h2 className="text-2xl sm:text-4xl font-extrabold tracking-[-0.03em] text-[#09090B]">
+                Built for every counter—from one pharmacy to multi-branch chains.
+              </h2>
+            </div>
+
+            {/* Vertical Selector Pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {verticalTabs.map((tab) => {
+                const active = previewVertical === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setPreviewVertical(tab.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                      active
+                        ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                        : 'bg-[#F7F7F5] text-zinc-600 border-[#E4E4E7] hover:text-[#09090B]'
+                    }`}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Active Vertical Telemetry Card */}
+          <div className="rounded-3xl bg-[#F7F7F5] border border-[#E4E4E7] p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div className="lg:col-span-7 space-y-3">
+              <span className="inline-block font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB]">
+                {activeVerticalConfig.shortTag}
+              </span>
+              <h3 className="text-xl font-bold tracking-tight text-[#09090B]">
+                {activeVerticalConfig.label} Mode
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed">
+                {activeVerticalConfig.description}
+              </p>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {activeVerticalConfig.defaultCategories.map((cat) => (
+                  <span
+                    key={cat}
+                    className="font-mono text-[10px] font-semibold uppercase px-2.5 py-1 rounded-full bg-white border border-[#E4E4E7] text-zinc-700"
+                  >
+                    {cat}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] p-5 spatial-card space-y-4">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-mono text-[10px] uppercase text-zinc-500">TAILORED ATTRIBUTE</span>
+                <span className="font-mono text-[10px] font-bold text-[#10B981]">CSV READY</span>
+              </div>
+              <div className="text-sm font-bold text-[#09090B]">
+                {activeVerticalConfig.skuAttributeLabel}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDeployClick(previewVertical)}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer tactile-btn-shadow"
+              >
+                <span>Configure Store as {activeVerticalConfig.label}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* 6 Feature Modules Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {[
+              {
+                icon: <Layers className="w-4 h-4 text-[#09090B]" />,
+                title: 'Multi-Vertical Catalog Control',
+                copy: 'Expiry tracking, apparel size matrices, recipe BOM depletion, and IMEI serialization built right into your catalog.',
+                cta: 'Open Inventory Hub',
+                action: () => navigateTo('/app/dashboard/inventory', 'inventory'),
+              },
+              {
+                icon: <Landmark className="w-4 h-4 text-[#2563EB]" />,
+                title: 'Shift-Bound Bank Vaults',
+                copy: 'Assign whitelisted bank accounts and physical POS terminals per shift with mandatory opening cash floats.',
+                cta: 'Configure Shift Binding',
+                action: () => navigateTo('/app/dashboard/shifts', 'shifts_hub'),
+              },
+              {
+                icon: <Building2 className="w-4 h-4 text-[#09090B]" />,
+                title: 'Multi-Branch Oversight',
+                copy: 'Create, update, or consolidate branches with isolated inventory stock, manager contacts, and daily revenue targets.',
+                cta: 'Manage Store Branches',
+                action: () => navigateTo('/app/dashboard/branches', 'branches_hub'),
+              },
+              {
+                icon: <FileSpreadsheet className="w-4 h-4 text-[#10B981]" />,
+                title: 'Bulk CSV / Excel Setup',
+                copy: 'Upload hundreds of SKUs, wholesale prices, barcodes, and categories in under 5 minutes.',
+                cta: 'Launch CSV Uploader',
+                action: () => navigateTo('/app/dashboard/inventory', 'inventory'),
+              },
+              {
+                icon: <Gift className="w-4 h-4 text-[#2563EB]" />,
+                title: 'CRM, Loyalty & Gift Cards',
+                copy: 'Track customer purchase histories, points balances, and branded store gift cards directly at checkout.',
+                cta: 'Open Customers & Loyalty',
+                action: () => navigateTo('/app/dashboard/campaigns', 'campaigns_hub'),
+              },
+              {
+                icon: <Radar className="w-4 h-4 text-[#E11D48]" />,
+                title: 'AI Autopilot Watchtower',
+                copy: 'Continuous background intelligence monitoring abnormal voids, stock shrinkage, and shift cash drawer variances.',
+                cta: 'Inspect Watchtower',
+                action: () => navigateTo('/app/dashboard/ai-sentinel', 'ai_sentinel'),
+              },
+            ].map((item) => (
+              <div
+                key={item.title}
+                className="p-6 rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] flex flex-col justify-between gap-5"
+              >
+                <div className="space-y-3">
+                  <div className="w-9 h-9 rounded-xl bg-white border border-[#E4E4E7] flex items-center justify-center">
+                    {item.icon}
+                  </div>
+                  <h3 className="text-sm font-bold text-[#09090B] tracking-tight">{item.title}</h3>
+                  <p className="text-xs text-zinc-600 leading-relaxed">{item.copy}</p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => handleDeployClick(previewVertical)}
-                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2"
+                  onClick={item.action}
+                  className="text-xs font-semibold text-[#09090B] hover:text-[#2563EB] inline-flex items-center gap-1 cursor-pointer transition"
                 >
-                  <span>Configure Store as {activeVerticalConfig.label}</span>
+                  <span>{item.cta}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </div>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* B. FEATURES & MULTI-VERTICAL SECTION (#features) */}
-      <section id="features" className="py-16 border-b border-[#E2E8F0] bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-          <div className="max-w-3xl space-y-3">
-            <span className="inline-block text-xs font-mono font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-slate-100 text-slate-800 border border-[#E2E8F0]">
-              Engineered for African Retail
+      {/* D. 4-STEP DAILY OPERATIONS WORKFLOW */}
+      <section id="workflow" className="py-16 px-4 sm:px-6 border-b border-[#E4E4E7]">
+        <div className="max-w-6xl mx-auto space-y-10">
+          <div className="space-y-2 max-w-2xl">
+            <span className="inline-block font-mono text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md bg-white border border-[#E4E4E7] text-zinc-600">
+              DAILY OPERATING SYSTEM
             </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight">
-              Everything You Need to Scale From One Counter to Multi-Branch Operations.
-            </h2>
-            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              Built specifically for supermarkets, pharmacies, boutiques, gadget stores, and QSRs operating across Nigeria and West Africa.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {/* Card 1 */}
-            <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="w-10 h-10 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-emerald-700">
-                  <Layers className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Multi-Vertical Catalog Control
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Select business type (Supermarket, Pharmacy, Boutique, Phones & Gadgets, Homeware) with tailored catalog rules, dosage/expiry tracking, apparel size matrices, and IMEI serialization.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTo('/app/dashboard/inventory', 'inventory')}
-                className="text-xs font-bold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <span>Open Multi-Vertical Catalog</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Card 2 */}
-            <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="w-10 h-10 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-blue-700">
-                  <Landmark className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Shift-Bound Bank Vaults
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Eliminate reconciliation mix-ups by assigning whitelisted bank accounts and physical POS terminals per shift with mandatory opening cash drawer floats.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTo('/app/dashboard/shifts', 'shifts_hub')}
-                className="text-xs font-bold text-blue-700 hover:text-blue-800 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <span>Configure Shift & Terminal Binding</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Card 3 */}
-            <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="w-10 h-10 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-indigo-700">
-                  <Building2 className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Branch Manager Control
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Create, update, or deactivate store branches, manage physical addresses, and assign responsible managers in charge with direct phone contacts.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTo('/app/dashboard/settings/branches', 'branches_hub')}
-                className="text-xs font-bold text-indigo-700 hover:text-indigo-800 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <span>Manage Store Branches & Managers</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Card 4 */}
-            <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="w-10 h-10 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-emerald-700">
-                  <FileSpreadsheet className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Bulk CSV/Excel Inventory Setup
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Effortlessly prefill SKUs, product categories, and brand types using standard spreadsheet templates in under 5 minutes.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTo('/app/dashboard/inventory', 'inventory')}
-                className="text-xs font-bold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <span>Launch CSV Bulk Uploader</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Card 5 */}
-            <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="w-10 h-10 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-amber-700">
-                  <Gift className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Points-Based Rewards & Gift Cards
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Drive repeat visits with discount tiers, branded gift card budgets, and automated SMS, Email, and WhatsApp balance notifications.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTo('/app/dashboard/campaigns', 'campaigns_hub')}
-                className="text-xs font-bold text-amber-700 hover:text-amber-800 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <span>Manage Loyalty & Gift Cards</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Card 6 */}
-            <div className="p-6 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="w-10 h-10 rounded-lg bg-white border border-[#E2E8F0] flex items-center justify-center text-rose-700">
-                  <Radar className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  AI Autopilot Sentinel
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Background intelligence monitoring inventory turnover, unusual depletion rates, shift drawer variances, and campaign budget pacing with instant alerts.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTo('/app/dashboard/ai-sentinel', 'ai_sentinel')}
-                className="text-xs font-bold text-rose-700 hover:text-rose-800 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <span>Open AI Autopilot Watchtower</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* C. WORKFLOW SECTION ("How PaySyncOS Powers Your Store") */}
-      <section id="workflow" className="py-16 border-b border-[#E2E8F0] bg-[#F8FAFC]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-          <div className="max-w-3xl space-y-2">
-            <span className="inline-block text-xs font-mono font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-white text-slate-800 border border-[#E2E8F0]">
-              Seamless Daily Operations
-            </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight">
-              How PaySyncOS Powers Your Store
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-[-0.03em] text-[#09090B]">
+              How MbiteOS powers every shift.
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            <div className="p-5 rounded-xl bg-white border border-[#E2E8F0] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono font-extrabold px-2.5 py-1 rounded bg-slate-900 text-white">
-                  STEP 01
-                </span>
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              </div>
-              <h3 className="text-sm font-extrabold text-slate-900">
-                Choose Business Type & Upload CSV
-              </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Configure your store vertical (Supermarket, Pharmacy, Boutique, Gadgets, or Homeware) and bulk-upload inventory items, categories, and brands.
-              </p>
-            </div>
-
-            <div className="p-5 rounded-xl bg-white border border-[#E2E8F0] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono font-extrabold px-2.5 py-1 rounded bg-slate-900 text-white">
-                  STEP 02
-                </span>
-                <UserCheck className="w-4 h-4 text-blue-600" />
-              </div>
-              <h3 className="text-sm font-extrabold text-slate-900">
-                Set Up Branch & Managers
-              </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Add store locations, physical addresses, and assign the Branch Manager in charge with verified phone contacts and daily targets.
-              </p>
-            </div>
-
-            <div className="p-5 rounded-xl bg-white border border-[#E2E8F0] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono font-extrabold px-2.5 py-1 rounded bg-slate-900 text-white">
-                  STEP 03
-                </span>
-                <Landmark className="w-4 h-4 text-indigo-600" />
-              </div>
-              <h3 className="text-sm font-extrabold text-slate-900">
-                Open Shift & Whitelist Vaults
-              </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Managers assign cashier starting floats, bind physical POS terminals, and link whitelisted shift bank accounts from The Vault.
-              </p>
-            </div>
-
-            <div className="p-5 rounded-xl bg-white border border-[#E2E8F0] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono font-extrabold px-2.5 py-1 rounded bg-slate-900 text-white">
-                  STEP 04
-                </span>
-                <Radar className="w-4 h-4 text-emerald-600" />
-              </div>
-              <h3 className="text-sm font-extrabold text-slate-900">
-                Ring POS & AI Insights
-              </h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Cashiers process multi-vertical orders, trigger loyalty points & ESC/POS receipts, while AI Autopilot monitors store health 24/7.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* D. SOCIAL PROOF / TESTIMONIALS SECTION */}
-      <section id="testimonials" className="py-16 border-b border-[#E2E8F0] bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-          <div className="max-w-3xl space-y-2">
-            <span className="inline-block text-xs font-mono font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-              Trusted by Modern Retailers
-            </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight">
-              Built for Store Owners Who Demand Financial Clarity.
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="p-6 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between space-y-5">
-              <p className="text-sm sm:text-base text-slate-800 font-medium leading-relaxed">
-                “PaySyncOS completely eliminated our inventory audit nightmare across three branches. The shift-bound bank tracking stopped cash mix-ups instantly.”
-              </p>
-              <div className="flex items-center justify-between pt-3 border-t border-[#E2E8F0]">
-                <div>
-                  <div className="text-sm font-extrabold text-slate-900">Dr. Chioma Adebayo</div>
-                  <div className="text-xs text-slate-500">Lead Pharmacist, MedPlus Nigeria</div>
-                </div>
-                <span className="text-[10px] font-mono font-bold uppercase px-2.5 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200">
-                  PHARMACY VERTICAL
-                </span>
-              </div>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col justify-between space-y-5">
-              <p className="text-sm sm:text-base text-slate-800 font-medium leading-relaxed">
-                “Bulk uploading our clothing catalog via CSV took 3 minutes. Managing branch performance separately is a game changer for our expansion.”
-              </p>
-              <div className="flex items-center justify-between pt-3 border-t border-[#E2E8F0]">
-                <div>
-                  <div className="text-sm font-extrabold text-slate-900">Afolabi Nnamdi</div>
-                  <div className="text-xs text-slate-500">Managing Director, UrbanVibe Boutiques</div>
-                </div>
-                <span className="text-[10px] font-mono font-bold uppercase px-2.5 py-1 rounded bg-purple-50 text-purple-800 border border-purple-200">
-                  BOUTIQUE VERTICAL
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* E. TRANSPARENT NAIRA PRICING SECTION (#pricing) */}
-      <section id="pricing" className="py-16 border-b border-[#E2E8F0] bg-[#F8FAFC]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-          <div className="max-w-3xl space-y-3">
-            <span className="inline-block text-xs font-mono font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-white text-slate-800 border border-[#E2E8F0]">
-              Transparent Naira SaaS Pricing • BYOT Compatible
-            </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight">
-              Unlimited Cashier Logins. Bring Your Own POS Terminal (BYOT).
-            </h2>
-            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              Every plan includes unlimited cashier and supervisor accounts, existing Moniepoint/OPay/Paystack physical POS terminal pairing, and offline-first sync.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
-            {/* Tier 1: Lite Plan */}
-            <div className="p-6 rounded-2xl bg-white border border-[#E2E8F0] flex flex-col justify-between space-y-6">
-              <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              {
+                step: 'STEP 01',
+                icon: <FileSpreadsheet className="w-4 h-4 text-[#10B981]" />,
+                title: 'Select Vertical & Import CSV',
+                copy: 'Pick your retail vertical and import existing SKUs, barcodes, and categories in minutes.',
+              },
+              {
+                step: 'STEP 02',
+                icon: <UserCheck className="w-4 h-4 text-[#2563EB]" />,
+                title: 'Assign Branches & RBAC Staff',
+                copy: 'Add cashiers, supervisors, and branch managers with PIN-protected void and discount guardrails.',
+              },
+              {
+                step: 'STEP 03',
+                icon: <Landmark className="w-4 h-4 text-[#09090B]" />,
+                title: 'Bind Shift Vaults & Terminals',
+                copy: 'Pair opening floats, whitelisted transfer accounts, and BYOT POS terminals before ringing sales.',
+              },
+              {
+                step: 'STEP 04',
+                icon: <Radar className="w-4 h-4 text-[#10B981]" />,
+                title: 'Ring Sales & Auto-Reconcile',
+                copy: 'Accept Cash, Transfer, Card, or Split Pay online or offline with instant Z-report reconciliation.',
+              },
+            ].map((s) => (
+              <div
+                key={s.step}
+                className="p-5 rounded-2xl bg-white border border-[#E4E4E7] spatial-card space-y-3"
+              >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-1 rounded bg-slate-100 text-slate-800 border border-[#E2E8F0]">
+                  <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#09090B] text-white">
+                    {s.step}
+                  </span>
+                  {s.icon}
+                </div>
+                <h3 className="text-sm font-bold text-[#09090B] tracking-tight">{s.title}</h3>
+                <p className="text-xs text-zinc-600 leading-relaxed">{s.copy}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* E. CUSTOMER PROOF */}
+      <section id="testimonials" className="py-16 px-4 sm:px-6 bg-white border-b border-[#E4E4E7]">
+        <div className="max-w-6xl mx-auto space-y-8">
+          <div className="space-y-2 max-w-2xl">
+            <span className="inline-block font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-[#10B981]/[0.08] border border-[#10B981]/25 text-[#10B981]">
+              VERIFIED RETAILERS
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-[-0.03em] text-[#09090B]">
+              Built for owners who demand financial clarity.
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="p-6 rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] flex flex-col justify-between gap-5">
+              <p className="text-sm sm:text-base text-[#09090B] font-medium leading-relaxed">
+                “MbiteOS completely eliminated our inventory audit nightmare across three branches. Shift-bound bank transfer tracking stopped cashier mix-ups on day one.”
+              </p>
+              <div className="flex items-center justify-between pt-3 border-t border-[#E4E4E7]">
+                <div>
+                  <div className="text-sm font-bold text-[#09090B]">Dr. Chioma Adebayo</div>
+                  <div className="text-xs text-zinc-500">Lead Pharmacist, MedPlus Nigeria</div>
+                </div>
+                <span className="font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-full bg-white border border-[#E4E4E7] text-[#2563EB]">
+                  PHARMACY
+                </span>
+              </div>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] flex flex-col justify-between gap-5">
+              <p className="text-sm sm:text-base text-[#09090B] font-medium leading-relaxed">
+                “Bulk uploading our clothing catalog via CSV took 3 minutes. Seeing branch sales and syncing stock to our online storefront is a game changer.”
+              </p>
+              <div className="flex items-center justify-between pt-3 border-t border-[#E4E4E7]">
+                <div>
+                  <div className="text-sm font-bold text-[#09090B]">Afolabi Nnamdi</div>
+                  <div className="text-xs text-zinc-500">Managing Director, UrbanVibe Boutiques</div>
+                </div>
+                <span className="font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-full bg-white border border-[#E4E4E7] text-[#09090B]">
+                  BOUTIQUE
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* F. TRANSPARENT NAIRA PRICING (#pricing) */}
+      <section id="pricing" className="py-16 px-4 sm:px-6 border-b border-[#E4E4E7]">
+        <div className="max-w-6xl mx-auto space-y-10">
+          <div className="space-y-3 max-w-2xl">
+            <span className="inline-block font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-white border border-[#E4E4E7] text-zinc-600">
+              TRANSPARENT NAIRA PRICING • BYOT COMPATIBLE
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-[-0.03em] text-[#09090B]">
+              Bring your own POS terminal. Scale without hardware lock-in.
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
+            {/* Lite */}
+            <div className="p-6 rounded-3xl bg-white border border-[#E4E4E7] spatial-card flex flex-col justify-between gap-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B]">
                     {litePlan.planName.toUpperCase()}
                   </span>
-                  <span className="text-[11px] font-mono text-slate-500">
-                    {litePlan.maxBranchesAllowed} Branch • {litePlan.maxSkus} SKUs
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    {litePlan.maxBranchesAllowed} Branch · {litePlan.maxSkus} SKUs
                   </span>
                 </div>
                 <div>
-                  <div className="text-3xl font-mono font-extrabold text-[#0F172A] tabular-nums">
+                  <div className="font-mono text-3xl font-extrabold text-[#09090B] tabular-nums">
                     {formatNaira(litePlan.monthlyPriceNgn)}
-                    <span className="text-sm font-normal text-slate-500">/mo</span>
+                    <span className="text-xs font-normal text-zinc-500">/mo</span>
                   </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {litePlan.description}
-                  </p>
+                  <p className="text-xs text-zinc-600 mt-1.5">{litePlan.description}</p>
                 </div>
-                <ul className="space-y-2.5 text-xs text-slate-700 font-medium pt-2 border-t border-[#E2E8F0]">
+                <ul className="space-y-2.5 text-xs text-zinc-700 pt-3 border-t border-[#E4E4E7]">
                   {litePlan.featuresList.map((feature, idx) => (
                     <li key={idx} className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
                       <span>{feature}</span>
                     </li>
                   ))}
@@ -916,36 +1071,34 @@ export const LandingPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigateTo('/register')}
-                className="w-full py-3 px-4 rounded-xl bg-[#F8FAFC] hover:bg-slate-100 text-slate-900 border border-[#E2E8F0] font-bold text-xs transition cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-xl bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7] font-semibold text-xs transition cursor-pointer"
               >
-                Start 14-Day Free Trial (Lite {formatNaira(litePlan.monthlyPriceNgn)}/mo)
+                Start 14-Day Free Trial
               </button>
             </div>
 
-            {/* Tier 2: Pro Plan */}
-            <div className="p-6 rounded-2xl bg-[#0F172A] text-white border border-slate-800 flex flex-col justify-between space-y-6 shadow-lg">
+            {/* Pro (Featured Obsidian Card) */}
+            <div className="p-6 rounded-3xl bg-[#09090B] text-white border border-zinc-800 shadow-xl flex flex-col justify-between gap-6">
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                    {proPlan.planName.toUpperCase()} • MOST POPULAR
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">
+                    {proPlan.planName.toUpperCase()} · POPULAR
                   </span>
-                  <span className="text-[11px] font-mono text-slate-400">
+                  <span className="font-mono text-[10px] text-zinc-400">
                     Up to {proPlan.maxBranchesAllowed} Branches
                   </span>
                 </div>
                 <div>
-                  <div className="text-3xl font-mono font-extrabold text-white tabular-nums">
+                  <div className="font-mono text-3xl font-extrabold text-white tabular-nums">
                     {formatNaira(proPlan.monthlyPriceNgn)}
-                    <span className="text-sm font-normal text-slate-400">/mo</span>
+                    <span className="text-xs font-normal text-zinc-400">/mo</span>
                   </div>
-                  <p className="text-xs text-slate-300 mt-1">
-                    {proPlan.description}
-                  </p>
+                  <p className="text-xs text-zinc-300 mt-1.5">{proPlan.description}</p>
                 </div>
-                <ul className="space-y-2.5 text-xs text-slate-200 font-medium pt-2 border-t border-slate-800">
+                <ul className="space-y-2.5 text-xs text-zinc-200 pt-3 border-t border-zinc-800">
                   {proPlan.featuresList.map((feature, idx) => (
                     <li key={idx} className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
                       <span>{feature}</span>
                     </li>
                   ))}
@@ -954,36 +1107,36 @@ export const LandingPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigateTo('/register')}
-                className="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-100 text-[#09090B] font-bold text-xs transition cursor-pointer"
               >
-                Start 14-Day Free Trial (Pro {formatNaira(proPlan.monthlyPriceNgn)}/mo)
+                Start 14-Day Free Trial (Pro)
               </button>
             </div>
 
-            {/* Tier 3: Enterprise */}
-            <div className="p-6 rounded-2xl bg-white border border-[#E2E8F0] flex flex-col justify-between space-y-6">
+            {/* Enterprise */}
+            <div className="p-6 rounded-3xl bg-white border border-[#E4E4E7] spatial-card flex flex-col justify-between gap-6">
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB]">
                     {enterprisePlan.planName.toUpperCase()}
                   </span>
-                  <span className="text-[11px] font-mono text-slate-500">
-                    {enterprisePlan.maxBranchesAllowed > 50 ? 'Unlimited Branches' : `Up to ${enterprisePlan.maxBranchesAllowed} Branches`}
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    {enterprisePlan.maxBranchesAllowed > 50
+                      ? 'Unlimited Branches'
+                      : `Up to ${enterprisePlan.maxBranchesAllowed} Branches`}
                   </span>
                 </div>
                 <div>
-                  <div className="text-3xl font-mono font-extrabold text-[#0F172A] tabular-nums">
+                  <div className="font-mono text-3xl font-extrabold text-[#09090B] tabular-nums">
                     {formatNaira(enterprisePlan.monthlyPriceNgn)}
-                    <span className="text-sm font-normal text-slate-500">/mo</span>
+                    <span className="text-xs font-normal text-zinc-500">/mo</span>
                   </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {enterprisePlan.description}
-                  </p>
+                  <p className="text-xs text-zinc-600 mt-1.5">{enterprisePlan.description}</p>
                 </div>
-                <ul className="space-y-2.5 text-xs text-slate-700 font-medium pt-2 border-t border-[#E2E8F0]">
+                <ul className="space-y-2.5 text-xs text-zinc-700 pt-3 border-t border-[#E4E4E7]">
                   {enterprisePlan.featuresList.map((feature, idx) => (
                     <li key={idx} className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
                       <span>{feature}</span>
                     </li>
                   ))}
@@ -991,97 +1144,83 @@ export const LandingPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => handleOpenDemoModal()}
-                className="w-full py-3 px-4 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-bold text-xs transition cursor-pointer"
+                onClick={handleOpenDemoModal}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs transition cursor-pointer tactile-btn-shadow"
               >
-                Book Enterprise Demo ({formatNaira(enterprisePlan.monthlyPriceNgn)}/mo)
+                Book Enterprise Demo
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* F. FREQUENTLY ASKED QUESTIONS (AEO & SEO KNOWLEDGE BASE) */}
-      <section
-        id="faq"
-        aria-labelledby="faq-heading"
-        className="py-16 border-b border-[#E2E8F0] bg-white"
-      >
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+      {/* G. FAQ SECTION (#faq) */}
+      <section id="faq" aria-labelledby="faq-heading" className="py-16 px-4 sm:px-6 bg-white border-b border-[#E4E4E7]">
+        <div className="max-w-4xl mx-auto space-y-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="space-y-2.5 max-w-2xl">
-              <div className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-slate-100 text-slate-800 border border-[#E2E8F0]">
-                <HelpCircle className="w-3.5 h-3.5 text-blue-600" />
-                <span>Frequently Asked Questions • Retail &amp; Hospitality OS</span>
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600">
+                <HelpCircle className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>FREQUENTLY ASKED QUESTIONS</span>
               </div>
               <h2
                 id="faq-heading"
-                className="text-2xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight"
+                className="text-2xl sm:text-3xl font-extrabold tracking-[-0.03em] text-[#09090B]"
               >
-                Everything Store Owners Ask Before Deploying PaySyncOS
+                Everything store owners ask before deploying MbiteOS.
               </h2>
-              <p className="text-sm text-slate-600">
-                Direct answers on BYOT POS hardware compatibility, offline PWA resilience, shift bank reconciliation, and multi-branch inventory protection.
-              </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  setOpenFaqIndices(
-                    openFaqIndices.length === PAYSYNCOS_FAQ_ITEMS.length
-                      ? [0]
-                      : PAYSYNCOS_FAQ_ITEMS.map((_, i) => i)
-                  )
-                }
-                className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-800 text-xs font-bold transition cursor-pointer"
-              >
-                {openFaqIndices.length === PAYSYNCOS_FAQ_ITEMS.length
-                  ? 'Collapse FAQs'
-                  : 'Expand All 7 FAQs'}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setOpenFaqIndices(
+                  openFaqIndices.length === PAYSYNCOS_FAQ_ITEMS.length
+                    ? [0]
+                    : PAYSYNCOS_FAQ_ITEMS.map((_, i) => i)
+                )
+              }
+              className="px-3.5 py-2 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] text-xs font-semibold transition cursor-pointer shrink-0"
+            >
+              {openFaqIndices.length === PAYSYNCOS_FAQ_ITEMS.length
+                ? 'Collapse FAQs'
+                : 'Expand All FAQs'}
+            </button>
           </div>
 
-          <dl className="space-y-3">
+          <dl className="space-y-2.5">
             {PAYSYNCOS_FAQ_ITEMS.map((item, idx) => {
               const isOpen = openFaqIndices.includes(idx);
+              const questionText = item.question.replace(/PaySyncOS|PaySync OS|PaySync/gi, 'MbiteOS');
+              const answerText = item.answer.replace(/PaySyncOS|PaySync OS|PaySync/gi, 'MbiteOS');
               return (
                 <div
                   key={item.question}
-                  className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] overflow-hidden transition"
+                  className="rounded-2xl border border-[#E4E4E7] bg-[#F7F7F5] overflow-hidden"
                 >
                   <dt>
                     <button
                       type="button"
                       aria-expanded={isOpen}
                       onClick={() => toggleFaqIndex(idx)}
-                      className="w-full px-5 py-4 text-left flex items-center justify-between gap-4 hover:bg-slate-100/70 transition cursor-pointer"
+                      className="w-full px-5 py-4 text-left flex items-center justify-between gap-4 hover:bg-zinc-200/40 transition cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-slate-600 shrink-0">
+                        <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-[#E4E4E7] text-zinc-500 shrink-0">
                           Q{idx + 1}
                         </span>
-                        <span className="text-sm sm:text-base font-bold text-[#0F172A]">
-                          {item.question}
-                        </span>
+                        <span className="text-sm font-bold text-[#09090B]">{questionText}</span>
                       </div>
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span className="hidden sm:inline-block text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-emerald-700">
-                          {item.category}
-                        </span>
-                        <ChevronDown
-                          className={`w-4 h-4 text-slate-500 transition-transform ${
-                            isOpen ? 'rotate-180 text-slate-900' : ''
-                          }`}
-                        />
-                      </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-zinc-500 shrink-0 transition-transform ${
+                          isOpen ? 'rotate-180 text-[#09090B]' : ''
+                        }`}
+                      />
                     </button>
                   </dt>
                   {isOpen && (
-                    <dd className="px-5 pb-4 pt-1 border-t border-[#E2E8F0] bg-white text-xs sm:text-sm text-slate-700 leading-relaxed">
-                      {item.answer}
+                    <dd className="px-5 pb-4 pt-3 border-t border-[#E4E4E7] bg-white text-xs sm:text-sm text-zinc-600 leading-relaxed">
+                      {answerText}
                     </dd>
                   )}
                 </div>
@@ -1091,72 +1230,57 @@ export const LandingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* G. FINAL CONVERSION & FOOTER DEMO CTA SECTION */}
-      <footer className="py-16 bg-[#0F172A] text-white border-t border-slate-800">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-slate-800 border border-slate-700 text-emerald-400 text-xs font-mono font-bold uppercase">
-            <span>Multi-Branch • Multi-Vertical • Physical POS Ready</span>
+      {/* H. OBSIDIAN FOOTER */}
+      <footer className="py-14 px-4 sm:px-6 bg-[#09090B] text-white">
+        <div className="max-w-5xl mx-auto text-center space-y-6">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-[#10B981] font-mono text-[10px] font-bold uppercase">
+            <span>OFFLINE POS · LIVE INVENTORY · MBITE STOREFRONT</span>
           </div>
-          <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
-            Ready to Transform Your Retail or Hospitality Business?
+          <h2 className="text-2xl sm:text-4xl font-extrabold tracking-[-0.03em]">
+            Ready to upgrade your counter to MbiteOS?
           </h2>
-          <p className="text-sm sm:text-base text-slate-300 max-w-2xl mx-auto">
-            Join forward-thinking business owners across Africa scaling their operations with absolute financial visibility.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             <button
               type="button"
               onClick={() => handleDeployClick()}
-              className="px-7 py-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm transition cursor-pointer inline-flex items-center gap-2 shadow-lg"
+              className="px-6 py-3 rounded-full bg-white hover:bg-zinc-100 text-[#09090B] font-bold text-xs sm:text-sm transition cursor-pointer inline-flex items-center gap-2"
             >
               <span>Start 14-Day Free Trial</span>
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={handleOpenDemoModal}
-              className="px-6 py-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm transition cursor-pointer inline-flex items-center gap-2 shadow-md"
-            >
-              <Phone className="w-4 h-4" />
-              <span>Book a Team Demo</span>
-            </button>
-            <button
-              type="button"
               onClick={() => navigateTo('/app/pos', 'cashier')}
-              className="px-6 py-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 font-bold text-sm transition cursor-pointer inline-flex items-center gap-2"
+              className="px-6 py-3 rounded-full bg-zinc-900 hover:bg-zinc-800 text-white border border-zinc-800 font-semibold text-xs sm:text-sm transition cursor-pointer inline-flex items-center gap-2"
             >
-              <ShoppingCart className="w-4 h-4 text-emerald-400" />
-              <span>Test Cashier POS Workspace</span>
+              <ShoppingCart className="w-4 h-4 text-[#10B981]" />
+              <span>Open POS Register</span>
             </button>
           </div>
 
-          {/* Discreet Sub-Footer with Merchant Sign-In, Sales Agent Portal, and Team Portal (/admin/login) */}
-          <div className="pt-8 mt-8 border-t border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
-            <div>
-              © {new Date().getFullYear()} PaySyncOS Retail &amp; Hospitality Technologies. All rights reserved.
-            </div>
+          <div className="pt-8 mt-8 border-t border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-400">
+            <div>© {new Date().getFullYear()} MbiteOS Retail Technologies. All rights reserved.</div>
             <div className="flex flex-wrap items-center gap-4">
               <button
                 type="button"
                 onClick={() => navigateTo('/login')}
-                className="text-slate-400 hover:text-white transition cursor-pointer"
+                className="text-zinc-400 hover:text-white transition cursor-pointer"
               >
                 Merchant Sign In
               </button>
-              <span className="text-slate-700">•</span>
+              <span className="text-zinc-700">·</span>
               <button
                 type="button"
                 onClick={() => navigateTo('/app/agent/dashboard', 'agent_portal')}
-                className="text-slate-400 hover:text-white transition cursor-pointer"
+                className="text-zinc-400 hover:text-white transition cursor-pointer"
               >
                 Sales Partner Portal
               </button>
-              <span className="text-slate-700">•</span>
+              <span className="text-zinc-700">·</span>
               <button
                 type="button"
                 onClick={() => navigateTo('/admin/login')}
-                className="inline-flex items-center gap-1.5 text-slate-400 hover:text-amber-300 transition cursor-pointer font-mono text-[11px]"
-                title="PaySyncOS Internal Team & Super Admin Portal"
+                className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-white transition cursor-pointer font-mono text-[11px]"
               >
                 <Lock className="w-3 h-3" />
                 <span>Team Portal</span>
@@ -1168,27 +1292,34 @@ export const LandingPage: React.FC = () => {
 
       {/* MERCHANT & PARTNER SIGN-IN MODAL */}
       {signInModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="p-5 bg-[#0F172A] text-white flex items-center justify-between">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="MbiteOS Sign In"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090B]/60 backdrop-blur-[2px]"
+        >
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-5 bg-[#09090B] text-white flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-mono font-bold uppercase text-emerald-400">
-                  PaySyncOS Authentication
+                <span className="font-mono text-[10px] font-bold uppercase text-[#10B981]">
+                  MBITEOS AUTHENTICATION
                 </span>
-                <h3 className="text-base font-bold mt-0.5">Sign In to Your Store or Partner Account</h3>
+                <h3 className="text-base font-bold mt-0.5 tracking-tight">
+                  Sign In to Your Store Account
+                </h3>
               </div>
               <button
                 type="button"
+                aria-label="Close sign in dialog"
                 onClick={() => setSignInModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 rounded cursor-pointer"
+                className="text-zinc-400 hover:text-white p-1 rounded cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="p-6 space-y-4 text-xs">
-              {/* Merchant vs Field Sales Agent Switcher */}
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
                 <button
                   type="button"
                   onClick={() => {
@@ -1196,10 +1327,10 @@ export const LandingPage: React.FC = () => {
                     setSignInEmail('accounts@ekomegasupermarket.ng');
                     setSignInError(null);
                   }}
-                  className={`py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  className={`py-2 px-3 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                     signInTab === 'merchant'
-                      ? 'bg-[#0F172A] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-[#09090B] text-white'
+                      : 'text-zinc-600 hover:text-[#09090B]'
                   }`}
                 >
                   <Store className="w-3.5 h-3.5" />
@@ -1212,10 +1343,10 @@ export const LandingPage: React.FC = () => {
                     setSignInEmail('AGENT-LEKKI-04');
                     setSignInError(null);
                   }}
-                  className={`py-2 px-3 rounded-lg font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  className={`py-2 px-3 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                     signInTab === 'agent'
-                      ? 'bg-[#0F172A] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-[#09090B] text-white'
+                      : 'text-zinc-600 hover:text-[#09090B]'
                   }`}
                 >
                   <Briefcase className="w-3.5 h-3.5" />
@@ -1224,7 +1355,7 @@ export const LandingPage: React.FC = () => {
               </div>
 
               {signInError && (
-                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                <div className="p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-[#E11D48] font-semibold">
                   {signInError}
                 </div>
               )}
@@ -1254,7 +1385,7 @@ export const LandingPage: React.FC = () => {
                 className="space-y-3.5"
               >
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
+                  <label className="block font-semibold text-zinc-700 mb-1">
                     {signInTab === 'agent' ? 'Agent Email or Referral Code *' : 'Email Address *'}
                   </label>
                   <input
@@ -1262,82 +1393,71 @@ export const LandingPage: React.FC = () => {
                     required
                     value={signInEmail}
                     onChange={(e) => setSignInEmail(e.target.value)}
-                    placeholder={
-                      signInTab === 'agent'
-                        ? 'e.g. AGENT-LEKKI-04'
-                        : 'e.g. accounts@ekomegasupermarket.ng'
-                    }
-                    className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:ring-2 focus:ring-[#2563EB] focus:outline-none font-medium"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Password *</label>
+                  <label className="block font-semibold text-zinc-700 mb-1">Password *</label>
                   <input
                     type="password"
                     required
                     value={signInPassword}
                     onChange={(e) => setSignInPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:ring-2 focus:ring-[#2563EB] focus:outline-none"
                   />
                 </div>
 
                 {signInTab === 'merchant' && (
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">
-                      Open After Sign-In
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSignInDestination('dashboard')}
-                        className={`py-2 px-3 rounded-lg border font-bold transition cursor-pointer ${
-                          signInDestination === 'dashboard'
-                            ? 'bg-blue-50 border-blue-500 text-blue-900'
-                            : 'bg-[#F8FAFC] border-[#E2E8F0] text-slate-600'
-                        }`}
-                      >
-                        Branch Dashboard
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSignInDestination('pos')}
-                        className={`py-2 px-3 rounded-lg border font-bold transition cursor-pointer ${
-                          signInDestination === 'pos'
-                            ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
-                            : 'bg-[#F8FAFC] border-[#E2E8F0] text-slate-600'
-                        }`}
-                      >
-                        POS Counter
-                      </button>
-                    </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSignInDestination('dashboard')}
+                      className={`py-2 px-3 rounded-xl border font-semibold transition cursor-pointer ${
+                        signInDestination === 'dashboard'
+                          ? 'bg-[#2563EB]/[0.08] border-[#2563EB] text-[#2563EB]'
+                          : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600'
+                      }`}
+                    >
+                      Branch Dashboard
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSignInDestination('pos')}
+                      className={`py-2 px-3 rounded-xl border font-semibold transition cursor-pointer ${
+                        signInDestination === 'pos'
+                          ? 'bg-[#10B981]/[0.08] border-[#10B981] text-[#10B981]'
+                          : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600'
+                      }`}
+                    >
+                      POS Register
+                    </button>
                   </div>
                 )}
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition cursor-pointer flex items-center justify-center gap-1.5"
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 tactile-btn-shadow"
                 >
                   <span>
                     {signInTab === 'agent'
-                      ? 'Sign In to Personal Agent Portal'
+                      ? 'Sign In to Agent Portal'
                       : signInDestination === 'pos'
-                      ? 'Sign In & Open POS Counter'
+                      ? 'Sign In & Open POS Register'
                       : 'Sign In to Branch Dashboard'}
                   </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </form>
 
-              <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between text-[11px] text-slate-500">
+              <div className="pt-3 border-t border-[#E4E4E7] flex items-center justify-between text-[11px] text-zinc-500">
                 <button
                   type="button"
                   onClick={() => {
                     setSignInModalOpen(false);
                     navigateTo('/login');
                   }}
-                  className="font-bold text-blue-600 hover:text-blue-800 cursor-pointer"
+                  className="font-semibold text-[#2563EB] hover:underline cursor-pointer"
                 >
                   Open Full Sign-In Page →
                 </button>
@@ -1347,9 +1467,9 @@ export const LandingPage: React.FC = () => {
                     setSignInModalOpen(false);
                     navigateTo('/register');
                   }}
-                  className="font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                  className="font-semibold text-zinc-600 hover:text-[#09090B] cursor-pointer"
                 >
-                  Create Merchant Account
+                  Create Account
                 </button>
               </div>
             </div>
@@ -1359,19 +1479,25 @@ export const LandingPage: React.FC = () => {
 
       {/* LIVE TEAM DEMO BOOKING MODAL */}
       {demoModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="p-5 bg-[#0F172A] text-white flex items-center justify-between">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Book a Live MbiteOS Demo"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090B]/60 backdrop-blur-[2px]"
+        >
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-5 bg-[#09090B] text-white flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-mono font-bold uppercase text-emerald-400">
-                  Retail Success Engineering
+                <span className="font-mono text-[10px] font-bold uppercase text-[#10B981]">
+                  MBITEOS RETAIL SUCCESS
                 </span>
-                <h3 className="text-base font-bold mt-0.5">Book a Live Team Demo</h3>
+                <h3 className="text-base font-bold mt-0.5 tracking-tight">Book a Live Team Demo</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close demo booking modal"
                 onClick={() => setDemoModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 rounded cursor-pointer"
+                className="text-zinc-400 hover:text-white p-1 rounded cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1379,22 +1505,23 @@ export const LandingPage: React.FC = () => {
 
             {demoBookedSuccess ? (
               <div className="p-6 text-center space-y-4">
-                <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
+                <div className="w-12 h-12 rounded-full bg-[#10B981]/[0.1] border border-[#10B981]/30 text-[#10B981] flex items-center justify-center mx-auto">
                   <CheckCircle2 className="w-6 h-6" />
                 </div>
-                <h4 className="text-base font-bold text-slate-900">
-                  Demo Booked! Our retail success team will call you on WhatsApp within 2 hours
+                <h4 className="text-base font-bold text-[#09090B]">
+                  Demo Booked! Our team will reach out on WhatsApp within 2 hours.
                 </h4>
-                <p className="text-xs text-slate-600">
-                  We have notified our field onboarding specialists for <strong>{demoStoreName}</strong> ({demoBranchesCount} branch{demoBranchesCount === '1' ? '' : 'es'}) scheduled for <strong>{demoDateTime}</strong>.
+                <p className="text-xs text-zinc-600">
+                  Scheduled for <strong>{demoStoreName}</strong> ({demoBranchesCount} branch
+                  {demoBranchesCount === '1' ? '' : 'es'}) — <strong>{demoDateTime}</strong>.
                 </p>
                 <div className="pt-2 flex items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => setDemoModalOpen(false)}
-                    className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-slate-700 text-xs font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-xl border border-[#E4E4E7] text-zinc-700 text-xs font-semibold cursor-pointer"
                   >
-                    Close Window
+                    Close
                   </button>
                   <button
                     type="button"
@@ -1402,28 +1529,27 @@ export const LandingPage: React.FC = () => {
                       setDemoModalOpen(false);
                       navigateTo('/register');
                     }}
-                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer"
                   >
-                    Start 14-Day Free Trial Now →
+                    Start Free Trial →
                   </button>
                 </div>
               </div>
             ) : (
               <form onSubmit={handleSubmitDemoBooking} className="p-6 space-y-4 text-xs">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Your Full Name *</label>
+                  <label className="block font-semibold text-zinc-700 mb-1">Your Full Name *</label>
                   <input
                     type="text"
                     required
                     value={demoFullName}
                     onChange={(e) => setDemoFullName(e.target.value)}
                     placeholder="e.g. Chief Emeka Okafor"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:ring-2 focus:ring-[#2563EB] focus:outline-none"
                   />
                 </div>
-
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
+                  <label className="block font-semibold text-zinc-700 mb-1">
                     Business / Store Name *
                   </label>
                   <input
@@ -1432,14 +1558,13 @@ export const LandingPage: React.FC = () => {
                     value={demoStoreName}
                     onChange={(e) => setDemoStoreName(e.target.value)}
                     placeholder="e.g. MedPlus & Care Pharmacy"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:ring-2 focus:ring-[#2563EB] focus:outline-none"
                   />
                 </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
-                      Phone Number (WhatsApp) *
+                    <label className="block font-semibold text-zinc-700 mb-1">
+                      Phone (WhatsApp) *
                     </label>
                     <input
                       type="tel"
@@ -1447,18 +1572,15 @@ export const LandingPage: React.FC = () => {
                       value={demoPhone}
                       onChange={(e) => setDemoPhone(e.target.value)}
                       placeholder="0803 123 4567"
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:ring-2 focus:ring-[#2563EB] focus:outline-none font-mono"
                     />
                   </div>
-
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">
-                      Number of Branches *
-                    </label>
+                    <label className="block font-semibold text-zinc-700 mb-1">Branches *</label>
                     <select
                       value={demoBranchesCount}
                       onChange={(e) => setDemoBranchesCount(e.target.value as '1' | '2–5' | '6+')}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:ring-2 focus:ring-[#2563EB] focus:outline-none font-semibold"
                     >
                       <option value="1">1 Branch</option>
                       <option value="2–5">2–5 Branches</option>
@@ -1466,34 +1588,31 @@ export const LandingPage: React.FC = () => {
                     </select>
                   </div>
                 </div>
-
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Preferred Demo Date &amp; Time *
+                  <label className="block font-semibold text-zinc-700 mb-1">
+                    Preferred Date &amp; Time *
                   </label>
                   <input
                     type="text"
                     required
                     value={demoDateTime}
                     onChange={(e) => setDemoDateTime(e.target.value)}
-                    placeholder="e.g. Tomorrow at 11:00 AM WAT"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:ring-2 focus:ring-[#2563EB] focus:outline-none"
                   />
                 </div>
-
                 <div className="pt-2 flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setDemoModalOpen(false)}
-                    className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-slate-600 font-semibold cursor-pointer"
+                    className="px-4 py-2 rounded-xl border border-[#E4E4E7] text-zinc-600 font-semibold cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
+                    className="px-5 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold cursor-pointer tactile-btn-shadow"
                   >
-                    Confirm Live Demo Booking
+                    Confirm Demo Booking
                   </button>
                 </div>
               </form>

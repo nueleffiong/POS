@@ -1,13 +1,13 @@
 {
   "id": "/",
-  "name": "PaySyncOS — Retail & Hospitality OS",
-  "short_name": "PaySyncOS",
-  "description": "Offline-First Retail & Hospitality POS, Shift Bank Vault, Multi-Branch Inventory, Loyalty & AI Autopilot OS",
+  "name": "MbiteOS",
+  "short_name": "MbiteOS",
+  "description": "Offline-First Retail & Hospitality POS, Shift Bank Reconciliation, Live Inventory, Customers CRM & Mbite Storefront OS",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#F8FAFC",
-  "theme_color": "#0F172A",
+  "background_color": "#F7F7F5",
+  "theme_color": "#09090B",
   "orientation": "any",
   "icons": [
     {

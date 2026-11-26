@@ -90,7 +90,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
           <p className="text-slate-600 max-w-lg mx-auto mb-6 text-sm">
             Cashier account <span className="font-semibold text-slate-900">{currentUser.name}</span> does not have
             authorization to access Team Roles, Staff Assignment, or Shift Audit controls.
-            Under PaySync RBAC, floor staff are strictly restricted to POS checkout operations.
+            Under MbiteOS RBAC, floor staff are strictly restricted to POS checkout operations.
           </p>
           <div className="flex justify-center gap-3">
             <button
@@ -171,7 +171,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
     } else {
       addStaffMember({
         name: formName.trim(),
-        email: formEmail.trim() || `${formName.toLowerCase().replace(/\s+/g, '.')}@paysync.ng`,
+        email: formEmail.trim() || `${formName.toLowerCase().replace(/\s+/g, '.')}@mbiteos.com`,
         phone: formPhone.trim() || '0802-000-0000',
         branchId: formBranchId,
         role: formRole,
@@ -217,22 +217,22 @@ export const TeamRolesManagementScreen: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
       {/* 1. Header Banner */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white border border-[#E4E4E7] rounded-2xl p-6 spatial-card flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase bg-[#2563EB]/[0.08] text-[#2563EB] border border-[#2563EB]/25">
               <ShieldCheck className="w-3.5 h-3.5" />
-              Module 15: RBAC & Shift Management
+              RBAC &amp; STAFF PERMISSIONS
             </span>
-            <span className="text-xs text-slate-400">•</span>
-            <span className="text-xs text-slate-500 font-medium">
-              Role: <strong className="text-slate-900 uppercase">{currentUser?.role}</strong>
+            <span className="text-xs text-zinc-400">·</span>
+            <span className="text-xs text-zinc-500 font-medium">
+              Role: <strong className="text-[#09090B] uppercase font-mono">{currentUser?.role}</strong>
             </span>
           </div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-            Team Roles, RBAC & Shift Management
+          <h1 className="text-2xl font-extrabold text-[#09090B] tracking-tight">
+            Staff &amp; RBAC Role Management
           </h1>
-          <p className="text-sm text-slate-600 mt-1 max-w-2xl">
+          <p className="text-xs sm:text-sm text-zinc-600 mt-1 max-w-2xl">
             Enforce least-privilege security boundaries across Cashiers, Branch Managers, and Owners.
             Assign 4-digit supervisor override PINs and monitor live floor drawer float sessions.
           </p>
@@ -241,10 +241,11 @@ export const TeamRolesManagementScreen: React.FC = () => {
         <div className="flex items-center gap-3">
           <button
             type="button"
+            data-testid="team-enroll-staff-btn"
             onClick={handleOpenAddModal}
-            className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-xl shadow-sm transition hover:scale-[1.01] cursor-pointer"
+            className="flex items-center gap-2 px-4 py-2.5 bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold rounded-xl transition cursor-pointer tactile-btn-shadow"
           >
-            <UserPlus className="w-4 h-4" />
+            <UserPlus className="w-4 h-4 text-[#10B981]" />
             <span>Enroll Staff Member</span>
           </button>
         </div>
@@ -252,7 +253,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
 
       {/* 2. Key Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex items-center gap-4">
+        <div className="bg-white border border-[#E4E4E7] spatial-card rounded-2xl p-4 flex items-center gap-4">
           <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center shrink-0">
             <Users className="w-6 h-6" />
           </div>
@@ -726,25 +727,39 @@ export const TeamRolesManagementScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* 6. Enroll / Edit Staff Modal */}
+      {/* 6. Enroll / Edit Staff Right-Hand Slide-Over Drawer */}
       {isStaffModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
-              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-emerald-600" />
-                <span>{editingStaff ? 'Edit Staff Role & Privileges' : 'Enroll New Staff Member'}</span>
-              </h3>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingStaff ? 'Edit Staff Role and Privileges' : 'Enroll New Staff Member'}
+          data-testid="team-staff-drawer"
+          className="fixed inset-0 z-50 bg-[#09090B]/45 backdrop-blur-[2px] flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsStaffModalOpen(false);
+          }}
+        >
+          <aside className="bg-white w-full max-w-md h-full border-l border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between shrink-0">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  STAFF &amp; RBAC PERMISSIONS
+                </span>
+                <h3 className="text-base font-bold text-[#09090B] tracking-tight">
+                  {editingStaff ? 'Edit Staff Role & Privileges' : 'Enroll New Staff Member'}
+                </h3>
+              </div>
               <button
                 type="button"
+                aria-label="Close staff drawer"
                 onClick={() => setIsStaffModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-zinc-500 hover:text-[#09090B] p-1.5 rounded-lg border border-[#E4E4E7] cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleSaveStaff} className="space-y-4">
+            <form onSubmit={handleSaveStaff} className="p-6 flex-1 overflow-y-auto space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Full Legal Name *
@@ -780,7 +795,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
                     type="email"
                     value={formEmail}
                     onChange={(e) => setFormEmail(e.target.value)}
-                    placeholder="staff@paysync.ng"
+                    placeholder="staff@mbiteos.com"
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
                   />
                 </div>
@@ -893,23 +908,23 @@ export const TeamRolesManagementScreen: React.FC = () => {
                 </p>
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#E4E4E7]">
                 <button
                   type="button"
                   onClick={() => setIsStaffModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800 rounded-xl"
+                  className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:bg-[#F7F7F5] rounded-xl border border-[#E4E4E7] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-sm transition cursor-pointer"
+                  className="px-5 py-2 text-xs font-bold bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl transition cursor-pointer tactile-btn-shadow"
                 >
                   {editingStaff ? 'Save Changes' : 'Enroll Staff Member'}
                 </button>
               </div>
             </form>
-          </div>
+          </aside>
         </div>
       )}
 
@@ -1039,7 +1054,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
                         ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                         : discrepancyType === 'shortage'
                         ? 'bg-rose-50 border-rose-200 text-rose-800'
-                        : 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-[#2563EB]/[0.08] border-[#2563EB]/25 text-[#2563EB]'
                     }`}
                   >
                     <span>Variance:</span>

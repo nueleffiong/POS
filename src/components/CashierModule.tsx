@@ -12,6 +12,12 @@ import {
 } from '../utils/multiVerticalLogic';
 import { CheckoutModal } from './CheckoutModal';
 import { CameraBarcodeScannerModal } from './CameraBarcodeScannerModal';
+import { getStockBadgeState } from '../utils/mbiteOsBrand';
+import {
+  formatDeviceSerialLines,
+  validateDeviceUnitForSale,
+  validatePharmacyPrescription,
+} from '../utils/mbiteUpgradesLogic';
 import {
   Search,
   Barcode,
@@ -37,6 +43,8 @@ import {
   PauseCircle,
   Clock,
   Globe,
+  FileText,
+  Smartphone,
 } from 'lucide-react';
 import { calculateShiftDiscrepancy } from '../utils/rbacLogic';
 import { useUniversalScanner, playHardwareScannerBeep } from '../services/barcodeScannerEngine';
@@ -58,6 +66,8 @@ export const CashierModule: React.FC = () => {
     updateCartQuantity,
     removeFromCart,
     clearCart,
+    activePrescription,
+    setActivePrescription,
     isVatApplied,
     toggleVat,
     cartSubtotal,
@@ -146,7 +156,10 @@ export const CashierModule: React.FC = () => {
   const [customerPhoneSearch, setCustomerPhoneSearch] = useState<string>('');
   const [redeemLoyaltyPoints, setRedeemLoyaltyPoints] = useState<boolean>(false);
   const [giftCardCodeInput, setGiftCardCodeInput] = useState<string>('');
-  const [instantPaymentChannel, setInstantPaymentChannel] = useState<PaymentMethod>('moniepoint_pos');
+  const [segmentedPayment, setSegmentedPayment] = useState<
+    'cash' | 'bank_transfer' | 'moniepoint_pos' | 'split'
+  >('cash');
+  const [showCrmAndFxExtras, setShowCrmAndFxExtras] = useState<boolean>(false);
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -192,6 +205,38 @@ export const CashierModule: React.FC = () => {
     }
   }, [activeShiftSession]);
 
+  // Pharmacy Prescription (Rx) collapsible panel state
+  const [rxPanelOpen, setRxPanelOpen] = useState(false);
+  const [rxForm, setRxForm] = useState({
+    patientName: '',
+    rxReference: '',
+    prescribingDoctor: '',
+    dispensingPharmacist: activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon',
+    dosageInstructions: '',
+    attachedItemSkus: [] as string[],
+  });
+  const [rxError, setRxError] = useState<string | null>(null);
+  const [serialNumberExtraInput, setSerialNumberExtraInput] = useState('');
+
+  const handleSavePrescription = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = validatePharmacyPrescription({
+      ...rxForm,
+      dispensingPharmacist:
+        rxForm.dispensingPharmacist.trim() ||
+        activeShiftSession?.cashierName ||
+        currentUser?.name ||
+        'Dispensing Pharmacist',
+    });
+    if (!res.valid || !res.normalized) {
+      setRxError(res.error || 'Enter patient name and dosage instructions.');
+      return;
+    }
+    setActivePrescription(res.normalized);
+    setRxError(null);
+    setRxPanelOpen(false);
+  };
+
   const handleProductAddRequest = (prod: Product) => {
     if (isProductExpired(prod.expiryDate)) {
       playScannerBeep('error');
@@ -204,6 +249,7 @@ export const CashierModule: React.FC = () => {
     if (prod.requiresSerialTracking) {
       setSerialModalProduct(prod);
       setSerialInput('');
+      setSerialNumberExtraInput('');
       setSerialError(null);
       return;
     }
@@ -213,19 +259,53 @@ export const CashierModule: React.FC = () => {
   const handleConfirmSerialCapture = (e: React.FormEvent) => {
     e.preventDefault();
     if (!serialModalProduct) return;
-    const check = validateSerialOrImei(serialInput);
-    if (!check.valid) {
-      setSerialError(check.error || 'Valid 15-digit IMEI or Serial Number required.');
+
+    const alreadyInCartUnits = cart
+      .filter((i) => i.product.id === serialModalProduct.id)
+      .flatMap((i) =>
+        i.selectedDeviceUnits && i.selectedDeviceUnits.length > 0
+          ? i.selectedDeviceUnits
+          : i.serialOrImeiNumber
+          ? [{ imei: i.serialOrImeiNumber, serialNumber: i.serialOrImeiNumber }]
+          : []
+      );
+
+    const rawImei = serialInput.trim();
+    const rawSn = serialNumberExtraInput.trim();
+
+    const soldCheck = validateDeviceUnitForSale({
+      product: serialModalProduct,
+      imei: rawImei || undefined,
+      serialNumber: rawSn || (!/^\d{14,17}$/.test(rawImei) ? rawImei : undefined),
+      alreadyInCart: alreadyInCartUnits,
+    });
+    if (!soldCheck.valid) {
+      setSerialError(soldCheck.reason || 'Valid available IMEI or Serial Number required.');
       return;
     }
-    addToCart(serialModalProduct, 'single', check.normalized);
+
+    const combinedDisplay = [
+      rawImei && /^\d{14,17}$/.test(rawImei) ? rawImei : rawImei && rawSn ? rawImei : undefined,
+      rawSn || (rawImei && !/^\d{14,17}$/.test(rawImei) ? rawImei : undefined),
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const unitObj = {
+      unitId: soldCheck.matchedUnitId,
+      imei: /^\d{14,17}$/.test(rawImei) || (rawImei && rawSn) ? rawImei : undefined,
+      serialNumber: rawSn || (!/^\d{14,17}$/.test(rawImei) ? rawImei : undefined),
+    };
+
+    addToCart(serialModalProduct, 'single', combinedDisplay || rawImei, unitObj);
     playScannerBeep('success');
     setBarcodeFeedback(
-      `✓ Serial Bound: ${serialModalProduct.name} [IMEI/SN: ${check.normalized}]`
+      `✓ Serial Bound: ${serialModalProduct.name} [${combinedDisplay || rawImei}]`
     );
     setTimeout(() => setBarcodeFeedback(null), 3500);
     setSerialModalProduct(null);
     setSerialInput('');
+    setSerialNumberExtraInput('');
     setSerialError(null);
   };
 
@@ -397,90 +477,118 @@ export const CashierModule: React.FC = () => {
     },
   });
 
+  const handleCompletePosSale = async () => {
+    if (cart.length === 0) return;
+    if (!activeShiftSession || activeShiftSession.status !== 'active') {
+      setIsShiftInitModalOpen(true);
+      return;
+    }
+    if (segmentedPayment === 'split') {
+      setActivePaymentMethod('split');
+      return;
+    }
+    const completedOrder = await confirmInstantPosPayment({
+      paymentMethod: segmentedPayment,
+      redeemLoyaltyPoints,
+      giftCardCode: giftCardCodeInput,
+    });
+    if (completedOrder && printerConfig.autoPrintOnConfirm) {
+      await printOrderReceipt(completedOrder, {
+        storeName: 'MBITEOS RETAIL & HOSPITALITY',
+        branchName: activeBranch.name,
+        branchAddress: activeBranch.address,
+        triggerBrowserPrintFallback: false,
+      });
+    }
+    setRedeemLoyaltyPoints(false);
+    setGiftCardCodeInput('');
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-4 -mt-2 sm:-mt-1 space-y-3">
-      {/* POS Topbar Live Hardware Status Badges (/app/pos) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0A0F1D] text-white px-3 py-1.5 rounded-xl border border-slate-800 shadow-xs">
-        {/* Scanner Badge */}
-        <div className="flex flex-wrap items-center gap-1.5">
+    <div className="w-full min-h-[calc(100vh-56px)] flex flex-col bg-[#F7F7F5] text-[#09090B]">
+      {/* Compact Tactile Hardware & Active Shift Telemetry Ribbon */}
+      <div className="bg-white border-b border-[#E4E4E7] px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7]">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                activeShiftSession?.status === 'active' ? 'bg-[#10B981]' : 'bg-[#E11D48]'
+              }`}
+            />
+            <span className="font-mono text-[10px] font-bold uppercase text-[#09090B]">
+              {activeShiftSession?.status === 'active'
+                ? `SHIFT ACTIVE · ${activeShiftSession.cashierName}`
+                : 'TILL LOCKED'}
+            </span>
+          </div>
+
+          <span className="hidden xl:inline-flex items-center gap-1.5 font-mono text-[10px] text-zinc-500 px-2.5 py-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7]">
+            <span>VAULT:</span>
+            <strong className="text-[#09090B]">
+              {activeShiftSession?.assignedBankName || registeredBankAccounts[0]?.bankName || 'Moniepoint MFB'} ·{' '}
+              {activeShiftSession?.assignedBankAccountNumber ||
+                registeredBankAccounts[0]?.accountNumber ||
+                '8093829104'}
+            </strong>
+          </span>
+
           <button
             type="button"
             onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 text-xs font-bold hover:bg-emerald-900 transition cursor-pointer"
-            title="Configure Universal Barcode Scanner (HID / WebSerial / Camera)"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#10B981]/[0.08] border border-[#10B981]/25 text-[#10B981] font-mono text-[10px] font-bold uppercase hover:bg-[#10B981]/15 transition cursor-pointer"
           >
-            <Barcode className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Scanner: Ready (USB/HID + Camera)</span>
+            <Barcode className="w-3 h-3" />
+            <span>SCANNER READY</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
+            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600 hover:text-[#09090B] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
+          >
+            <Printer className="w-3 h-3 text-[#2563EB]" />
+            <span>{printerConfig.paperWidth} THERMAL</span>
           </button>
 
           {universalLastScan && (
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] text-slate-300">
-              <span className="text-slate-400">Last Scan:</span>
-              <strong className="text-emerald-400">{universalLastScan.code}</strong>
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                {universalLastScan.symbology}
-              </span>
+            <span className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10px] text-zinc-600">
+              LAST: <strong className="text-[#09090B]">{universalLastScan.code}</strong>
             </span>
           )}
         </div>
 
-        {/* Printer Badge, Network & Sync Status Pill + Active Queue (X) + 1-Click Reconnect / Kick Drawer Action */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* High-Visibility POS Top-Bar Live Queue Indicator */}
+          {/* Held Carts Queue Button */}
           <button
             type="button"
             onClick={() => setIsQueueDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-mono font-extrabold transition cursor-pointer shadow-xs"
-            title="View and recall held customer carts in the POS Multi-Customer Queue"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#2563EB]/[0.08] hover:bg-[#2563EB]/15 border border-[#2563EB]/25 text-[#2563EB] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
           >
-            <Clock className="w-3.5 h-3.5 text-slate-950 shrink-0" />
-            <span>Active Queue ({parkedOrders.length})</span>
+            <Clock className="w-3 h-3" />
+            <span>HELD QUEUE ({parkedOrders.length})</span>
           </button>
 
-          {/* POS Topbar Network & Sync Status Pill */}
+          {/* Local Offline Vault Button */}
           <button
             type="button"
             onClick={() => setIsOutboxDrawerOpen(true)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono font-bold transition cursor-pointer ${
-              vaultHealth.syncingProgress
-                ? 'bg-blue-950/90 border-blue-500/50 text-blue-300 hover:bg-blue-900'
-                : isOffline
-                ? 'bg-amber-950/90 border-amber-500/50 text-amber-300 hover:bg-amber-900'
-                : 'bg-emerald-950/90 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900'
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-mono text-[10px] font-bold uppercase transition cursor-pointer ${
+              isOffline || vaultHealth.pendingOutboxCount > 0
+                ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/30 text-[#E11D48]'
+                : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
             }`}
-            title="Inspect IndexedDB Local Vault & Offline Outbox Queue"
           >
-            {vaultHealth.syncingProgress ? (
-              <span>
-                ↻ Syncing Outbox ({vaultHealth.syncingProgress.current}/
-                {vaultHealth.syncingProgress.total})...
-              </span>
-            ) : isOffline ? (
-              <span>
-                ⚡ Offline Mode (Local Vault Active) · {vaultHealth.pendingOutboxCount} Sales Queued (
-                {formatNaira(vaultHealth.pendingOutboxTotalNaira)})
-              </span>
-            ) : (
-              <span>
-                ● Cloud Connected · {vaultHealth.pendingOutboxCount} Queued
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-950/90 border border-blue-500/40 text-blue-300 text-xs font-bold hover:bg-blue-900 transition cursor-pointer"
-            title="Open Thermal Printer Setup & ESC/POS Diagnostics"
-          >
-            <Printer className="w-3.5 h-3.5 text-blue-400" />
+            <Wifi className="w-3 h-3" />
             <span>
-              {printerConfig.connectionMode === 'system_print'
-                ? `Fallback: System Print (${printerConfig.paperWidth})`
-                : `Printer: Connected (${printerConfig.paperWidth} USB / BT)`}
+              {vaultHealth.pendingOutboxCount > 0
+                ? `OUTBOX (${vaultHealth.pendingOutboxCount})`
+                : isOffline
+                ? 'LOCAL VAULT'
+                : 'VAULT SYNCED'}
             </span>
           </button>
 
+          {/* Kick Cash Drawer */}
           <button
             type="button"
             onClick={async () => {
@@ -488,85 +596,14 @@ export const CashierModule: React.FC = () => {
               setBarcodeFeedback(`✓ ${res.message}`);
               setTimeout(() => setBarcodeFeedback(null), 3500);
             }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-mono font-bold transition cursor-pointer"
-            title="Send RJ11 Cash Drawer Kick Pulse (0x1B, 0x70, 0x00, 0x19, 0xFA)"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 font-mono text-[10px] font-bold uppercase transition cursor-pointer"
+            title="Send RJ11 Cash Drawer Kick Pulse"
           >
-            <Zap className="w-3.5 h-3.5 text-amber-400" />
-            <span>Reconnect / Kick Drawer</span>
+            <Zap className="w-3 h-3 text-[#2563EB]" />
+            <span>KICK DRAWER</span>
           </button>
-        </div>
-      </div>
 
-      {/* Top Banner / Cashier Status */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold">
-            01
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold text-slate-900">
-                {activeShiftSession?.terminalIdentifier || 'Moniepoint Terminal #1'}
-              </h2>
-              <span className="text-[10px] font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
-                {BUSINESS_VERTICAL_CONFIGS[businessVertical].label} Mode
-              </span>
-              <span className="text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full flex items-center gap-1">
-                <span>📍</span>
-                <span>
-                  {activeBranchId === 'all'
-                    ? 'Consolidated All Branches'
-                    : `${activeBranch.name} (Mgr: ${activeBranch.managerName || 'Assigned'})`}
-                </span>
-              </span>
-
-              {activeShiftSession && activeShiftSession.status === 'active' ? (
-                <span className="text-[10px] font-semibold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full flex items-center gap-1.5 border border-emerald-300">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>
-                    Active Shift: {activeShiftSession.cashierName} (Float:{' '}
-                    {formatAmount(activeShiftSession.startingFloat)})
-                  </span>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsShiftInitModalOpen(true)}
-                  className="text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 cursor-pointer hover:bg-amber-200 transition animate-pulse"
-                >
-                  <Lock className="w-3 h-3 text-amber-700" />
-                  <span>Till Locked: Initialize Starting Float</span>
-                </button>
-              )}
-            </div>
-            <p className="text-xs text-slate-500 font-mono">
-              Shift Bank Vault:{' '}
-              <strong className="text-slate-900">
-                {activeShiftSession?.assignedBankName || registeredBankAccounts[0]?.bankName || 'Moniepoint MFB'} •{' '}
-                {activeShiftSession?.assignedBankAccountNumber ||
-                  registeredBankAccounts[0]?.accountNumber ||
-                  '8093829104'}
-              </strong>{' '}
-              ({activeShiftSession?.assignedBankAccountName || 'EKO MEGA SUPERMARKET LTD'})
-              {activeShiftSession && (
-                <span className="ml-2 font-medium text-slate-700 font-sans">
-                  • Shift Cash:{' '}
-                  <strong className="text-emerald-600 font-mono">
-                    +{formatAmount(activeShiftSession.totalCashSales)}
-                  </strong>{' '}
-                  | Expected in Drawer:{' '}
-                  <strong className="text-slate-900 font-mono">
-                    {formatAmount(activeShiftSession.startingFloat + activeShiftSession.totalCashSales)}
-                  </strong>
-                </span>
-              )}
-            </p>
-          </div>
-        </div>
-
-        {/* Quick Action buttons */}
-        <div className="flex items-center gap-2">
-          {/* Shift Float & Drawer Reconciliation Actions */}
+          {/* Shift Open/Close Action */}
           {activeShiftSession && activeShiftSession.status === 'active' ? (
             <button
               type="button"
@@ -576,229 +613,179 @@ export const CashierModule: React.FC = () => {
                 setCloseNotes('');
                 setIsCloseShiftModalOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer bg-slate-900 hover:bg-slate-800 text-white shadow-xs"
-              title="Close drawer and reconcile counted cash"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-[11px] font-semibold transition cursor-pointer"
             >
-              <Coins className="w-3.5 h-3.5 text-emerald-400" />
-              <span>End Shift & Close Drawer</span>
+              <Coins className="w-3 h-3 text-[#10B981]" />
+              <span>End Shift</span>
             </button>
           ) : (
             <button
               type="button"
               onClick={() => setIsShiftInitModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#2563EB] hover:bg-blue-700 text-white text-[11px] font-semibold transition cursor-pointer"
             >
-              <Coins className="w-3.5 h-3.5" />
-              <span>Initialize Shift Float</span>
+              <Lock className="w-3 h-3" />
+              <span>Open Shift Float</span>
             </button>
           )}
+        </div>
+      </div>
 
-          {/* Continuous Scan Mode Toggle */}
+      {/* Mobile Pane Toggle (< lg) */}
+      <div className="lg:hidden px-4 pt-3">
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-white rounded-full border border-[#E4E4E7]">
           <button
             type="button"
-            onClick={() => {
-              const nextMode = !continuousScanMode;
-              setContinuousScanMode(nextMode);
-              if (nextMode) {
-                setContinuousScanCount(0);
-              }
-            }}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer border ${
-              continuousScanMode
-                ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-sm animate-pulse'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-300'
+            onClick={() => setMobilePosPane('catalog')}
+            className={`py-2 px-3 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              mobilePosPane === 'catalog'
+                ? 'bg-[#09090B] text-white'
+                : 'text-zinc-600 hover:text-[#09090B]'
             }`}
-            title="Keep scanner active in a continuous loop to scan 20+ items back-to-back"
           >
-            <Zap className={`w-3.5 h-3.5 ${continuousScanMode ? 'text-white' : 'text-amber-500'}`} />
-            <span>Continuous Scan Mode ⚡</span>
-            {continuousScanMode && continuousScanCount > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 bg-white text-amber-700 text-[10px] font-black rounded-full">
-                {continuousScanCount}
-              </span>
-            )}
+            <Package className="w-3.5 h-3.5" />
+            <span>Catalog ({filteredProducts.length})</span>
           </button>
-
-          {/* Cashier Log Out Button */}
           <button
             type="button"
-            onClick={() => {
-              if (activeShiftSession && activeShiftSession.status === 'active') {
-                setIsLogoutPromptOpen(true);
-              } else {
-                logout();
-              }
-            }}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 hover:border-rose-300 shadow-2xs"
-            title="Log out of cashier session"
+            onClick={() => setMobilePosPane('cart')}
+            className={`py-2 px-3 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              mobilePosPane === 'cart'
+                ? 'bg-[#2563EB] text-white'
+                : 'text-zinc-600 hover:text-[#09090B]'
+            }`}
           >
-            <LogOut className="w-3.5 h-3.5 text-rose-600" />
-            <span className="hidden sm:inline">Sign Out</span>
+            <ShoppingCart className="w-3.5 h-3.5" />
+            <span>
+              Cart ({cart.reduce((s, i) => s + i.quantity, 0)}) · {formatAmount(cartTotal)}
+            </span>
           </button>
         </div>
       </div>
 
-      {/* Mobile & Tablet Fast Toggle Bar: Catalog vs Active Cart (< lg) */}
-      <div className="lg:hidden mb-4 grid grid-cols-2 gap-2 bg-white p-1.5 rounded-xl border border-[#E2E8F0] shadow-xs">
-        <button
-          type="button"
-          onClick={() => setMobilePosPane('catalog')}
-          className={`py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
-            mobilePosPane === 'catalog'
-              ? 'bg-[#0F172A] text-white shadow-xs'
-              : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+      {/* TACTILE SPATIAL 65% / 35% SPLIT CANVAS */}
+      <div
+        data-testid="pos-split-canvas"
+        className="flex-1 grid grid-cols-1 lg:grid-cols-[13fr_7fr] min-h-0"
+      >
+        {/* LEFT PANE (65% -> 13fr): Warm Stone Catalog Grid */}
+        <section
+          aria-label="POS Product Catalog"
+          className={`p-4 sm:p-6 space-y-4 min-w-0 ${
+            mobilePosPane === 'cart' ? 'hidden lg:block' : 'block'
           }`}
         >
-          <Package className="w-4 h-4 text-emerald-400" />
-          <span>Product Catalog ({filteredProducts.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobilePosPane('cart')}
-          className={`py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
-            mobilePosPane === 'cart'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          <ShoppingCart className="w-4 h-4" />
-          <span>
-            Cart ({cart.reduce((s, i) => s + i.quantity, 0)}) • {formatAmount(cartTotal)}
-          </span>
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Product Catalog & Barcode Scanner (7 cols) */}
-        <div className={`lg:col-span-7 space-y-4 ${mobilePosPane === 'cart' ? 'hidden lg:block' : 'block'}`}>
-          {/* Barcode & Search Controls */}
-          <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
-            {/* Multi-Vertical Store Mode Switcher Bar */}
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 overflow-x-auto">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-1 shrink-0">
-                  Store Vertical:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPosVerticalFilter('all');
-                    setSelectedCategory('All');
-                  }}
-                  className={`px-2.5 py-1 rounded text-[11px] font-bold transition cursor-pointer shrink-0 ${
-                    posVerticalFilter === 'all'
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  All Store SKUs
-                </button>
-                {(Object.keys(BUSINESS_VERTICAL_CONFIGS) as BusinessVerticalType[]).map((vKey) => {
-                  const cfg = BUSINESS_VERTICAL_CONFIGS[vKey];
-                  const isSelected = posVerticalFilter === vKey;
-                  return (
-                    <button
-                      key={vKey}
-                      type="button"
-                      onClick={() => {
-                        setPosVerticalFilter(vKey);
-                        setBusinessVertical(vKey);
-                        setSelectedCategory('All');
-                      }}
-                      className={`px-2.5 py-1 rounded text-[11px] font-bold transition cursor-pointer shrink-0 ${
-                        isSelected
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                    >
-                      {cfg.label}
-                    </button>
-                  );
-                })}
+          {/* Sticky Barcode Scanner & Instant Search Pill + Category Pills */}
+          <div className="sticky top-[68px] z-20 bg-[#F7F7F5]/95 backdrop-blur-md pb-2 space-y-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              {/* Combined Instant Search Input */}
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search catalog by name, SKU, brand, or variant..."
+                  className="w-full pl-10 pr-4 py-2.5 rounded-full bg-white border border-[#E4E4E7] text-xs font-medium text-[#09090B] placeholder:text-zinc-400 focus:border-[#09090B] focus:outline-none shadow-2xs"
+                />
               </div>
-            </div>
 
-            {/* Barcode Scanner Input */}
-            <form onSubmit={handleBarcodeSubmit} className="relative">
-              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                <div className="relative flex-1 min-w-[200px]">
-                  <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    ref={barcodeInputRef}
-                    type="text"
-                    value={barcodeInput}
-                    onChange={(e) => setBarcodeInput(e.target.value)}
-                    placeholder="Scan barcode with laser or type SKU (e.g. 6151234567890 or PHM-AUG-625)..."
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
-                  />
-                </div>
+              {/* Barcode Laser / Camera Pill */}
+              <form
+                onSubmit={handleBarcodeSubmit}
+                className="flex items-center gap-1.5 bg-white border border-[#E4E4E7] rounded-full p-1 pl-3 shadow-2xs"
+              >
+                <Barcode className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <input
+                  ref={barcodeInputRef}
+                  type="text"
+                  value={barcodeInput}
+                  onChange={(e) => setBarcodeInput(e.target.value)}
+                  placeholder="Scan barcode (F2)..."
+                  className="w-32 sm:w-40 bg-transparent text-xs font-mono text-[#09090B] placeholder:text-zinc-400 focus:outline-none"
+                />
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg cursor-pointer transition shadow-xs"
+                  className="px-3 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-[11px] font-semibold cursor-pointer"
                 >
                   Scan
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsCameraScannerOpen(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg cursor-pointer transition shadow-xs whitespace-nowrap"
-                  title="Scan barcode using smartphone or tablet camera"
+                  aria-label="Scan barcode using camera"
+                  className="w-7 h-7 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer"
+                  title="Camera Barcode Scanner"
                 >
                   <Camera className="w-3.5 h-3.5" />
-                  <span>Scan Barcode via Camera</span>
                 </button>
-              </div>
-              {barcodeFeedback && (
-                <div
-                  className={`mt-2 text-xs font-semibold px-3 py-1.5 rounded-lg flex items-center justify-between ${
-                    barcodeFeedback.startsWith('✓')
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-rose-50 text-rose-700 border border-rose-200'
-                  }`}
-                >
-                  <span>{barcodeFeedback}</span>
-                  <span className="text-[10px] text-slate-400 font-mono">Audio Beep 🔔</span>
-                </div>
-              )}
-            </form>
+              </form>
+            </div>
 
-            {/* Keyword Search & Category Filter Pills */}
-            <div className="space-y-2">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter items by product name, brand, dosage, size, or packing..."
-                  className="w-full pl-9 pr-3 py-1.5 border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
-                />
+            {barcodeFeedback && (
+              <div
+                className={`text-xs font-mono font-semibold px-3.5 py-2 rounded-xl border flex items-center justify-between ${
+                  barcodeFeedback.startsWith('✓')
+                    ? 'bg-[#10B981]/[0.08] text-[#10B981] border-[#10B981]/30'
+                    : 'bg-[#E11D48]/[0.08] text-[#E11D48] border-[#E11D48]/30'
+                }`}
+              >
+                <span>{barcodeFeedback}</span>
+                <span className="text-[10px] opacity-75">SCANNER</span>
               </div>
+            )}
 
-              {/* Category Pills */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none text-xs">
-                {categories.map((cat) => (
+            {/* Horizontal Category Pills + Compact Vertical Filter */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+              {categories.map((cat) => {
+                const isActive = selectedCategory === cat;
+                return (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setSelectedCategory(cat)}
-                    className={`px-2.5 py-1 rounded-md whitespace-nowrap transition cursor-pointer text-xs font-medium ${
-                      selectedCategory === cat
-                        ? 'bg-blue-600 text-white font-semibold'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition cursor-pointer ${
+                      isActive
+                        ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                        : 'bg-white text-zinc-600 border-[#E4E4E7] hover:text-[#09090B] hover:border-zinc-300'
                     }`}
                   >
                     {cat}
                   </button>
+                );
+              })}
+
+              <span className="h-4 w-px bg-[#E4E4E7] mx-1 shrink-0" />
+
+              <select
+                aria-label="Filter by retail vertical"
+                value={posVerticalFilter}
+                onChange={(e) => {
+                  const val = e.target.value as BusinessVerticalType | 'all';
+                  setPosVerticalFilter(val);
+                  if (val !== 'all') setBusinessVertical(val);
+                  setSelectedCategory('All');
+                }}
+                className="px-3 py-1.5 rounded-full bg-white border border-[#E4E4E7] text-[11px] font-mono font-semibold text-zinc-700 focus:outline-none cursor-pointer shrink-0"
+              >
+                <option value="all">ALL VERTICALS</option>
+                {(Object.keys(BUSINESS_VERTICAL_CONFIGS) as BusinessVerticalType[]).map((vKey) => (
+                  <option key={vKey} value={vKey}>
+                    {BUSINESS_VERTICAL_CONFIGS[vKey].label.toUpperCase()}
+                  </option>
                 ))}
-              </div>
+              </select>
             </div>
           </div>
 
-          {/* Product Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {/* Pure-White Tactile Product Tiles Grid */}
+          <div
+            data-testid="pos-product-grid"
+            className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3"
+          >
             {filteredProducts.map((prod) => {
-              const isLowStock = prod.stock <= prod.reorderLevel;
+              const stockState = getStockBadgeState(prod.stock, prod.reorderLevel);
               const isOutOfStock = prod.stock === 0;
               const isExpired = isProductExpired(prod.expiryDate);
               const isNearExp = isProductNearExpiry(prod.expiryDate, 60);
@@ -806,88 +793,79 @@ export const CashierModule: React.FC = () => {
               return (
                 <div
                   key={prod.id}
-                  className={`bg-white rounded-xl p-3.5 border transition-all flex flex-col justify-between ${
+                  className={`bg-white rounded-2xl p-3.5 border transition-all flex flex-col justify-between gap-3 spatial-card ${
                     isExpired
-                      ? 'border-rose-300 bg-rose-50/30'
+                      ? 'border-[#E11D48]/40 bg-[#E11D48]/[0.02]'
                       : isOutOfStock
-                        ? 'border-slate-200 opacity-60'
-                        : 'border-slate-200 hover:border-blue-400 hover:shadow-sm'
+                      ? 'border-[#E4E4E7] opacity-60'
+                      : 'border-[#E4E4E7] hover:border-[#09090B]/40'
                   }`}
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-1 mb-1">
-                      <span className="text-[10px] font-mono text-slate-400 uppercase">{prod.sku}</span>
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="font-mono text-[10px] font-semibold text-zinc-400 uppercase truncate">
+                        {prod.sku}
+                      </span>
                       {isExpired ? (
-                        <span className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-rose-600 text-white uppercase">
-                          EXPIRED - LOCKED
+                        <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E11D48] text-white uppercase shrink-0">
+                          EXPIRED
                         </span>
                       ) : (
                         <span
-                          className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
-                            isOutOfStock
-                              ? 'bg-rose-100 text-rose-700'
-                              : isLowStock
-                                ? 'bg-amber-100 text-amber-700'
-                                : 'bg-slate-100 text-slate-600'
+                          className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded uppercase shrink-0 ${
+                            stockState.tone === 'crimson'
+                              ? 'bg-[#E11D48]/[0.08] text-[#E11D48] border border-[#E11D48]/25'
+                              : 'bg-[#F7F7F5] text-zinc-600 border border-[#E4E4E7]'
                           }`}
                         >
-                          {isOutOfStock ? 'OUT' : `${prod.stock} in stock`}
+                          {stockState.label}
                         </span>
                       )}
                     </div>
 
-                    <h4 className="text-xs font-bold text-slate-900 line-clamp-2 leading-snug">{prod.name}</h4>
-                    <div className="flex flex-wrap items-center gap-1 mt-1">
-                      <span className="text-[10px] text-slate-500">{prod.category}</span>
-                      {prod.brand && (
-                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
-                          {prod.brand}
-                        </span>
-                      )}
+                    <h3 className="text-[13px] font-bold text-[#09090B] tracking-tight line-clamp-2 leading-snug">
+                      {prod.name}
+                    </h3>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[10px] text-zinc-500">{prod.category}</span>
                       {prod.requiresSerialTracking && (
-                        <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
-                          IMEI / SERIAL
+                        <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#2563EB]/[0.08] text-[#2563EB] border border-[#2563EB]/20">
+                          IMEI
                         </span>
                       )}
                       {isNearExp && !isExpired && (
-                        <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300">
-                          EXP: {getDaysUntilExpiry(prod.expiryDate)}d
+                        <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E11D48]/[0.08] text-[#E11D48] border border-[#E11D48]/20">
+                          EXP {getDaysUntilExpiry(prod.expiryDate)}D
                         </span>
                       )}
                     </div>
+
                     {prod.variantMeta && (
-                      <div className="mt-1 text-[10px] font-mono text-blue-700 bg-blue-50/80 border border-blue-100 px-1.5 py-0.5 rounded truncate">
+                      <div className="font-mono text-[10px] text-zinc-500 bg-[#F7F7F5] border border-[#E4E4E7] px-2 py-0.5 rounded-md truncate">
                         {prod.variantMeta}
                       </div>
                     )}
                   </div>
 
-                  <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
-                    <span className="text-sm font-black text-slate-900 font-mono tabular-nums">
+                  <div className="pt-2.5 border-t border-[#E4E4E7] flex items-center justify-between gap-2">
+                    <span className="font-mono text-sm font-extrabold text-[#09090B] tabular-nums">
                       {formatAmount(prod.price)}
                     </span>
-
                     {isExpired ? (
-                      <button
-                        type="button"
-                        disabled
-                        className="px-2 py-1 bg-rose-100 text-rose-700 border border-rose-300 text-[10px] font-mono font-extrabold rounded-md cursor-not-allowed"
-                      >
+                      <span className="font-mono text-[10px] font-bold text-[#E11D48] uppercase">
                         LOCKED
-                      </button>
+                      </span>
                     ) : (
                       <button
                         type="button"
                         disabled={isOutOfStock}
                         onClick={() => handleProductAddRequest(prod)}
-                        className={`px-2.5 py-1 disabled:bg-slate-200 text-white disabled:text-slate-400 text-xs font-bold rounded-md transition flex items-center gap-1 cursor-pointer ${
-                          prod.requiresSerialTracking
-                            ? 'bg-indigo-600 hover:bg-indigo-700'
-                            : 'bg-blue-600 hover:bg-blue-700'
-                        }`}
+                        aria-label={`Add ${prod.name} to cart`}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{prod.requiresSerialTracking ? 'IMEI / Add' : 'Add'}</span>
+                        <Plus className="w-3 h-3" />
+                        <span>{prod.requiresSerialTracking ? 'IMEI' : 'Add'}</span>
                       </button>
                     )}
                   </div>
@@ -895,50 +873,55 @@ export const CashierModule: React.FC = () => {
               );
             })}
           </div>
-        </div>
+        </section>
 
-        {/* Right Column: Active Cart & Checkout Shield (5 cols, sticky on lg) */}
-        <div className={`lg:col-span-5 space-y-4 lg:sticky lg:top-32 ${mobilePosPane === 'catalog' ? 'hidden lg:block' : 'block'}`}>
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-            {/* Cart Header */}
-            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <ShoppingCart className="w-4 h-4 text-blue-400 shrink-0" />
-                <span className="font-bold text-xs uppercase tracking-wider truncate">Active POS Cart</span>
-                <span className="bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full tabular-nums shrink-0">
-                  {cart.reduce((s, i) => s + i.quantity, 0)}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsQueueDrawerOpen(true)}
-                  className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-[11px] font-mono font-bold flex items-center gap-1 transition cursor-pointer"
-                  title="Open Parked Orders Queue Drawer"
-                >
-                  <Clock className="w-3 h-3 text-amber-400" />
-                  <span>Queue ({parkedOrders.length})</span>
-                </button>
-                {cart.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClearCartRequest}
-                    className="text-slate-400 hover:text-rose-400 text-xs flex items-center gap-1 transition px-2 py-0.5 rounded hover:bg-rose-950/50 cursor-pointer"
-                    title="Requires Supervisor 4-digit PIN authorization"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Void Cart (PIN)</span>
-                  </button>
-                )}
-              </div>
+        {/* RIGHT PANE (35% -> 7fr): Fixed Pure-White Checkout Sheet */}
+        <aside
+          aria-label="POS Checkout Pane"
+          data-testid="pos-checkout-pane"
+          className={`bg-white lg:border-l border-[#E4E4E7] flex flex-col lg:sticky lg:top-[56px] lg:h-[calc(100vh-56px)] min-w-0 ${
+            mobilePosPane === 'catalog' ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
+          {/* Checkout Pane Header */}
+          <div className="px-5 py-3.5 border-b border-[#E4E4E7] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-sm font-bold tracking-tight text-[#09090B]">Current Sale</h2>
+              <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] tabular-nums">
+                {cart.reduce((s, i) => s + i.quantity, 0)} ITEMS
+              </span>
             </div>
 
-            {/* Multi-Industry Order Type Mode Switcher (Retail | Dine-In | Takeaway) */}
-            <div className="px-4 py-2 bg-slate-100 border-b border-[#E2E8F0] flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Order Mode:
-              </span>
-              <div className="grid grid-cols-3 gap-1.5 flex-1 max-w-xs">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={cart.length === 0}
+                onClick={() => setIsParkOrderModalOpen(true)}
+                className="px-2.5 py-1 rounded-lg bg-[#F7F7F5] hover:bg-zinc-200/70 disabled:opacity-40 border border-[#E4E4E7] text-[#09090B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                title="Hold / Park Cart"
+              >
+                <PauseCircle className="w-3 h-3 text-[#2563EB]" />
+                <span>Hold</span>
+              </button>
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearCartRequest}
+                  className="px-2.5 py-1 rounded-lg bg-[#E11D48]/[0.06] hover:bg-[#E11D48]/15 border border-[#E11D48]/25 text-[#E11D48] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  title="Void active cart (Supervisor PIN)"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Void</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Order Mode + CRM Customer Attachment Pill */}
+          <div className="px-5 py-2.5 border-b border-[#E4E4E7] bg-[#F7F7F5]/60 space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              {/* Order Type Segmented Control */}
+              <div className="inline-flex p-0.5 rounded-lg bg-white border border-[#E4E4E7]">
                 {(
                   [
                     { id: 'retail', label: 'Retail' },
@@ -950,203 +933,85 @@ export const CashierModule: React.FC = () => {
                     key={mode.id}
                     type="button"
                     onClick={() => setActiveOrderType(mode.id)}
-                    className={`py-1 px-2 rounded text-[11px] font-bold transition cursor-pointer border ${
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
                       activeOrderType === mode.id
-                        ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-                        : 'bg-white text-slate-600 border-[#E2E8F0] hover:bg-slate-50'
+                        ? 'bg-[#09090B] text-white'
+                        : 'text-zinc-600 hover:text-[#09090B]'
                     }`}
                   >
                     {mode.label}
                   </button>
                 ))}
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowCrmAndFxExtras((v) => !v)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                  selectedPosCustomer || showCrmAndFxExtras
+                    ? 'bg-[#2563EB]/[0.08] border-[#2563EB]/30 text-[#2563EB]'
+                    : 'bg-white border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
+                }`}
+              >
+                {selectedPosCustomer ? `CRM: ${selectedPosCustomer.fullName}` : '+ Customer / FX'}
+              </button>
             </div>
 
-            {/* Cart Items List */}
-            <div className="p-4 max-h-[300px] sm:max-h-[340px] overflow-y-auto space-y-2.5">
-              {cart.length === 0 ? (
-                <div className="py-10 text-center space-y-2">
-                  <div className="w-12 h-12 bg-slate-100 text-slate-400 rounded-full flex items-center justify-center mx-auto">
-                    <ShoppingCart className="w-6 h-6" />
-                  </div>
-                  <p className="text-xs font-bold text-slate-700">Cart is Empty</p>
-                  <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                    Scan a product barcode or click on an item from the catalog on the left.
-                  </p>
-                </div>
-              ) : (
-                cart.map((item, idx) => (
-                  <div
-                    key={`${item.product.id}-${item.unitType || 'single'}-${item.serialOrImeiNumber || idx}`}
-                    className="p-3 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between gap-3 text-xs"
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="font-bold text-slate-900 truncate">{item.product.name}</div>
-                      <div className="text-[11px] text-slate-500 tabular-nums">
-                        {formatAmount(item.product.price)} x {item.quantity}
-                      </div>
-                      {item.serialOrImeiNumber && (
-                        <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 text-emerald-300 font-mono font-bold text-[10px]">
-                          <QrCode className="w-3 h-3" />
-                          <span>IMEI/SN: {item.serialOrImeiNumber}</span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Quantity Selector */}
-                    <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-md p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (item.quantity === 1) {
-                            handleRemoveItemRequest(item.product, 1);
-                          } else {
-                            updateCartQuantity(item.product.id, -1);
-                          }
-                        }}
-                        className="w-6 h-6 flex items-center justify-center hover:bg-slate-100 text-slate-600 rounded cursor-pointer"
-                        title={item.quantity === 1 ? 'Requires supervisor PIN to remove' : 'Reduce quantity'}
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <span className="w-6 text-center font-bold text-slate-900 tabular-nums">{item.quantity}</span>
-                      <button
-                        type="button"
-                        onClick={() => updateCartQuantity(item.product.id, 1)}
-                        className="w-6 h-6 flex items-center justify-center hover:bg-slate-100 text-slate-600 rounded cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    </div>
-
-                    {/* Line Total */}
-                    <div className="w-20 text-right font-black text-slate-900 tabular-nums">
-                      {formatAmount(item.product.price * item.quantity)}
-                    </div>
-
-                    {/* Delete Item with Supervisor PIN */}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveItemRequest(item.product, item.quantity)}
-                      className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition cursor-pointer"
-                      title="Requires Supervisor Authorization"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Cart Calculations Summary */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200 space-y-2 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>Subtotal ({cart.length} items):</span>
-                <span className="font-bold text-slate-900 tabular-nums">{formatAmount(cartSubtotal)}</span>
-              </div>
-
-              {/* Dynamic Regional VAT Toggle */}
-              <div className="flex justify-between items-center text-slate-600">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isVatApplied}
-                    onChange={toggleVat}
-                    className="rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
-                  />
-                  <span>
-                    {countryProfile.tax.name} ({countryProfile.tax.ratePercent}%)
-                  </span>
-                </label>
-                <span className="font-semibold text-slate-800 tabular-nums">
-                  {isVatApplied ? formatAmount(cartVat) : formatAmount(0)}
-                </span>
-              </div>
-
-              {/* Supervisor Custom Discount Trigger */}
-              <div className="flex justify-between items-center text-[11px] text-slate-600 pt-1">
-                <button
-                  type="button"
-                  disabled={cart.length === 0}
-                  onClick={handleCustomDiscountRequest}
-                  className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-800 font-semibold disabled:opacity-40 cursor-pointer"
+            {showCrmAndFxExtras && (
+              <div className="p-3 rounded-xl bg-white border border-[#E4E4E7] space-y-2.5 text-xs">
+                <select
+                  aria-label="Attach CRM customer"
+                  value={selectedPosCustomer?.id || ''}
+                  onChange={(e) => {
+                    const found = customers.find((c) => c.id === e.target.value) || null;
+                    setSelectedPosCustomer(found);
+                  }}
+                  className="w-full text-xs font-medium border border-[#E4E4E7] rounded-lg px-2.5 py-1.5 bg-[#F7F7F5]"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Apply Supervisor 5% Discount (PIN)</span>
-                </button>
-                <span className="text-slate-400 italic">Dual-control</span>
-              </div>
-
-              {/* Customer Lookup & Loyalty Points / Gift Card Redemption Panel */}
-              <div className="pt-2 border-t border-[#E2E8F0] space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
-                    Customer Loyalty & Gift Card Lookup
-                  </span>
-                  {selectedPosCustomer && (
-                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                      {selectedPosCustomer.loyaltyPointsBalance.toLocaleString()} pts (₦
-                      {(selectedPosCustomer.loyaltyPointsBalance * 10).toLocaleString()})
-                    </span>
-                  )}
-                </div>
-
-                {/* Quick Customer Selector + Phone Search */}
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={selectedPosCustomer?.id || ''}
-                    onChange={(e) => {
-                      const found = customers.find((c) => c.id === e.target.value) || null;
-                      setSelectedPosCustomer(found);
-                    }}
-                    className="flex-1 text-xs font-semibold border border-[#E2E8F0] rounded-lg px-2.5 py-1.5 bg-white"
-                  >
-                    <option value="">Walk-in Customer (No Loyalty Tag)</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.fullName} • {c.phoneNumber} ({c.loyaltyPointsBalance} pts)
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                  <option value="">Walk-in Customer (No Loyalty Tag)</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.fullName} · {c.phoneNumber} ({c.loyaltyPointsBalance} pts)
+                    </option>
+                  ))}
+                </select>
 
                 <div className="flex items-center gap-1.5">
                   <input
                     type="text"
-                    placeholder="Lookup phone (e.g. 08031234567)"
+                    placeholder="Tag phone (0803...)"
                     value={customerPhoneSearch}
                     onChange={(e) => setCustomerPhoneSearch(e.target.value)}
-                    className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-[#E2E8F0] rounded-lg bg-white"
+                    className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-[#E4E4E7] rounded-lg bg-[#F7F7F5]"
                   />
                   <button
                     type="button"
                     onClick={() => {
                       if (!customerPhoneSearch.trim()) return;
                       registerOrLookupCustomer({
-                        fullName: `VIP Customer (${customerPhoneSearch.slice(-4)})`,
+                        fullName: `VIP (${customerPhoneSearch.slice(-4)})`,
                         phoneNumber: customerPhoneSearch.trim(),
                       });
                       setCustomerPhoneSearch('');
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#09090B] text-white text-[11px] font-semibold cursor-pointer"
                   >
-                    Tag Phone
+                    Tag
                   </button>
                 </div>
 
-                {/* Redeem Loyalty Points Checkbox */}
                 {selectedPosCustomer && selectedPosCustomer.loyaltyPointsBalance > 0 && (
-                  <label className="flex items-center justify-between p-2 rounded-lg bg-emerald-50/70 border border-emerald-200 cursor-pointer">
-                    <span className="flex items-center gap-2 text-xs font-semibold text-emerald-950">
+                  <label className="flex items-center justify-between p-2 rounded-lg bg-[#10B981]/[0.08] border border-[#10B981]/25 cursor-pointer">
+                    <span className="flex items-center gap-2 text-[11px] font-semibold text-[#09090B]">
                       <input
                         type="checkbox"
                         checked={redeemLoyaltyPoints}
                         onChange={(e) => setRedeemLoyaltyPoints(e.target.checked)}
-                        className="rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                        className="rounded cursor-pointer"
                       />
-                      <span>Redeem Loyalty Points (Max 50% of bill)</span>
+                      <span>Redeem Points</span>
                     </span>
-                    <span className="font-mono font-bold text-emerald-700">
+                    <span className="font-mono text-[11px] font-bold text-[#10B981]">
                       -
                       {formatAmount(
                         Math.min(
@@ -1158,83 +1023,59 @@ export const CashierModule: React.FC = () => {
                   </label>
                 )}
 
-                {/* Gift Card Redemption Input */}
                 <div className="flex items-center gap-1.5">
                   <input
                     type="text"
-                    placeholder="Gift Card Code (e.g. GIFT-EKO-25K)"
+                    placeholder="Gift Card Code"
                     value={giftCardCodeInput}
                     onChange={(e) => setGiftCardCodeInput(e.target.value.toUpperCase())}
-                    className="flex-1 px-2.5 py-1.5 text-xs font-mono font-bold uppercase border border-[#E2E8F0] rounded-lg bg-white"
+                    className="flex-1 px-2.5 py-1.5 text-[11px] font-mono uppercase border border-[#E4E4E7] rounded-lg bg-[#F7F7F5]"
                   />
                   {giftCards
                     .filter((g) => !g.isRedeemed)
-                    .slice(0, 2)
+                    .slice(0, 1)
                     .map((gc) => (
                       <button
                         key={gc.id}
                         type="button"
                         onClick={() => setGiftCardCodeInput(gc.code)}
-                        className="px-2 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-[10px] font-mono font-bold cursor-pointer"
+                        className="px-2 py-1.5 rounded-lg border border-[#2563EB]/25 bg-[#2563EB]/[0.06] text-[#2563EB] font-mono text-[10px] font-bold cursor-pointer"
                       >
                         {gc.code}
                       </button>
                     ))}
                 </div>
-              </div>
 
-              {/* Total Amount Due & Multi-Currency Foreign Tender Quote */}
-              <div className="pt-2 border-t border-slate-300 space-y-2">
-                <div className="flex items-baseline justify-between">
-                  <div>
-                    <span className="text-sm font-black text-slate-900 uppercase">Amount Due:</span>
-                    {currentUser?.role !== 'cashier' ? (
-                      <p className="text-[10px] text-slate-400">Est. Profit: {formatAmount(cartTotal - cartCogs)}</p>
-                    ) : (
-                      <p className="text-[10px] text-slate-400">
-                        {activeShiftSession?.terminalIdentifier || 'Moniepoint Terminal #1'} • Cashier Shift
-                      </p>
-                    )}
-                  </div>
-                  <span className="text-2xl font-black text-blue-700 tabular-nums font-mono">
-                    {formatAmount(cartTotal)}
-                  </span>
-                </div>
-
-                {/* Multi-Currency Foreign Tender Selector Bar */}
-                <div className="p-2.5 rounded-lg bg-white border border-[#E2E8F0] space-y-2">
+                {/* Compact Foreign Currency Tender Quote */}
+                <div className="pt-2 border-t border-[#E4E4E7] space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1">
-                      <Globe className="w-3 h-3 text-blue-600" />
-                      <span>Multi-Currency Tender / FX Quote:</span>
+                    <span className="font-mono text-[10px] uppercase text-zinc-500 flex items-center gap-1">
+                      <Globe className="w-3 h-3 text-[#2563EB]" /> FX Quote
                     </span>
                     <div className="flex items-center gap-1 flex-wrap">
-                      {(['LOCAL', 'USD', 'EUR', 'GBP', 'KES', 'ZAR', 'GHS', 'USDT'] as const).map(
-                        (curr) => {
-                          if (curr === activeCurrency) return null;
-                          const isSelected = selectedForeignTender === curr;
-                          return (
-                            <button
-                              key={curr}
-                              type="button"
-                              onClick={() => {
-                                setSelectedForeignTender(curr);
-                                setCustomFxRateInput('');
-                              }}
-                              className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border transition cursor-pointer ${
-                                isSelected
-                                  ? 'bg-blue-600 text-white border-blue-600'
-                                  : 'bg-[#F8FAFC] text-slate-600 border-[#E2E8F0] hover:bg-slate-100'
-                              }`}
-                            >
-                              {curr === 'LOCAL' ? `${activeCurrency} (Base)` : curr}
-                            </button>
-                          );
-                        }
-                      )}
+                      {(['LOCAL', 'USD', 'GBP', 'EUR', 'USDT'] as const).map((curr) => {
+                        if (curr === activeCurrency) return null;
+                        const active = selectedForeignTender === curr;
+                        return (
+                          <button
+                            key={curr}
+                            type="button"
+                            onClick={() => {
+                              setSelectedForeignTender(curr);
+                              setCustomFxRateInput('');
+                            }}
+                            className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border cursor-pointer ${
+                              active
+                                ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                                : 'bg-[#F7F7F5] text-zinc-600 border-[#E4E4E7]'
+                            }`}
+                          >
+                            {curr === 'LOCAL' ? activeCurrency : curr}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-
                   {selectedForeignTender !== 'LOCAL' && (() => {
                     const customRateNum = Number(customFxRateInput);
                     const fxQuote = calculateForeignTenderConversion({
@@ -1246,266 +1087,559 @@ export const CashierModule: React.FC = () => {
                       ratesPerUsd: exchangeRates,
                     });
                     return (
-                      <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <div className="font-mono text-slate-700">
-                          <span>FX Rate: </span>
-                          <strong>
-                            1 {selectedForeignTender} = {formatCurrency(fxQuote.effectiveExchangeRate, activeCurrency)}
-                          </strong>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            step="any"
-                            value={customFxRateInput}
-                            onChange={(e) => setCustomFxRateInput(e.target.value)}
-                            placeholder={`Override Rate (${fxQuote.effectiveExchangeRate})`}
-                            aria-label="Custom FX Exchange Rate"
-                            className="w-32 px-2 py-0.5 text-[10px] font-mono border border-[#E2E8F0] rounded bg-[#F8FAFC]"
-                          />
-                          <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono font-bold tabular-nums">
-                            Due: {formatCurrency(fxQuote.requiredTenderAmount, selectedForeignTender)}
-                          </span>
-                        </div>
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-zinc-600">
+                        <span>
+                          1 {selectedForeignTender} ={' '}
+                          {formatCurrency(fxQuote.effectiveExchangeRate, activeCurrency)}
+                        </span>
+                        <span className="font-bold text-[#10B981]">
+                          {formatCurrency(fxQuote.requiredTenderAmount, selectedForeignTender)}
+                        </span>
                       </div>
                     );
                   })()}
                 </div>
-
-                {/* Distinct Park Order (Hold Cart) Action Button + View Queue Button */}
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={cart.length === 0}
-                    onClick={() => setIsParkOrderModalOpen(true)}
-                    className="py-2.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:bg-slate-200 disabled:text-slate-400 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer shadow-2xs"
-                  >
-                    <PauseCircle className="w-4 h-4 shrink-0" />
-                    <span>Park Order (Hold)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsQueueDrawerOpen(true)}
-                    className="py-2.5 px-3 rounded-lg bg-white hover:bg-amber-50 border border-amber-300 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer font-mono"
-                  >
-                    <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span>Active Queue ({parkedOrders.length})</span>
-                  </button>
-                </div>
               </div>
-            </div>
-
-            {/* Active Shift Account Display & Instant Payment Logging */}
-            <div className="p-4 bg-white border-t border-slate-200 space-y-3">
-              {/* Shift Account & Terminal Banner */}
-              <div className="p-3 rounded-xl bg-[#0A0F1D] text-white border border-slate-800 space-y-1">
-                <div className="flex items-center justify-between text-[10px] font-mono uppercase text-emerald-400 font-bold">
-                  <span>Active Shift Terminal: {activeShiftSession?.terminalIdentifier || 'Moniepoint Terminal #1'}</span>
-                  <span>SHIFT VAULT</span>
-                </div>
-                <div className="text-xs font-mono font-bold text-white flex items-center justify-between">
-                  <span>
-                    {activeShiftSession?.assignedBankName || registeredBankAccounts[0]?.bankName || 'Moniepoint MFB'}
-                  </span>
-                  <span className="text-emerald-400 tracking-wider">
-                    {activeShiftSession?.assignedBankAccountNumber ||
-                      registeredBankAccounts[0]?.accountNumber ||
-                      '8093829104'}
-                  </span>
-                </div>
-                <div className="text-[10px] font-mono text-slate-400 truncate">
-                  {activeShiftSession?.assignedBankAccountName || 'EKO MEGA SUPERMARKET LTD - IKEJA SHIFT 1'}
-                </div>
-              </div>
-
-              {/* Shift Warning Guard */}
-              {(!activeShiftSession || activeShiftSession.status !== 'active') && (
-                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex items-center justify-between text-xs text-amber-950 font-medium mb-1">
-                  <div className="flex items-center gap-2">
-                    <Lock className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>Drawer Float not initialized. Declare starting cash to unlock.</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsShiftInitModalOpen(true)}
-                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold rounded-lg transition cursor-pointer"
-                  >
-                    Open Drawer
-                  </button>
-                </div>
-              )}
-
-              {/* Primary Instant Payment Confirmation ("Confirm Payment") */}
-              <div className="space-y-2">
-                <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-                  {(
-                    [
-                      { id: 'moniepoint_pos', label: 'POS Terminal' },
-                      { id: 'bank_transfer', label: 'Shift Transfer' },
-                      { id: 'cash', label: 'Cash Drawer' },
-                    ] as const
-                  ).map((ch) => (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() => setInstantPaymentChannel(ch.id)}
-                      className={`py-1.5 px-2 rounded-lg font-bold border transition cursor-pointer ${
-                        instantPaymentChannel === ch.id
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-[#F8FAFC] text-slate-700 border-[#E2E8F0]'
-                      }`}
-                    >
-                      {ch.label}
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={cart.length === 0 || !activeShiftSession || activeShiftSession.status !== 'active'}
-                  onClick={async () => {
-                    const completedOrder = await confirmInstantPosPayment({
-                      paymentMethod: instantPaymentChannel,
-                      redeemLoyaltyPoints,
-                      giftCardCode: giftCardCodeInput,
-                    });
-                    if (completedOrder && printerConfig.autoPrintOnConfirm) {
-                      await printOrderReceipt(completedOrder, {
-                        storeName: 'PAYSYNCOS RETAIL & HOSPITALITY',
-                        branchName: activeBranch.name,
-                        branchAddress: activeBranch.address,
-                        triggerBrowserPrintFallback: false,
-                      });
-                    }
-                    setRedeemLoyaltyPoints(false);
-                    setGiftCardCodeInput('');
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 disabled:text-slate-400 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
-                >
-                  <CheckCircle className="w-4 h-4" />
-                  <span>Confirm Payment &amp; Unlock ESC/POS Receipt</span>
-                </button>
-              </div>
-
-              {lastMultichannelNotification && (
-                <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900 font-medium">
-                  ✓ {lastMultichannelNotification.summaryText}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={cart.length === 0 || !activeShiftSession || activeShiftSession.status !== 'active'}
-                  onClick={() => setActivePaymentMethod('cash')}
-                  className="p-2.5 rounded-xl border border-[#E2E8F0] hover:border-emerald-400 bg-emerald-50/60 hover:bg-emerald-50 text-slate-900 font-bold text-xs flex flex-col gap-0.5 transition disabled:opacity-50 disabled:pointer-events-none cursor-pointer text-left"
-                >
-                  <div className="text-slate-900 font-bold">Cash Calculator</div>
-                  <div className="text-[10px] font-normal text-slate-500">Physical Till Change</div>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={cart.length === 0 || !activeShiftSession || activeShiftSession.status !== 'active'}
-                  onClick={() => setActivePaymentMethod('nibss_transfer')}
-                  className="p-2.5 rounded-xl border border-[#E2E8F0] hover:border-blue-400 bg-blue-50/60 hover:bg-blue-50 text-slate-900 font-bold text-xs flex flex-col gap-0.5 transition disabled:opacity-50 disabled:pointer-events-none cursor-pointer text-left"
-                >
-                  <div className="text-slate-900 font-bold">Bank Transfer</div>
-                  <div className="text-[10px] font-normal text-slate-500">Shift Bank Display</div>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={cart.length === 0 || !activeShiftSession || activeShiftSession.status !== 'active'}
-                  onClick={() => setActivePaymentMethod('split')}
-                  className="p-2.5 rounded-xl border border-[#E2E8F0] hover:border-slate-400 bg-slate-50 text-slate-900 font-bold text-xs flex flex-col gap-0.5 transition disabled:opacity-50 disabled:pointer-events-none cursor-pointer text-left"
-                >
-                  <div className="text-slate-900 font-bold">Split Tender</div>
-                  <div className="text-[10px] font-normal text-slate-500">Part Cash / POS</div>
-                </button>
-              </div>
-            </div>
+            )}
           </div>
-        </div>
-      </div>
 
-      {/* Mobile & Tablet Sticky Cart Bar above Bottom Nav (< lg) */}
-      <div className="lg:hidden fixed bottom-14 inset-x-0 z-30 px-3 pointer-events-none">
-        <div className="max-w-lg mx-auto bg-[#0F172A] text-white rounded-xl p-3 border border-slate-700 shadow-xl flex items-center justify-between gap-3 pointer-events-auto">
-          <div>
-            <div className="text-[10px] font-mono uppercase text-emerald-400 font-bold">
-              Active Basket ({cart.reduce((s, i) => s + i.quantity, 0)} items)
-            </div>
-            <div className="text-base font-mono font-extrabold text-white tabular-nums">
-              {formatAmount(cartTotal)}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMobilePosPane(mobilePosPane === 'catalog' ? 'cart' : 'catalog')}
-            className="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition shadow-sm"
+          {/* Itemized Cart List */}
+          <div
+            data-testid="pos-cart-items"
+            className="flex-1 overflow-y-auto px-5 py-3 divide-y divide-[#E4E4E7]"
           >
-            <ShoppingCart className="w-3.5 h-3.5" />
-            <span>{mobilePosPane === 'catalog' ? 'View Cart & Checkout →' : '← Back to Products'}</span>
-          </button>
-        </div>
+            {cart.length === 0 ? (
+              <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center space-y-2">
+                <div className="w-11 h-11 rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-400 flex items-center justify-center">
+                  <ShoppingCart className="w-5 h-5" />
+                </div>
+                <p className="text-xs font-bold text-[#09090B]">Register cart is empty</p>
+                <p className="text-[11px] text-zinc-500 max-w-[220px]">
+                  Scan a barcode or tap any SKU tile on the left to begin a sale.
+                </p>
+              </div>
+            ) : (
+              cart.map((item, idx) => (
+                <div
+                  key={`${item.product.id}-${item.unitType || 'single'}-${item.serialOrImeiNumber || idx}`}
+                  className="py-3 flex items-center justify-between gap-2.5 text-xs"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="font-bold text-[#09090B] truncate">{item.product.name}</div>
+                    <div className="font-mono text-[10px] text-zinc-500 tabular-nums mt-0.5">
+                      {formatAmount(item.product.price)} × {item.quantity}
+                    </div>
+                    {formatDeviceSerialLines(item).map((serialLine, sIdx) => (
+                      <span
+                        key={sIdx}
+                        className="mt-1 mr-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#09090B] text-[#10B981] font-mono text-[9px] font-bold"
+                      >
+                        <Smartphone className="w-2.5 h-2.5" />
+                        <span>{serialLine}</span>
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* Tactile - / + Stepper */}
+                  <div className="inline-flex items-center rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] p-0.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Decrease quantity of ${item.product.name}`}
+                      onClick={() => {
+                        if (item.quantity === 1) {
+                          handleRemoveItemRequest(item.product, 1);
+                        } else {
+                          updateCartQuantity(item.product.id, -1);
+                        }
+                      }}
+                      className="w-6 h-6 rounded-md bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="w-7 text-center font-mono font-bold text-[#09090B] tabular-nums">
+                      {item.quantity}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Increase quantity of ${item.product.name}`}
+                      onClick={() => updateCartQuantity(item.product.id, 1)}
+                      className="w-6 h-6 rounded-md bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <div className="w-20 text-right font-mono font-bold text-[#09090B] tabular-nums shrink-0">
+                    {formatAmount(item.product.price * item.quantity)}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Bottom Totals, Segmented Payment Switcher & Obsidian Complete Sale CTA */}
+          <div className="p-5 border-t border-[#E4E4E7] bg-white space-y-3.5 shrink-0">
+            {/* Crisp JetBrains Mono Totals */}
+            <div className="space-y-1.5 font-mono text-[11px]">
+              <div className="flex items-center justify-between text-zinc-500">
+                <span>SUBTOTAL</span>
+                <span className="font-semibold text-[#09090B] tabular-nums">
+                  {formatAmount(cartSubtotal)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between text-zinc-500">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isVatApplied}
+                    onChange={toggleVat}
+                    className="rounded cursor-pointer"
+                  />
+                  <span>
+                    {countryProfile.tax.name.toUpperCase()} ({countryProfile.tax.ratePercent}%)
+                  </span>
+                </label>
+                <span className="font-semibold text-[#09090B] tabular-nums">
+                  {isVatApplied ? formatAmount(cartVat) : formatAmount(0)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between text-zinc-500">
+                <button
+                  type="button"
+                  disabled={cart.length === 0}
+                  onClick={handleCustomDiscountRequest}
+                  className="text-[#2563EB] hover:underline disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>5% DISCOUNT (PIN)</span>
+                </button>
+                <span className="text-[10px] text-zinc-400">SUPERVISOR</span>
+              </div>
+
+              <div className="pt-2.5 border-t border-[#E4E4E7] flex items-baseline justify-between">
+                <span className="text-xs font-bold uppercase text-[#09090B]">TOTAL DUE</span>
+                <span
+                  data-testid="pos-cart-total"
+                  className="text-2xl font-extrabold text-[#09090B] tabular-nums tracking-tight"
+                >
+                  {formatAmount(cartTotal)}
+                </span>
+              </div>
+            </div>
+
+            {/* Pharmacy Mode: Collapsible Attendant Prescription (Rx) Entry */}
+            <div className="rounded-xl border border-[#E4E4E7] bg-[#F7F7F5]/70 overflow-hidden">
+              <div className="px-3 py-2 flex items-center justify-between gap-2">
+                {activePrescription ? (
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      data-testid="rx-attached-badge"
+                      className="px-2 py-0.5 rounded-md bg-[#2563EB]/[0.1] border border-[#2563EB]/30 text-[#2563EB] font-mono text-[10px] font-bold uppercase truncate"
+                    >
+                      [ RX ATTACHED: {activePrescription.patientName.toUpperCase()} ]
+                    </span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="toggle-pharmacy-rx-btn"
+                    onClick={() => {
+                      setRxForm((prev) => ({
+                        ...prev,
+                        dispensingPharmacist:
+                          prev.dispensingPharmacist ||
+                          activeShiftSession?.cashierName ||
+                          currentUser?.name ||
+                          'Blessing Okon',
+                      }));
+                      setRxPanelOpen((v) => !v);
+                    }}
+                    className="w-full text-left flex items-center justify-between gap-2 text-xs font-semibold text-[#09090B] hover:text-[#2563EB] transition cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
+                      <span>+ Add Pharmacy Prescription (Rx)</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-zinc-500">
+                      {rxPanelOpen ? 'HIDE' : 'OPTIONAL'}
+                    </span>
+                  </button>
+                )}
+
+                {activePrescription && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRxForm({
+                          patientName: activePrescription.patientName,
+                          rxReference: activePrescription.rxReference || '',
+                          prescribingDoctor: activePrescription.prescribingDoctor || '',
+                          dispensingPharmacist: activePrescription.dispensingPharmacist,
+                          dosageInstructions: activePrescription.dosageInstructions,
+                          attachedItemSkus: activePrescription.attachedItemSkus || [],
+                        });
+                        setRxPanelOpen((v) => !v);
+                      }}
+                      className="font-mono text-[10px] font-bold text-[#2563EB] hover:underline cursor-pointer"
+                    >
+                      EDIT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePrescription(null);
+                        setRxPanelOpen(false);
+                      }}
+                      className="font-mono text-[10px] font-bold text-[#E11D48] hover:underline cursor-pointer"
+                    >
+                      CLEAR
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {rxPanelOpen && (
+                <form
+                  onSubmit={handleSavePrescription}
+                  className="p-3 border-t border-[#E4E4E7] bg-white space-y-2.5 text-xs"
+                >
+                  {rxError && (
+                    <div className="p-2 rounded-lg bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-[11px] font-semibold text-[#E11D48]">
+                      {rxError}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor="rx-patient-name"
+                        className="block text-[10px] font-semibold text-zinc-600 mb-0.5"
+                      >
+                        Patient Name *
+                      </label>
+                      <input
+                        id="rx-patient-name"
+                        type="text"
+                        required
+                        value={rxForm.patientName}
+                        onChange={(e) => setRxForm({ ...rxForm, patientName: e.target.value })}
+                        placeholder="e.g. Adaeze Nwosu"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-xs text-[#09090B]"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="rx-reference"
+                        className="block text-[10px] font-semibold text-zinc-600 mb-0.5"
+                      >
+                        Rx Reference (Optional)
+                      </label>
+                      <input
+                        id="rx-reference"
+                        type="text"
+                        value={rxForm.rxReference}
+                        onChange={(e) => setRxForm({ ...rxForm, rxReference: e.target.value })}
+                        placeholder="RX-2026-104"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none font-mono text-xs uppercase text-[#09090B]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor="rx-doctor"
+                        className="block text-[10px] font-semibold text-zinc-600 mb-0.5"
+                      >
+                        Prescribing Doctor / Clinic
+                      </label>
+                      <input
+                        id="rx-doctor"
+                        type="text"
+                        value={rxForm.prescribingDoctor}
+                        onChange={(e) =>
+                          setRxForm({ ...rxForm, prescribingDoctor: e.target.value })
+                        }
+                        placeholder="Dr. Tunde Bakare"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-xs text-[#09090B]"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="rx-pharmacist"
+                        className="block text-[10px] font-semibold text-zinc-600 mb-0.5"
+                      >
+                        Dispensing Pharmacist *
+                      </label>
+                      <input
+                        id="rx-pharmacist"
+                        type="text"
+                        required
+                        value={rxForm.dispensingPharmacist}
+                        onChange={(e) =>
+                          setRxForm({ ...rxForm, dispensingPharmacist: e.target.value })
+                        }
+                        placeholder="Pharm. Blessing Okon"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-xs text-[#09090B]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="rx-dosage"
+                      className="block text-[10px] font-semibold text-zinc-600 mb-0.5"
+                    >
+                      Dosage &amp; Usage Instructions *
+                    </label>
+                    <textarea
+                      id="rx-dosage"
+                      rows={2}
+                      required
+                      value={rxForm.dosageInstructions}
+                      onChange={(e) =>
+                        setRxForm({ ...rxForm, dosageInstructions: e.target.value })
+                      }
+                      placeholder="Take 2 tablets twice daily after meals for 5 days."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-xs text-[#09090B]"
+                    />
+                  </div>
+
+                  {cart.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="block text-[10px] font-mono uppercase text-zinc-500">
+                        QUICK-ATTACH TO MEDICATIONS IN CART (OPTIONAL):
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {cart.map((cItem) => {
+                          const selected = rxForm.attachedItemSkus.includes(cItem.product.name);
+                          return (
+                            <button
+                              key={cItem.product.id}
+                              type="button"
+                              onClick={() => {
+                                setRxForm((prev) => ({
+                                  ...prev,
+                                  attachedItemSkus: selected
+                                    ? prev.attachedItemSkus.filter((n) => n !== cItem.product.name)
+                                    : [...prev.attachedItemSkus, cItem.product.name],
+                                }));
+                              }}
+                              className={`px-2 py-0.5 rounded font-mono text-[10px] border cursor-pointer ${
+                                selected
+                                  ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                                  : 'bg-[#F7F7F5] text-zinc-700 border-[#E4E4E7]'
+                              }`}
+                            >
+                              {selected ? '✓ ' : '+ '}
+                              {cItem.product.name.slice(0, 22)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setRxPanelOpen(false)}
+                      className="px-2.5 py-1 rounded-lg border border-[#E4E4E7] text-zinc-600 text-[11px] font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      data-testid="save-pharmacy-rx-btn"
+                      className="px-3 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Attach Rx to Receipt
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {/* Segmented Payment Switcher: Cash | Bank Transfer | Card / POS | Split Pay */}
+            <div
+              role="radiogroup"
+              aria-label="Payment method"
+              className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7]"
+            >
+              {(
+                [
+                  { id: 'cash', label: 'Cash' },
+                  { id: 'bank_transfer', label: 'Transfer' },
+                  { id: 'moniepoint_pos', label: 'Card / POS' },
+                  { id: 'split', label: 'Split Pay' },
+                ] as const
+              ).map((method) => {
+                const active = segmentedPayment === method.id;
+                return (
+                  <button
+                    key={method.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setSegmentedPayment(method.id)}
+                    className={`py-1.5 px-2 rounded-full text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#2563EB] text-white shadow-2xs'
+                        : 'text-zinc-600 hover:text-[#09090B]'
+                    }`}
+                  >
+                    {method.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Primary Obsidian CTA */}
+            <button
+              type="button"
+              data-testid="pos-complete-sale-btn"
+              disabled={cart.length === 0}
+              onClick={handleCompletePosSale}
+              className="w-full py-3.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer tactile-btn-shadow"
+            >
+              <CheckCircle className="w-4 h-4 text-[#10B981]" />
+              <span>Complete Sale &amp; Print Receipt →</span>
+            </button>
+
+            <div className="flex items-center justify-between text-[11px] text-zinc-500">
+              <button
+                type="button"
+                disabled={cart.length === 0}
+                onClick={() => setActivePaymentMethod('cash')}
+                className="hover:text-[#09090B] disabled:opacity-40 cursor-pointer"
+              >
+                Cash Change Calculator
+              </button>
+              <button
+                type="button"
+                disabled={cart.length === 0}
+                onClick={() => setActivePaymentMethod('nibss_transfer')}
+                className="hover:text-[#2563EB] disabled:opacity-40 cursor-pointer"
+              >
+                Verify Bank Alert →
+              </button>
+            </div>
+
+            {lastMultichannelNotification && (
+              <div className="p-2.5 rounded-xl bg-[#10B981]/[0.08] border border-[#10B981]/25 text-[11px] font-mono font-semibold text-[#10B981]">
+                ✓ {lastMultichannelNotification.summaryText}
+              </div>
+            )}
+          </div>
+        </aside>
       </div>
 
       {/* Mandatory 15-Digit IMEI / Serial Number Capture Modal */}
       {serialModalProduct && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
+        <div className="fixed inset-0 z-50 bg-[#09090B]/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E4E4E7]">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] flex items-center justify-center shrink-0">
                   <QrCode className="w-5 h-5" />
                 </div>
                 <div>
-                  <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-indigo-100 text-indigo-900">
+                  <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600">
                     ANTI-SWAP SERIAL GUARDRAIL
                   </span>
-                  <h3 className="text-sm font-extrabold text-slate-900 mt-1">
-                    Mandatory IMEI / Serial Number Capture
+                  <h3 className="text-sm font-bold text-[#09090B] mt-1">
+                    Mandatory IMEI / Serial Capture
                   </h3>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setSerialModalProduct(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="p-1 rounded-lg text-zinc-400 hover:text-[#09090B] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs space-y-1">
-              <div className="font-extrabold text-slate-900">{serialModalProduct.name}</div>
-              <div className="font-mono text-[11px] text-slate-500">
-                SKU: {serialModalProduct.sku} • Price: {formatAmount(serialModalProduct.price)}
+            <div className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-xs space-y-1">
+              <div className="font-bold text-[#09090B]">{serialModalProduct.name}</div>
+              <div className="font-mono text-[11px] text-zinc-500">
+                SKU: {serialModalProduct.sku} · {formatAmount(serialModalProduct.price)}
               </div>
             </div>
 
             {serialError && (
-              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
+              <div className="p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-xs font-semibold text-[#E11D48]">
                 {serialError}
               </div>
             )}
 
             <form onSubmit={handleConfirmSerialCapture} className="space-y-3 text-xs">
+              {/* Pick from Available Tracked Units in Stock */}
+              {serialModalProduct.deviceUnits &&
+                serialModalProduct.deviceUnits.filter((u) => u.status === 'available').length > 0 && (
+                  <div className="space-y-1.5">
+                    <span className="block font-mono text-[10px] font-bold uppercase text-zinc-500">
+                      SELECT AVAILABLE UNIT IN STOCK (
+                      {serialModalProduct.deviceUnits.filter((u) => u.status === 'available').length})
+                    </span>
+                    <div className="max-h-32 overflow-y-auto space-y-1.5 pr-1">
+                      {serialModalProduct.deviceUnits
+                        .filter((u) => u.status === 'available')
+                        .map((unit) => {
+                          const label = [
+                            unit.imei ? `IMEI: ${unit.imei}` : null,
+                            unit.serialNumber ? `S/N: ${unit.serialNumber}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' | ');
+                          const isSelected =
+                            (unit.imei && serialInput === unit.imei) ||
+                            (!unit.imei && unit.serialNumber && serialInput === unit.serialNumber);
+                          return (
+                            <button
+                              key={unit.id}
+                              type="button"
+                              onClick={() => {
+                                setSerialInput(unit.imei || unit.serialNumber || '');
+                                setSerialNumberExtraInput(
+                                  unit.imei && unit.serialNumber ? unit.serialNumber : ''
+                                );
+                                setSerialError(null);
+                              }}
+                              className={`w-full px-3 py-2 rounded-xl border text-left font-mono text-[11px] flex items-center justify-between cursor-pointer transition ${
+                                isSelected
+                                  ? 'border-[#2563EB] bg-[#2563EB]/[0.08] text-[#09090B] font-bold'
+                                  : 'border-[#E4E4E7] bg-[#F7F7F5] hover:bg-white text-zinc-800'
+                              }`}
+                            >
+                              <span>{label}</span>
+                              <span className="text-[9px] uppercase text-[#10B981] font-bold">
+                                AVAILABLE
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
-                  <label className="font-bold text-slate-700">
-                    Scan or Enter 15-Digit IMEI / Appliance Serial *
+                  <label className="font-semibold text-zinc-700">
+                    IMEI / Serial Number (Scan or Type) *
                   </label>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setIsImeiCameraScannerOpen(true)}
-                      className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      className="px-2 py-0.5 rounded bg-[#2563EB] text-white text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Camera className="w-3 h-3" />
-                      <span>Camera Scan</span>
+                      <span>Camera</span>
                     </button>
                     <button
                       type="button"
@@ -1513,9 +1647,9 @@ export const CashierModule: React.FC = () => {
                         const randomImei = `35892010${Math.floor(1000000 + Math.random() * 9000000)}`;
                         triggerSimulatedScan(randomImei, 'hid_wedge');
                       }}
-                      className="text-[11px] font-mono font-bold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
+                      className="text-[11px] font-mono font-semibold text-[#2563EB] underline cursor-pointer"
                     >
-                      Simulate 15-Digit IMEI Scan
+                      Simulate Scan
                     </button>
                   </div>
                 </div>
@@ -1524,29 +1658,43 @@ export const CashierModule: React.FC = () => {
                   autoFocus
                   required
                   value={serialInput}
-                  onChange={(e) => setSerialInput(e.target.value)}
-                  placeholder="e.g. 358920104829104 or SN-LUM-2026-9941"
-                  className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-sm font-bold text-slate-900 tracking-wider"
+                  onChange={(e) => {
+                    setSerialInput(e.target.value);
+                    setSerialError(null);
+                  }}
+                  placeholder="e.g. 358920104829104"
+                  className="w-full px-3 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-sm font-bold text-[#09090B] tracking-wider"
                 />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Hardware HID laser scan or Camera Scan auto-populates and confirms this 15-digit IMEI, binding it to <code className="font-mono">invoice_line_items</code>.
-                </p>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+              <div>
+                <label className="block font-semibold text-zinc-700 mb-1">
+                  Device Serial Number / S/N (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={serialNumberExtraInput}
+                  onChange={(e) => setSerialNumberExtraInput(e.target.value)}
+                  placeholder="e.g. F2LZN981Q6L"
+                  className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-xs uppercase text-[#09090B]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E4E4E7]">
                 <button
                   type="button"
                   onClick={() => setSerialModalProduct(null)}
-                  className="px-4 py-2 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 border border-[#E2E8F0] font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#F7F7F5] text-zinc-700 border border-[#E4E4E7] font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white font-bold cursor-pointer inline-flex items-center gap-1.5"
+                  data-testid="confirm-imei-bind-btn"
+                  className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold cursor-pointer inline-flex items-center gap-1.5"
                 >
-                  <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Bind IMEI &amp; Add to Cart</span>
+                  <CheckCircle className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Bind IMEI &amp; Add</span>
                 </button>
               </div>
             </form>
@@ -1554,7 +1702,7 @@ export const CashierModule: React.FC = () => {
         </div>
       )}
 
-      {/* Checkout Modal */}
+      {/* Checkout Modal (Cash Change / Bank Transfer / Split Pay) */}
       {activePaymentMethod && (
         <CheckoutModal
           items={cart as any}
@@ -1564,7 +1712,7 @@ export const CashierModule: React.FC = () => {
           isVatApplied={isVatApplied}
           activeMethod={activePaymentMethod as any}
           terminals={terminals as any}
-          cashierName={activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon (Shift 1)'}
+          cashierName={activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon'}
           onClose={() => setActivePaymentMethod(null)}
           onPaymentSuccess={(order) => {
             completeCheckout(order as any);
@@ -1573,7 +1721,7 @@ export const CashierModule: React.FC = () => {
         />
       )}
 
-      {/* Module 11: Mobile / Tablet Camera Barcode Scanner Modal */}
+      {/* Camera Barcode Scanners */}
       <CameraBarcodeScannerModal
         isOpen={isCameraScannerOpen}
         onClose={() => setIsCameraScannerOpen(false)}
@@ -1581,11 +1729,10 @@ export const CashierModule: React.FC = () => {
         continuousMode={continuousScanMode}
         onToggleContinuous={(enabled) => setContinuousScanMode(enabled)}
         sampleProducts={products}
-        title="Cashier POS Camera Barcode Scanner"
+        title="MbiteOS Camera Barcode Scanner"
         mode="product"
       />
 
-      {/* Camera Scanner Modal specifically for 15-Digit IMEI / Serial Capture */}
       <CameraBarcodeScannerModal
         isOpen={isImeiCameraScannerOpen}
         onClose={() => setIsImeiCameraScannerOpen(false)}
@@ -1607,51 +1754,49 @@ export const CashierModule: React.FC = () => {
           setIsImeiCameraScannerOpen(false);
         }}
         continuousMode={false}
-        title="Scan 15-Digit IMEI / Serial Barcode via Camera"
+        title="Scan 15-Digit IMEI / Serial Barcode"
         mode="imei"
       />
 
-      {/* Module 15: Mandatory Shift Initialization Modal */}
+      {/* Shift Float Initialization Modal */}
       {isShiftInitModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 space-y-4 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
+        <div className="fixed inset-0 z-50 bg-[#09090B]/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-[#E4E4E7] space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[#10B981]/[0.1] border border-[#10B981]/30 text-[#10B981] flex items-center justify-center">
                   <Coins className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-900 text-sm">Initialize Cash Drawer Float</h3>
-                  <p className="text-[11px] text-slate-500">Till Opening Declaration</p>
+                  <h3 className="font-bold text-[#09090B] text-sm">Initialize Cash Drawer Float</h3>
+                  <p className="font-mono text-[10px] uppercase text-zinc-500">
+                    TILL OPENING DECLARATION
+                  </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsShiftInitModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 text-sm"
+                className="text-zinc-400 hover:text-[#09090B] cursor-pointer"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs space-y-1.5">
+            <div className="bg-[#F7F7F5] p-3.5 rounded-xl border border-[#E4E4E7] text-xs space-y-1.5">
               <div className="flex justify-between">
-                <span className="text-slate-500">Cashier:</span>
-                <strong className="text-slate-900">{currentUser?.name || 'Blessing Okon'}</strong>
+                <span className="text-zinc-500">Cashier:</span>
+                <strong className="text-[#09090B]">{currentUser?.name || 'Blessing Okon'}</strong>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Operating Branch:</span>
-                <strong className="text-slate-900">{activeBranch.name}</strong>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Assigned Counter:</span>
-                <strong className="text-slate-900">Checkout Counter #01</strong>
+                <span className="text-zinc-500">Branch:</span>
+                <strong className="text-[#09090B]">{activeBranch.name}</strong>
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Declared Starting Cash Drawer Float (₦) *
+              <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                Declared Starting Cash Float (₦) *
               </label>
               <input
                 type="number"
@@ -1659,42 +1804,32 @@ export const CashierModule: React.FC = () => {
                 max={500000}
                 value={shiftFloatInput}
                 onChange={(e) => setShiftFloatInput(e.target.value)}
-                placeholder="10000"
-                className="w-full text-xl font-bold px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
+                className="w-full font-mono text-xl font-bold px-3 py-2 border border-[#E4E4E7] bg-[#F7F7F5] rounded-xl focus:bg-white focus:outline-none focus:border-[#09090B]"
               />
-              <p className="text-[11px] text-slate-500 mt-1">
-                Count the physical float bills placed in your drawer tray before starting transactions.
-              </p>
             </div>
 
-            {/* Quick Presets */}
-            <div>
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1.5">
-                Quick Float Presets
-              </span>
-              <div className="grid grid-cols-4 gap-2 text-xs">
-                {['5000', '10000', '20000', '50000'].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setShiftFloatInput(preset)}
-                    className={`py-1.5 px-2 rounded-lg border font-semibold transition cursor-pointer text-center ${
-                      shiftFloatInput === preset
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-700'
-                    }`}
-                  >
-                    ₦{Number(preset).toLocaleString()}
-                  </button>
-                ))}
-              </div>
+            <div className="grid grid-cols-4 gap-2 text-xs">
+              {['5000', '10000', '20000', '50000'].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setShiftFloatInput(preset)}
+                  className={`py-1.5 px-2 rounded-lg border font-mono font-semibold transition cursor-pointer ${
+                    shiftFloatInput === preset
+                      ? 'border-[#09090B] bg-[#09090B] text-white'
+                      : 'border-[#E4E4E7] bg-[#F7F7F5] text-zinc-700'
+                  }`}
+                >
+                  ₦{Number(preset).toLocaleString()}
+                </button>
+              ))}
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E4E4E7]">
               <button
                 type="button"
                 onClick={() => setIsShiftInitModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
+                className="px-4 py-2 text-xs font-semibold text-zinc-600 hover:bg-[#F7F7F5] rounded-xl cursor-pointer"
               >
                 Cancel
               </button>
@@ -1709,73 +1844,80 @@ export const CashierModule: React.FC = () => {
                   });
                   setIsShiftInitModalOpen(false);
                 }}
-                className="px-5 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl shadow-sm transition cursor-pointer"
+                className="px-5 py-2 text-xs font-bold bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl transition cursor-pointer tactile-btn-shadow"
               >
-                🔓 Open Till & Start Shift
+                Open Till &amp; Start Shift
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Module 15: Shift Closing & Physical Cash Reconciliation Modal */}
+      {/* Shift Closing & Cash Drawer Reconciliation Slide-Over Drawer */}
       {isCloseShiftModalOpen && activeShiftSession && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 space-y-4 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold">
-                  <Coins className="w-4 h-4 text-emerald-400" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 text-sm">End Shift & Close Drawer</h3>
-                  <p className="text-[11px] text-slate-500">Physical Cash Count & Reconciliation</p>
-                </div>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="End Shift and Reconcile Drawer"
+          className="fixed inset-0 z-50 bg-[#09090B]/50 backdrop-blur-[2px] flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsCloseShiftModalOpen(false);
+          }}
+        >
+          <aside className="w-full max-w-md h-full bg-white border-l border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-[#E4E4E7] flex items-center justify-between">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  SHIFT RECONCILIATION
+                </span>
+                <h3 className="font-bold text-[#09090B] text-base tracking-tight">
+                  End Shift &amp; Close Drawer
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsCloseShiftModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 text-sm"
+                className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             {(() => {
               const expectedCash = activeShiftSession.startingFloat + activeShiftSession.totalCashSales;
               const counted = Number(closeCountedCash) || 0;
-              const { discrepancy, discrepancyType, formattedVariance, isFlaggedAuditRequired } =
+              const { discrepancyType, formattedVariance, isFlaggedAuditRequired } =
                 calculateShiftDiscrepancy(expectedCash, counted);
 
               return (
-                <div className="space-y-4">
-                  {/* Financial Audit Summary */}
-                  <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs space-y-2">
+                <div className="p-5 flex-1 overflow-y-auto space-y-4 text-xs">
+                  <div className="bg-[#F7F7F5] p-4 rounded-2xl border border-[#E4E4E7] space-y-2 font-mono">
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Cashier:</span>
-                      <strong className="text-slate-900">{activeShiftSession.cashierName}</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Starting Drawer Float:</span>
-                      <strong className="text-slate-900">₦{activeShiftSession.startingFloat.toLocaleString()}</strong>
+                      <span className="text-zinc-500">CASHIER</span>
+                      <strong className="text-[#09090B]">{activeShiftSession.cashierName}</strong>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Shift Cash Sales:</span>
-                      <strong className="text-emerald-600">+₦{activeShiftSession.totalCashSales.toLocaleString()}</strong>
+                      <span className="text-zinc-500">OPENING FLOAT</span>
+                      <strong className="text-[#09090B]">
+                        ₦{activeShiftSession.startingFloat.toLocaleString()}
+                      </strong>
                     </div>
-                    <div className="flex justify-between border-t border-slate-200 pt-1 text-slate-500 text-[11px]">
-                      <span>Bank Transfers & POS Card Sales:</span>
-                      <span>₦{(activeShiftSession.totalTransferSales + activeShiftSession.totalPosSales).toLocaleString()}</span>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">SHIFT CASH SALES</span>
+                      <strong className="text-[#10B981]">
+                        +₦{activeShiftSession.totalCashSales.toLocaleString()}
+                      </strong>
                     </div>
-                    <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold">
-                      <span className="text-slate-900">Expected Physical Cash in Till:</span>
-                      <span className="text-slate-900 font-black">₦{expectedCash.toLocaleString()}</span>
+                    <div className="flex justify-between border-t border-[#E4E4E7] pt-2 text-sm">
+                      <span className="text-[#09090B] font-bold">EXPECTED IN TILL</span>
+                      <span className="text-[#09090B] font-extrabold">
+                        ₦{expectedCash.toLocaleString()}
+                      </span>
                     </div>
                   </div>
 
-                  {/* Physical Cash Counted Input */}
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label className="block font-semibold text-zinc-700 mb-1">
                       Counted Physical Cash in Drawer (₦) *
                     </label>
                     <input
@@ -1783,147 +1925,107 @@ export const CashierModule: React.FC = () => {
                       min={0}
                       value={closeCountedCash}
                       onChange={(e) => setCloseCountedCash(e.target.value)}
-                      placeholder="0"
-                      className="w-full text-xl font-bold px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                      className="w-full font-mono text-xl font-bold px-3 py-2 border border-[#E4E4E7] bg-[#F7F7F5] rounded-xl focus:bg-white focus:outline-none"
                     />
                   </div>
 
-                  {/* Discrepancy Indicator Banner */}
                   <div
-                    className={`p-3 rounded-xl border flex items-center justify-between text-xs font-semibold ${
+                    className={`p-3 rounded-xl border flex items-center justify-between font-mono font-bold ${
                       discrepancyType === 'balanced'
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        ? 'bg-[#10B981]/[0.08] border-[#10B981]/30 text-[#10B981]'
                         : discrepancyType === 'shortage'
-                        ? 'bg-rose-50 border-rose-200 text-rose-800'
-                        : 'bg-amber-50 border-amber-200 text-amber-800'
+                        ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/30 text-[#E11D48]'
+                        : 'bg-[#2563EB]/[0.08] border-[#2563EB]/30 text-[#2563EB]'
                     }`}
                   >
-                    <span>Reconciliation Result:</span>
-                    <span className="font-bold">{formattedVariance}</span>
+                    <span>VARIANCE</span>
+                    <span>{formattedVariance}</span>
                   </div>
 
                   {isFlaggedAuditRequired && (
-                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-xs flex items-center gap-2">
+                    <div className="p-3 bg-[#E11D48]/[0.08] border border-[#E11D48]/25 rounded-xl text-[#E11D48] flex items-center gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span>
-                        <strong>Audit Flag:</strong> Cash discrepancy exceeds ₦2,000 threshold. Supervisor explanation is required.
-                      </span>
+                      <span>Discrepancy exceeds ₦2,000 threshold. Supervisor note required.</span>
                     </div>
                   )}
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Closing Shift Notes & Handover Remarks
+                    <label className="block font-semibold text-zinc-700 mb-1">
+                      Handover Notes
                     </label>
                     <input
                       type="text"
                       value={closeNotes}
                       onChange={(e) => setCloseNotes(e.target.value)}
-                      placeholder="e.g. All terminal receipts balanced against batch slips."
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                      placeholder="e.g. All terminal batch slips balanced."
+                      className="w-full px-3 py-2 border border-[#E4E4E7] bg-[#F7F7F5] rounded-xl focus:bg-white focus:outline-none"
                     />
                   </div>
 
-                  {/* Shift Close Guardrail when offline_outbox_queue has unsynced invoices */}
                   {(vaultHealth.pendingOutboxCount > 0 || offlineQueue.length > 0) && (
-                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5 text-xs">
-                      <div className="flex items-start gap-2 text-amber-950">
-                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-extrabold">
-                            Shift Close Guardrail: {Math.max(vaultHealth.pendingOutboxCount, offlineQueue.length)} Unsynced Offline Sale(s) in Local Outbox ({formatNaira(vaultHealth.pendingOutboxTotalNaira)})
-                          </div>
-                          <p className="text-[11px] text-amber-800 mt-0.5">
-                            Your <code className="font-mono">offline_outbox_queue</code> contains un-synced transactions. Choose a safe resolution before closing your shift:
-                          </p>
-                        </div>
+                    <div className="p-3.5 rounded-xl bg-[#E11D48]/[0.06] border border-[#E11D48]/25 space-y-2.5">
+                      <div className="font-bold text-[#E11D48]">
+                        {Math.max(vaultHealth.pendingOutboxCount, offlineQueue.length)} Unsynced
+                        Offline Sale(s) in Local Outbox
                       </div>
-
-                      <div className="space-y-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (isOffline) {
-                              toggleOffline();
-                            } else {
-                              await syncOfflineQueueWithNibss();
-                            }
-                          }}
-                          className="w-full px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-left flex items-center justify-between gap-2 cursor-pointer transition"
-                        >
-                          <span className="inline-flex items-center gap-1.5">
-                            <Wifi className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              Option A: Connect to mobile hotspot / internet now to sync{' '}
-                              {Math.max(vaultHealth.pendingOutboxCount, offlineQueue.length)} pending sales before closing shift
-                            </span>
-                          </span>
-                          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            exportOfflineBackup(activeShiftSession, 'json');
-                            exportOfflineBackup(activeShiftSession, 'csv');
-                            endCashierShift(
-                              counted,
-                              `${closeNotes ? closeNotes + ' | ' : ''}[OFFLINE BACKUP EXPORTED (.JSON/.CSV)]`
-                            );
-                            setIsCloseShiftModalOpen(false);
-                          }}
-                          className="w-full px-3 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-amber-300 border border-slate-700 font-bold text-left flex items-center justify-between gap-2 cursor-pointer transition"
-                        >
-                          <span className="inline-flex items-center gap-1.5">
-                            <Download className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                            <span>
-                              Option B: Export Encrypted Offline Shift Backup (.json / .csv) &amp; Close Shift Locally
-                            </span>
-                          </span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (isOffline) toggleOffline();
+                          else await syncOfflineQueueWithNibss();
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-[#10B981] text-white font-semibold flex items-center justify-between cursor-pointer"
+                      >
+                        <span>Sync Pending Offline Sales Now</span>
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportOfflineBackup(activeShiftSession, 'json');
+                          exportOfflineBackup(activeShiftSession, 'csv');
+                          endCashierShift(
+                            counted,
+                            `${closeNotes ? closeNotes + ' | ' : ''}[OFFLINE BACKUP EXPORTED]`
+                          );
+                          setIsCloseShiftModalOpen(false);
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-[#09090B] text-white font-semibold flex items-center justify-between cursor-pointer"
+                      >
+                        <span>Export Encrypted Backup (.JSON/.CSV) &amp; Close</span>
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   )}
 
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <div className="pt-3 border-t border-[#E4E4E7] flex flex-col gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsCloseShiftModalOpen(false)}
-                      className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
+                      onClick={() => {
+                        endCashierShift(counted, closeNotes);
+                        setIsCloseShiftModalOpen(false);
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-bold cursor-pointer tactile-btn-shadow"
                     >
-                      Cancel
+                      Finalize &amp; Clock Out
                     </button>
-                    <div className="w-full sm:w-auto flex flex-col sm:flex-row items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          endCashierShift(counted, closeNotes);
-                          setIsCloseShiftModalOpen(false);
-                        }}
-                        className="w-full sm:w-auto px-4 py-2 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-xs transition cursor-pointer"
-                        title="Reconcile drawer and remain ready on counter"
-                      >
-                        Finalize & Clock Out
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          endCashierShift(counted, closeNotes);
-                          setIsCloseShiftModalOpen(false);
-                          logout();
-                        }}
-                        className="w-full sm:w-auto px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-xl shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
-                        title="Reconcile drawer and immediately log out"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                        <span>Finalize & Log Out</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        endCashierShift(counted, closeNotes);
+                        setIsCloseShiftModalOpen(false);
+                        logout();
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-[#E11D48] hover:bg-rose-700 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Finalize &amp; Sign Out</span>
+                    </button>
                   </div>
                 </div>
               );
             })()}
-          </div>
+          </aside>
         </div>
       )}
 
@@ -1954,45 +2056,40 @@ export const CashierModule: React.FC = () => {
         }}
       />
 
-      {/* Active Shift Logout Warning Prompt Modal */}
+      {/* Active Shift Logout Warning Prompt */}
       {isLogoutPromptOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div className="fixed inset-0 z-50 bg-[#09090B]/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-[#E4E4E7] space-y-4">
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] flex items-center justify-center shrink-0">
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-slate-900">Active Cash Drawer Session Open</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  You currently have an active till shift with a declared float of <strong>₦{activeShiftSession?.startingFloat.toLocaleString()}</strong>.
+                <h3 className="text-base font-bold text-[#09090B]">Active Cash Drawer Open</h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Reconcile physical cash (Float:{' '}
+                  <strong>₦{activeShiftSession?.startingFloat.toLocaleString()}</strong>) before
+                  signing out.
                 </p>
               </div>
             </div>
 
-            <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 space-y-1">
-              <div className="font-semibold">Recommended Retail Procedure:</div>
-              <p className="text-[11px] text-amber-800">
-                Reconcile physical cash in your drawer before signing out so your shift handover report matches your batch receipts.
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
+            <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[#E4E4E7]">
               <button
                 type="button"
                 onClick={() => {
                   setIsLogoutPromptOpen(false);
                   if (activeShiftSession) {
-                    const expected = activeShiftSession.startingFloat + activeShiftSession.totalCashSales;
+                    const expected =
+                      activeShiftSession.startingFloat + activeShiftSession.totalCashSales;
                     setCloseCountedCash(expected.toString());
                     setCloseNotes('');
                     setIsCloseShiftModalOpen(true);
                   }
                 }}
-                className="flex-1 px-4 py-2.5 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 px-4 py-2.5 text-xs font-bold bg-[#09090B] text-white rounded-xl cursor-pointer"
               >
-                <Coins className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Reconcile Drawer First</span>
+                Reconcile Drawer First
               </button>
               <button
                 type="button"
@@ -2000,25 +2097,16 @@ export const CashierModule: React.FC = () => {
                   setIsLogoutPromptOpen(false);
                   logout();
                 }}
-                className="px-4 py-2.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 text-xs font-bold text-[#E11D48] bg-[#E11D48]/[0.08] border border-[#E11D48]/25 rounded-xl cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Force Sign Out</span>
-              </button>
-            </div>
-            <div className="text-center">
-              <button
-                type="button"
-                onClick={() => setIsLogoutPromptOpen(false)}
-                className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                Cancel and stay on till
+                Force Sign Out
               </button>
             </div>
           </div>
         </div>
       )}
-      {/* POS Multi-Customer Queue: Park Order Modal & Parked Orders Slide-Over Drawer */}
+
+      {/* Park Order Modal & Parked Orders Slide-Over Drawer */}
       <ParkOrderModal
         isOpen={isParkOrderModalOpen}
         onClose={() => setIsParkOrderModalOpen(false)}

@@ -471,7 +471,7 @@ export const SaaSBillingModule: React.FC = () => {
           </div>
 
           <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-[11px] text-slate-600">
-            <strong>Need Enterprise custom invoice?</strong> Pay directly via corporate wire to PaySync Technologies CBN account.
+            <strong>Need Enterprise custom invoice?</strong> Pay directly via corporate wire to MbiteOS Technologies CBN account.
           </div>
         </div>
       </div>
@@ -652,7 +652,7 @@ export const SaaSBillingModule: React.FC = () => {
             <div className="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between shrink-0">
               <div>
                 <h3 className="text-base font-bold tracking-tight">
-                  Renew or Upgrade PaySync Subscription
+                  Renew or Upgrade MbiteOS Subscription
                 </h3>
                 <p className="text-xs text-slate-400">
                   Instant activation via Monnify Transfer or OPay/Paystack Card Switch
@@ -779,7 +779,7 @@ export const SaaSBillingModule: React.FC = () => {
                       <div>
                         <div className="text-[10px] text-slate-400">Beneficiary Account Name</div>
                         <div className="font-bold text-slate-900 mt-0.5 truncate">
-                          PaySync Tech / {currentTenant.businessName}
+                          MbiteOS / {currentTenant.businessName}
                         </div>
                       </div>
                     </div>
@@ -998,7 +998,7 @@ export const SaaSBillingModule: React.FC = () => {
             {/* Printable Receipt Paper */}
             <div className="p-6 bg-[#FCFDFE] text-slate-800 space-y-4 font-mono text-xs border-b border-dashed border-slate-300">
               <div className="text-center space-y-1">
-                <div className="font-black text-sm text-slate-900">PAYSYNC TECHNOLOGIES LTD</div>
+                <div className="font-black text-sm text-slate-900">MBITEOS TECHNOLOGIES LTD</div>
                 <div className="text-[10px] text-slate-500">RC: 1982741 • NIBSS SWITCH ID: PS-NIP-99</div>
                 <div className="text-[10px] text-slate-500">Victoria Island, Lagos, Nigeria</div>
                 <div className="text-xs font-bold text-slate-900 pt-2 border-t border-slate-200">

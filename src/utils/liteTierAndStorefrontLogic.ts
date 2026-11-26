@@ -1,5 +1,9 @@
 import { Order, Product, SubscriptionTier } from '../types/paysync';
 import { formatCurrency } from './currency';
+import {
+  formatDeviceSerialLines,
+  formatPrescriptionReceiptLines,
+} from './mbiteUpgradesLogic';
 
 export const LITE_MAX_BRANCHES = 1;
 export const LITE_MAX_SKUS = 300;
@@ -104,9 +108,17 @@ export function formatDigitalReceiptWhatsAppText(ctx: DigitalReceiptContext): st
     .map((item) => {
       const unitPrice = item.product.sellingPrice || item.product.price;
       const lineTotal = unitPrice * item.quantity;
-      return `• ${item.quantity}x ${item.product.name} — ${fmt(lineTotal)}`;
+      const serialLines = formatDeviceSerialLines(item);
+      const baseLine = `• ${item.quantity}x ${item.product.name} — ${fmt(lineTotal)}`;
+      return serialLines.length > 0
+        ? `${baseLine}\n  ${serialLines.join('\n  ')}`
+        : baseLine;
     })
     .join('\n');
+
+  const rxBlockLines = order.prescription
+    ? [`------------------------------`, ...formatPrescriptionReceiptLines(order.prescription)]
+    : [];
 
   const lines = [
     `*${storeName.toUpperCase()} — OFFICIAL DIGITAL RECEIPT*`,
@@ -120,6 +132,7 @@ export function formatDigitalReceiptWhatsAppText(ctx: DigitalReceiptContext): st
     `------------------------------`,
     `*ITEMIZED PURCHASE:*`,
     itemLines,
+    ...rxBlockLines,
     `------------------------------`,
     `Subtotal: ${fmt(order.subtotal)}`,
     `VAT (${order.taxRatePercent ?? 7.5}%): ${fmt(order.vatAmount)}`,

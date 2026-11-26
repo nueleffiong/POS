@@ -12,6 +12,7 @@ import {
   dispatchSecurePdfEmailReceipt,
   computeTamperProofHash,
 } from '../utils/receiptPdfGenerator';
+import { formatDeviceSerialLines } from '../utils/mbiteUpgradesLogic';
 import {
   Printer,
   CheckCircle,
@@ -69,7 +70,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
 
   if (!order) return null;
 
-  const storeName = currentTenant?.businessName || 'PaySyncOS Retail & Hospitality';
+  const storeName = currentTenant?.businessName || 'MbiteOS Retail & Hospitality';
   const branchName = activeBranch?.name || 'Main Store Outlet';
 
   const handlePrint = async () => {
@@ -169,18 +170,18 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
   const is58mm = printerConfig.paperWidth === '58mm';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-      <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full max-h-[94vh] flex flex-col overflow-hidden border border-[#E2E8F0]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090B]/60 backdrop-blur-[2px]">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[94vh] flex flex-col overflow-hidden border border-[#E4E4E7]">
         {/* Modal Header */}
-        <div className="px-5 py-3.5 bg-[#0A0F1D] text-white flex items-center justify-between shrink-0">
+        <div className="px-5 py-3.5 bg-[#09090B] text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-emerald-400" />
+            <ShieldCheck className="w-5 h-5 text-[#10B981]" />
             <div>
               <span className="font-mono font-bold text-xs tracking-wider uppercase block">
-                DIGITAL &amp; ESC/POS {printerConfig.paperWidth.toUpperCase()} RECEIPT UNLOCKED
+                MBITEOS {printerConfig.paperWidth.toUpperCase()} RECEIPT UNLOCKED
               </span>
-              <span className="font-mono text-[10px] text-slate-400">
-                {subscription.tier === 'Starter' ? 'Lite Plan Digital-First Engine' : printerState.deviceName} •{' '}
+              <span className="font-mono text-[10px] text-zinc-400">
+                {subscription.tier === 'Starter' ? 'Lite Plan Digital-First Engine' : printerState.deviceName} ·{' '}
                 {order.receiptNumber}
               </span>
             </div>
@@ -467,20 +468,76 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                         </span>
                         <span className="font-bold text-slate-900">{formatAmt(lineTotal)}</span>
                       </div>
-                      {item.serialOrImeiNumber && (
-                        <div className="mt-1 px-2 py-1 rounded bg-slate-900 text-white font-mono font-bold text-[10px] tracking-wide flex items-center justify-between">
+                      {formatDeviceSerialLines(item).map((serialLine, sIdx) => (
+                        <div
+                          key={sIdx}
+                          className="mt-1 px-2 py-1 rounded bg-[#09090B] text-white font-mono font-bold text-[10px] tracking-wide flex items-center justify-between gap-2"
+                        >
                           <span className="inline-flex items-center gap-1">
-                            <QrCode className="w-3 h-3 text-emerald-400 shrink-0" />
-                            <span>IMEI/SN: {item.serialOrImeiNumber}</span>
+                            <QrCode className="w-3 h-3 text-[#10B981] shrink-0" />
+                            <span>{serialLine}</span>
                           </span>
-                          <span className="text-[9px] text-emerald-300 uppercase">WARRANTY BOUND</span>
+                          <span className="text-[9px] text-[#10B981] uppercase shrink-0">
+                            WARRANTY BOUND
+                          </span>
                         </div>
-                      )}
+                      ))}
                     </div>
                   );
                 })}
               </div>
             </div>
+
+            {/* Pharmacy Prescription & Dosage (Rx) Structured Bordered Block */}
+            {order.prescription && (
+              <div
+                data-testid="receipt-pharmacy-rx-block"
+                className="my-2.5 p-2.5 rounded-lg border border-[#09090B] bg-[#F7F7F5] space-y-1 text-[10.5px]"
+              >
+                <div className="font-mono font-bold text-[10px] uppercase tracking-wider text-[#09090B] pb-1 border-b border-dashed border-zinc-400">
+                  PHARMACY PRESCRIPTION &amp; DOSAGE (Rx)
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-600">Patient:</span>
+                  <span className="font-bold text-[#09090B] text-right">
+                    {order.prescription.patientName}
+                  </span>
+                </div>
+                {order.prescription.rxReference && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-zinc-600">Rx Ref:</span>
+                    <span className="font-mono font-bold text-[#09090B]">
+                      {order.prescription.rxReference}
+                    </span>
+                  </div>
+                )}
+                {order.prescription.prescribingDoctor && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-zinc-600">Prescriber:</span>
+                    <span className="font-semibold text-[#09090B] text-right">
+                      {order.prescription.prescribingDoctor}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-zinc-600">Dispensed By:</span>
+                  <span className="font-semibold text-[#09090B] text-right">
+                    {order.prescription.dispensingPharmacist}
+                  </span>
+                </div>
+                {order.prescription.attachedItemSkus &&
+                  order.prescription.attachedItemSkus.length > 0 && (
+                    <div className="text-[10px] text-zinc-700">
+                      <span className="font-bold">Medications:</span>{' '}
+                      {order.prescription.attachedItemSkus.join(', ')}
+                    </div>
+                  )}
+                <div className="pt-1 border-t border-dashed border-zinc-300 font-mono text-[10px] text-[#09090B] leading-snug">
+                  <span className="font-bold uppercase">Dosage: </span>
+                  {order.prescription.dosageInstructions}
+                </div>
+              </div>
+            )}
 
             {/* Totals & Loyalty / Gift Card Deductions */}
             <div className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px] tabular-nums">
@@ -586,26 +643,29 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                 <span>SHIFT BANK &amp; TERMINAL VERIFIED</span>
               </div>
               {(order.isOffline || order.syncTokenShort || order.clientTxId || order.offlineReference) && (
-                <div className="px-2 py-1 rounded bg-amber-50 border border-amber-300 text-amber-900 font-mono font-extrabold text-[10px] tracking-wide">
+                <div className="px-2 py-1 rounded bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] font-mono font-extrabold text-[10px] tracking-wide">
                   SYNC TOKEN: {order.syncTokenShort || order.offlineReference || 'TXL-LOCAL'} (OFFLINE VERIFIED)
                 </div>
               )}
-              <div className="text-[10px] font-semibold text-slate-700 pt-1">
+              <div className="text-[10px] font-semibold text-zinc-700 pt-1">
                 *** THANK YOU FOR SHOPPING WITH US ***
+              </div>
+              <div className="text-[9px] font-mono uppercase text-zinc-400">
+                POWERED BY MBITEOS RETAIL OS
               </div>
             </div>
           </div>
         </div>
 
         {/* Modal Footer Controls */}
-        <div className="p-4 bg-white border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="p-4 bg-white border-t border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={handleKickDrawer}
-            className="px-3 py-2 text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 rounded-lg border border-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 text-xs font-bold text-[#09090B] bg-[#F7F7F5] hover:bg-zinc-200/70 rounded-xl border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer"
             title="Send RJ11 Cash Drawer Kick Pulse (0x1B 0x70 0x00 0x19 0xFA)"
           >
-            <Zap className="w-3.5 h-3.5 text-amber-600" />
+            <Zap className="w-3.5 h-3.5 text-[#2563EB]" />
             <span>Kick Drawer</span>
           </button>
 
@@ -613,22 +673,22 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
             <button
               type="button"
               onClick={handleDownloadPdfReceipt}
-              className="px-3.5 py-2 text-xs font-extrabold text-indigo-900 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-300 transition-colors cursor-pointer inline-flex items-center gap-1.5"
+              className="px-3.5 py-2 text-xs font-bold text-[#2563EB] bg-[#2563EB]/[0.08] hover:bg-[#2563EB]/15 rounded-xl border border-[#2563EB]/25 transition-colors cursor-pointer inline-flex items-center gap-1.5"
             >
-              <Download className="w-3.5 h-3.5 text-indigo-600" />
+              <Download className="w-3.5 h-3.5" />
               <span>Download PDF</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg border border-[#E2E8F0] transition-colors cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold text-zinc-700 hover:bg-[#F7F7F5] rounded-xl border border-[#E4E4E7] transition-colors cursor-pointer"
             >
               Close
             </button>
             <button
               type="button"
               onClick={handlePrint}
-              className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-all cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#09090B] hover:bg-zinc-800 rounded-xl transition-all cursor-pointer tactile-btn-shadow"
             >
               <Printer className="w-4 h-4" />
               <span>Print / Save PDF ({printerConfig.paperWidth})</span>

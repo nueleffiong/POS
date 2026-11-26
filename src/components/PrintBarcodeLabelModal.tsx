@@ -293,7 +293,7 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `PaySyncOS_Stickers_${selectedPresetId}_${Date.now()}.svg`;
+    link.download = `MbiteOS_Stickers_${selectedPresetId}_${Date.now()}.svg`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

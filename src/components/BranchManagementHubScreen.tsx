@@ -124,7 +124,7 @@ export const BranchManagementHubScreen: React.FC = () => {
     setLocationAddress(branch.address);
     setManagerName(branch.managerName);
     setManagerPhone(branch.managerPhone || branch.phone);
-    setManagerEmail(branch.managerEmail || `${branch.managerName.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@paysyncos.africa`);
+    setManagerEmail(branch.managerEmail || `${branch.managerName.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@mbiteos.com`);
     setDailyTarget(String(branch.dailyTarget || 1000000));
     setTerminalsCount(String(branch.terminalsCount || 2));
     setBranchType(branch.type || 'retail_branch');
@@ -237,7 +237,7 @@ export const BranchManagementHubScreen: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `paysyncos-${businessVertical}-sample-template.csv`;
+    a.download = `mbiteos-${businessVertical}-sample-template.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -719,7 +719,7 @@ export const BranchManagementHubScreen: React.FC = () => {
                   </label>
                   <input
                     type="email"
-                    placeholder="manager@paysyncos.africa"
+                    placeholder="manager@mbiteos.com"
                     value={managerEmail}
                     onChange={(e) => setManagerEmail(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white text-slate-900 font-mono"
@@ -1171,7 +1171,7 @@ export const BranchManagementHubScreen: React.FC = () => {
                   <input
                     type="email"
                     required
-                    placeholder="chidinma@paysyncos.africa"
+                    placeholder="chidinma@mbiteos.com"
                     value={managerEmail}
                     onChange={(e) => setManagerEmail(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-900 font-mono"

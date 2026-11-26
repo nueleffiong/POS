@@ -86,18 +86,18 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
   return (
     <div
       id="offline-sync-dashboard"
-      className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs overflow-hidden transition-all"
+      className="bg-white rounded-2xl border border-[#E4E4E7] spatial-card overflow-hidden transition-all"
     >
       {/* Top Persistent Telemetry Header Bar */}
-      <div className="bg-[#0A0F1D] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800">
+      <div className="bg-[#09090B] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800">
         <div className="flex items-center gap-3">
           <div
             className={`w-9 h-9 rounded-xl flex items-center justify-center border ${
               isOffline
-                ? 'bg-amber-500/20 border-amber-500/40 text-amber-400'
+                ? 'bg-[#E11D48]/20 border-[#E11D48]/40 text-[#E11D48]'
                 : pendingPlusConflictCount > 0
-                ? 'bg-blue-500/20 border-blue-500/40 text-blue-400'
-                : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
+                ? 'bg-[#2563EB]/20 border-[#2563EB]/40 text-[#60A5FA]'
+                : 'bg-[#10B981]/20 border-[#10B981]/40 text-[#10B981]'
             }`}
           >
             {isOffline ? (
@@ -108,29 +108,29 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
           </div>
 
           <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-700">
                 PERSISTENT LOCAL-FIRST ENGINE
               </span>
-              <h2 className="text-sm font-extrabold tracking-tight text-white">
+              <h2 className="text-sm font-bold tracking-tight text-white">
                 Offline Sync &amp; NIBSS Queue Status Dashboard
               </h2>
               <span
                 className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
                   isOffline
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    ? 'bg-[#E11D48]/20 text-rose-300 border border-[#E11D48]/40'
                     : pendingPlusConflictCount > 0
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                    : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    ? 'bg-[#2563EB]/20 text-blue-300 border border-[#2563EB]/40'
+                    : 'bg-[#10B981]/20 text-emerald-300 border border-[#10B981]/40'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
                     isOffline
-                      ? 'bg-amber-400 animate-ping'
+                      ? 'bg-[#E11D48]'
                       : pendingPlusConflictCount > 0
-                      ? 'bg-amber-400 animate-pulse'
-                      : 'bg-emerald-400'
+                      ? 'bg-[#2563EB]'
+                      : 'bg-[#10B981]'
                   }`}
                 />
                 {isOffline
@@ -140,7 +140,7 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
                   : '100% NIBSS SYNCHRONIZED'}
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 mt-0.5 font-mono">
+            <p className="text-[11px] text-zinc-400 mt-0.5 font-mono">
               Dexie.js Local Store • NIBSS NIP Switch ({nibssLatency}ms) • SHA-256 Double-Entry Idempotency Guard
             </p>
           </div>
@@ -151,9 +151,9 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
           <button
             type="button"
             onClick={() => simulateOfflineQueuedTransaction('bank_transfer')}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-mono font-bold transition flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 text-xs font-mono font-bold transition flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5 text-amber-400" />
+            <Plus className="w-3.5 h-3.5 text-[#60A5FA]" />
             <span>+ Simulate Local-First Sale</span>
           </button>
 
@@ -162,8 +162,8 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
             onClick={toggleOffline}
             className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition flex items-center gap-1.5 border cursor-pointer ${
               isOffline
-                ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                ? 'bg-[#E11D48]/20 hover:bg-[#E11D48]/30 text-rose-200 border-[#E11D48]/40'
+                : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700'
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
@@ -208,25 +208,25 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
       </div>
 
       {/* Persistent KPI Strip & NIBSS Progress Bar */}
-      <div className="p-4 bg-[#F8FAFC] border-b border-[#E2E8F0] space-y-4">
+      <div className="p-4 bg-[#F7F7F5] border-b border-[#E4E4E7] space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {/* KPI 1: Pending Local-First Queue */}
-          <div className="bg-white p-3.5 rounded-xl border border-[#E2E8F0] flex items-start justify-between">
+          <div className="bg-white p-3.5 rounded-xl border border-[#E4E4E7] flex items-start justify-between">
             <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">
                 Pending NIBSS Sync Queue
               </div>
-              <div className="text-xl font-black font-mono text-slate-900 mt-1">
+              <div className="text-xl font-black font-mono text-[#09090B] mt-1">
                 {pendingPlusConflictCount}{' '}
-                <span className="text-xs font-normal text-slate-500">transactions</span>
+                <span className="text-xs font-normal text-zinc-500">transactions</span>
               </div>
-              <div className="text-[10px] font-mono text-amber-600 font-semibold mt-0.5">
+              <div className="text-[10px] font-mono text-[#2563EB] font-semibold mt-0.5">
                 {pendingPlusConflictCount > 0
                   ? `Oldest queued ${metrics.oldestPendingAgeMinutes}m ago • Est. flush ${metrics.estimatedFlushSeconds}s`
                   : 'Zero backlog • Real-time cloud commit'}
               </div>
             </div>
-            <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+            <div className="w-8 h-8 rounded-lg bg-[#2563EB]/[0.08] border border-[#2563EB]/20 flex items-center justify-center text-[#2563EB]">
               <Clock className="w-4 h-4" />
             </div>
           </div>
@@ -350,8 +350,8 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
                 onClick={() => setStatusFilter('pending_sync')}
                 className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold transition cursor-pointer ${
                   statusFilter === 'pending_sync'
-                    ? 'bg-amber-600 text-white'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                    ? 'bg-[#2563EB] text-white'
+                    : 'bg-[#2563EB]/[0.06] text-[#2563EB] border border-[#2563EB]/25 hover:bg-[#2563EB]/[0.12]'
                 }`}
               >
                 Pending NIBSS ({metrics.pendingCount})
@@ -403,11 +403,11 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
                 {filteredQueue.map((item) => (
                   <tr
                     key={item.id}
-                    className={`hover:bg-slate-50/90 transition ${
+                    className={`hover:bg-[#F7F7F5] transition ${
                       item.status === 'conflict_flagged'
-                        ? 'bg-rose-50/30'
+                        ? 'bg-[#E11D48]/[0.03]'
                         : item.status === 'pending_sync'
-                        ? 'bg-amber-50/20'
+                        ? 'bg-[#2563EB]/[0.03]'
                         : ''
                     }`}
                   >
@@ -473,8 +473,8 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
                     {/* Sync Status */}
                     <td className="py-3 px-4 text-center">
                       {item.status === 'pending_sync' && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-[#2563EB]/[0.08] text-[#2563EB] border border-[#2563EB]/25">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
                           PENDING NIBSS
                         </span>
                       )}
@@ -584,9 +584,9 @@ export const OfflineSyncDashboard: React.FC<OfflineSyncDashboardProps> = ({
                   SHA-256 Local Idempotency Content Hash:
                 </div>
                 <div className="text-emerald-400 break-all">{inspectedItem.contentHash}</div>
-                <p className="text-[10px] text-slate-400 font-sans pt-1">
+                <p className="text-[10px] text-zinc-400 font-sans pt-1">
                   This deterministic content hash is stored in browser IndexedDB (Dexie.js) and sent in the{' '}
-                  <code className="text-amber-300">X-PaySync-Idempotency-Key</code> header to prevent double-crediting the General Ledger when retrying NIBSS timeouts.
+                  <code className="text-[#60A5FA]">X-MbiteOS-Idempotency-Key</code> header to prevent double-crediting the General Ledger when retrying NIBSS timeouts.
                 </p>
               </div>
 

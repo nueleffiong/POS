@@ -34,14 +34,19 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { PredictiveRestockBanner } from './copilot/PredictiveRestockBanner';
-import { MarginSentinelBanner } from './copilot/MarginSentinelBanner';
 import { VoiceStockIntakeModal } from './copilot/VoiceStockIntakeModal';
 import { calculateMarginHealth } from '../utils/aiCopilotLogic';
 import { CameraBarcodeScannerModal } from './CameraBarcodeScannerModal';
 import { PrintBarcodeLabelModal } from './PrintBarcodeLabelModal';
 import { BulkCSVImportModal } from './BulkCSVImportModal';
+import { ManualGrnModal } from './ManualGrnModal';
 import { ProductImageUpload } from './ProductImageUpload';
 import { getProductDisplayImageUrl } from '../utils/imageStorage';
+import {
+  parseDeviceUnitsFromText,
+  shouldSuggestSerialTracking,
+  triggerExcelTemplateDownload,
+} from '../utils/mbiteUpgradesLogic';
 import {
   generateEAN13Barcode,
   playScannerBeep,
@@ -71,6 +76,7 @@ import {
   LITE_BRANCH_RESTRICTION_MESSAGE,
 } from '../utils/liteTierAndStorefrontLogic';
 import { Lock, Store, ExternalLink } from 'lucide-react';
+import { MbiteOsBentoKpiStrip } from './MbiteOsBentoKpiStrip';
 
 export const InventoryModule: React.FC = () => {
   const {
@@ -83,6 +89,7 @@ export const InventoryModule: React.FC = () => {
     restockViaGRN,
     stockAdjustments,
     recordStockAdjustment,
+    logInventoryMovement,
     branches,
     activeBranchId,
     setActiveBranchId,
@@ -159,12 +166,17 @@ export const InventoryModule: React.FC = () => {
     category: 'Food & Grains',
     costPrice: 0,
     price: 0,
+    storefrontPrice: '' as string | number,
+    vatCategory: 'standard_7_5' as 'standard_7_5' | 'zero_rated' | 'exempt',
+    syncToStorefront: true,
     stock: 10,
     reorderLevel: 5,
     unit: 'Pieces',
     expiryDate: '2027-12-31',
     supplier: suppliers[0]?.name || 'Dufil Prima Foods Plc',
     imageUrl: '',
+    requiresSerialTracking: false,
+    deviceUnitsText: '',
   });
 
   // GRN Form State
@@ -284,12 +296,17 @@ export const InventoryModule: React.FC = () => {
       category: 'Food & Grains',
       costPrice: 2000,
       price: 2600,
+      storefrontPrice: '',
+      vatCategory: 'standard_7_5',
+      syncToStorefront: true,
       stock: 20,
       reorderLevel: 5,
       unit: 'Pieces',
       expiryDate: '2027-12-31',
       supplier: suppliers[0]?.name || 'Dufil Prima Foods Plc',
       imageUrl: '',
+      requiresSerialTracking: false,
+      deviceUnitsText: '',
     });
     setProductModalOpen(true);
   };
@@ -361,12 +378,30 @@ export const InventoryModule: React.FC = () => {
           previousCostPrice: item.costPrice !== existing.costPrice ? existing.costPrice : existing.previousCostPrice,
           price: item.price > 0 ? item.price : existing.price,
           sellingPrice: item.price > 0 ? item.price : existing.sellingPrice,
+          storefrontPrice: item.storefrontPrice ?? existing.storefrontPrice,
+          vatCategory: item.vatCategory || existing.vatCategory,
+          syncToStorefront: item.syncToStorefront ?? existing.syncToStorefront,
+          requiresSerialTracking: item.requiresSerialTracking || existing.requiresSerialTracking,
+          deviceUnits:
+            item.deviceUnits && item.deviceUnits.length > 0
+              ? [...(existing.deviceUnits || []), ...item.deviceUnits]
+              : existing.deviceUnits,
           stock: nextTotalStock,
           branchStock: nextBranchStock,
           reorderLevel: item.reorderLevel || existing.reorderLevel,
           unit: item.unit || existing.unit,
           variantMeta: item.variantMeta || existing.variantMeta,
           expiryDate: item.expiryDate || existing.expiryDate,
+        });
+        logInventoryMovement({
+          idempotencyKey: `excel:${Date.now()}:${existing.sku}:update`,
+          type: 'restock',
+          sku: existing.sku,
+          productId: existing.id,
+          productName: item.name || existing.name,
+          quantityDelta: item.stock,
+          referenceId: 'EXCEL-BULK-IMPORT',
+          notes: 'Upserted via Excel / CSV Bulk Import',
         });
         updatedCount += 1;
       } else {
@@ -388,15 +423,24 @@ export const InventoryModule: React.FC = () => {
           businessType: businessVertical,
           branchStock: initialBranchStock,
         });
+        logInventoryMovement({
+          idempotencyKey: `excel:${Date.now()}:${item.sku}:create`,
+          type: 'restock',
+          sku: item.sku,
+          productName: item.name,
+          quantityDelta: item.stock,
+          referenceId: 'EXCEL-BULK-IMPORT',
+          notes: 'Created via Excel / CSV Bulk Import',
+        });
         createdCount += 1;
       }
     });
 
     playScannerBeep('success');
     setCsvImportFeedback(
-      `CSV Sync Complete: ${createdCount} new SKU(s) created, ${updatedCount} existing SKU(s) updated${
+      `Excel / CSV Import Complete: ${createdCount} new SKU(s) created, ${updatedCount} existing SKU(s) updated${
         skippedCount > 0 ? `, ${skippedCount} skipped` : ''
-      } (${targetBranch === 'all' ? 'All Branches' : targetBranch.toUpperCase()}).`
+      } — logged to restock ledger & synced to Mbite Storefront.`
     );
     setTimeout(() => setCsvImportFeedback(null), 7000);
   };
@@ -409,7 +453,7 @@ export const InventoryModule: React.FC = () => {
     link.href = url;
     link.setAttribute(
       'download',
-      `PaySyncOS_Catalog_${activeBranchId === 'all' ? 'All_Branches' : activeBranchId}_${new Date()
+      `MbiteOS_Catalog_${activeBranchId === 'all' ? 'All_Branches' : activeBranchId}_${new Date()
         .toISOString()
         .slice(0, 10)}.csv`
     );
@@ -421,6 +465,10 @@ export const InventoryModule: React.FC = () => {
 
   const handleOpenEditProduct = (prod: Product) => {
     setEditingProduct(prod);
+    const existingSerialsText = (prod.deviceUnits || [])
+      .filter((u) => u.status === 'available')
+      .map((u) => [u.imei, u.serialNumber].filter(Boolean).join('|'))
+      .join(', ');
     setProductForm({
       name: prod.name,
       sku: prod.sku,
@@ -428,12 +476,17 @@ export const InventoryModule: React.FC = () => {
       category: prod.category,
       costPrice: prod.costPrice,
       price: prod.price,
+      storefrontPrice: prod.storefrontPrice ?? '',
+      vatCategory: prod.vatCategory || 'standard_7_5',
+      syncToStorefront: prod.syncToStorefront ?? true,
       stock: prod.stock,
       reorderLevel: prod.reorderLevel,
       unit: prod.unit,
       expiryDate: prod.expiryDate || '2027-12-31',
       supplier: prod.supplier || suppliers[0]?.name,
       imageUrl: prod.imageUrl || prod.image_url || '',
+      requiresSerialTracking: Boolean(prod.requiresSerialTracking),
+      deviceUnitsText: existingSerialsText,
     });
     setProductModalOpen(true);
   };
@@ -445,11 +498,32 @@ export const InventoryModule: React.FC = () => {
       setProductModalOpen(false);
       return;
     }
+    const parsedAvailableUnits = productForm.requiresSerialTracking
+      ? parseDeviceUnitsFromText(productForm.deviceUnitsText, productForm.sku || 'SKU')
+      : [];
+    const preservedSoldUnits = (editingProduct?.deviceUnits || []).filter(
+      (u) => u.status === 'sold'
+    );
+    const mergedDeviceUnits = productForm.requiresSerialTracking
+      ? [...parsedAvailableUnits, ...preservedSoldUnits]
+      : undefined;
+
+    const numericStorefrontPrice =
+      String(productForm.storefrontPrice).trim() !== '' && Number(productForm.storefrontPrice) > 0
+        ? Number(productForm.storefrontPrice)
+        : undefined;
+
+    const { deviceUnitsText: _discard, ...restForm } = productForm;
     const productPayload = {
-      ...productForm,
+      ...restForm,
       category: productForm.category as any,
       sellingPrice: productForm.price,
       price: productForm.price,
+      storefrontPrice: numericStorefrontPrice,
+      vatCategory: productForm.vatCategory,
+      syncToStorefront: productForm.syncToStorefront,
+      requiresSerialTracking: productForm.requiresSerialTracking,
+      deviceUnits: mergedDeviceUnits,
       imageUrl: productForm.imageUrl,
       image_url: productForm.imageUrl,
     };
@@ -559,11 +633,11 @@ export const InventoryModule: React.FC = () => {
               </strong>
             </span>
           </div>
-          <h1 className="text-xl font-bold text-slate-900">
-            Branch-Specific Inventory, SKU Performance & Procurement
+          <h1 className="text-xl font-bold tracking-tight text-[#09090B]">
+            Inventory, SKU Performance &amp; Stock Control
           </h1>
-          <p className="text-xs text-slate-500">
-            Granular branch stock valuation, fast-moving SKU telemetry, bulk CSV import & distributor GRN restock
+          <p className="text-xs text-zinc-500">
+            Granular branch stock valuation, fast-moving SKU telemetry, bulk CSV import &amp; distributor GRN restock
           </p>
         </div>
 
@@ -597,9 +671,9 @@ export const InventoryModule: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/app/dashboard/mbite', 'storefront_settings')}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition cursor-pointer"
           >
-            <Store className="w-4 h-4 text-emerald-700" />
+            <Store className="w-4 h-4 text-[#10B981]" />
             <span>Mbite Storefront ({products.length}/{skuCapacity.maxSkus})</span>
           </button>
 
@@ -607,9 +681,9 @@ export const InventoryModule: React.FC = () => {
           <button
             type="button"
             onClick={() => setBrandCategoryDrawerOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition cursor-pointer"
           >
-            <Layers className="w-4 h-4 text-indigo-600" />
+            <Layers className="w-4 h-4 text-[#2563EB]" />
             <span>Brands & Categories</span>
           </button>
 
@@ -617,9 +691,9 @@ export const InventoryModule: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/app/dashboard/branches', 'branches_hub')}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition cursor-pointer"
           >
-            <MapPin className="w-4 h-4 text-blue-600" />
+            <MapPin className="w-4 h-4 text-[#2563EB]" />
             <span>Branches & Managers</span>
           </button>
 
@@ -636,9 +710,9 @@ export const InventoryModule: React.FC = () => {
                 }));
                 setTransferModalOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition cursor-pointer"
             >
-              <ArrowLeftRight className="w-4 h-4" />
+              <ArrowLeftRight className="w-4 h-4 text-[#2563EB]" />
               <span>Inter-Branch Transfer</span>
             </button>
           )}
@@ -647,9 +721,9 @@ export const InventoryModule: React.FC = () => {
           <button
             type="button"
             onClick={() => setGrnModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition cursor-pointer"
           >
-            <Truck className="w-4 h-4" />
+            <Truck className="w-4 h-4 text-[#10B981]" />
             <span>Receive Stock (GRN)</span>
           </button>
 
@@ -657,9 +731,9 @@ export const InventoryModule: React.FC = () => {
           <button
             type="button"
             onClick={() => setAdjustmentModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-4 h-4 text-zinc-600" />
             <span>Audit / Shrinkage</span>
           </button>
 
@@ -667,33 +741,34 @@ export const InventoryModule: React.FC = () => {
           <button
             type="button"
             onClick={() => setVoiceModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition cursor-pointer"
             title="Add inventory using natural speech voice notes"
           >
-            <Mic className="w-4 h-4" />
+            <Mic className="w-4 h-4 text-[#2563EB]" />
             <span>Voice Intake</span>
           </button>
 
-          {/* Export CSV Button */}
+          {/* Download Excel Template Button */}
           <button
             type="button"
-            onClick={handleExportCatalogCSV}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
-            title="Export active product catalog and branch stock levels to CSV"
+            onClick={() => triggerExcelTemplateDownload()}
+            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer"
+            title="Download pre-formatted MbiteOS Excel (.xlsx) SKU import template"
           >
-            <Download className="w-4 h-4 text-emerald-600" />
-            <span>Export CSV</span>
+            <Download className="w-3.5 h-3.5 text-[#2563EB]" />
+            <span>Download Excel Template ↓</span>
           </button>
 
-          {/* Bulk CSV / Excel Import */}
+          {/* Obsidian Import Excel / CSV Button */}
           <button
             type="button"
             onClick={() => setBulkImportModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
-            title="Import multiple products or sync stock from accounting/spreadsheet CSV (Alt+I)"
+            data-testid="inventory-import-excel-btn"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold transition tactile-btn-shadow cursor-pointer"
+            title="Upload .xlsx, .xls, or .csv spreadsheet to bulk import SKUs (Alt+I)"
           >
-            <Upload className="w-4 h-4 text-emerald-700" />
-            <span>Bulk Import CSV</span>
+            <Upload className="w-3.5 h-3.5 text-[#10B981]" />
+            <span>Import Excel / CSV ↑</span>
           </button>
 
           {/* Print Barcode Labels Studio Button */}
@@ -703,10 +778,10 @@ export const InventoryModule: React.FC = () => {
               setPrintLabelModalProduct(null);
               setBarcodeStudioOpen(true);
             }}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#0F172A] hover:bg-slate-800 text-white border border-[#0F172A] rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition cursor-pointer"
             title="Open Barcode Label Studio & Price Tag Sticker Generator"
           >
-            <Printer className="w-4 h-4 text-emerald-400" />
+            <Printer className="w-4 h-4 text-zinc-700" />
             <span>Print Barcode Labels</span>
           </button>
 
@@ -714,7 +789,7 @@ export const InventoryModule: React.FC = () => {
           <button
             type="button"
             onClick={handleOpenAddProduct}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2 bg-[#09090B] hover:bg-zinc-800 text-white rounded-full text-xs font-semibold transition tactile-btn-shadow cursor-pointer"
             title="Create single product SKU (Alt+N)"
           >
             <Plus className="w-4 h-4" />
@@ -722,6 +797,9 @@ export const InventoryModule: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Tactile Spatial OS 4-Card KPI Telemetry Strip */}
+      <MbiteOsBentoKpiStrip />
 
       {/* CSV Import Confirmation Banner */}
       {csvImportFeedback && (
@@ -813,9 +891,6 @@ export const InventoryModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Agent 2 (Module 8): Inflation & Margin Sentinel Banner */}
-      <MarginSentinelBanner compact />
-
       {/* Agent 2 (Module 7): Smart Predictive Restock Banner */}
       <PredictiveRestockBanner limit={3} />
 
@@ -844,12 +919,12 @@ export const InventoryModule: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-          <div className="text-xs text-amber-700 font-semibold uppercase flex items-center gap-1">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+        <div className="bg-white p-4 rounded-xl border border-[#E4E4E7] spatial-card">
+          <div className="text-xs text-[#E11D48] font-semibold uppercase flex items-center gap-1">
+            <AlertTriangle className="w-3.5 h-3.5 text-[#E11D48]" />
             <span>Near-Expiry (&lt;60d) &amp; Low Stock</span>
           </div>
-          <div className="text-xl font-black text-amber-600 font-mono tabular-nums mt-1">
+          <div className="text-xl font-black text-[#E11D48] font-mono tabular-nums mt-1">
             {branchPerf.nearExpiryCount} <span className="text-xs font-normal text-slate-500">Near-Expiry</span> •{' '}
             <span className="text-rose-600">{branchPerf.expiredCount} Expired</span>
           </div>
@@ -901,7 +976,7 @@ export const InventoryModule: React.FC = () => {
           <TrendingUp className="w-4 h-4 text-emerald-500" />
           <span>SKU Performance &amp; Expiry Sub-Tab</span>
           {branchPerf.nearExpiryCount > 0 && (
-            <span className="px-1.5 py-0.2 rounded bg-amber-500 text-slate-950 font-mono text-[10px] font-black">
+            <span className="px-1.5 py-0.2 rounded bg-[#E11D48] text-white font-mono text-[10px] font-bold">
               {branchPerf.nearExpiryCount} EXP
             </span>
           )}
@@ -1074,7 +1149,7 @@ export const InventoryModule: React.FC = () => {
                         Only {row.unitsSold} sold • {row.branchQty} in shelf stock
                       </div>
                     </div>
-                    <div className="font-mono font-bold text-amber-700 tabular-nums">
+                    <div className="font-mono font-bold text-[#2563EB] tabular-nums">
                       {formatNaira(row.capitalTiedUp)} tied
                     </div>
                   </div>
@@ -1083,9 +1158,9 @@ export const InventoryModule: React.FC = () => {
             </div>
 
             {/* 4. Near-Expiry Alert Count (< 60 Days) & Expired Batches */}
-            <div className="bg-white rounded-xl border border-amber-300 p-4 space-y-3">
-              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+            <div className="bg-white rounded-xl border border-[#E11D48]/30 p-4 space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-[#E4E4E7]">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#E11D48]">
                   4. Near-Expiry Alert Count (&lt;60 Days): {branchPerf.nearExpiryCount} Batches
                 </h3>
                 <button
@@ -1109,7 +1184,7 @@ export const InventoryModule: React.FC = () => {
                       className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
                         row.isExpired
                           ? 'bg-rose-600 text-white'
-                          : 'bg-amber-100 text-amber-900 border border-amber-300'
+                          : 'bg-[#E11D48]/10 text-[#E11D48] border border-[#E11D48]/25'
                       }`}
                     >
                       {row.isExpired ? 'EXPIRED - LOCKED' : `Expires in ${row.daysLeft}d`}
@@ -1209,7 +1284,7 @@ export const InventoryModule: React.FC = () => {
                   type="button"
                   onClick={() => setStockStatusFilter('low')}
                   className={`px-2.5 py-1 rounded text-xs font-medium transition ${
-                    stockStatusFilter === 'low' ? 'bg-amber-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                    stockStatusFilter === 'low' ? 'bg-[#E11D48] text-white' : 'text-zinc-600 hover:text-[#09090B]'
                   }`}
                 >
                   Low Stock ({lowStockCount})
@@ -1278,7 +1353,7 @@ export const InventoryModule: React.FC = () => {
                         isOut
                           ? 'bg-rose-100 text-rose-700 border border-rose-200'
                           : isLow
-                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                          ? 'bg-[#E11D48]/10 text-[#E11D48] border border-[#E11D48]/25'
                           : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                       }`}
                     >
@@ -1306,7 +1381,7 @@ export const InventoryModule: React.FC = () => {
                           marginHealth.status === 'critical'
                             ? 'text-rose-700'
                             : marginHealth.status === 'compressed'
-                            ? 'text-amber-700'
+                            ? 'text-[#2563EB]'
                             : 'text-emerald-700'
                         }`}
                       >
@@ -1440,8 +1515,8 @@ export const InventoryModule: React.FC = () => {
                             </span>
                           )}
                           {prod.requiresSerialTracking && (
-                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
-                              IMEI / SERIAL TRACKED
+                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#09090B] text-[#10B981] border border-[#09090B]">
+                              [ {(prod.deviceUnits || []).filter((u) => u.status === 'available').length} SERIALS TRACKED ]
                             </span>
                           )}
                           {isProductExpired(prod.expiryDate) ? (
@@ -1449,7 +1524,7 @@ export const InventoryModule: React.FC = () => {
                               EXPIRED - LOCKED ({prod.expiryDate})
                             </span>
                           ) : isProductNearExpiry(prod.expiryDate, 60) ? (
-                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#E11D48]/10 text-[#E11D48] border border-[#E11D48]/25">
                               NEAR EXPIRY: {prod.expiryDate} ({getDaysUntilExpiry(prod.expiryDate)}d)
                             </span>
                           ) : prod.expiryDate ? (
@@ -1497,7 +1572,7 @@ export const InventoryModule: React.FC = () => {
                               marginHealth.status === 'critical'
                                 ? 'bg-rose-100 text-rose-700 border-rose-300'
                                 : marginHealth.status === 'compressed'
-                                ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                ? 'bg-[#2563EB]/10 text-[#2563EB] border-[#2563EB]/30'
                                 : 'bg-emerald-100 text-emerald-700 border-emerald-200'
                             }`}
                           >
@@ -1511,7 +1586,7 @@ export const InventoryModule: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => updateShelfPriceOneClick(prod.id, marginHealth.recommendedRetailPrice)}
-                              className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold transition shadow-xs cursor-pointer font-mono tabular-nums"
+                              className="px-2 py-0.5 rounded bg-[#09090B] hover:bg-zinc-800 text-white text-[10px] font-bold transition shadow-xs cursor-pointer font-mono tabular-nums"
                               title="One-Click Update Shelf Price across all POS counters"
                             >
                               Update → {formatNaira(marginHealth.recommendedRetailPrice)}
@@ -1528,8 +1603,8 @@ export const InventoryModule: React.FC = () => {
                               isOut
                                 ? 'bg-rose-100 text-rose-700 border border-rose-200'
                                 : isLow
-                                ? 'bg-amber-100 text-amber-700 border border-amber-200'
-                                : 'bg-blue-100 text-blue-800 border border-blue-200'
+                                ? 'bg-[#E11D48]/10 text-[#E11D48] border border-[#E11D48]/25'
+                                : 'bg-[#2563EB]/10 text-[#2563EB] border border-[#2563EB]/25'
                             }`}
                           >
                             {activeCount} {prod.unit}
@@ -1557,9 +1632,9 @@ export const InventoryModule: React.FC = () => {
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                             isOut
-                              ? 'bg-rose-100 text-rose-700'
+                              ? 'bg-[#E11D48]/10 text-[#E11D48]'
                               : isLow
-                              ? 'bg-amber-100 text-amber-700'
+                              ? 'bg-[#E11D48]/10 text-[#E11D48]'
                               : 'bg-emerald-100 text-emerald-700'
                           }`}
                         >
@@ -1983,7 +2058,7 @@ export const InventoryModule: React.FC = () => {
                             trf.status === 'completed'
                               ? 'bg-emerald-100 text-emerald-800'
                               : trf.status === 'in_transit'
-                              ? 'bg-amber-100 text-amber-800 animate-pulse'
+                              ? 'bg-[#2563EB]/10 text-[#2563EB] animate-pulse'
                               : 'bg-slate-100 text-slate-700'
                           }`}
                         >
@@ -2072,7 +2147,7 @@ export const InventoryModule: React.FC = () => {
                           po.paymentStatus === 'paid'
                             ? 'bg-emerald-100 text-emerald-800'
                             : po.paymentStatus === 'partial'
-                            ? 'bg-amber-100 text-amber-800'
+                            ? 'bg-[#2563EB]/10 text-[#2563EB]'
                             : 'bg-rose-100 text-rose-800'
                         }`}
                       >
@@ -2150,24 +2225,39 @@ export const InventoryModule: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL 1: ADD / EDIT PRODUCT */}
+      {/* RIGHT-HAND SLIDE-OVER DRAWER: ADD / EDIT PRODUCT SKU */}
       {productModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200">
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-              <h3 className="font-bold text-sm">
-                {editingProduct ? 'Edit Inventory SKU' : 'Create New Inventory SKU'}
-              </h3>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingProduct ? 'Edit Inventory SKU' : 'Create New Inventory SKU'}
+          data-testid="inventory-sku-drawer"
+          className="fixed inset-0 z-50 flex justify-end bg-[#09090B]/45 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setProductModalOpen(false);
+          }}
+        >
+          <aside className="bg-white w-full max-w-md h-full border-l border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 bg-white border-b border-[#E4E4E7] flex items-center justify-between shrink-0">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  INVENTORY CATALOG
+                </span>
+                <h3 className="font-bold text-base tracking-tight text-[#09090B]">
+                  {editingProduct ? 'Edit Inventory SKU' : 'Create New Inventory SKU'}
+                </h3>
+              </div>
               <button
                 type="button"
+                aria-label="Close SKU drawer"
                 onClick={() => setProductModalOpen(false)}
-                className="text-slate-400 hover:text-white"
+                className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveProduct} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSaveProduct} className="p-6 flex-1 overflow-y-auto space-y-4 text-xs">
               {/* Product Image Upload with Client-Side Compression & Storage */}
               <ProductImageUpload
                 value={productForm.imageUrl}
@@ -2260,26 +2350,45 @@ export const InventoryModule: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Category</label>
-                  <select
-                    value={productForm.category}
-                    onChange={(e) => setProductForm({ ...productForm, category: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+                  <label
+                    htmlFor="sku-category-select"
+                    className="block font-semibold text-[#09090B] mb-1"
                   >
-                    <option value="Food & Grains">Food & Grains</option>
-                    <option value="Dairy & Beverages">Dairy & Beverages</option>
-                    <option value="Toiletries & Household">Toiletries & Household</option>
-                    <option value="Drinks & Alcohol">Drinks & Alcohol</option>
-                    <option value="Snacks & Confectionery">Snacks & Confectionery</option>
-                    <option value="Baby & Mothercare">Baby & Mothercare</option>
+                    Category
+                  </label>
+                  <select
+                    id="sku-category-select"
+                    value={productForm.category}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      const autoTrack = shouldSuggestSerialTracking(nextCat);
+                      setProductForm({
+                        ...productForm,
+                        category: nextCat,
+                        requiresSerialTracking: autoTrack ? true : productForm.requiresSerialTracking,
+                      });
+                    }}
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl text-xs bg-white text-[#09090B]"
+                  >
+                    <option value="Food & Grains">Food &amp; Grains</option>
+                    <option value="Dairy & Beverages">Dairy &amp; Beverages</option>
+                    <option value="Toiletries & Household">Toiletries &amp; Household</option>
+                    <option value="Drinks & Alcohol">Drinks &amp; Alcohol</option>
+                    <option value="Snacks & Confectionery">Snacks &amp; Confectionery</option>
+                    <option value="Baby & Mothercare">Baby &amp; Mothercare</option>
+                    <option value="Phones">Phones</option>
+                    <option value="Gadgets">Gadgets</option>
+                    <option value="Electronics">Electronics</option>
+                    <option value="Accessories">Accessories</option>
+                    <option value="Pharmacy">Pharmacy</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Assigned Supplier</label>
+                  <label className="block font-semibold text-[#09090B] mb-1">Assigned Supplier</label>
                   <select
                     value={productForm.supplier}
                     onChange={(e) => setProductForm({ ...productForm, supplier: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl text-xs bg-white text-[#09090B]"
                   >
                     {suppliers.map((s) => (
                       <option key={s.id} value={s.name}>
@@ -2292,255 +2401,174 @@ export const InventoryModule: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Cost Price (₦)</label>
+                  <label className="block font-semibold text-[#09090B] mb-1">Cost Price (₦)</label>
                   <input
                     type="number"
                     min="0"
                     required
                     value={productForm.costPrice}
                     onChange={(e) => setProductForm({ ...productForm, costPrice: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs tabular-nums"
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl text-xs font-mono tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Selling Retail Price (₦)</label>
+                  <label className="block font-semibold text-[#09090B] mb-1">POS Retail Price (₦)</label>
                   <input
                     type="number"
                     min="0"
                     required
                     value={productForm.price}
                     onChange={(e) => setProductForm({ ...productForm, price: parseFloat(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs tabular-nums font-bold"
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl text-xs font-mono tabular-nums font-bold"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Stock Count</label>
+                  <label className="block font-semibold text-[#09090B] mb-1">Stock Count</label>
                   <input
                     type="number"
                     min="0"
                     required
                     value={productForm.stock}
                     onChange={(e) => setProductForm({ ...productForm, stock: parseInt(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs tabular-nums"
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl text-xs font-mono tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Reorder Alert At</label>
+                  <label className="block font-semibold text-[#09090B] mb-1">Reorder Alert At</label>
                   <input
                     type="number"
                     min="1"
                     value={productForm.reorderLevel}
                     onChange={(e) => setProductForm({ ...productForm, reorderLevel: parseInt(e.target.value) || 1 })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs tabular-nums"
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl text-xs font-mono tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Expiry Date</label>
+                  <label className="block font-semibold text-[#09090B] mb-1">Expiry Date</label>
                   <input
                     type="date"
                     value={productForm.expiryDate}
                     onChange={(e) => setProductForm({ ...productForm, expiryDate: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono"
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl text-xs font-mono"
                   />
                 </div>
               </div>
 
-              <div className="pt-3 flex justify-end gap-2 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setProductModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold shadow-xs transition"
-                >
-                  Save Product
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 2: GOODS RECEIVED NOTE (GRN) */}
-      {grnModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200">
-            <div className="px-6 py-4 bg-emerald-800 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Truck className="w-5 h-5" />
-                <h3 className="font-bold text-sm">Goods Received Note (GRN Restock)</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setGrnModalOpen(false)}
-                className="text-emerald-200 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveGRN} className="p-6 space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Distributor / Supplier *</label>
-                <select
-                  value={grnForm.supplierId}
-                  onChange={(e) => setGrnForm({ ...grnForm, supplierId: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white font-medium"
-                >
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} (Lead Time: {s.leadTimeDays}d)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Distributor Invoice / Waybill No.</label>
-                <input
-                  type="text"
-                  required
-                  value={grnForm.invoiceNumber}
-                  onChange={(e) => setGrnForm({ ...grnForm, invoiceNumber: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono uppercase"
-                />
-              </div>
-
-              {/* Restocked Item Selector */}
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                <div className="font-bold text-slate-800 text-[11px] uppercase">Delivery Items Received</div>
-                <div>
-                  <label className="block text-slate-600 mb-1">Product SKU</label>
-                  <select
-                    value={grnForm.items[0].productId}
-                    onChange={(e) => {
-                      const prod = products.find((p) => p.id === e.target.value);
-                      setGrnForm({
-                        ...grnForm,
-                        items: [
-                          {
-                            productId: e.target.value,
-                            quantityReceived: grnForm.items[0].quantityReceived,
-                            costPerUnit: prod?.costPrice || 1000,
-                          },
-                        ],
-                      });
-                    }}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
-                  >
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} (Current Stock: {p.stock})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-slate-600 mb-1">Quantity Received</label>
-                    <input
-                      type="number"
-                      min="1"
-                      required
-                      value={grnForm.items[0].quantityReceived}
-                      onChange={(e) =>
-                        setGrnForm({
-                          ...grnForm,
-                          items: [
-                            {
-                              ...grnForm.items[0],
-                              quantityReceived: parseInt(e.target.value) || 1,
-                            },
-                          ],
-                        })
-                      }
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-600 mb-1">Agreed Unit Cost (₦)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      required
-                      value={grnForm.items[0].costPerUnit}
-                      onChange={(e) =>
-                        setGrnForm({
-                          ...grnForm,
-                          items: [
-                            {
-                              ...grnForm.items[0],
-                              costPerUnit: parseFloat(e.target.value) || 0,
-                            },
-                          ],
-                        })
-                      }
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-between items-baseline pt-2 border-t border-slate-200">
-                  <span className="font-semibold text-slate-700">Total Invoice Cost:</span>
-                  <span className="font-black text-slate-900 tabular-nums">
-                    {formatNaira(grnForm.items[0].quantityReceived * grnForm.items[0].costPerUnit)}
-                  </span>
-                </div>
-              </div>
-
+              {/* VAT Category + Storefront Sync */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Payment Status</label>
+                  <label className="block font-semibold text-[#09090B] mb-1">VAT Category</label>
                   <select
-                    value={grnForm.paymentStatus}
-                    onChange={(e) => setGrnForm({ ...grnForm, paymentStatus: e.target.value as any })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white font-medium"
+                    value={productForm.vatCategory}
+                    onChange={(e) => setProductForm({ ...productForm, vatCategory: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl text-xs bg-white font-mono"
                   >
-                    <option value="paid">Fully Paid</option>
-                    <option value="partial">Partial Payment (Creditor)</option>
-                    <option value="unpaid">Credit (Pay Later)</option>
+                    <option value="standard_7_5">standard_7_5 (7.5%)</option>
+                    <option value="zero_rated">zero_rated (0%)</option>
+                    <option value="exempt">exempt (VAT Exempt)</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Amount Paid Out (₦)</label>
+                  <label className="block font-semibold text-[#09090B] mb-1">Storefront Price (Optional)</label>
                   <input
                     type="number"
                     min="0"
-                    value={grnForm.amountPaid}
-                    onChange={(e) => setGrnForm({ ...grnForm, amountPaid: parseFloat(e.target.value) || 0 })}
-                    placeholder="Enter paid amount"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs tabular-nums"
+                    value={productForm.storefrontPrice}
+                    onChange={(e) => setProductForm({ ...productForm, storefrontPrice: e.target.value })}
+                    placeholder="Defaults to POS Price"
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl text-xs font-mono tabular-nums"
                   />
                 </div>
               </div>
 
-              <div className="pt-3 flex justify-end gap-2 border-t border-slate-200">
+              {/* Phones, Gadgets & Accessories: IMEI & Serial Number Tracking */}
+              <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={productForm.requiresSerialTracking}
+                    onChange={(e) =>
+                      setProductForm({ ...productForm, requiresSerialTracking: e.target.checked })
+                    }
+                    className="mt-0.5 rounded border-zinc-300 text-[#2563EB] cursor-pointer"
+                  />
+                  <div>
+                    <span className="font-bold text-[#09090B] block">
+                      Track IMEI / Serial Numbers (Phones, Gadgets &amp; Accessories)
+                    </span>
+                    <span className="text-[11px] text-zinc-500">
+                      Requires per-unit IMEI or Serial selection at POS checkout &amp; prints on Thermal, PDF &amp; WhatsApp receipts.
+                    </span>
+                  </div>
+                </label>
+
+                {productForm.requiresSerialTracking && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="sku-imei-units-input"
+                        className="font-mono text-[10px] font-bold uppercase text-zinc-600"
+                      >
+                        AVAILABLE IMEI / SERIAL UNITS (COMMA OR LINE SEPARATED)
+                      </label>
+                      <span className="font-mono text-[10px] font-bold text-[#10B981]">
+                        {parseDeviceUnitsFromText(productForm.deviceUnitsText, productForm.sku || 'SKU').length} UNIT(S) PARSED
+                      </span>
+                    </div>
+                    <textarea
+                      id="sku-imei-units-input"
+                      rows={3}
+                      value={productForm.deviceUnitsText}
+                      onChange={(e) =>
+                        setProductForm({ ...productForm, deviceUnitsText: e.target.value })
+                      }
+                      placeholder="354829104829101|F2LZN981Q6L, 354829104829102|F2LZN982Q6L"
+                      className="w-full px-3 py-2 bg-white border border-[#E4E4E7] rounded-xl font-mono text-[11px] text-[#09090B] focus:border-[#2563EB] focus:outline-none"
+                    />
+                    <p className="text-[10px] text-zinc-500">
+                      Tip: Scan or paste IMEI, Serial Number, or <span className="font-mono text-[#09090B]">IMEI|SerialNumber</span> pairs.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-4 flex justify-end gap-2 border-t border-[#E4E4E7]">
                 <button
                   type="button"
-                  onClick={() => setGrnModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 font-medium"
+                  onClick={() => setProductModalOpen(false)}
+                  className="px-4 py-2 border border-[#E4E4E7] rounded-xl text-zinc-700 hover:bg-[#F7F7F5] font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs transition"
+                  className="px-5 py-2 bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl font-bold transition cursor-pointer tactile-btn-shadow"
                 >
-                  Accept Delivery & Update Stock
+                  Save Product SKU
                 </button>
               </div>
             </form>
-          </div>
+          </aside>
         </div>
       )}
+
+      {/* MODAL 2: GOODS RECEIVED NOTE (GRN RESTOCK — FULL MANUAL INPUT) */}
+      <ManualGrnModal
+        isOpen={grnModalOpen}
+        onClose={() => setGrnModalOpen(false)}
+        suppliers={suppliers}
+        products={products}
+        onSubmitGrn={(grnPayload) => {
+          restockViaGRN(grnPayload);
+          setCsvImportFeedback(
+            `GRN Restock logged from ${grnPayload.supplierName} (${grnPayload.items.length} line item(s)) & synced to Mbite Storefront.`
+          );
+          setTimeout(() => setCsvImportFeedback(null), 6000);
+        }}
+      />
 
       {/* MODAL 3: STOCK ADJUSTMENT & SHRINKAGE */}
       {adjustmentModalOpen && (
@@ -2548,7 +2576,7 @@ export const InventoryModule: React.FC = () => {
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200">
             <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <RotateCcw className="w-5 h-5 text-amber-400" />
+                <RotateCcw className="w-5 h-5 text-[#10B981]" />
                 <h3 className="font-bold text-sm">Stock Adjustment & Shrinkage Audit</h3>
               </div>
               <button

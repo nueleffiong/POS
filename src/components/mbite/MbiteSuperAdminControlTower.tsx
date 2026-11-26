@@ -43,6 +43,7 @@ import {
   type MbitePlatformPayoutConfig,
 } from '../../utils/mbiteGrowthWalletLogic';
 import { MbiteSuperAdminPayoutsTab } from './MbiteSuperAdminPayoutsTab';
+import { MbiteSuperAdminVaultTab } from './MbiteSuperAdminVaultTab';
 import { formatCurrency } from '../../utils/currency';
 import {
   ShieldCheck,
@@ -80,6 +81,7 @@ import {
   Settings,
   Menu,
   ArrowUpRight,
+  KeyRound,
 } from 'lucide-react';
 
 export type MbiteAdminTab =
@@ -90,7 +92,8 @@ export type MbiteAdminTab =
   | 'support'
   | 'escrow'
   | 'disputes'
-  | 'payouts';
+  | 'payouts'
+  | 'vault';
 
 interface MbiteSuperAdminControlTowerProps {
   currentPath: string;
@@ -147,7 +150,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
   onImpersonateVendor,
   onNavigate,
 }) => {
-  // Resolve active tab from URL path (/app/admin/mbite/*, /admin/mbite/*, /app/admin/support, /app/admin/escrow, /app/admin/disputes, /app/admin/payouts)
+  // Resolve active tab from URL path (/app/admin/mbite/*, /admin/mbite/*, /app/admin/support, /app/admin/escrow, /app/admin/disputes, /app/admin/payouts, /app/admin/vault)
   const activeTab: MbiteAdminTab = useMemo(() => {
     const clean = currentPath.toLowerCase();
     if (clean.endsWith('/billing')) return 'billing';
@@ -157,13 +160,14 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
     if (clean.endsWith('/escrow')) return 'escrow';
     if (clean.endsWith('/disputes')) return 'disputes';
     if (clean.endsWith('/payouts')) return 'payouts';
+    if (clean.endsWith('/vault')) return 'vault';
     return 'stores';
   }, [currentPath]);
 
   const [adminMobileNavOpen, setAdminMobileNavOpen] = useState(false);
 
   const handleSelectTab = (tab: MbiteAdminTab) => {
-    if (tab === 'escrow' || tab === 'disputes' || tab === 'payouts') {
+    if (tab === 'escrow' || tab === 'disputes' || tab === 'payouts' || tab === 'vault') {
       onNavigate(`/app/admin/${tab}`);
       return;
     }
@@ -651,6 +655,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
     escrow: 'Escrow Vault & Payouts',
     disputes: 'Arbitration & Disputes',
     payouts: 'Wallet Rules & Payout Approvals',
+    vault: 'Platform Vault Accounts & PSP Rails',
   };
 
   const adminNavSections: {
@@ -664,8 +669,13 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
     }[];
   }[] = [
     {
-      title: 'ESCROW & TREASURY',
+      title: 'ESCROW & CUSTODY',
       items: [
+        {
+          id: 'vault',
+          label: 'Platform Vault Accounts',
+          icon: <KeyRound className="w-4 h-4 shrink-0" />,
+        },
         {
           id: 'escrow',
           label: 'Escrow Vault & Ledger',
@@ -678,7 +688,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
           label: 'Payout Approvals',
           icon: <Wallet className="w-4 h-4 shrink-0" />,
           badge: String(pendingPayoutsCount),
-          badgeTone: pendingPayoutsCount > 0 ? 'amber' : 'mint',
+          badgeTone: pendingPayoutsCount > 0 ? 'cobalt' : 'mint',
         },
         {
           id: 'disputes',
@@ -721,7 +731,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
           label: 'Support Inbox',
           icon: <Headphones className="w-4 h-4 shrink-0" />,
           badge: supportCounts.activeCount > 0 ? String(supportCounts.activeCount) : undefined,
-          badgeTone: 'amber',
+          badgeTone: 'cobalt',
         },
         {
           id: 'broadcast',
@@ -966,7 +976,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
               <div className="font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
                 PENDING CUSTOM DOMAINS
               </div>
-              <div className="font-mono text-2xl font-bold text-amber-600 tabular-nums tracking-tight">
+              <div className="font-mono text-2xl font-bold text-[#2563EB] tabular-nums tracking-tight">
                 {kpis.pendingCustomDomainRequests}
               </div>
               <div className="font-mono text-[11px] text-zinc-500">
@@ -2718,6 +2728,17 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
             payoutRequests={payoutRequests}
             setPayoutRequests={setPayoutRequests || (() => {})}
             onNotify={triggerToast}
+          />
+        )}
+
+        {/* ==========================================================================
+            TAB 9: PLATFORM VAULT ACCOUNTS, PSP WEBHOOK RAILS & ENCRYPTED SECRET VAULT (/app/admin/vault)
+           ========================================================================== */}
+        {activeTab === 'vault' && (
+          <MbiteSuperAdminVaultTab
+            platformEscrowAccounts={platformEscrowAccounts}
+            onOpenConfigureCustodyAccounts={() => setConfigAccountsModalOpen(true)}
+            onToast={triggerToast}
           />
         )}
         </main>

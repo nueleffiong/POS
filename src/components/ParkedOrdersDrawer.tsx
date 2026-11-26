@@ -86,11 +86,11 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
         {/* Header */}
         <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-lg bg-[#2563EB]/10 border border-[#2563EB]/25 text-[#2563EB] flex items-center justify-center shrink-0">
               <PauseCircle className="w-5 h-5" />
             </div>
             <div>
-              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200">
+              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-[#2563EB]/10 text-[#2563EB] border border-[#2563EB]/25">
                 POS MULTI-CUSTOMER QUEUE
               </span>
               <h3 id="park-order-modal-title" className="text-sm font-bold text-slate-900 mt-0.5">
@@ -144,13 +144,13 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
                 value={queueTag}
                 onChange={(e) => setQueueTag(e.target.value)}
                 placeholder="e.g. Customer #3 - Red Jacket or Table 4"
-                className="w-full pl-8 pr-3 py-2 rounded-lg border border-[#E2E8F0] bg-white font-semibold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                className="w-full pl-8 pr-3 py-2 rounded-lg border border-[#E4E4E7] bg-white font-semibold text-[#09090B] focus:ring-2 focus:ring-[#2563EB] focus:outline-none"
               />
             </div>
 
             {/* Quick Tag Presets */}
             <div className="mt-2">
-              <span className="text-[10px] font-semibold text-slate-400 block mb-1">
+              <span className="text-[10px] font-semibold text-zinc-400 block mb-1">
                 Quick Cashier Tags:
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -159,7 +159,7 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
                     key={preset}
                     type="button"
                     onClick={() => setQueueTag(preset)}
-                    className="px-2 py-1 rounded bg-slate-100 hover:bg-amber-50 hover:text-amber-900 hover:border-amber-300 border border-[#E2E8F0] text-[10px] font-semibold text-slate-700 transition cursor-pointer"
+                    className="px-2 py-1 rounded bg-[#F7F7F5] hover:bg-[#2563EB]/10 hover:text-[#2563EB] hover:border-[#2563EB]/30 border border-[#E4E4E7] text-[10px] font-semibold text-zinc-700 transition cursor-pointer"
                   >
                     {preset}
                   </button>
@@ -169,7 +169,7 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
           </div>
 
           <div>
-            <label htmlFor="park-order-notes" className="block font-bold text-slate-700 mb-1">
+            <label htmlFor="park-order-notes" className="block font-bold text-zinc-700 mb-1">
               Hold Note / Reason (Optional)
             </label>
             <input
@@ -178,21 +178,21 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g. Stepped out to get cash or checking size in aisle 3"
-              className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-800 focus:ring-1 focus:ring-amber-500 focus:outline-none"
+              className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B] focus:ring-1 focus:ring-[#2563EB] focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E8F0]">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E4E4E7]">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 font-bold cursor-pointer"
+              className="px-3.5 py-2 rounded-full border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition"
+              className="px-4 py-2 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer tactile-btn-shadow transition"
             >
               <PauseCircle className="w-4 h-4" />
               <span>Confirm &amp; Park Order</span>
@@ -265,9 +265,9 @@ export const ParkedOrdersDrawer: React.FC = () => {
     >
       <div className="bg-white w-full max-w-md h-full border-l border-[#E2E8F0] shadow-2xl flex flex-col justify-between overflow-hidden animate-in slide-in-from-right duration-200">
         {/* Drawer Top Header */}
-        <div className="p-4 bg-slate-900 text-white border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
+        <div className="p-4 bg-[#09090B] text-white border-b border-zinc-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-400 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-lg bg-[#2563EB]/20 border border-[#2563EB]/40 text-blue-300 flex items-center justify-center shrink-0">
               <Clock className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -278,7 +278,7 @@ export const ParkedOrdersDrawer: React.FC = () => {
                 >
                   Parked Orders Queue
                 </h2>
-                <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-mono text-[10px] font-black shrink-0">
+                <span className="px-2 py-0.5 rounded bg-[#2563EB] text-white font-mono text-[10px] font-bold shrink-0">
                   Active Queue ({parkedOrders.length})
                 </span>
               </div>
@@ -325,8 +325,8 @@ export const ParkedOrdersDrawer: React.FC = () => {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-mono font-bold uppercase">
-                          <Tag className="w-3 h-3 text-amber-600" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2563EB]/10 border border-[#2563EB]/25 text-[#2563EB] text-[10px] font-mono font-bold uppercase">
+                          <Tag className="w-3 h-3 text-[#2563EB]" />
                           <span>HELD TAB</span>
                         </span>
                         <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
@@ -379,7 +379,7 @@ export const ParkedOrdersDrawer: React.FC = () => {
                       </div>
                     )}
                     {order.notes && (
-                      <div className="pt-1 mt-1 border-t border-slate-200/80 text-[10px] text-amber-800 italic">
+                      <div className="pt-1 mt-1 border-t border-[#E4E4E7] text-[10px] text-[#2563EB] italic">
                         Note: "{order.notes}"
                       </div>
                     )}

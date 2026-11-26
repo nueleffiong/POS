@@ -79,33 +79,33 @@ export const OfflineOutboxDrawer: React.FC<OfflineOutboxDrawerProps> = ({
   const storageKb = Math.max(12, Math.round(vaultHealth.estimatedStorageBytes / 1024));
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs">
-      <div className="relative w-full max-w-2xl bg-[#F8FAFC] h-full shadow-2xl border-l border-[#E2E8F0] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex justify-end bg-[#09090B]/50 backdrop-blur-xs">
+      <div className="relative w-full max-w-2xl bg-[#F7F7F5] h-full shadow-2xl border-l border-[#E4E4E7] flex flex-col overflow-hidden">
         {/* Slide-Over Header */}
-        <div className="px-5 py-4 bg-[#0F172A] text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+        <div className="px-5 py-4 bg-[#09090B] text-white flex items-center justify-between border-b border-zinc-800 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center">
-              <Database className="w-5 h-5 text-emerald-400" />
+            <div className="w-9 h-9 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center">
+              <Database className="w-5 h-5 text-[#10B981]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                  PaySyncOS_LocalVault_v1
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#10B981]/20 text-[#10B981] border border-[#10B981]/30">
+                  MBITEOS_LOCAL_VAULT
                 </span>
                 {isOffline ? (
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#E11D48]/20 text-rose-300 border border-[#E11D48]/40">
                     <WifiOff className="w-3 h-3" />
                     <span>OFFLINE VAULT ACTIVE</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#10B981]/20 text-emerald-300 border border-[#10B981]/40">
                     <Wifi className="w-3 h-3" />
                     <span>CLOUD CONNECTED</span>
                   </span>
                 )}
               </div>
-              <h2 className="text-sm font-extrabold text-white mt-1">
-                IndexedDB Local Vault &amp; Outbox Queue Inspector
+              <h2 className="text-sm font-bold text-white mt-1">
+                MbiteOS IndexedDB Vault &amp; Outbox Queue
               </h2>
             </div>
           </div>
@@ -177,7 +177,7 @@ export const OfflineOutboxDrawer: React.FC<OfflineOutboxDrawerProps> = ({
                 <div className="text-[10px] font-semibold uppercase text-slate-500">
                   Pending Outbox Queue
                 </div>
-                <div className="font-mono text-sm font-extrabold text-amber-700 mt-1 tabular-nums">
+                <div className="font-mono text-sm font-extrabold text-[#2563EB] mt-1 tabular-nums">
                   {vaultHealth.pendingOutboxCount} Sales
                 </div>
                 <div className="font-mono text-[10px] text-slate-600 mt-0.5 tabular-nums">
@@ -374,8 +374,8 @@ export const OfflineOutboxDrawer: React.FC<OfflineOutboxDrawerProps> = ({
                                 <span>VARIANCE QUEUED</span>
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300">
-                                <Clock className="w-3 h-3 text-amber-600" />
+                              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#2563EB]/10 text-[#2563EB] border border-[#2563EB]/25">
+                                <Clock className="w-3 h-3 text-[#2563EB]" />
                                 <span>PENDING SYNC</span>
                               </span>
                             )}

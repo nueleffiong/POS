@@ -67,7 +67,7 @@ export const WhatsAppCFOChat: React.FC<{ isEmbeddedDrawer?: boolean }> = ({ isEm
     {
       id: 'msg-1',
       sender: 'copilot',
-      text: `Hello Chief ${currentUser?.name ? currentUser.name.split(' ')[0] : 'Emeka'}! I am your PaySync CFO Copilot. I analyze all checkout transactions, POS switch fees, and bank transfers in real-time. Ask me any question in plain English or Nigerian Pidgin.`,
+      text: `Hello Chief ${currentUser?.name ? currentUser.name.split(' ')[0] : 'Emeka'}! I am your MbiteOS CFO Copilot. I analyze all checkout transactions, POS switch fees, and bank transfers in real-time. Ask me any question in plain English or Nigerian Pidgin.`,
       timestamp: '10:00 AM',
     },
     {
@@ -156,7 +156,7 @@ export const WhatsAppCFOChat: React.FC<{ isEmbeddedDrawer?: boolean }> = ({ isEm
           <div>
             <div className="flex items-center gap-1.5">
               <h3 className="font-bold text-sm tracking-tight">
-                {viewMode === 'whatsapp' ? 'PaySync WhatsApp CFO' : 'PaySync CFO Intelligence Agent'}
+                {viewMode === 'whatsapp' ? 'MbiteOS WhatsApp CFO' : 'MbiteOS CFO Intelligence Agent'}
               </h3>
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             </div>
@@ -275,7 +275,7 @@ export const WhatsAppCFOChat: React.FC<{ isEmbeddedDrawer?: boolean }> = ({ isEm
             <div className="w-6 h-6 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center">
               <Bot className="w-3.5 h-3.5 animate-spin" />
             </div>
-            <span className="italic text-[11px]">PaySync CFO is crunching ledger numbers...</span>
+            <span className="italic text-[11px]">MbiteOS CFO is crunching ledger numbers...</span>
           </div>
         )}
         <div ref={messagesEndRef} />

@@ -44,7 +44,16 @@ import {
   GiftCard,
   AIAutopilotInsight,
   BusinessVerticalType,
+  DeviceSerialUnit,
+  InventoryMovement,
+  PharmacyPrescription,
 } from '../types/paysync';
+import {
+  buildGrnIdempotencyKey,
+  markProductDeviceUnitsSold,
+  parseDeviceUnitsFromText,
+  resolveExpenseCategoryLabel,
+} from '../utils/mbiteUpgradesLogic';
 import {
   BUSINESS_VERTICAL_CONFIGS,
   parseInventoryCsvContent,
@@ -383,13 +392,26 @@ interface PaySyncContextType {
   suppliers: Supplier[];
   purchaseOrders: PurchaseOrderGRN[];
   stockAdjustments: StockAdjustment[];
+  inventoryMovements: InventoryMovement[];
+  logInventoryMovement: (movement: Omit<InventoryMovement, 'id' | 'timestamp'>) => void;
 
   // Cart & Cashier POS + Multi-Customer Queue (Park & Recall Orders)
   cart: CartItem[];
-  addToCart: (product: Product, unitType?: 'single' | 'carton', serialOrImeiNumber?: string) => void;
+  addToCart: (
+    product: Product,
+    unitType?: 'single' | 'carton',
+    serialOrImeiNumber?: string,
+    selectedUnit?: { unitId?: string; imei?: string; serialNumber?: string }
+  ) => void;
   updateCartQuantity: (productId: string, delta: number) => void;
+  updateCartItemDeviceUnits: (
+    productId: string,
+    units: { unitId?: string; imei?: string; serialNumber?: string }[]
+  ) => void;
   removeFromCart: (productId: string) => void;
   clearCart: () => void;
+  activePrescription: PharmacyPrescription | null;
+  setActivePrescription: (rx: PharmacyPrescription | null) => void;
   isVatApplied: boolean;
   toggleVat: () => void;
   cartSubtotal: number;
@@ -485,7 +507,9 @@ interface PaySyncContextType {
   expenses: OperatingExpense[];
   recordExpense: (expense: Omit<OperatingExpense, 'id' | 'date'>) => void;
   customerDebts: CustomerDebt[];
+  addCustomerDebt: (debt: CustomerDebt) => void;
   recordDebtRepayment: (debtId: string, amount: number) => void;
+  markDebtSettled: (debtId: string) => void;
   pnlMetrics: {
     grossRevenue: number;
     cogs: number;
@@ -686,6 +710,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       (window.location.pathname.startsWith('/app/admin/mbite') ||
         window.location.pathname.startsWith('/admin/mbite') ||
         window.location.pathname.startsWith('/app/admin/support') ||
+        window.location.pathname === '/app/admin/escrow' ||
+        window.location.pathname === '/app/admin/disputes' ||
+        window.location.pathname === '/app/admin/payouts' ||
+        window.location.pathname === '/app/admin/vault' ||
         window.location.pathname.startsWith('/mbite/admin'));
     if (isAdminUrl) {
       return {
@@ -947,6 +975,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       route !== '/app/admin/escrow' &&
       route !== '/app/admin/disputes' &&
       route !== '/app/admin/payouts' &&
+      route !== '/app/admin/vault' &&
       route !== '/app/dashboard/orders' &&
       route !== '/app/dashboard/settings' &&
       route !== '/app/dashboard/settings/escrow' &&
@@ -1080,6 +1109,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/admin/escrow',
           '/app/admin/disputes',
           '/app/admin/payouts',
+          '/app/admin/vault',
           '/app/dashboard/orders',
           '/app/dashboard/settings',
           '/app/dashboard/settings/escrow',
@@ -1410,10 +1440,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     customerName?: string;
   } | null>(null);
 
-  // Bookkeeping, Expenses, Debtors
+  // Bookkeeping, Expenses, Debtors & Inventory Movements
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>(INITIAL_LEDGER_ENTRIES);
   const [expenses, setExpenses] = useState<OperatingExpense[]>(INITIAL_OPERATING_EXPENSES);
   const [customerDebts, setCustomerDebts] = useState<CustomerDebt[]>(INITIAL_CUSTOMER_DEBTS);
+  const [inventoryMovements, setInventoryMovements] = useState<InventoryMovement[]>([]);
+  const [activePrescription, setActivePrescription] = useState<PharmacyPrescription | null>(null);
 
   // Hardware & Bank Health
   const [terminals, setTerminals] = useState<TerminalDevice[]>(INITIAL_TERMINALS);
@@ -2479,7 +2511,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const addToCart = (
     product: Product,
     unitType: 'single' | 'carton' = 'single',
-    serialOrImeiNumber?: string
+    serialOrImeiNumber?: string,
+    selectedUnit?: { unitId?: string; imei?: string; serialNumber?: string }
   ) => {
     if (isProductExpired(product.expiryDate)) {
       setSyncToast(`EXPIRED - LOCKED: "${product.name}" (Exp: ${product.expiryDate}) cannot be added to POS cart.`);
@@ -2489,8 +2522,22 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     setCart((prev) => {
       const targetUnit = unitType || 'single';
-      const cleanSerial = serialOrImeiNumber?.trim() || undefined;
-      // If item has a specific IMEI/Serial number, keep it as a distinct serialized line item or match same serial
+      const cleanSerial =
+        serialOrImeiNumber?.trim() ||
+        (selectedUnit
+          ? [selectedUnit.imei, selectedUnit.serialNumber].filter(Boolean).join(' | ')
+          : undefined) ||
+        undefined;
+      const unitPayload =
+        selectedUnit && (selectedUnit.imei || selectedUnit.serialNumber)
+          ? selectedUnit
+          : cleanSerial
+          ? /^\d{14,17}$/.test(cleanSerial)
+            ? { imei: cleanSerial }
+            : { serialNumber: cleanSerial }
+          : undefined;
+
+      // If item has a specific IMEI/Serial number, keep distinct serialized line items per unit
       const existing = prev.find(
         (item) =>
           item.product.id === product.id &&
@@ -2513,9 +2560,30 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           quantity: 1,
           unitType: targetUnit,
           ...(cleanSerial ? { serialOrImeiNumber: cleanSerial } : {}),
+          ...(unitPayload ? { selectedDeviceUnits: [unitPayload] } : {}),
         },
       ];
     });
+  };
+
+  const updateCartItemDeviceUnits = (
+    productId: string,
+    units: { unitId?: string; imei?: string; serialNumber?: string }[]
+  ) => {
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.product.id !== productId) return item;
+        const primaryLabel = units
+          .map((u) => [u.imei, u.serialNumber].filter(Boolean).join(' | '))
+          .filter(Boolean)
+          .join(', ');
+        return {
+          ...item,
+          selectedDeviceUnits: units,
+          serialOrImeiNumber: primaryLabel || undefined,
+        };
+      })
+    );
   };
 
   const updateCartQuantity = (productId: string, delta: number) => {
@@ -2536,7 +2604,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCart((prev) => prev.filter((item) => item.product.id !== productId));
   };
 
-  const clearCart = () => setCart([]);
+  const clearCart = () => {
+    setCart([]);
+    setActivePrescription(null);
+  };
   const toggleVat = () => setIsVatApplied((prev) => !prev);
 
   // POS Multi-Customer Queue (Park & Recall Orders / "Tabs")
@@ -2723,6 +2794,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       currency: newOrder.currency || activeCurrency,
       countryCode: newOrder.countryCode || selectedCountry,
       taxRatePercent: newOrder.taxRatePercent ?? regionalTax.ratePercent,
+      prescription: newOrder.prescription || activePrescription || undefined,
       ...(isOffline
         ? {
             isOffline: true,
@@ -2751,12 +2823,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           provider: finalizedOrder.senderBank || finalizedOrder.paymentMethod,
           referenceOrRrn: finalizedOrder.rrn || finalizedOrder.sessionId || `REF-${Date.now()}`,
           verified: true,
+          prescription: finalizedOrder.prescription,
           lineItems: finalizedOrder.items.map((item) => ({
             itemName: item.product.name,
             quantity: item.quantity,
             unitPrice: item.product.sellingPrice,
             lineTotal: item.product.sellingPrice * item.quantity,
             serialOrImeiNumber: item.serialOrImeiNumber,
+            selectedDeviceUnits: item.selectedDeviceUnits,
           })),
         }),
       })
@@ -2782,17 +2856,36 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
     }
 
-    // 1. DEDUCT STOCK FROM INVENTORY IN REAL TIME (ALLOW NEGATIVE VARIANCE WHEN OFFLINE)
+    // 1. DEDUCT STOCK FROM INVENTORY & MARK SOLD DEVICE IMEIs / SERIALS
     setProducts((prev) =>
       prev.map((prod) => {
-        const cartMatch = finalizedOrder.items.find((item) => item.product.id === prod.id);
-        if (cartMatch) {
+        const matchingItems = finalizedOrder.items.filter((item) => item.product.id === prod.id);
+        if (matchingItems.length > 0) {
+          const totalQtySold = matchingItems.reduce((sum, i) => sum + i.quantity, 0);
           const nextStock = isOffline
-            ? prod.stock - cartMatch.quantity
-            : Math.max(0, prod.stock - cartMatch.quantity);
+            ? prod.stock - totalQtySold
+            : Math.max(0, prod.stock - totalQtySold);
+
+          const soldSelections = matchingItems.flatMap((i) => {
+            if (i.selectedDeviceUnits && i.selectedDeviceUnits.length > 0) {
+              return i.selectedDeviceUnits;
+            }
+            if (i.serialOrImeiNumber) {
+              const raw = i.serialOrImeiNumber.trim();
+              return /^\d{14,17}$/.test(raw) ? [{ imei: raw }] : [{ serialNumber: raw }];
+            }
+            return [];
+          });
+
+          const nextDeviceUnits =
+            soldSelections.length > 0
+              ? markProductDeviceUnitsSold(prod.deviceUnits, soldSelections, finalizedOrder.receiptNumber)
+              : prod.deviceUnits;
+
           return {
             ...prod,
             stock: nextStock,
+            deviceUnits: nextDeviceUnits,
           };
         }
         return prod;
@@ -3657,42 +3750,171 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setProducts((prev) => prev.filter((p) => p.id !== id));
   };
 
+  const logInventoryMovement = (movement: Omit<InventoryMovement, 'id' | 'timestamp'>) => {
+    setInventoryMovements((prev) => {
+      if (prev.some((m) => m.idempotencyKey === movement.idempotencyKey)) {
+        return prev;
+      }
+      return [
+        {
+          ...movement,
+          id: `mov-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+          timestamp: Date.now(),
+        },
+        ...prev,
+      ];
+    });
+  };
+
   const restockViaGRN = (grnData: Omit<PurchaseOrderGRN, 'id' | 'grnNumber'>) => {
     const grnId = `grn-${Date.now()}`;
     const grnNumber = `GRN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const cleanSupplierName = (grnData.supplierName || 'Manual Distributor').trim();
+
+    // 0. Persist brand-new supplier into suppliers list for future autocomplete
+    let resolvedSupplierId = grnData.supplierId;
+    const existingSup = suppliers.find(
+      (s) =>
+        s.id === grnData.supplierId ||
+        s.name.trim().toLowerCase() === cleanSupplierName.toLowerCase()
+    );
+    if (!existingSup && cleanSupplierName) {
+      resolvedSupplierId = `sup-man-${Date.now()}`;
+      const newSupplier: Supplier = {
+        id: resolvedSupplierId,
+        name: cleanSupplierName,
+        contactPerson: 'Dispatch Desk',
+        phone: '+234 800 000 0000',
+        email: '',
+        category: 'General Wholesale',
+        leadTimeDays: 2,
+        outstandingBalance:
+          grnData.paymentStatus === 'partial' || grnData.paymentStatus === 'unpaid'
+            ? Math.max(0, grnData.totalCost - grnData.amountPaid)
+            : 0,
+      };
+      setSuppliers((prev) => [newSupplier, ...prev]);
+    } else if (existingSup) {
+      resolvedSupplierId = existingSup.id;
+    }
 
     const newGRN: PurchaseOrderGRN = {
       ...grnData,
       id: grnId,
       grnNumber,
+      supplierId: resolvedSupplierId,
+      supplierName: cleanSupplierName,
     };
 
-    // 1. Increase stock in products & track previousCostPrice for Margin Sentinel
-    setProducts((prev) =>
-      prev.map((prod) => {
-        const itemRestocked = grnData.items.find((i) => i.productId === prod.id);
+    // 1. Update existing SKUs OR auto-create brand-new SKUs + append IMEI/Serials
+    setProducts((prev) => {
+      const updated = prev.map((prod) => {
+        const itemRestocked = grnData.items.find(
+          (i) =>
+            (i.productId && i.productId === prod.id) ||
+            (i.sku && i.sku.trim().toUpperCase() === prod.sku.trim().toUpperCase())
+        );
         if (itemRestocked) {
           const newCost = itemRestocked.costPerUnit || prod.costPrice;
+          const appendedUnits: DeviceSerialUnit[] =
+            itemRestocked.imeiSerials && itemRestocked.imeiSerials.length > 0
+              ? parseDeviceUnitsFromText(itemRestocked.imeiSerials.join(', '), prod.sku)
+              : [];
+          const mergedUnits =
+            appendedUnits.length > 0
+              ? [...(prod.deviceUnits || []), ...appendedUnits]
+              : prod.deviceUnits;
           return {
             ...prod,
             stock: prod.stock + itemRestocked.quantityReceived,
             previousCostPrice: newCost !== prod.costPrice ? prod.costPrice : prod.previousCostPrice,
             costPrice: newCost,
+            supplier: cleanSupplierName,
+            supplierName: cleanSupplierName,
+            requiresSerialTracking: prod.requiresSerialTracking || appendedUnits.length > 0,
+            deviceUnits: mergedUnits,
           };
         }
         return prod;
-      })
-    );
+      });
 
-    // 2. Add GRN record
+      const brandNewProducts: Product[] = [];
+      grnData.items.forEach((item, idx) => {
+        const cleanSku = (item.sku || '').trim().toUpperCase();
+        const exists = updated.some(
+          (p) =>
+            (item.productId && p.id === item.productId) ||
+            (cleanSku && p.sku.trim().toUpperCase() === cleanSku)
+        );
+        if (!exists && item.productName.trim()) {
+          const generatedSku = cleanSku || `SKU-${Date.now().toString().slice(-5)}-${idx + 1}`;
+          const newUnits =
+            item.imeiSerials && item.imeiSerials.length > 0
+              ? parseDeviceUnitsFromText(item.imeiSerials.join(', '), generatedSku)
+              : [];
+          const retailPrice =
+            item.sellingPrice && item.sellingPrice > 0
+              ? item.sellingPrice
+              : Math.round((item.costPerUnit || 1000) * 1.25);
+
+          brandNewProducts.push({
+            id: `prod-grn-${Date.now()}-${idx + 1}`,
+            sku: generatedSku,
+            barcode: `204${Date.now().toString().slice(-10)}`,
+            name: item.productName.trim(),
+            category: (item.category as any) || (newUnits.length > 0 ? 'Phones' : 'General Retail'),
+            costPrice: item.costPerUnit,
+            sellingPrice: retailPrice,
+            price: retailPrice,
+            stock: item.quantityReceived,
+            branchStock: {
+              ikeja: activeBranchId === 'ikeja' || activeBranchId === 'all' ? item.quantityReceived : 0,
+              alaba: activeBranchId === 'alaba' ? item.quantityReceived : 0,
+              uyo: activeBranchId === 'uyo' ? item.quantityReceived : 0,
+            },
+            reorderLevel: Math.max(2, Math.floor(item.quantityReceived * 0.2)),
+            unit: 'Unit',
+            expiryDate: '2028-12-31',
+            supplier: cleanSupplierName,
+            supplierName: cleanSupplierName,
+            requiresSerialTracking: newUnits.length > 0,
+            deviceUnits: newUnits.length > 0 ? newUnits : undefined,
+            syncToStorefront: true,
+            vatCategory: 'standard_7_5',
+          });
+        }
+      });
+
+      return [...brandNewProducts, ...updated];
+    });
+
+    // 2. Log idempotent inventory movements ('restock')
+    grnData.items.forEach((item, idx) => {
+      const skuKey = (item.sku || item.productId || `ITEM-${idx + 1}`).toUpperCase();
+      logInventoryMovement({
+        idempotencyKey: buildGrnIdempotencyKey(grnNumber, skuKey),
+        type: 'restock',
+        sku: skuKey,
+        productId: item.productId || undefined,
+        productName: item.productName,
+        quantityDelta: item.quantityReceived,
+        referenceId: grnNumber,
+        supplierName: cleanSupplierName,
+        notes: grnData.invoiceNumber ? `Invoice ${grnData.invoiceNumber}` : 'Manual GRN Restock',
+      });
+    });
+
+    // 3. Add GRN record
     setPurchaseOrders((prev) => [newGRN, ...prev]);
 
-    // 3. Log to General Ledger as restock
+    // 4. Log to General Ledger as restock
     const ledgerEntry: LedgerEntry = {
       id: `ledg-grn-${Date.now()}`,
-      date: Date.now(),
+      date: grnData.dateReceived || Date.now(),
       refId: grnNumber,
-      description: `Stock Purchase Received from ${grnData.supplierName}`,
+      description: `Stock Purchase Received from ${cleanSupplierName} (${grnData.items.length} line item${
+        grnData.items.length === 1 ? '' : 's'
+      })`,
       account: 'General Safe',
       type: 'restock',
       debit: grnData.amountPaid,
@@ -3701,14 +3923,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     setLedgerEntries((prev) => [ledgerEntry, ...prev]);
 
-    // Update supplier balance if partial
-    if (grnData.paymentStatus === 'partial' || grnData.paymentStatus === 'unpaid') {
-      const balance = grnData.totalCost - grnData.amountPaid;
+    // Update existing supplier balance if partial/unpaid
+    if (existingSup && (grnData.paymentStatus === 'partial' || grnData.paymentStatus === 'unpaid')) {
+      const balance = Math.max(0, grnData.totalCost - grnData.amountPaid);
       setSuppliers((prev) =>
-        prev.map((s) => (s.id === grnData.supplierId ? { ...s, outstandingBalance: s.outstandingBalance + balance } : s))
+        prev.map((s) =>
+          s.id === existingSup.id ? { ...s, outstandingBalance: s.outstandingBalance + balance } : s
+        )
       );
     }
 
+    setSyncToast(`GRN ${grnNumber} logged from ${cleanSupplierName} (${grnData.items.length} SKU line(s)) & synced to Mbite Storefront.`);
+    setTimeout(() => setSyncToast(null), 5000);
     speakAlert(`Restock received. ${grnNumber} logged into inventory and ledger.`);
   };
 
@@ -3731,10 +3957,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setStockAdjustments((prev) => [newAdj, ...prev]);
   };
 
-  // EXPENSE TRACKING
+  // EXPENSE TRACKING (SUPPORTS "Others" CUSTOM CATEGORY & INPUT VAT)
   const recordExpense = (expData: Omit<OperatingExpense, 'id' | 'date'>) => {
+    const resolvedCategory = resolveExpenseCategoryLabel(expData.category, expData.customCategory);
     const newExpense: OperatingExpense = {
       ...expData,
+      category: resolvedCategory,
       id: `exp-${Date.now()}`,
       date: Date.now(),
     };
@@ -3746,7 +3974,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: `ledg-exp-${Date.now()}`,
       date: Date.now(),
       refId: newExpense.receiptNumber || `EXP-${newExpense.id.slice(-4)}`,
-      description: `${newExpense.category}: ${newExpense.description}`,
+      description: `${resolvedCategory}: ${newExpense.description}${
+        newExpense.hasVatInvoice && newExpense.inputVatAmount
+          ? ` (Input VAT: ₦${newExpense.inputVatAmount.toLocaleString()})`
+          : ''
+      }`,
       account: newExpense.accountPaidFrom,
       type: 'expense',
       debit: newExpense.amount,
@@ -3756,7 +3988,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLedgerEntries((prev) => [entry, ...prev]);
   };
 
-  // DEBT REPAYMENT
+  // MANUAL DEBTOR CREATION & REPAYMENT
+  const addCustomerDebt = (debt: CustomerDebt) => {
+    setCustomerDebts((prev) => [debt, ...prev]);
+    setSyncToast(`Debtor "${debt.customerName}" added to Agent 3 Recovery Ledger.`);
+    setTimeout(() => setSyncToast(null), 4000);
+  };
+
   const recordDebtRepayment = (debtId: string, amount: number) => {
     setCustomerDebts((prev) =>
       prev.map((debt) => {
@@ -3767,6 +4005,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ...debt,
             amountPaid: newPaid,
             balanceDue: newBalance,
+            daysOverdue: newBalance === 0 ? 0 : debt.daysOverdue,
             status: newBalance === 0 ? 'cleared' : 'active',
           };
         }
@@ -3788,6 +4027,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     setLedgerEntries((prev) => [entry, ...prev]);
     speakAlert(`Debt repayment recorded: ${amount.toLocaleString()} Naira credited.`);
+  };
+
+  const markDebtSettled = (debtId: string) => {
+    const target = customerDebts.find((d) => d.id === debtId);
+    if (!target || target.balanceDue <= 0) return;
+    recordDebtRepayment(debtId, target.balanceDue);
   };
 
   // HARDWARE TERMINAL BINDING
@@ -5652,11 +5897,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         suppliers,
         purchaseOrders,
         stockAdjustments,
+        inventoryMovements,
+        logInventoryMovement,
         cart,
         addToCart,
         updateCartQuantity,
+        updateCartItemDeviceUnits,
         removeFromCart,
         clearCart,
+        activePrescription,
+        setActivePrescription,
         isVatApplied,
         toggleVat,
         cartSubtotal,
@@ -5708,7 +5958,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         expenses,
         recordExpense,
         customerDebts,
+        addCustomerDebt,
         recordDebtRepayment,
+        markDebtSettled,
         pnlMetrics,
         terminals,
         bindTerminal,
