@@ -1,37 +1,26 @@
 import React, { useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
+import { useI18n } from '../context/I18nContext';
 import { LedgerEntry, OperatingExpense, CustomerDebt } from '../types/paysync';
-import { formatNaira } from '../utils/reconciliation';
+import { getCurrencySymbol } from '../utils/formatMoney';
 import {
   BookOpen,
-  DollarSign,
   TrendingUp,
-  Receipt,
-  FileSpreadsheet,
   Download,
   Plus,
-  Filter,
   CheckCircle,
   AlertCircle,
   X,
-  CreditCard,
-  Building2,
-  Banknote,
   Fuel,
   Users,
   MessageSquare,
   Bot,
-  Clock,
   Sparkles,
-  Scale,
-  Database,
   UserPlus,
 } from 'lucide-react';
 import { DebtRecoveryCopilotModal } from './copilot/DebtRecoveryCopilotModal';
 import { AddManualDebtorDrawer } from './copilot/AddManualDebtorDrawer';
 import { getDebtAgingBuckets } from '../utils/aiCopilotLogic';
-import { ShiftAuditComponent } from './ShiftAuditComponent';
-import { OfflineSyncDashboard } from './OfflineSyncDashboard';
 import { computeRecoverableInputVat, resolveExpenseCategoryLabel } from '../utils/mbiteUpgradesLogic';
 
 export const BookkeepingModule: React.FC = () => {
@@ -43,20 +32,26 @@ export const BookkeepingModule: React.FC = () => {
     customerDebts,
     recordDebtRepayment,
     markDebtSettled,
+    reconciliationRuns,
     orders,
     currentTenant,
-    offlineSyncQueue,
     regionalTax,
+    activeBusiness,
+    activeGlobalCountry,
+    activeCurrencyCode,
+    formatAmount,
   } = usePaySync();
 
-  const pendingSyncCount = offlineSyncQueue.filter(
-    (item) => item.status === 'pending_sync' || item.status === 'conflict_flagged'
-  ).length;
+  const { t } = useI18n();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
+  const taxRatePercent = activeBusiness.taxRatePercent ?? regionalTax?.ratePercent ?? activeGlobalCountry.defaultTaxRate;
+  const taxLabel = activeBusiness.taxLabel || activeGlobalCountry.taxLabel || 'VAT';
+  const taxAuthorityShort = taxLabel;
+  const taxAuthorityFull =
+    activeGlobalCountry.taxAuthority || regionalTax?.regulator || 'Tax Authority';
 
-  // Active Tab
-  const [activeTab, setActiveTab] = useState<
-    'pnl' | 'ledger' | 'expenses' | 'debtors' | 'shift_audit' | 'offline_sync'
-  >('pnl');
+  // Active Tab (4 clean single-row tabs only)
+  const [activeTab, setActiveTab] = useState<'pnl' | 'ledger' | 'expenses' | 'debtors'>('pnl');
 
   // Ledger Filters
   const [accountFilter, setAccountFilter] = useState<string>('All');
@@ -76,14 +71,14 @@ export const BookkeepingModule: React.FC = () => {
 
   // Expense Form
   const [expenseForm, setExpenseForm] = useState({
-    category: 'Diesel / Generator Fuel' as OperatingExpense['category'],
+    category: 'Utilities / Electricity' as OperatingExpense['category'],
     customCategory: '',
     hasVatInvoice: false,
-    amount: 15000,
-    description: '50 Litres Diesel for Standby Generator (6pm-10pm shift)',
+    amount: 150,
+    description: 'Monthly Electricity & Store Utilities Bill',
     accountPaidFrom: 'Cash Drawer' as OperatingExpense['accountPaidFrom'],
-    beneficiary: 'TotalEnergies Lekki',
-    receiptNumber: `EXP-DSL-${Math.floor(100 + Math.random() * 900)}`,
+    beneficiary: 'City Power & Utilities',
+    receiptNumber: `EXP-UTL-${Math.floor(100 + Math.random() * 900)}`,
   });
   const [expenseFormError, setExpenseFormError] = useState<string | null>(null);
 
@@ -157,24 +152,25 @@ export const BookkeepingModule: React.FC = () => {
     const csvContent =
       'data:text/csv;charset=utf-8,' +
       [
-        'MBITEOS - FIRS 7.5% VAT REMITTANCE SCHEDULE',
+        `MBITEOS - ${taxAuthorityShort} ${taxRatePercent}% VAT REMITTANCE SCHEDULE`,
+        `Tax Authority: ${taxAuthorityFull}`,
         `Business: ${currentTenant.businessName}`,
         `Date: ${new Date().toISOString().slice(0, 10)}`,
         '',
-        'Receipt Number,Date,Cashier,Payment Method,Subtotal (₦),VAT 7.5% (₦),Total Gross (₦)',
+        `Receipt Number,Date,Cashier,Payment Method,Subtotal (${activeCurrencyCode}),${taxLabel} ${taxRatePercent}% (${activeCurrencyCode}),Total Gross (${activeCurrencyCode})`,
         ...orders.map(
           (o) =>
             `${o.receiptNumber},${new Date(o.createdAt).toLocaleDateString()},${o.cashierName},${o.paymentMethod},${o.subtotal},${o.vatAmount},${o.totalAmount}`
         ),
         '',
-        'OPERATING EXPENSES & RECOVERABLE INPUT VAT',
-        'Date,Receipt Ref,Category,Description,Beneficiary,Amount (₦),VAT Invoice,Recoverable Input VAT (₦)',
+        `OPERATING EXPENSES & RECOVERABLE INPUT ${taxLabel.toUpperCase()}`,
+        `Date,Receipt Ref,Category,Description,Vendor / Paid To,Amount (${activeCurrencyCode}),${taxLabel} Invoice,Recoverable Input ${taxLabel} (${activeCurrencyCode})`,
         ...expenses.map(
           (e) =>
             `"${new Date(e.date).toLocaleDateString()}","${e.receiptNumber || e.id}","${resolveExpenseCategoryLabel(
               e.category,
               e.customCategory
-            )}","${(e.description || '').replace(/"/g, '""')}","${e.beneficiary || ''}",${e.amount},${
+            )}","${(e.description || '').replace(/"/g, '""')}","${e.beneficiary || 'Direct Store Vendor'}",${e.amount},${
               e.hasVatInvoice ? 'YES' : 'NO'
             },${e.inputVatAmount || 0}`
         ),
@@ -182,18 +178,31 @@ export const BookkeepingModule: React.FC = () => {
         `Total Taxable Turnover,${taxableTurnover}`,
         `Total Output VAT Collected,${totalVatCollected}`,
         `Total Recoverable Input VAT,${totalRecoverableInputVat}`,
-        `Net VAT Payable to FIRS,${Math.max(0, totalVatCollected - totalRecoverableInputVat)}`,
+        `Net VAT Payable to ${taxAuthorityShort},${Math.max(0, totalVatCollected - totalRecoverableInputVat)}`,
+        '',
+        'AGENT 4 — SIGNED-OFF BANK RECONCILIATION SUMMARY',
+        ...(reconciliationRuns.filter((r) => r.status === 'signed_off').length > 0
+          ? [
+              'Bank Account,Period,Signed Off By,Opening Balance,Closing Balance,Drift,Match Rate (%),Bank Credits,Bank Debits,Fee Variances',
+              ...reconciliationRuns
+                .filter((r) => r.status === 'signed_off')
+                .map(
+                  (r) =>
+                    `"${r.bankName} (${r.accountMasked})","${r.periodStart} to ${r.periodEnd}","${r.signedOffBy || 'Store Owner'}",${r.openingBalance},${r.closingBalance},${r.driftAmount},${r.summary.matchRatePercent},${r.summary.totalBankCredits},${r.summary.totalBankDebits},${r.summary.totalFeeVariancesAmount}`
+                ),
+            ]
+          : ['Status,No signed-off bank reconciliation periods recorded yet']),
       ].join('\n');
 
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `FIRS_VAT_Remittance_${currentTenant.businessName.replace(/\s+/g, '_')}.csv`);
+    link.setAttribute('download', `${taxAuthorityShort}_Tax_Pack_${currentTenant.businessName.replace(/\s+/g, '_')}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
 
-    setVatExportNotice('FIRS VAT Schedule CSV downloaded successfully for tax filing!');
+    setVatExportNotice(`${taxAuthorityShort} Tax Pack CSV downloaded successfully.`);
     setTimeout(() => setVatExportNotice(null), 4000);
   };
 
@@ -204,7 +213,7 @@ export const BookkeepingModule: React.FC = () => {
         'MBITEOS DOUBLE-ENTRY GENERAL LEDGER',
         `Business: ${currentTenant.businessName}`,
         '',
-        'Date,Ref ID,Description,Account,Type,Debit (₦),Credit (₦),Balance (₦)',
+        `Date,Ref ID,Description,Account,Type,Debit (${activeCurrencyCode}),Credit (${activeCurrencyCode}),Balance (${activeCurrencyCode})`,
         ...ledgerEntries.map(
           (l) =>
             `"${new Date(l.date).toLocaleString()}","${l.refId}","${l.description}","${l.account}","${l.type}",${l.debit},${l.credit},${l.netBalance}`
@@ -226,32 +235,34 @@ export const BookkeepingModule: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#09090B]">
-            Bookkeeping &amp; Automated P&amp;L Ledger
+            {t('bookkeeping.title')}
           </h1>
-          <p className="text-xs text-zinc-500">
-            Immutable double-entry cashbook, terminal fee deductions, operational overhead &amp; FIRS VAT schedule
+          <p className="text-xs text-zinc-500 mt-0.5">
+            {t('bookkeeping.subtitle')}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Record Expense Button */}
+          {/* Primary Obsidian Record Expense Button */}
           <button
             type="button"
+            data-testid="bookkeeping-record-expense-btn"
             onClick={() => setExpenseModalOpen(true)}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
           >
-            <Fuel className="w-4 h-4 text-[#10B981]" />
-            <span>Record Expense</span>
+            <Plus className="w-3.5 h-3.5 text-[#10B981]" />
+            <span>{t('bookkeeping.recordExpense')}</span>
           </button>
 
-          {/* Export FIRS VAT Schedule */}
+          {/* Secondary White Export Tax Pack Button */}
           <button
             type="button"
+            data-testid="bookkeeping-export-tax-btn"
             onClick={handleExportVAT}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer"
           >
-            <Download className="w-4 h-4 text-[#2563EB]" />
-            <span>Export VAT Schedule</span>
+            <span>{t('bookkeeping.exportTaxPack')}</span>
+            <Download className="w-3.5 h-3.5 text-zinc-500" />
           </button>
         </div>
       </div>
@@ -267,27 +278,42 @@ export const BookkeepingModule: React.FC = () => {
       <div data-testid="bookkeeping-pnl-kpi-strip" className="grid grid-cols-2 md:grid-cols-6 gap-3">
         {/* 1. Gross Revenue */}
         <div className="bg-white p-3.5 rounded-2xl border border-[#E4E4E7] spatial-card">
-          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">Gross Sales (GMV)</div>
-          <div className="text-lg font-mono font-black text-[#09090B] tabular-nums mt-1">
-            {formatNaira(pnlMetrics.grossRevenue)}
+          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">
+            {t('bookkeeping.kpi.grossSales')}
+          </div>
+          <div
+            dir="ltr"
+            className="text-base xl:text-lg font-mono font-black text-[#09090B] tabular-nums mt-1 inline-block whitespace-nowrap [unicode-bidi:isolate]"
+          >
+            {formatAmount(pnlMetrics.grossRevenue)}
           </div>
           <div className="text-[10px] font-mono text-zinc-400 mt-0.5">{orders.length} Rung Orders</div>
         </div>
 
         {/* 2. COGS */}
         <div className="bg-white p-3.5 rounded-2xl border border-[#E4E4E7] spatial-card">
-          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">Cost of Goods (COGS)</div>
-          <div className="text-lg font-mono font-black text-[#E11D48] tabular-nums mt-1">
-            -{formatNaira(pnlMetrics.cogs)}
+          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">
+            {t('bookkeeping.kpi.cogs')}
+          </div>
+          <div
+            dir="ltr"
+            className="text-base xl:text-lg font-mono font-black text-[#E11D48] tabular-nums mt-1 inline-block whitespace-nowrap [unicode-bidi:isolate]"
+          >
+            -{formatAmount(pnlMetrics.cogs)}
           </div>
           <div className="text-[10px] font-mono text-zinc-400 mt-0.5">Wholesale purchase basis</div>
         </div>
 
         {/* 3. Gross Profit */}
         <div className="bg-white p-3.5 rounded-2xl border border-[#E4E4E7] spatial-card">
-          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">Gross Profit Margin</div>
-          <div className="text-lg font-mono font-black text-[#10B981] tabular-nums mt-1">
-            {formatNaira(pnlMetrics.grossProfit)}
+          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">
+            {t('bookkeeping.kpi.grossProfit')}
+          </div>
+          <div
+            dir="ltr"
+            className="text-base xl:text-lg font-mono font-black text-[#10B981] tabular-nums mt-1 inline-block whitespace-nowrap [unicode-bidi:isolate]"
+          >
+            {formatAmount(pnlMetrics.grossProfit)}
           </div>
           <div className="text-[10px] font-mono text-[#10B981] font-semibold mt-0.5">
             {pnlMetrics.grossRevenue > 0
@@ -296,108 +322,133 @@ export const BookkeepingModule: React.FC = () => {
           </div>
         </div>
 
-        {/* 4. POS Gateway Fees */}
+        {/* 4. Payment Processing Fees */}
         <div className="bg-white p-3.5 rounded-2xl border border-[#E4E4E7] spatial-card">
           <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">
-            POS Fees &amp; Stamp Duty
+            {t('bookkeeping.kpi.cardBankFees')}
           </div>
-          <div className="text-lg font-mono font-black text-[#2563EB] tabular-nums mt-1">
-            -{formatNaira(pnlMetrics.posFees)}
+          <div
+            dir="ltr"
+            className="text-base xl:text-lg font-mono font-black text-[#2563EB] tabular-nums mt-1 inline-block whitespace-nowrap [unicode-bidi:isolate]"
+          >
+            -{formatAmount(pnlMetrics.posFees)}
           </div>
-          <div className="text-[10px] font-mono text-zinc-400 mt-0.5">Moniepoint/OPay Switch</div>
+          <div className="text-[10px] font-mono text-zinc-400 mt-0.5">Card &amp; Payment Rails</div>
         </div>
 
         {/* 5. Operating Expenses */}
         <div className="bg-white p-3.5 rounded-2xl border border-[#E4E4E7] spatial-card">
-          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">Operating Expenses</div>
-          <div className="text-lg font-mono font-black text-zinc-700 tabular-nums mt-1">
-            -{formatNaira(pnlMetrics.operatingExpenses)}
+          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500">
+            {t('bookkeeping.kpi.operatingExpenses')}
           </div>
-          <div className="text-[10px] font-mono text-zinc-400 mt-0.5">Diesel, NEPA, Staff</div>
+          <div
+            dir="ltr"
+            className="text-base xl:text-lg font-mono font-black text-zinc-700 tabular-nums mt-1 inline-block whitespace-nowrap [unicode-bidi:isolate]"
+          >
+            -{formatAmount(pnlMetrics.operatingExpenses)}
+          </div>
+          <div className="text-[10px] font-mono text-zinc-400 mt-0.5">Utilities, Fuel &amp; Staff</div>
         </div>
 
         {/* 6. True Net Profit */}
         <div className="bg-[#09090B] p-3.5 rounded-2xl border border-[#09090B] text-white tactile-btn-shadow">
-          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">True Net Profit</div>
-          <div className="text-xl font-mono font-black text-[#10B981] tabular-nums mt-1">
-            {formatNaira(pnlMetrics.netProfit)}
+          <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+            {t('bookkeeping.kpi.netProfit')}
           </div>
-          <div className="text-[10px] font-mono text-zinc-400 mt-0.5">After all fees &amp; fuel</div>
+          <div
+            dir="ltr"
+            className="text-lg xl:text-xl font-mono font-black text-[#10B981] tabular-nums mt-1 inline-block whitespace-nowrap [unicode-bidi:isolate]"
+          >
+            {formatAmount(pnlMetrics.netProfit)}
+          </div>
+          <div className="text-[10px] font-mono text-zinc-400 mt-0.5">After all fees &amp; overhead</div>
         </div>
       </div>
 
-      {/* PERSISTENT OFFLINE SYNC & NIBSS QUEUE STATUS DASHBOARD */}
-      <OfflineSyncDashboard forceExpanded={activeTab === 'offline_sync'} />
-
-      {/* Navigation Sub-Tabs */}
-      <div className="flex flex-wrap items-center justify-between border-b border-slate-200 pb-2 gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Navigation Sub-Tabs: Single Clean Row (4 Tabs Only) */}
+      <div
+        data-testid="bookkeeping-tab-bar"
+        className="flex items-center justify-between border-b border-[#E4E4E7] pb-3 gap-3 overflow-x-auto"
+      >
+        <div className="flex items-center gap-2 flex-nowrap">
           <button
             type="button"
+            data-testid="bookkeeping-tab-pnl"
             onClick={() => setActiveTab('pnl')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-              activeTab === 'pnl' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'
+            className={`h-9 px-4 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap border ${
+              activeTab === 'pnl'
+                ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                : 'bg-white text-zinc-600 border-[#E4E4E7] hover:bg-[#F7F7F5] hover:text-[#09090B]'
             }`}
           >
-            <TrendingUp className="w-4 h-4" />
-            <span>P&L Statement & VAT</span>
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>{t('bookkeeping.tab.pnl')}</span>
           </button>
 
           <button
             type="button"
+            data-testid="bookkeeping-tab-ledger"
             onClick={() => setActiveTab('ledger')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-              activeTab === 'ledger' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'
+            className={`h-9 px-4 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap border ${
+              activeTab === 'ledger'
+                ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                : 'bg-white text-zinc-600 border-[#E4E4E7] hover:bg-[#F7F7F5] hover:text-[#09090B]'
             }`}
           >
-            <BookOpen className="w-4 h-4" />
-            <span>General Ledger ({ledgerEntries.length})</span>
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>{t('bookkeeping.tab.ledger')}</span>
+            <span
+              dir="ltr"
+              className={`font-mono text-[10px] px-1.5 py-0.5 rounded-md ${
+                activeTab === 'ledger' ? 'bg-white/15 text-white' : 'bg-[#F7F7F5] text-zinc-500'
+              }`}
+            >
+              {ledgerEntries.length}
+            </span>
           </button>
 
           <button
             type="button"
+            data-testid="bookkeeping-tab-expenses"
             onClick={() => setActiveTab('expenses')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-              activeTab === 'expenses' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'
+            className={`h-9 px-4 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap border ${
+              activeTab === 'expenses'
+                ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                : 'bg-white text-zinc-600 border-[#E4E4E7] hover:bg-[#F7F7F5] hover:text-[#09090B]'
             }`}
           >
-            <Fuel className="w-4 h-4" />
-            <span>Operating Expenses ({expenses.length})</span>
+            <Fuel className="w-3.5 h-3.5" />
+            <span>{t('bookkeeping.tab.expenses')}</span>
+            <span
+              dir="ltr"
+              className={`font-mono text-[10px] px-1.5 py-0.5 rounded-md ${
+                activeTab === 'expenses' ? 'bg-white/15 text-white' : 'bg-[#F7F7F5] text-zinc-500'
+              }`}
+            >
+              {expenses.length}
+            </span>
           </button>
 
           <button
             type="button"
+            data-testid="bookkeeping-tab-debtors"
             onClick={() => setActiveTab('debtors')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-              activeTab === 'debtors' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'
+            className={`h-9 px-4 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap border ${
+              activeTab === 'debtors'
+                ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                : 'bg-white text-zinc-600 border-[#E4E4E7] hover:bg-[#F7F7F5] hover:text-[#09090B]'
             }`}
           >
-            <Users className="w-4 h-4" />
-            <span>Debtors & Wholesale Credit ({customerDebts.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('shift_audit')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-              activeTab === 'shift_audit' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Scale className="w-4 h-4" />
-            <span>Shift Audit & Drawer Reconciler</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('offline_sync')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-              activeTab === 'offline_sync'
-                ? 'bg-blue-600 text-white'
-                : 'bg-white text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Database className="w-4 h-4" />
-            <span>Offline Sync &amp; NIBSS Queue ({pendingSyncCount})</span>
+            <Users className="w-3.5 h-3.5" />
+            <span>{t('bookkeeping.tab.debtors')}</span>
+            <span
+              dir="ltr"
+              className={`font-mono text-[10px] px-1.5 py-0.5 rounded-md ${
+                activeTab === 'debtors' ? 'bg-white/15 text-white' : 'bg-[#F7F7F5] text-zinc-500'
+              }`}
+            >
+              {customerDebts.length}
+            </span>
           </button>
         </div>
 
@@ -405,99 +456,115 @@ export const BookkeepingModule: React.FC = () => {
           <button
             type="button"
             onClick={handleExportLedger}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium border border-slate-300 transition"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#F7F7F5] text-[#09090B] rounded-xl text-xs font-semibold border border-[#E4E4E7] transition cursor-pointer shrink-0"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5 text-zinc-500" />
             <span>Export CSV</span>
           </button>
         )}
       </div>
 
-      {/* TAB 1: P&L BREAKDOWN & FIRS VAT */}
+      {/* TAB 1: P&L & TAX */}
       {activeTab === 'pnl' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Detailed P&L Breakdown Card */}
-          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
-            <h3 className="font-bold text-sm text-slate-900 border-b border-slate-200 pb-2">
-              Income Statement Summary (Current Accounting Period)
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 spatial-card space-y-4">
+            <h3 className="font-bold text-sm text-[#09090B] border-b border-[#E4E4E7] pb-2.5">
+              Income Statement Summary (Current Period)
             </h3>
 
             <div className="space-y-3 text-xs">
               <div className="flex justify-between items-center py-1">
-                <span className="font-medium text-slate-600">Gross Sales Revenue:</span>
-                <span className="font-bold text-slate-900 tabular-nums">
-                  {formatNaira(pnlMetrics.grossRevenue)}
+                <span className="font-medium text-zinc-600">Gross Sales Revenue:</span>
+                <span dir="ltr" className="font-mono font-bold text-[#09090B] tabular-nums whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                  {formatAmount(pnlMetrics.grossRevenue)}
                 </span>
               </div>
 
-              <div className="flex justify-between items-center py-1 border-b border-slate-100 text-rose-600">
+              <div className="flex justify-between items-center py-1 border-b border-[#E4E4E7]/70 text-[#E11D48]">
                 <span>Less: Cost of Goods Sold (COGS):</span>
-                <span className="font-semibold tabular-nums">-{formatNaira(pnlMetrics.cogs)}</span>
+                <span dir="ltr" className="font-mono font-semibold tabular-nums whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                  -{formatAmount(pnlMetrics.cogs)}
+                </span>
               </div>
 
-              <div className="flex justify-between items-center py-1.5 bg-slate-50 px-2 rounded-md font-bold text-slate-900">
+              <div className="flex justify-between items-center py-2 bg-[#F7F7F5] px-3 rounded-xl font-bold text-[#09090B]">
                 <span>GROSS OPERATING PROFIT:</span>
-                <span className="text-emerald-700 tabular-nums">{formatNaira(pnlMetrics.grossProfit)}</span>
-              </div>
-
-              <div className="flex justify-between items-center py-1 text-slate-600">
-                <span>Less: Moniepoint & OPay Terminal Switch Fees (0.5% capped):</span>
-                <span className="font-semibold text-[#2563EB] tabular-nums">
-                  -{formatNaira(pnlMetrics.posFees)}
+                <span dir="ltr" className="font-mono text-[#10B981] tabular-nums whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                  {formatAmount(pnlMetrics.grossProfit)}
                 </span>
               </div>
 
-              <div className="flex justify-between items-center py-1 text-slate-600">
-                <span>Less: Store Operating Expenses (Diesel, Power, Staff):</span>
-                <span className="font-semibold text-rose-600 tabular-nums">
-                  -{formatNaira(pnlMetrics.operatingExpenses)}
+              <div className="flex justify-between items-center py-1 text-zinc-600">
+                <span>Less: Card &amp; Bank Processing Fees:</span>
+                <span dir="ltr" className="font-mono font-semibold text-[#2563EB] tabular-nums whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                  -{formatAmount(pnlMetrics.posFees)}
                 </span>
               </div>
 
-              <div className="pt-2 border-t-2 border-slate-800 flex justify-between items-baseline text-sm">
-                <span className="font-black text-slate-900 uppercase">TRUE NET PROFIT (BANKABLE):</span>
-                <span className="text-lg font-black text-emerald-600 tabular-nums">
-                  {formatNaira(pnlMetrics.netProfit)}
+              <div className="flex justify-between items-center py-1 text-zinc-600">
+                <span>Less: Store Operating Expenses (Utilities, Rent, Staff):</span>
+                <span dir="ltr" className="font-mono font-semibold text-[#E11D48] tabular-nums whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                  -{formatAmount(pnlMetrics.operatingExpenses)}
+                </span>
+              </div>
+
+              <div className="pt-3 border-t-2 border-[#09090B] flex justify-between items-baseline text-sm">
+                <span className="font-black text-[#09090B] uppercase tracking-tight">TRUE NET PROFIT:</span>
+                <span dir="ltr" className="text-lg font-mono font-black text-[#10B981] tabular-nums whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                  {formatAmount(pnlMetrics.netProfit)}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* FIRS 7.5% VAT Tax Compliance Box */}
-          <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-              <h3 className="font-bold text-sm text-slate-900">Federal Inland Revenue (FIRS) VAT Tracker</h3>
-              <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">
-                Statutory 7.5% Rate
+          {/* Active Jurisdiction Tax Compliance Box */}
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 spatial-card space-y-4">
+            <div className="flex items-center justify-between gap-2 border-b border-[#E4E4E7] pb-2.5">
+              <h3 className="font-bold text-sm text-[#09090B]">
+                {taxAuthorityFull} ({taxLabel} Tracker)
+              </h3>
+              <span dir="ltr" className="px-2.5 py-0.5 rounded-full bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] font-mono text-[10px] font-bold whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                {taxLabel} {taxRatePercent}% ({activeBusiness.taxMode === 'inclusive' ? 'Incl.' : 'Excl.'})
               </span>
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2">
+              <div className="p-3.5 bg-[#2563EB]/[0.04] border border-[#2563EB]/20 rounded-xl space-y-2">
                 <div className="flex justify-between">
-                  <span className="text-slate-600">Total Taxable Turnover:</span>
-                  <span className="font-bold text-slate-900 tabular-nums">{formatNaira(taxableTurnover)}</span>
+                  <span className="text-zinc-600">Total Taxable Turnover:</span>
+                  <span dir="ltr" className="font-mono font-bold text-[#09090B] tabular-nums whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                    {formatAmount(taxableTurnover)}
+                  </span>
                 </div>
-                <div className="flex justify-between items-baseline">
-                  <span className="font-bold text-blue-900">7.5% VAT Collected & Accrued:</span>
-                  <span className="text-base font-black text-blue-700 tabular-nums">
-                    {formatNaira(totalVatCollected)}
+                <div className="flex justify-between">
+                  <span className="text-zinc-600">Recoverable Input {taxLabel}:</span>
+                  <span dir="ltr" className="font-mono font-semibold text-[#10B981] tabular-nums whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                    -{formatAmount(totalRecoverableInputVat)}
+                  </span>
+                </div>
+                <div className="flex justify-between items-baseline pt-1.5 border-t border-[#2563EB]/15">
+                  <span className="font-bold text-[#09090B]">
+                    <span dir="ltr">{taxRatePercent}%</span> {taxLabel} Collected:
+                  </span>
+                  <span dir="ltr" className="text-base font-mono font-black text-[#2563EB] tabular-nums whitespace-nowrap inline-block [unicode-bidi:isolate]">
+                    {formatAmount(totalVatCollected)}
                   </span>
                 </div>
               </div>
 
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                MbiteOS separates sales revenue from statutory tax collected at checkout. This ensures the merchant
-                does not spend collected VAT as operational revenue.
+              <p className="text-[11px] text-zinc-500 leading-relaxed">
+                MbiteOS separates sales revenue from statutory {taxLabel} collected at checkout so tax
+                funds stay ring-fenced from daily operating cash.
               </p>
 
               <button
                 type="button"
                 onClick={handleExportVAT}
-                className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-2.5 bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs rounded-xl transition flex items-center justify-center gap-2 cursor-pointer tactile-btn-shadow"
               >
                 <Download className="w-4 h-4" />
-                <span>Generate FIRS Monthly Return Schedule</span>
+                <span>Download {taxAuthorityShort} Monthly Tax Pack</span>
               </button>
             </div>
           </div>
@@ -518,8 +585,8 @@ export const BookkeepingModule: React.FC = () => {
                   className="px-2.5 py-1 bg-white border border-slate-300 rounded-md text-xs font-medium"
                 >
                   <option value="All">All Bank Accounts</option>
-                  <option value="Moniepoint MFB">Moniepoint MFB</option>
-                  <option value="OPay Merchant">OPay Merchant</option>
+                  <option value="Primary Bank Account">Primary Bank Account</option>
+                  <option value="Card Settlement Account">Card Settlement Account</option>
                   <option value="Cash Drawer">Cash Drawer</option>
                   <option value="General Safe">General Safe</option>
                 </select>
@@ -534,7 +601,7 @@ export const BookkeepingModule: React.FC = () => {
                 >
                   <option value="All">All Transaction Types</option>
                   <option value="sale">Sales Orders</option>
-                  <option value="pos_fee">Switch Fees</option>
+                  <option value="pos_fee">Card &amp; Bank Fees</option>
                   <option value="expense">Operating Expenses</option>
                   <option value="restock">Stock Restock (GRN)</option>
                   <option value="debt_repayment">Debt Repayment</option>
@@ -551,21 +618,21 @@ export const BookkeepingModule: React.FC = () => {
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 text-slate-600 uppercase font-semibold text-[10px] tracking-wider border-b border-slate-200">
-                  <th className="py-3 px-4">Date & Time</th>
+                  <th className="py-3 px-4">Date &amp; Time</th>
                   <th className="py-3 px-4">Ref Number</th>
                   <th className="py-3 px-4">Description</th>
                   <th className="py-3 px-4">Settlement Account</th>
                   <th className="py-3 px-4 text-center">Type</th>
-                  <th className="py-3 px-4 text-right">Debit / Out (₦)</th>
-                  <th className="py-3 px-4 text-right">Credit / In (₦)</th>
-                  <th className="py-3 px-4 text-right">Net Balance (₦)</th>
+                  <th className="py-3 px-4 text-right">Debit / Out ({currencySymbol})</th>
+                  <th className="py-3 px-4 text-right">Credit / In ({currencySymbol})</th>
+                  <th className="py-3 px-4 text-right">Net Balance ({currencySymbol})</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredLedger.map((entry) => (
                   <tr key={entry.id} className="hover:bg-slate-50 transition">
                     <td className="py-3 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                      {new Date(entry.date).toLocaleString('en-NG')}
+                      {new Date(entry.date).toLocaleString(activeGlobalCountry.locale || 'en-US')}
                     </td>
                     <td className="py-3 px-4 font-mono font-bold text-slate-900">{entry.refId}</td>
                     <td className="py-3 px-4 max-w-xs text-slate-800">{entry.description}</td>
@@ -588,13 +655,13 @@ export const BookkeepingModule: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-medium text-rose-600 tabular-nums">
-                      {entry.debit > 0 ? formatNaira(entry.debit) : '—'}
+                      {entry.debit > 0 ? formatAmount(entry.debit) : '—'}
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-emerald-600 tabular-nums">
-                      {entry.credit > 0 ? formatNaira(entry.credit) : '—'}
+                      {entry.credit > 0 ? formatAmount(entry.credit) : '—'}
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
-                      {formatNaira(entry.netBalance)}
+                      {formatAmount(entry.netBalance)}
                     </td>
                   </tr>
                 ))}
@@ -606,38 +673,36 @@ export const BookkeepingModule: React.FC = () => {
 
       {/* TAB 3: OPERATING EXPENSES */}
       {activeTab === 'expenses' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <h3 className="font-bold text-xs uppercase tracking-wider text-slate-700">
-              Operational Overheads & Fuel Vouchers
+        <div
+          data-testid="bookkeeping-expenses-card"
+          className="bg-white rounded-2xl border border-[#E4E4E7] spatial-card overflow-hidden"
+        >
+          <div className="px-5 py-3.5 bg-[#F7F7F5] border-b border-[#E4E4E7] flex items-center justify-between">
+            <h3 className="font-bold text-xs uppercase tracking-wider text-[#09090B]">
+              Operating Expenses
             </h3>
-            <button
-              type="button"
-              onClick={() => setExpenseModalOpen(true)}
-              className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4 text-[#10B981]" />
-              <span>Log New Expense</span>
-            </button>
+            <span className="font-mono text-[11px] text-zinc-500">
+              {expenses.length} recorded voucher{expenses.length === 1 ? '' : 's'}
+            </span>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="bg-slate-100 text-slate-600 uppercase font-semibold text-[10px] tracking-wider border-b border-slate-200">
-                  <th className="py-3 px-4">Date & Time</th>
+                <tr className="bg-[#F7F7F5]/60 text-zinc-500 uppercase font-mono font-bold text-[10px] tracking-wider border-b border-[#E4E4E7]">
+                  <th className="py-3 px-4">Date &amp; Time</th>
                   <th className="py-3 px-4">Category</th>
                   <th className="py-3 px-4">Description</th>
-                  <th className="py-3 px-4">Beneficiary</th>
+                  <th className="py-3 px-4">Vendor / Paid To</th>
                   <th className="py-3 px-4">Paid From</th>
-                  <th className="py-3 px-4 text-right">Amount (₦)</th>
+                  <th className="py-3 px-4 text-right">Amount ({currencySymbol})</th>
                   <th className="py-3 px-4">Recorded By</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-[#E4E4E7]">
                 {expenses.map((exp) => (
-                  <tr key={exp.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4 font-mono text-[11px] text-slate-500">
+                  <tr key={exp.id} className="hover:bg-[#F7F7F5]/60 transition-colors">
+                    <td className="py-3 px-4 font-mono text-[11px] text-zinc-500">
                       {new Date(exp.date).toLocaleDateString()}
                     </td>
                     <td className="py-3 px-4">
@@ -650,18 +715,22 @@ export const BookkeepingModule: React.FC = () => {
                         )}
                         {exp.hasVatInvoice && (exp.inputVatAmount || 0) > 0 && (
                           <span className="px-1.5 py-0.5 rounded bg-[#10B981]/[0.1] border border-[#10B981]/25 text-[#10B981] font-mono text-[9px] font-bold">
-                            INPUT VAT: {formatNaira(exp.inputVatAmount || 0)}
+                            INPUT {taxLabel.toUpperCase()}: {formatAmount(exp.inputVatAmount || 0, exp.currencyCode)}
                           </span>
                         )}
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-slate-700">{exp.description}</td>
-                    <td className="py-3 px-4 font-medium text-slate-800">{exp.beneficiary}</td>
-                    <td className="py-3 px-4 text-slate-600">{exp.accountPaidFrom}</td>
-                    <td className="py-3 px-4 text-right font-bold text-[#E11D48] font-mono tabular-nums">
-                      {formatNaira(exp.amount)}
+                    <td className="py-3 px-4 text-zinc-700">{exp.description}</td>
+                    <td className="py-3 px-4 font-medium text-[#09090B]">
+                      {exp.beneficiary || 'Direct Store Vendor'}
                     </td>
-                    <td className="py-3 px-4 text-slate-500 text-[11px]">{exp.recordedBy}</td>
+                    <td className="py-3 px-4 text-zinc-600">{exp.accountPaidFrom}</td>
+                    <td className="py-3 px-4 text-end font-bold text-[#E11D48] font-mono tabular-nums">
+                      <span dir="ltr" className="inline-block [unicode-bidi:isolate]">
+                        {formatAmount(exp.amount, exp.currencyCode)}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-zinc-500 text-[11px]">{exp.recordedBy}</td>
                   </tr>
                 ))}
               </tbody>
@@ -692,7 +761,7 @@ export const BookkeepingModule: React.FC = () => {
                       <h4 className="text-xs font-bold text-white">Credit & Debt Recovery Copilot</h4>
                     </div>
                     <p className="text-[11px] text-slate-300">
-                      Predictive aging analysis & 1-click WhatsApp payment links with Moniepoint virtual accounts.
+                      Predictive aging analysis &amp; 1-click WhatsApp payment links with instant bank settlement details.
                     </p>
                   </div>
                 </div>
@@ -732,9 +801,9 @@ export const BookkeepingModule: React.FC = () => {
                     </span>
                   </div>
                   <div className="text-base font-bold tabular-nums text-white">
-                    {formatNaira(aging.bucket0to7.reduce((s, d) => s + d.balanceDue, 0))}
+                    {formatAmount(aging.bucket0to7.reduce((s, d) => s + d.balanceDue, 0))}
                   </div>
-                  <p className="text-[10px] text-slate-300 mt-0.5">Gentle check-in & order appreciation</p>
+                  <p className="text-[10px] text-slate-300 mt-0.5">Gentle check-in &amp; order appreciation</p>
                 </div>
 
                 <div className="bg-white/5 rounded-lg p-3 border border-blue-500/30">
@@ -747,9 +816,9 @@ export const BookkeepingModule: React.FC = () => {
                     </span>
                   </div>
                   <div className="text-base font-bold tabular-nums text-blue-200">
-                    {formatNaira(aging.bucket8to14.reduce((s, d) => s + d.balanceDue, 0))}
+                    {formatAmount(aging.bucket8to14.reduce((s, d) => s + d.balanceDue, 0))}
                   </div>
-                  <p className="text-[10px] text-slate-300 mt-0.5">Formal invoice & Moniepoint transfer details</p>
+                  <p className="text-[10px] text-slate-300 mt-0.5">Formal invoice &amp; bank transfer details</p>
                 </div>
 
                 <div className="bg-white/5 rounded-lg p-3 border border-rose-500/40">
@@ -762,7 +831,7 @@ export const BookkeepingModule: React.FC = () => {
                     </span>
                   </div>
                   <div className="text-base font-bold tabular-nums text-rose-300">
-                    {formatNaira(aging.bucket15Plus.reduce((s, d) => s + d.balanceDue, 0))}
+                    {formatAmount(aging.bucket15Plus.reduce((s, d) => s + d.balanceDue, 0))}
                   </div>
                   <p className="text-[10px] text-slate-300 mt-0.5">Immediate store follow-up / urgent recovery</p>
                 </div>
@@ -774,15 +843,15 @@ export const BookkeepingModule: React.FC = () => {
               <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                 <div>
                   <h3 className="font-bold text-xs uppercase tracking-wider text-slate-700">
-                    Wholesale Customer Credit & Debt Book
+                    Wholesale Customer Credit &amp; Debt Book
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Recover credit issued to regular neighborhood buyers & restaurants
+                    Recover credit issued to regular trade buyers &amp; commercial accounts
                   </p>
                 </div>
                 <div className="text-xs font-bold text-slate-900">
                   Total Outstanding:{' '}
-                  <span className="text-rose-600 tabular-nums">{formatNaira(totalOutstanding)}</span>
+                  <span className="text-rose-600 tabular-nums">{formatAmount(totalOutstanding)}</span>
                 </div>
               </div>
 
@@ -794,9 +863,9 @@ export const BookkeepingModule: React.FC = () => {
                       <th className="py-3 px-4">Phone Number</th>
                       <th className="py-3 px-4">Issue Date</th>
                       <th className="py-3 px-4">Due Date</th>
-                      <th className="py-3 px-4 text-right">Total Credit (₦)</th>
-                      <th className="py-3 px-4 text-right">Paid (₦)</th>
-                      <th className="py-3 px-4 text-right">Balance Due (₦)</th>
+                      <th className="py-3 px-4 text-right">Total Credit ({currencySymbol})</th>
+                      <th className="py-3 px-4 text-right">Paid ({currencySymbol})</th>
+                      <th className="py-3 px-4 text-right">Balance Due ({currencySymbol})</th>
                       <th className="py-3 px-4 text-center">Status</th>
                       <th className="py-3 px-4 text-center">Actions</th>
                     </tr>
@@ -818,13 +887,13 @@ export const BookkeepingModule: React.FC = () => {
                         <td className="py-3 px-4 text-zinc-500 font-mono text-[11px]">{debt.dateIssued}</td>
                         <td className="py-3 px-4 text-zinc-500 font-mono text-[11px]">{debt.dueDate}</td>
                         <td className="py-3 px-4 text-right font-mono font-medium text-zinc-700 tabular-nums">
-                          {formatNaira(debt.totalCredit)}
+                          {formatAmount(debt.totalCredit)}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-medium text-[#10B981] tabular-nums">
-                          {formatNaira(debt.amountPaid)}
+                          {formatAmount(debt.amountPaid)}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-[#E11D48] tabular-nums">
-                          {formatNaira(debt.balanceDue)}
+                          {formatAmount(debt.balanceDue)}
                         </td>
                         <td className="py-3 px-4 text-center">
                           <span
@@ -887,9 +956,6 @@ export const BookkeepingModule: React.FC = () => {
         );
       })()}
 
-      {/* TAB 5: SHIFT AUDIT & CASH DRAWER RECONCILIATION */}
-      {activeTab === 'shift_audit' && <ShiftAuditComponent />}
-
       {/* RIGHT-HAND SLIDE-OVER DRAWER: RECORD EXPENSE */}
       {expenseModalOpen && (
         <div
@@ -946,12 +1012,13 @@ export const BookkeepingModule: React.FC = () => {
                   }}
                   className="w-full px-3 py-2.5 border border-[#E4E4E7] rounded-xl text-xs bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none font-medium text-[#09090B]"
                 >
-                  <option value="Diesel / Generator Fuel">Diesel / Generator Fuel</option>
-                  <option value="NEPA / Power Utility">NEPA / Power Utility Bill</option>
-                  <option value="Cashier & Staff Wages">Cashier &amp; Staff Daily Wages</option>
-                  <option value="Store Rent & Plaza Levies">Store Rent &amp; Plaza Levies</option>
-                  <option value="Shop Maintenance & Repairs">Shop Maintenance &amp; Repairs</option>
-                  <option value="Packaging & Nylon Bags">Packaging &amp; Nylon Bags</option>
+                  <option value="Utilities / Electricity">Utilities / Electricity</option>
+                  <option value="Fuel & Power">Fuel &amp; Generator</option>
+                  <option value="Cashier & Staff Wages">Staff Wages &amp; Payroll</option>
+                  <option value="Store Rent & Plaza Levies">Store Rent &amp; Property</option>
+                  <option value="Waste & Security">Waste &amp; Security</option>
+                  <option value="Shop Maintenance & Repairs">Maintenance &amp; Repairs</option>
+                  <option value="Packaging & Supplies">Packaging &amp; Supplies</option>
                   <option value="Others">Others</option>
                 </select>
               </div>
@@ -973,7 +1040,7 @@ export const BookkeepingModule: React.FC = () => {
                       setExpenseForm({ ...expenseForm, customCategory: e.target.value });
                       setExpenseFormError(null);
                     }}
-                    placeholder="Generator Servicing, Shop Security, Local Council Levy"
+                    placeholder="Equipment Servicing, Security, Local Permit"
                     className="w-full px-3 py-2 bg-white border border-[#E4E4E7] rounded-xl text-xs text-[#09090B] focus:border-[#2563EB] focus:outline-none"
                   />
                   <p className="font-mono text-[10px] text-zinc-500">
@@ -988,12 +1055,13 @@ export const BookkeepingModule: React.FC = () => {
                     htmlFor="expense-amount-input"
                     className="block font-semibold text-[#09090B] mb-1.5"
                   >
-                    Amount Paid (₦) *
+                    Amount Paid ({currencySymbol}) *
                   </label>
                   <input
                     id="expense-amount-input"
                     type="number"
-                    min="1"
+                    min="0.01"
+                    step="any"
                     required
                     value={expenseForm.amount}
                     onChange={(e) => setExpenseForm({ ...expenseForm, amount: parseFloat(e.target.value) || 0 })}
@@ -1014,14 +1082,14 @@ export const BookkeepingModule: React.FC = () => {
                     className="w-full px-3 py-2.5 border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none rounded-xl text-xs font-medium text-[#09090B]"
                   >
                     <option value="Cash Drawer">Cash Drawer</option>
-                    <option value="Moniepoint MFB">Moniepoint MFB</option>
-                    <option value="OPay Merchant">OPay Merchant</option>
+                    <option value="Primary Bank Account">Primary Bank Account</option>
+                    <option value="Card Settlement Account">Card Settlement Account</option>
                     <option value="General Safe">General Safe</option>
                   </select>
                 </div>
               </div>
 
-              {/* Optional Supplier VAT Invoice Toggle */}
+              {/* Optional Supplier Tax Invoice Toggle */}
               <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] cursor-pointer">
                 <div className="flex items-start gap-2.5">
                   <input
@@ -1034,16 +1102,16 @@ export const BookkeepingModule: React.FC = () => {
                   />
                   <div>
                     <span className="font-semibold text-[#09090B] block">
-                      Supplier issued a VAT Invoice
+                      Supplier issued a {taxLabel} Invoice
                     </span>
                     <span className="text-[11px] text-zinc-500">
-                      Computes recoverable Input VAT ({regionalTax?.ratePercent || 7.5}%) for Mbite Tax &amp; Books
+                      Computes recoverable Input {taxLabel} ({taxRatePercent}%) for Mbite Tax &amp; Books
                     </span>
                   </div>
                 </div>
                 {expenseForm.hasVatInvoice && (
                   <span className="font-mono text-[11px] font-bold text-[#10B981] shrink-0 tabular-nums">
-                    +{formatNaira(previewInputVat)}
+                    +{formatAmount(previewInputVat)}
                   </span>
                 )}
               </label>
@@ -1053,7 +1121,7 @@ export const BookkeepingModule: React.FC = () => {
                   htmlFor="expense-beneficiary-input"
                   className="block font-semibold text-[#09090B] mb-1.5"
                 >
-                  Vendor / Beneficiary Name *
+                  Vendor / Paid To *
                 </label>
                 <input
                   id="expense-beneficiary-input"
@@ -1126,13 +1194,13 @@ export const BookkeepingModule: React.FC = () => {
                 <div className="flex justify-between pt-2 border-t border-slate-200">
                   <span className="text-slate-600">Total Outstanding:</span>
                   <span className="font-bold text-rose-600 tabular-nums">
-                    {formatNaira(selectedDebt.balanceDue)}
+                    {formatAmount(selectedDebt.balanceDue)}
                   </span>
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Repayment Amount Tendered (₦) *</label>
+                <label className="block font-semibold text-slate-700 mb-1">Repayment Amount Tendered ({currencySymbol}) *</label>
                 <input
                   type="number"
                   min="1"

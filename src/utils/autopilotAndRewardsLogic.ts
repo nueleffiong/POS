@@ -36,8 +36,13 @@ export function calculateLoyaltyPointsEarned(
 }
 
 /**
+ * Safe 1% cashback rate: 1 pt earned per ₦100 spent, 1 pt = ₦1 discount.
+ */
+export const LOYALTY_POINT_NAIRA_VALUE = 1;
+
+/**
  * Calculates the Naira discount value when redeeming loyalty points.
- * Standard conversion: 1 Loyalty Point = ₦10 discount, capped at 50% of cart subtotal.
+ * Standard conversion: 1 Loyalty Point = ₦1 discount (1% cashback), capped at 50% of cart subtotal.
  */
 export function calculateLoyaltyPointsRedemption(
   pointsAvailable: number,
@@ -51,16 +56,48 @@ export function calculateLoyaltyPointsRedemption(
   const safeAvailable = Math.max(0, Math.floor(pointsAvailable));
   const requested = Math.max(0, Math.floor(pointsToRedeem));
   const maxRedeemableNaira = Math.floor(cartSubtotal * 0.5);
-  const maxPointsByCart = Math.floor(maxRedeemableNaira / 10);
+  const maxPointsByCart = Math.floor(maxRedeemableNaira / LOYALTY_POINT_NAIRA_VALUE);
 
   const validPoints = Math.min(safeAvailable, requested, maxPointsByCart);
-  const discountNaira = validPoints * 10;
+  const discountNaira = validPoints * LOYALTY_POINT_NAIRA_VALUE;
 
   return {
     validPointsToRedeem: validPoints,
     discountNaira,
     remainingPoints: safeAvailable - validPoints,
   };
+}
+
+/**
+ * Removes duplicate campaigns sharing the same normalized title (e.g. repeated Near-Expiry Batch entries).
+ */
+export function deduplicateCampaignsByName(campaigns: LoyaltyCampaign[]): LoyaltyCampaign[] {
+  const seen = new Set<string>();
+  const result: LoyaltyCampaign[] = [];
+  for (const camp of campaigns) {
+    const key = (camp.campaignName || '').trim().toLowerCase();
+    if (!key) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(camp);
+  }
+  return result;
+}
+
+/**
+ * Computes total lifetime spend across all enrolled customers.
+ */
+export function computeTotalCustomerSpend(customers: CustomerProfile[]): number {
+  return customers.reduce((sum, c) => sum + (Number(c.totalSpend) || 0), 0);
+}
+
+/**
+ * Builds a pre-filled WhatsApp share link for a gift card voucher.
+ */
+export function buildGiftCardWhatsAppShareUrl(card: GiftCard, storeName: string): string {
+  const balanceText = `₦${Number(card.currentBalance || 0).toLocaleString()}`;
+  const message = `🎁 *${storeName} Gift Card*\nVoucher Code: *${card.code}*\nAvailable Balance: *${balanceText}*\nPresent this code at checkout to redeem your voucher.`;
+  return `https://wa.me/?text=${encodeURIComponent(message)}`;
 }
 
 /**
@@ -251,7 +288,7 @@ export function buildMultichannelReceiptNotification(params: {
   const formattedAmt = `₦${params.amountPaid.toLocaleString()}`;
   return {
     smsText: `${params.storeName}: Payment of ${formattedAmt} confirmed (${params.receiptNumber}). You earned +${params.pointsEarned} pts! Total Balance: ${params.newPointsBalance} pts.`,
-    whatsappText: `✅ *${params.storeName} Digital Receipt*\nHi ${params.customerName}, your payment of *${formattedAmt}* via ${params.terminalLabel} is confirmed.\n• Receipt: ${params.receiptNumber}\n• Points Earned: +${params.pointsEarned} pts\n• New Loyalty Balance: *${params.newPointsBalance.toLocaleString()} pts* (worth ₦${(params.newPointsBalance * 10).toLocaleString()})`,
+    whatsappText: `✅ *${params.storeName} Digital Receipt*\nHi ${params.customerName}, your payment of *${formattedAmt}* via ${params.terminalLabel} is confirmed.\n• Receipt: ${params.receiptNumber}\n• Points Earned: +${params.pointsEarned} pts\n• New Loyalty Balance: *${params.newPointsBalance.toLocaleString()} pts* (worth ₦${(params.newPointsBalance * LOYALTY_POINT_NAIRA_VALUE).toLocaleString()})`,
     emailSubject: `Your ${params.storeName} Receipt (${params.receiptNumber}) & Updated Loyalty Points`,
     channels: ['sms', 'whatsapp', 'email'],
   };

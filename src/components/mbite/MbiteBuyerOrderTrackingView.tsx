@@ -316,7 +316,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                     ? 'Rider In Transit with Package'
                     : isDisputed
                     ? 'Escrow Frozen — Dispute Under Review'
-                    : 'Escrow Funded via NIBSS Rail'}
+                    : 'Escrow Funded via Instant Transfer'}
                 </h2>
                 <p className="text-xs text-zinc-500 leading-relaxed">
                   {statusInfo.description}
@@ -326,7 +326,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
               {effectiveNibssRef && (
                 <div className="px-3.5 py-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] sm:text-right space-y-0.5 shrink-0">
                   <span className="font-mono text-[10px] text-[#10B981] font-bold uppercase block">
-                    VERIFIED NIBSS SESSION
+                    VERIFIED SETTLEMENT SESSION
                   </span>
                   <span
                     data-testid="order-nibss-session-ref"
@@ -508,7 +508,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                   <div className="flex items-center justify-between text-zinc-600">
                     <span>Rail</span>
                     <span className="font-semibold text-[#09090B]">
-                      {order.virtualAccountBank || order.paymentMethod || 'Moniepoint NIBSS'}
+                      {order.virtualAccountBank || order.paymentMethod || 'Instant Bank Transfer'}
                     </span>
                   </div>
                   {order.escrowProtected && (
@@ -795,7 +795,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
                   </div>
                   {effectiveNibssRef && (
                     <div className="pt-2 border-t border-[#2563EB]/15 font-mono text-[10px] text-zinc-600">
-                      NIBSS Ref: {effectiveNibssRef}
+                      Settlement Ref: {effectiveNibssRef}
                     </div>
                   )}
                 </div>

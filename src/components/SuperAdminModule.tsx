@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
 import { TenantMerchant, BankRailHealth } from '../types/paysync';
-import { formatNaira } from '../utils/reconciliation';
+import { getCurrencySymbol } from '../utils/formatMoney';
 import { speakAlert } from '../utils/speech';
 import {
   AGENT_TIER_METADATA,
@@ -89,7 +89,10 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     setActiveAgentId,
     branches,
     currentUser,
+    formatAmount,
+    activeCurrencyCode,
   } = usePaySync();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   const [activeTab, setActiveTab] = useState<SuperAdminCommandTab>(initialTab);
 
@@ -447,13 +450,13 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-xl border border-[#E2E8F0]">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Total Platform MRR (₦)
+                Total Platform MRR ({currencySymbol})
               </div>
               <div className="text-2xl font-mono font-black text-slate-900 tabular-nums mt-1.5">
-                {formatNaira(overviewMetrics.totalMrrNaira)}
+                {formatAmount(overviewMetrics.totalMrrNaira)}
               </div>
               <div className="text-[11px] text-emerald-700 font-semibold mt-1">
-                Lite (₦6.5k), Pro (₦15k) &amp; Enterprise (₦45k)
+                Lite ({formatAmount(6500)}), Pro ({formatAmount(15000)}) &amp; Enterprise ({formatAmount(45000)})
               </div>
             </div>
 
@@ -488,8 +491,8 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
               <div className="text-2xl font-mono font-black text-emerald-700 tabular-nums mt-1.5">
                 99.98% Uptime
               </div>
-              <div className="text-[11px] font-mono text-amber-800 mt-1">
-                Friday Payout Queue: <strong>{formatNaira(overviewMetrics.payableCommissionsNaira)}</strong>
+              <div className="text-[11px] font-mono text-[#2563EB] mt-1">
+                Friday Payout Queue: <strong>{formatAmount(overviewMetrics.payableCommissionsNaira)}</strong>
               </div>
             </div>
           </div>
@@ -592,7 +595,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                       Agent Commissions &amp; Payout Admin
                     </div>
                     <div className="text-[11px] text-emerald-800 font-mono">
-                      {payableCommissions.length} pending ({formatNaira(overviewMetrics.payableCommissionsNaira)})
+                      {payableCommissions.length} pending ({formatAmount(overviewMetrics.payableCommissionsNaira)})
                     </div>
                   </div>
                   <Landmark className="w-4 h-4 text-emerald-700" />
@@ -630,9 +633,9 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   className="px-2.5 py-1.5 bg-white border border-[#E2E8F0] rounded-lg text-xs font-bold"
                 >
                   <option value="All">All Tiers</option>
-                  <option value="Lite">Lite Plan (₦6,500/mo)</option>
-                  <option value="Pro">Pro Plan (₦15,000/mo)</option>
-                  <option value="Enterprise">Enterprise Plan (₦45,000/mo)</option>
+                  <option value="Lite">Lite Plan ({formatAmount(6500)}/mo)</option>
+                  <option value="Pro">Pro Plan ({formatAmount(15000)}/mo)</option>
+                  <option value="Enterprise">Enterprise Plan ({formatAmount(45000)}/mo)</option>
                 </select>
               </div>
             </div>
@@ -652,7 +655,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   <th className="py-3 px-4 text-center">Branch Count</th>
                   <th className="py-3 px-4 text-center">Renewal Date</th>
                   <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-right">Monthly GMV (₦)</th>
+                  <th className="py-3 px-4 text-right">Monthly GMV ({currencySymbol})</th>
                   <th className="py-3 px-4 text-center">Actions</th>
                 </tr>
               </thead>
@@ -684,7 +687,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                             : 'bg-slate-100 text-slate-800 border-slate-300'
                         }`}
                       >
-                        {row.tierDisplayName} ({formatNaira(row.monthlyPriceNaira)}/mo)
+                        {row.tierDisplayName} ({formatAmount(row.monthlyPriceNaira)}/mo)
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-900">
@@ -707,7 +710,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
-                      {formatNaira(row.monthlyGmv)}
+                      {formatAmount(row.monthlyGmv)}
                     </td>
                     <td className="py-3.5 px-4 text-center">
                       <div className="flex items-center justify-center gap-1.5 flex-wrap">
@@ -1010,7 +1013,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
-                  Batch Settlement Completed: {batchSuccessCount} agent commission record(s) marked as PAID OUT with NIBSS payout timestamps.
+                  Batch Settlement Completed: {batchSuccessCount} agent commission record(s) marked as PAID OUT with bank payout timestamps.
                 </span>
               </div>
               <span className="font-mono text-[11px] text-emerald-700">Status: PAID OUT</span>
@@ -1024,7 +1027,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   Centralized Agent Commission Ledger &amp; Weekly Batch Payouts
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Review agent bank details, verify 7-day active shift retention holds, and approve weekly Naira settlements.
+                  Review agent bank details, verify 7-day active shift retention holds, and approve weekly partner settlements.
                 </p>
               </div>
 
@@ -1093,8 +1096,8 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                     <th className="py-3 px-4">Sales Agent &amp; Referral Code</th>
                     <th className="py-3 px-4">Converted Store &amp; Plan</th>
                     <th className="py-3 px-4">Revenue Type</th>
-                    <th className="py-3 px-4 text-right">Gross Paid (₦)</th>
-                    <th className="py-3 px-4 text-right">Commission Earned (₦)</th>
+                    <th className="py-3 px-4 text-right">Gross Paid ({currencySymbol})</th>
+                    <th className="py-3 px-4 text-right">Commission Earned ({currencySymbol})</th>
                     <th className="py-3 px-4">Agent Bank Details</th>
                     <th className="py-3 px-4">Payout Status</th>
                     <th className="py-3 px-4 text-right">Action</th>
@@ -1144,10 +1147,10 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-right font-mono text-slate-600 tabular-nums">
-                          {formatNaira(comm.grossAmount)}
+                          {formatAmount(comm.grossAmount)}
                         </td>
                         <td className="py-3.5 px-4 text-right font-mono font-black text-slate-900 tabular-nums">
-                          {formatNaira(comm.commissionEarned)}
+                          {formatAmount(comm.commissionEarned)}
                           <span className="block text-[10px] font-normal text-slate-400">
                             ({comm.commissionPercentage}% rate)
                           </span>
@@ -1233,7 +1236,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   Dynamic Tier Plan Publishing Tool
                 </h2>
                 <p className="text-xs text-slate-300 max-w-2xl mt-0.5">
-                  Update public prices in Naira, cashier/branch limits, and feature flags without touching source code. Clicking <strong>Publish Tier Updates</strong> immediately synchronizes the public landing page and in-app upgrade modals.
+                  Update public plan prices, cashier/branch limits, and feature flags without touching source code. Clicking <strong>Publish Tier Updates</strong> immediately synchronizes the public landing page and in-app upgrade modals.
                 </p>
               </div>
 
@@ -1318,7 +1321,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                         <div className="grid grid-cols-2 gap-3">
                           <div>
                             <label className="block font-bold text-slate-700 mb-1">
-                              Monthly Price (NGN ₦)
+                              Monthly Price ({activeCurrencyCode} {currencySymbol})
                             </label>
                             <input
                               type="number"
@@ -1339,7 +1342,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                           </div>
                           <div>
                             <label className="block font-bold text-slate-700 mb-1">
-                              Annual Price (NGN ₦)
+                              Annual Price ({activeCurrencyCode} {currencySymbol})
                             </label>
                             <input
                               type="number"
@@ -1789,9 +1792,9 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                     }
                     className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg bg-white"
                   >
-                    <option value="Starter">Lite Plan (₦6,500/mo)</option>
-                    <option value="Growth">Pro Plan (₦15,000/mo)</option>
-                    <option value="Enterprise">Enterprise (₦45,000/mo)</option>
+                    <option value="Starter">Lite Plan ({formatAmount(6500)}/mo)</option>
+                    <option value="Growth">Pro Plan ({formatAmount(15000)}/mo)</option>
+                    <option value="Enterprise">Enterprise ({formatAmount(45000)}/mo)</option>
                   </select>
                 </div>
                 <div>
@@ -1875,9 +1878,9 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-bold bg-white"
                 >
                   <option value="FreeTrial">Free Trial (14 Days Trial Access)</option>
-                  <option value="Starter">Lite Plan (₦6,500/mo - 1 Branch, 2 Cashiers)</option>
-                  <option value="Growth">Pro Plan (₦15,000/mo - Multi-Branch, AI Sentinel)</option>
-                  <option value="Enterprise">Enterprise Plan (₦45,000/mo - Unlimited Multi-Branch)</option>
+                  <option value="Starter">Lite Plan ({formatAmount(6500)}/mo - 1 Branch, 2 Cashiers)</option>
+                  <option value="Growth">Pro Plan ({formatAmount(15000)}/mo - Multi-Branch, AI Sentinel)</option>
+                  <option value="Enterprise">Enterprise Plan ({formatAmount(45000)}/mo - Unlimited Multi-Branch)</option>
                 </select>
               </div>
 

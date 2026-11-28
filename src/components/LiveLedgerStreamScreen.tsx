@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
 import { IncomingTransfer } from '../types/paysync';
-import { formatNaira } from '../utils/reconciliation';
+import { getCurrencySymbol } from '../utils/formatMoney';
 import {
   Activity,
   ShieldCheck,
@@ -35,7 +35,10 @@ export const LiveLedgerStreamScreen: React.FC = () => {
     flagIncomingTransfer,
     simulateIncomingTransferWebhook,
     virtualAccounts,
+    formatAmount,
+    activeCurrencyCode,
   } = usePaySync();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'unclaimed' | 'claimed' | 'flagged'>('all');
@@ -137,7 +140,7 @@ export const LiveLedgerStreamScreen: React.FC = () => {
             <h1 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-3">
               Live Inbound Settlement Stream
               <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
-                NIBSS / ECR Real-Time
+                Real-Time Bank Settlement
               </span>
             </h1>
           </div>
@@ -148,10 +151,10 @@ export const LiveLedgerStreamScreen: React.FC = () => {
               type="button"
               onClick={handleSimulateWebhook}
               disabled={isSimulating}
-              className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg shadow-sm transition active:scale-95 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-bold rounded-lg shadow-sm transition active:scale-95 disabled:opacity-50 cursor-pointer"
             >
-              <Zap className={`w-3.5 h-3.5 text-amber-400 fill-amber-400 ${isSimulating ? 'animate-spin' : ''}`} />
-              <span>{isSimulating ? 'Ingesting NIP Webhook...' : '+ Ingest Real-Time NIP Webhook'}</span>
+              <Zap className={`w-3.5 h-3.5 text-[#10B981] ${isSimulating ? 'animate-spin' : ''}`} />
+              <span>{isSimulating ? 'Ingesting Settlement Webhook...' : '+ Ingest Real-Time Transfer Webhook'}</span>
             </button>
           </div>
         </div>
@@ -163,12 +166,12 @@ export const LiveLedgerStreamScreen: React.FC = () => {
           <div className="bg-white p-4 rounded-xl border border-[#E2E8F0] shadow-xs">
             <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
               <span>Unclaimed Bank Volume</span>
-              <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+              <span className="w-2 h-2 rounded-full bg-blue-500 animate-ping" />
             </div>
             <div className="mt-2 text-2xl font-black font-mono text-slate-900 tabular-nums">
-              {formatNaira(unclaimedVolume)}
+              {formatAmount(unclaimedVolume)}
             </div>
-            <div className="mt-1 flex items-center gap-1.5 text-xs text-amber-600 font-semibold">
+            <div className="mt-1 flex items-center gap-1.5 text-xs text-blue-600 font-semibold">
               <span>{unclaimedTransfers.length} pending counter allocations</span>
             </div>
           </div>
@@ -209,7 +212,7 @@ export const LiveLedgerStreamScreen: React.FC = () => {
             </div>
             <div className="mt-1 text-xs text-emerald-600 font-semibold flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              <span>NIBSS Switch 99.9% Optimal</span>
+              <span>Payment Switch 99.9% Optimal</span>
             </div>
           </div>
         </div>
@@ -295,7 +298,7 @@ export const LiveLedgerStreamScreen: React.FC = () => {
                 <tr>
                   <th className="px-4 py-3">Timestamp / Age</th>
                   <th className="px-4 py-3">Sender Details & Bank</th>
-                  <th className="px-4 py-3 text-right">Credit Amount (₦)</th>
+                  <th className="px-4 py-3 text-right">Credit Amount ({currencySymbol})</th>
                   <th className="px-4 py-3">Destination Virtual Account</th>
                   <th className="px-4 py-3">Assigned Desk / Branch</th>
                   <th className="px-4 py-3">Integrity Status</th>
@@ -352,12 +355,12 @@ export const LiveLedgerStreamScreen: React.FC = () => {
 
                         {/* Amount */}
                         <td className="px-4 py-3 text-right font-mono font-black text-sm tabular-nums whitespace-nowrap">
-                          <span className={isUnclaimed ? 'text-amber-600' : isClaimed ? 'text-emerald-600' : 'text-rose-600'}>
-                            {formatNaira(Number(tx.amount))}
+                          <span className={isUnclaimed ? 'text-blue-600' : isClaimed ? 'text-emerald-600' : 'text-rose-600'}>
+                            {formatAmount(Number(tx.amount))}
                           </span>
                           {tx.fee > 0 && (
                             <div className="text-[10px] text-slate-400 font-normal">
-                              Fee: {formatNaira(tx.fee)}
+                              Fee: {formatAmount(tx.fee)}
                             </div>
                           )}
                         </td>
@@ -492,7 +495,7 @@ export const LiveLedgerStreamScreen: React.FC = () => {
 
             <div className="space-y-1.5">
               <div className="text-[10px] text-slate-400 uppercase font-mono tracking-wider font-semibold">
-                NIBSS Direct Webhook JSON
+                Direct Bank Settlement Webhook JSON
               </div>
               <pre className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-[11px] font-mono text-slate-200 overflow-x-auto max-h-72 leading-relaxed">
                 {JSON.stringify(
@@ -501,7 +504,7 @@ export const LiveLedgerStreamScreen: React.FC = () => {
                     session_id: selectedPayloadTransfer.sessionId,
                     rrn: selectedPayloadTransfer.rrn || '592018471928',
                     amount: selectedPayloadTransfer.amount,
-                    currency: 'NGN',
+                    currency: activeCurrencyCode,
                     sender_name: selectedPayloadTransfer.senderName,
                     sender_bank: selectedPayloadTransfer.senderBank,
                     sender_account_masked: selectedPayloadTransfer.senderAccountMasked || '•••• 8821',
@@ -512,7 +515,7 @@ export const LiveLedgerStreamScreen: React.FC = () => {
                     claimed_by_cashier_id: selectedPayloadTransfer.claimedByCashierId,
                     claimed_at: selectedPayloadTransfer.claimedAt,
                     raw_network_metadata: selectedPayloadTransfer.rawPayload || {
-                      switch_provider: 'Moniepoint MFB / NIBSS NIP Rail',
+                      switch_provider: 'Global Settlement Rail Webhook',
                       latency_ms: 180,
                       signature_algorithm: 'HMAC-SHA512',
                       signature_valid: true,
@@ -559,7 +562,7 @@ export const LiveLedgerStreamScreen: React.FC = () => {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Amount:</span>
-                <span className="font-mono font-bold text-rose-600">{formatNaira(Number(flagModalTransfer.amount))}</span>
+                <span className="font-mono font-bold text-rose-600">{formatAmount(Number(flagModalTransfer.amount))}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Session ID:</span>

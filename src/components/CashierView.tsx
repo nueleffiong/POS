@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Product, CartItem, ProductCategory, PaymentMethod } from '../types/pos';
-import { formatNaira } from '../utils/reconciliation';
+import { formatMoney } from '../utils/formatMoney';
 import {
   Search,
   Barcode,
@@ -63,6 +63,7 @@ export const CashierView: React.FC<CashierViewProps> = ({
   isOffline = false,
   offlineQueueCount = 0,
 }) => {
+  const fmt = (val: number) => formatMoney(val, 'USD');
   const [selectedCategory, setSelectedCategory] = useState<ProductCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -111,9 +112,9 @@ export const CashierView: React.FC<CashierViewProps> = ({
     <div className="max-w-7xl mx-auto px-4 py-4 sm:px-6">
       {/* Offline Mode Banner (Pro-Tip #2) */}
       {isOffline && (
-        <div className="mb-4 p-3 bg-amber-500 text-slate-950 font-bold rounded-xl flex items-center justify-between gap-3 text-xs shadow-xs">
+        <div className="mb-4 p-3 bg-[#09090B] text-white font-bold rounded-xl flex items-center justify-between gap-3 text-xs shadow-xs">
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-slate-950 animate-ping" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] animate-ping" />
             <span>
               ⚡ OFFLINE MODE ACTIVE: Internet connection disconnected.
             </span>
@@ -121,27 +122,27 @@ export const CashierView: React.FC<CashierViewProps> = ({
               You can keep scanning and completing sales. Receipts generate offline reference codes and auto-sync when online.
             </span>
           </div>
-          <span className="bg-slate-950 text-amber-300 px-2.5 py-1 rounded-md text-[11px] font-mono shrink-0">
+          <span className="bg-white/10 text-[#10B981] px-2.5 py-1 rounded-md text-[11px] font-mono shrink-0">
             {offlineQueueCount} Sales in Local Queue
           </span>
         </div>
       )}
       {/* Transfer Alert banner if customer transferred before checkout */}
       {unclaimedTransfersCount > 0 && (
-        <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-amber-900 font-semibold">
-            <ShieldCheck className="w-4 h-4 text-amber-600" />
+        <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-blue-900 font-semibold">
+            <ShieldCheck className="w-4 h-4 text-blue-600" />
             <span>
               {unclaimedTransfersCount} Unclaimed Bank Transfer{unclaimedTransfersCount > 1 ? 's' : ''} detected in the Transfer Listener.
             </span>
-            <span className="text-amber-700 font-normal">
+            <span className="text-blue-700 font-normal">
               Customer already sent money? Link directly to this cart.
             </span>
           </div>
           <button
             type="button"
             onClick={onOpenListener}
-            className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg transition-colors shrink-0 cursor-pointer"
+            className="px-3 py-1 bg-[#2563EB] hover:bg-blue-700 text-white font-bold rounded-lg transition-colors shrink-0 cursor-pointer"
           >
             Open Listener Shield
           </button>
@@ -273,7 +274,7 @@ export const CashierView: React.FC<CashierViewProps> = ({
                   <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
                     <div>
                       <div className="text-sm font-extrabold text-slate-900 tabular-nums">
-                        {formatNaira(product.price)}
+                        {fmt(product.price)}
                       </div>
                       <div className="text-[10px] text-slate-400">Per {product.unit}</div>
                     </div>
@@ -329,7 +330,7 @@ export const CashierView: React.FC<CashierViewProps> = ({
                     <div className="flex-1 min-w-0">
                       <div className="font-bold text-slate-900 truncate">{item.product.name}</div>
                       <div className="text-[11px] text-slate-500 tabular-nums">
-                        {formatNaira(item.product.price)} each
+                        {fmt(item.product.price)} each
                       </div>
                     </div>
 
@@ -358,7 +359,7 @@ export const CashierView: React.FC<CashierViewProps> = ({
 
                     <div className="text-right shrink-0">
                       <div className="font-extrabold text-slate-900 tabular-nums">
-                        {formatNaira(lineTotal)}
+                        {fmt(lineTotal)}
                       </div>
                       <button
                         type="button"
@@ -378,12 +379,12 @@ export const CashierView: React.FC<CashierViewProps> = ({
           <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
             <div className="flex justify-between text-slate-600">
               <span>Subtotal:</span>
-              <span className="font-semibold tabular-nums text-slate-900">{formatNaira(subtotal)}</span>
+              <span className="font-semibold tabular-nums text-slate-900">{fmt(subtotal)}</span>
             </div>
 
             <div className="flex items-center justify-between text-slate-600">
               <div className="flex items-center gap-1.5">
-                <span>VAT (7.5%):</span>
+                <span>Tax:</span>
                 <button
                   type="button"
                   onClick={onToggleVat}
@@ -396,13 +397,13 @@ export const CashierView: React.FC<CashierViewProps> = ({
                   {isVatApplied ? 'Enabled' : 'Tax Exempt'}
                 </button>
               </div>
-              <span className="font-semibold tabular-nums text-slate-900">{formatNaira(vatAmount)}</span>
+              <span className="font-semibold tabular-nums text-slate-900">{fmt(vatAmount)}</span>
             </div>
 
             <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline">
               <span className="text-sm font-bold text-slate-900">Total Payable:</span>
               <span className="text-2xl font-black text-slate-900 tabular-nums tracking-tight">
-                {formatNaira(totalAmount)}
+                {fmt(totalAmount)}
               </span>
             </div>
           </div>

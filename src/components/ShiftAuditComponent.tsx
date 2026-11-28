@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
-import { formatNaira } from '../utils/reconciliation';
+import { getCurrencySymbol } from '../utils/formatMoney';
 import {
   calculateDrawerExpectedCash,
   calculateDenominationTotal,
@@ -41,7 +41,11 @@ export const ShiftAuditComponent: React.FC = () => {
     currentUser,
     currentTenant,
     branches,
+    formatAmount,
+    activeCurrencyCode,
+    activeCurrencyMeta,
   } = usePaySync();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   // Filters
   const [branchFilter, setBranchFilter] = useState<string>('All');
@@ -247,7 +251,7 @@ export const ShiftAuditComponent: React.FC = () => {
               <code className="text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded font-mono text-[11px]">
                 (Starting Float + Cash Sales - Cash Payouts)
               </code>
-              . Flag discrepancies ≥ ₦2,000 for mandatory supervisor investigation and post automated double-entry ledger adjustments.
+              . Flag discrepancies ≥ {formatAmount(2000)} for mandatory supervisor investigation and post automated double-entry ledger adjustments.
             </p>
           </div>
 
@@ -277,7 +281,7 @@ export const ShiftAuditComponent: React.FC = () => {
             System-Expected Cash
           </div>
           <div className="text-lg font-black text-slate-900 font-mono mt-1">
-            {formatNaira(summaryMetrics.totalExpectedCash)}
+            {formatAmount(summaryMetrics.totalExpectedCash)}
           </div>
           <div className="text-[10px] text-slate-400 mt-0.5">Calculated drawer baseline</div>
         </div>
@@ -288,7 +292,7 @@ export const ShiftAuditComponent: React.FC = () => {
             Physical Cash Counted
           </div>
           <div className="text-lg font-black text-blue-700 font-mono mt-1">
-            {formatNaira(summaryMetrics.totalCollectedCash)}
+            {formatAmount(summaryMetrics.totalCollectedCash)}
           </div>
           <div className="text-[10px] text-slate-400 mt-0.5">Verified drawer cash count</div>
         </div>
@@ -304,17 +308,17 @@ export const ShiftAuditComponent: React.FC = () => {
                 ? 'text-emerald-600'
                 : summaryMetrics.netVariance < 0
                 ? 'text-rose-600'
-                : 'text-amber-600'
+                : 'text-blue-600'
             }`}
           >
             {summaryMetrics.netVariance === 0
-              ? '₦0 (Balanced)'
+              ? `${formatAmount(0)} (Balanced)`
               : summaryMetrics.netVariance < 0
-              ? `-${formatNaira(Math.abs(summaryMetrics.netVariance))}`
-              : `+${formatNaira(summaryMetrics.netVariance)}`}
+              ? `-${formatAmount(Math.abs(summaryMetrics.netVariance))}`
+              : `+${formatAmount(summaryMetrics.netVariance)}`}
           </div>
           <div className="text-[10px] text-slate-400 mt-0.5">
-            Shortages: -{formatNaira(summaryMetrics.totalShortages)}
+            Shortages: -{formatAmount(summaryMetrics.totalShortages)}
           </div>
         </div>
 
@@ -334,11 +338,11 @@ export const ShiftAuditComponent: React.FC = () => {
         {/* High-Risk Flagged Shifts */}
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-            Discrepancy Flags (≥₦2,000)
+            Discrepancy Flags (≥{formatAmount(2000)})
           </div>
           <div
             className={`text-lg font-black font-mono mt-1 ${
-              summaryMetrics.flaggedCount > 0 ? 'text-amber-600' : 'text-slate-900'
+              summaryMetrics.flaggedCount > 0 ? 'text-rose-600' : 'text-slate-900'
             }`}
           >
             {summaryMetrics.flaggedCount} Shifts
@@ -373,9 +377,9 @@ export const ShiftAuditComponent: React.FC = () => {
               className="text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
             >
               <option value="All">All Shift Audits</option>
-              <option value="balanced">Balanced Only (₦0)</option>
+              <option value="balanced">Balanced Only ({formatAmount(0)})</option>
               <option value="flagged">Discrepancies / Flagged</option>
-              <option value="high_priority">High Priority (≥ ₦2,000)</option>
+              <option value="high_priority">High Priority (≥ {formatAmount(2000)})</option>
             </select>
           </div>
 
@@ -447,20 +451,20 @@ export const ShiftAuditComponent: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-800">
-                        {formatNaira(shift.expectedCash)}
+                        {formatAmount(shift.expectedCash)}
                       </td>
 
                       <td className="py-3 px-4 text-right font-mono font-bold text-blue-700">
-                        {formatNaira(shift.declaredCash || shift.expectedCash)}
+                        {formatAmount(shift.declaredCash || shift.expectedCash)}
                       </td>
 
                       <td className="py-3 px-4 text-right font-mono font-bold">
                         {isBalanced ? (
-                          <span className="text-emerald-600">₦0 (Balanced)</span>
+                          <span className="text-emerald-600">{formatAmount(0)} (Balanced)</span>
                         ) : variance < 0 ? (
-                          <span className="text-rose-600">-{formatNaira(Math.abs(variance))}</span>
+                          <span className="text-rose-600">-{formatAmount(Math.abs(variance))}</span>
                         ) : (
-                          <span className="text-amber-600">+{formatNaira(variance)}</span>
+                          <span className="text-blue-600">+{formatAmount(variance)}</span>
                         )}
                       </td>
 
@@ -476,8 +480,8 @@ export const ShiftAuditComponent: React.FC = () => {
                             Mandatory Flag
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-full text-[10px] font-bold">
-                            <Info className="w-3 h-3 text-amber-600" />
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-full text-[10px] font-bold">
+                            <Info className="w-3 h-3 text-blue-600" />
                             Minor Variance
                           </span>
                         )}
@@ -572,21 +576,21 @@ export const ShiftAuditComponent: React.FC = () => {
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <div className="text-[10px] text-slate-500 font-medium">Starting Drawer Float</div>
                     <div className="font-mono font-bold text-slate-800 mt-0.5">
-                      {formatNaira(startingFloatValue)}
+                      {formatAmount(startingFloatValue)}
                     </div>
                   </div>
 
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <div className="text-[10px] text-slate-500 font-medium">(+) Total Cash Sales</div>
                     <div className="font-mono font-bold text-emerald-600 mt-0.5">
-                      +{formatNaira(cashSalesValue)}
+                      +{formatAmount(cashSalesValue)}
                     </div>
                   </div>
 
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                    <div className="text-[10px] text-slate-500 font-medium">(-) Cash Payouts / Diesel</div>
+                    <div className="text-[10px] text-slate-500 font-medium">(-) Cash Payouts / Petty Cash</div>
                     <div className="flex items-center gap-1 mt-0.5">
-                      <span className="text-rose-600 font-mono font-bold">-₦</span>
+                      <span className="text-rose-600 font-mono font-bold">-{currencySymbol}</span>
                       <input
                         type="number"
                         min="0"
@@ -603,7 +607,7 @@ export const ShiftAuditComponent: React.FC = () => {
                       (=) Expected Drawer Total
                     </div>
                     <div className="font-mono font-black text-blue-900 text-sm mt-0.5">
-                      {formatNaira(systemExpectedCash)}
+                      {formatAmount(systemExpectedCash)}
                     </div>
                   </div>
                 </div>
@@ -611,15 +615,15 @@ export const ShiftAuditComponent: React.FC = () => {
                 {/* Auxiliary Electronic Rails for Reference */}
                 <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-500 border-t border-slate-200">
                   <span>
-                    Card POS Payments: <strong className="font-mono text-slate-700">{formatNaira(targetShift.posSales)}</strong>
+                    Card POS Payments: <strong className="font-mono text-slate-700">{formatAmount(targetShift.posSales)}</strong>
                   </span>
                   <span>•</span>
                   <span>
-                    Bank Transfers: <strong className="font-mono text-slate-700">{formatNaira(targetShift.transferSales)}</strong>
+                    Bank Transfers: <strong className="font-mono text-slate-700">{formatAmount(targetShift.transferSales)}</strong>
                   </span>
                   <span>•</span>
                   <span>
-                    Total Shift Turnover: <strong className="font-mono text-slate-700">{formatNaira(targetShift.grossSales)}</strong>
+                    Total Shift Turnover: <strong className="font-mono text-slate-700">{formatAmount(targetShift.grossSales)}</strong>
                   </span>
                 </div>
               </div>
@@ -661,9 +665,9 @@ export const ShiftAuditComponent: React.FC = () => {
                 {countMode === 'denominations' ? (
                   <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                      {/* ₦1,000 */}
+                      {/* 1,000 note */}
                       <div className="bg-white p-3 rounded-lg border border-slate-200">
-                        <label className="text-[11px] font-bold text-slate-700 block">₦1,000 Note</label>
+                        <label className="text-[11px] font-bold text-slate-700 block">{currencySymbol}1,000 Note</label>
                         <input
                           type="number"
                           min="0"
@@ -675,13 +679,13 @@ export const ShiftAuditComponent: React.FC = () => {
                           className="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded text-xs font-mono font-bold text-slate-900 text-center"
                         />
                         <div className="text-[10px] text-slate-400 font-mono mt-1 text-right">
-                          ={formatNaira((denominations.n1000 || 0) * 1000)}
+                          ={formatAmount((denominations.n1000 || 0) * 1000)}
                         </div>
                       </div>
 
-                      {/* ₦500 */}
+                      {/* 500 note */}
                       <div className="bg-white p-3 rounded-lg border border-slate-200">
-                        <label className="text-[11px] font-bold text-slate-700 block">₦500 Note</label>
+                        <label className="text-[11px] font-bold text-slate-700 block">{currencySymbol}500 Note</label>
                         <input
                           type="number"
                           min="0"
@@ -693,13 +697,13 @@ export const ShiftAuditComponent: React.FC = () => {
                           className="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded text-xs font-mono font-bold text-slate-900 text-center"
                         />
                         <div className="text-[10px] text-slate-400 font-mono mt-1 text-right">
-                          ={formatNaira((denominations.n500 || 0) * 500)}
+                          ={formatAmount((denominations.n500 || 0) * 500)}
                         </div>
                       </div>
 
-                      {/* ₦200 */}
+                      {/* 200 note */}
                       <div className="bg-white p-3 rounded-lg border border-slate-200">
-                        <label className="text-[11px] font-bold text-slate-700 block">₦200 Note</label>
+                        <label className="text-[11px] font-bold text-slate-700 block">{currencySymbol}200 Note</label>
                         <input
                           type="number"
                           min="0"
@@ -711,13 +715,13 @@ export const ShiftAuditComponent: React.FC = () => {
                           className="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded text-xs font-mono font-bold text-slate-900 text-center"
                         />
                         <div className="text-[10px] text-slate-400 font-mono mt-1 text-right">
-                          ={formatNaira((denominations.n200 || 0) * 200)}
+                          ={formatAmount((denominations.n200 || 0) * 200)}
                         </div>
                       </div>
 
-                      {/* ₦100 */}
+                      {/* 100 note */}
                       <div className="bg-white p-3 rounded-lg border border-slate-200">
-                        <label className="text-[11px] font-bold text-slate-700 block">₦100 Note</label>
+                        <label className="text-[11px] font-bold text-slate-700 block">{currencySymbol}100 Note</label>
                         <input
                           type="number"
                           min="0"
@@ -729,13 +733,13 @@ export const ShiftAuditComponent: React.FC = () => {
                           className="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded text-xs font-mono font-bold text-slate-900 text-center"
                         />
                         <div className="text-[10px] text-slate-400 font-mono mt-1 text-right">
-                          ={formatNaira((denominations.n100 || 0) * 100)}
+                          ={formatAmount((denominations.n100 || 0) * 100)}
                         </div>
                       </div>
 
-                      {/* ₦50 */}
+                      {/* 50 note */}
                       <div className="bg-white p-3 rounded-lg border border-slate-200">
-                        <label className="text-[11px] font-bold text-slate-700 block">₦50 Note</label>
+                        <label className="text-[11px] font-bold text-slate-700 block">{currencySymbol}50 Note</label>
                         <input
                           type="number"
                           min="0"
@@ -747,7 +751,7 @@ export const ShiftAuditComponent: React.FC = () => {
                           className="w-full mt-1 px-2 py-1.5 border border-slate-300 rounded text-xs font-mono font-bold text-slate-900 text-center"
                         />
                         <div className="text-[10px] text-slate-400 font-mono mt-1 text-right">
-                          ={formatNaira((denominations.n50 || 0) * 50)}
+                          ={formatAmount((denominations.n50 || 0) * 50)}
                         </div>
                       </div>
                     </div>
@@ -755,14 +759,14 @@ export const ShiftAuditComponent: React.FC = () => {
                     <div className="flex items-center justify-between pt-2 border-t border-slate-200 text-xs">
                       <span className="text-slate-500">Total Calculated Physical Cash:</span>
                       <span className="font-mono font-black text-slate-900 text-sm">
-                        {formatNaira(actualCashCollected)}
+                        {formatAmount(actualCashCollected)}
                       </span>
                     </div>
                   </div>
                 ) : (
                   <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
                     <label className="text-xs font-bold text-slate-700 block mb-1">
-                      Direct Lump Sum Count (₦ Naira)
+                      Direct Lump Sum Count ({currencySymbol} {activeCurrencyMeta.name})
                     </label>
                     <input
                       type="number"
@@ -783,7 +787,7 @@ export const ShiftAuditComponent: React.FC = () => {
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                     : discrepancyEval.isFlaggedAuditRequired
                     ? 'bg-rose-50 border-rose-300 text-rose-950'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-blue-50 border-blue-200 text-blue-900'
                 }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -794,27 +798,27 @@ export const ShiftAuditComponent: React.FC = () => {
                       ) : discrepancyEval.isFlaggedAuditRequired ? (
                         <AlertTriangle className="w-5 h-5 text-rose-600" />
                       ) : (
-                        <Info className="w-5 h-5 text-amber-600" />
+                        <Info className="w-5 h-5 text-blue-600" />
                       )}
                       <span className="font-bold text-sm">
                         Reconciliation Result:{' '}
                         {discrepancyEval.discrepancyType === 'balanced'
                           ? 'Drawer Perfectly Balanced'
                           : discrepancyEval.discrepancyType === 'shortage'
-                          ? `Shortage of ${formatNaira(Math.abs(discrepancyEval.variance))}`
-                          : `Excess of ${formatNaira(discrepancyEval.variance)}`}
+                          ? `Shortage of ${formatAmount(Math.abs(discrepancyEval.variance))}`
+                          : `Excess of ${formatAmount(discrepancyEval.variance)}`}
                       </span>
                     </div>
 
                     <p className="text-xs mt-1 opacity-90">
-                      System Expected: <strong className="font-mono">{formatNaira(systemExpectedCash)}</strong> vs{' '}
-                      Physical Counted: <strong className="font-mono">{formatNaira(actualCashCollected)}</strong>
+                      System Expected: <strong className="font-mono">{formatAmount(systemExpectedCash)}</strong> vs{' '}
+                      Physical Counted: <strong className="font-mono">{formatAmount(actualCashCollected)}</strong>
                     </p>
 
                     {discrepancyEval.isFlaggedAuditRequired && (
                       <p className="text-xs font-bold text-rose-700 mt-2 flex items-center gap-1">
                         <ShieldAlert className="w-4 h-4 text-rose-600" />
-                        <span>MANDATORY SUPERVISOR AUDIT FLAG: Variance exceeds ₦2,000 threshold.</span>
+                        <span>MANDATORY SUPERVISOR AUDIT FLAG: Variance exceeds {formatAmount(2000)} threshold.</span>
                       </p>
                     )}
                   </div>
@@ -825,7 +829,7 @@ export const ShiftAuditComponent: React.FC = () => {
                         discrepancyEval.riskLevel === 'Low Risk'
                           ? 'bg-emerald-100 text-emerald-800'
                           : discrepancyEval.riskLevel === 'Medium Risk'
-                          ? 'bg-amber-100 text-amber-800'
+                          ? 'bg-blue-100 text-blue-800'
                           : 'bg-rose-100 text-rose-800 animate-pulse'
                       }`}
                     >
@@ -907,7 +911,7 @@ export const ShiftAuditComponent: React.FC = () => {
                       </span>{' '}
                       entry of{' '}
                       <span className="font-mono font-bold">
-                        {formatNaira(Math.abs(discrepancyEval.variance))}
+                        {formatAmount(Math.abs(discrepancyEval.variance))}
                       </span>{' '}
                       in the permanent bookkeeping ledger to balance the cashbook account.
                     </label>
@@ -964,7 +968,7 @@ export const ShiftAuditComponent: React.FC = () => {
             </div>
 
             {/* Thermal Printout Preview Card */}
-            <div className="bg-amber-50/50 p-4 rounded-xl border border-amber-200/80 font-mono text-[11px] text-slate-800 space-y-2 shadow-inner">
+            <div className="bg-[#F7F7F5] p-4 rounded-xl border border-[#E4E4E7] font-mono text-[11px] text-slate-800 space-y-2 shadow-inner">
               <div className="text-center border-b border-dashed border-slate-300 pb-2">
                 <div className="font-black text-sm uppercase tracking-wider">{currentTenant.businessName}</div>
                 <div className="text-[10px] text-slate-500">{activeSlipReport.branchName}</div>
@@ -993,25 +997,25 @@ export const ShiftAuditComponent: React.FC = () => {
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
                 <div className="flex justify-between">
                   <span>Starting Float:</span>
-                  <span>{formatNaira(activeSlipReport.auditDetails?.startingFloat ?? 10000)}</span>
+                  <span>{formatAmount(activeSlipReport.auditDetails?.startingFloat ?? 10000)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Cash Sales:</span>
-                  <span>{formatNaira(Math.max(0, activeSlipReport.expectedCash - 10000))}</span>
+                  <span>{formatAmount(Math.max(0, activeSlipReport.expectedCash - 10000))}</span>
                 </div>
                 {activeSlipReport.auditDetails?.cashExpensesDeducted ? (
                   <div className="flex justify-between text-rose-600">
                     <span>Cash Expenses:</span>
-                    <span>-{formatNaira(activeSlipReport.auditDetails.cashExpensesDeducted)}</span>
+                    <span>-{formatAmount(activeSlipReport.auditDetails.cashExpensesDeducted)}</span>
                   </div>
                 ) : null}
                 <div className="flex justify-between font-bold border-t border-slate-200 pt-1">
                   <span>Expected In Drawer:</span>
-                  <span>{formatNaira(activeSlipReport.expectedCash)}</span>
+                  <span>{formatAmount(activeSlipReport.expectedCash)}</span>
                 </div>
                 <div className="flex justify-between font-bold text-blue-700">
                   <span>Counted Cash:</span>
-                  <span>{formatNaira(activeSlipReport.declaredCash)}</span>
+                  <span>{formatAmount(activeSlipReport.declaredCash)}</span>
                 </div>
                 <div
                   className={`flex justify-between font-black text-xs border-t border-dashed border-slate-300 pt-1 ${
@@ -1019,16 +1023,16 @@ export const ShiftAuditComponent: React.FC = () => {
                       ? 'text-emerald-700'
                       : activeSlipReport.cashVariance < 0
                       ? 'text-rose-700'
-                      : 'text-amber-700'
+                      : 'text-blue-700'
                   }`}
                 >
                   <span>VARIANCE:</span>
                   <span>
                     {activeSlipReport.cashVariance === 0
-                      ? '₦0 (BALANCED)'
+                      ? `${formatAmount(0)} (BALANCED)`
                       : activeSlipReport.cashVariance < 0
-                      ? `-${formatNaira(Math.abs(activeSlipReport.cashVariance))} (SHORTAGE)`
-                      : `+${formatNaira(activeSlipReport.cashVariance)} (EXCESS)`}
+                      ? `-${formatAmount(Math.abs(activeSlipReport.cashVariance))} (SHORTAGE)`
+                      : `+${formatAmount(activeSlipReport.cashVariance)} (EXCESS)`}
                   </span>
                 </div>
               </div>

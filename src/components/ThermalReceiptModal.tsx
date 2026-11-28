@@ -6,11 +6,17 @@ import {
 } from '../utils/liteTierAndStorefrontLogic';
 import {
   downloadReceiptPdf,
+  downloadWaybillPdf,
   buildSecurePdfWhatsAppDispatchUrl,
   dispatchSecurePdfEmailReceipt,
   computeTamperProofHash,
 } from '../utils/receiptPdfGenerator';
 import { formatDeviceSerialLines } from '../utils/mbiteUpgradesLogic';
+import {
+  computeCartItemPricing,
+  computeWarrantyExpiryDateLabel,
+  isSerialNumberVertical,
+} from '../utils/wholesaleDistributionLogic';
 import {
   DEFAULT_WALK_IN_CUSTOMER_NAME,
   buildReceiptCustomerDisplayRows,
@@ -37,9 +43,11 @@ import {
   Lock,
   User,
   Pencil,
+  Truck,
 } from 'lucide-react';
 import { useThermalPrinter, ThermalPaperWidth } from '../services/thermalPrinterEngine';
 import { usePaySync } from '../context/PaySyncContext';
+import { useI18n } from '../context/I18nContext';
 
 interface ThermalReceiptModalProps {
   order: Order | null;
@@ -55,9 +63,21 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     printOrderReceipt,
   } = useThermalPrinter();
 
-  const { currentTenant, activeBranch, subscription, updateReceiptCustomerDetails } = usePaySync();
+  const {
+    currentTenant,
+    activeBusiness,
+    activeGlobalCountry,
+    activeCurrencyCode,
+    activeBranch,
+    subscription,
+    updateReceiptCustomerDetails,
+    businessVertical,
+    formatAmount,
+  } = usePaySync();
+  const { uiLanguage, receiptLanguage, receiptLabels, t } = useI18n();
 
   const resolvedCustomer = order ? resolveOrderCustomerDetails(order) : null;
+  const preferSerialLabel = isSerialNumberVertical(businessVertical);
 
   const [printStatusMsg, setPrintStatusMsg] = useState<string | null>(null);
   const [activeDigitalPanel, setActiveDigitalPanel] = useState<
@@ -148,28 +168,67 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     setPrintStatusMsg(`✓ ${res.message}`);
   };
 
-  const currency = (order.currency as any) || currentTenant?.baseCurrency || 'NGN';
-  const formatAmt = (val: number) => formatCurrency(val, currency);
+  const currency = order.currencyCode || order.currency || activeCurrencyCode || 'USD';
+  const formatAmt = (val: number) => formatAmount(val, currency);
 
-  const secureDigest = computeTamperProofHash(order, 'SHIFT-IKJ-01');
+  const secureDigest = computeTamperProofHash(order, 'SHIFT-01');
+
+  const isPartOrCredit =
+    Boolean(order.isCreditOrPartPayment) ||
+    order.paymentMethod === 'part_payment_credit' ||
+    (order.balanceDue !== undefined && order.balanceDue > 0);
+
+  const taxLabel = order.taxLabel || activeBusiness.taxLabel || activeGlobalCountry.taxLabel || 'VAT';
+  const taxRatePercent = order.taxRatePercent ?? activeBusiness.taxRatePercent ?? activeGlobalCountry.defaultTaxRate;
+  const taxMode = order.taxMode || activeBusiness.taxMode || activeGlobalCountry.defaultTaxMode;
 
   const handleDownloadPdfReceipt = () => {
     try {
       const filename = downloadReceiptPdf({
         storeName,
         branchName,
-        branchAddress: activeBranch?.address || '14 Allen Avenue, Ikeja, Lagos State',
-        branchPhone: activeBranch?.phone || '+234 803 481 9201',
+        branchAddress: activeBranch?.address || '',
+        branchPhone: activeBranch?.phone || '',
+        tinNumber: activeBusiness.taxRegistrationNumber,
+        taxIdLabel: activeBusiness.taxIdLabel || activeGlobalCountry.taxIdLabel,
+        taxLabel,
+        taxRatePercent,
+        taxMode,
+        paperSize: activeBusiness.paperSize || activeGlobalCountry.paperSize,
+        dateFormat: activeBusiness.dateFormat || activeGlobalCountry.dateFormat,
         order,
         currency,
         shiftId: 'SHIFT-01',
-        posTerminalLabel: printerState.deviceName || 'POS Terminal 01',
-        bankName: order.assignedBankName || 'Moniepoint MFB',
-        bankAccountNumber: order.assignedBankAccountNumber || '8093829104',
+        posTerminalLabel: printerState.deviceName || 'POS Terminal #1',
+        bankName: order.assignedBankName || 'Primary Bank Account',
+        bankAccountNumber: order.assignedBankAccountNumber || '',
+        businessVertical,
+        receiptLanguage,
+        uiLanguage,
       });
       setPrintStatusMsg(`✓ Immutable PDF receipt generated & downloaded: ${filename} (${secureDigest.referenceId})`);
     } catch (err: any) {
       setPrintStatusMsg(`✕ PDF generation error: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleDownloadWaybill = () => {
+    try {
+      const filename = downloadWaybillPdf({
+        storeName,
+        branchName,
+        branchAddress: activeBranch?.address || '',
+        branchPhone: activeBranch?.phone || '',
+        paperSize: activeBusiness.paperSize || activeGlobalCountry.paperSize,
+        dateFormat: activeBusiness.dateFormat || activeGlobalCountry.dateFormat,
+        order,
+        businessVertical,
+        receiptLanguage,
+        uiLanguage,
+      });
+      setPrintStatusMsg(`✓ Price-free Waybill / Delivery Note PDF downloaded: ${filename}`);
+    } catch (err: any) {
+      setPrintStatusMsg(`✕ Waybill PDF generation error: ${err?.message || 'Unknown error'}`);
     }
   };
 
@@ -179,9 +238,17 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
       storeName,
       branchName,
       branchAddress: activeBranch?.address,
+      tinNumber: activeBusiness.taxRegistrationNumber,
+      taxIdLabel: activeBusiness.taxIdLabel || activeGlobalCountry.taxIdLabel,
+      taxLabel,
+      taxRatePercent,
+      taxMode,
+      paperSize: activeBusiness.paperSize || activeGlobalCountry.paperSize,
+      dateFormat: activeBusiness.dateFormat || activeGlobalCountry.dateFormat,
       order,
       currency,
       shiftId: 'SHIFT-01',
+      businessVertical,
     });
     setWhatsappDispatchedUrl(secureWa.whatsappUrl);
     setPrintStatusMsg(
@@ -195,9 +262,17 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     const emailResult = dispatchSecurePdfEmailReceipt(customerEmail.trim(), {
       storeName,
       branchName,
+      tinNumber: activeBusiness.taxRegistrationNumber,
+      taxIdLabel: activeBusiness.taxIdLabel || activeGlobalCountry.taxIdLabel,
+      taxLabel,
+      taxRatePercent,
+      taxMode,
+      paperSize: activeBusiness.paperSize || activeGlobalCountry.paperSize,
+      dateFormat: activeBusiness.dateFormat || activeGlobalCountry.dateFormat,
       order,
       currency,
       shiftId: 'SHIFT-01',
+      businessVertical,
     });
     setEmailDispatchedHtml({
       subject: emailResult.subject,
@@ -313,7 +388,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                 }`}
               >
                 <Pencil className="w-3.5 h-3.5" />
-                <span>Edit Customer</span>
+                <span>{t('receipt.editCustomer')}</span>
               </button>
 
               <button
@@ -358,12 +433,24 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
 
               <button
                 type="button"
+                data-testid="receipt-download-pdf-btn"
                 onClick={handleDownloadPdfReceipt}
                 className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
                 title="Download client-side generated tamper-proof PDF"
               >
                 <Download className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Download PDF</span>
+                <span>{t('receipt.downloadPdf')}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="receipt-download-waybill-btn"
+                onClick={handleDownloadWaybill}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
+                title="Download price-free A4 Waybill / Delivery Note PDF for warehouse & drivers"
+              >
+                <Truck className="w-3.5 h-3.5 text-[#10B981]" />
+                <span>{t('receipt.downloadWaybill')}</span>
               </button>
 
               <button
@@ -372,7 +459,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                 className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
               >
                 <Printer className="w-3.5 h-3.5 text-zinc-600" />
-                <span>Print</span>
+                <span>{t('receipt.print')}</span>
               </button>
             </div>
           </div>
@@ -571,12 +658,21 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
         <div className="p-5 overflow-y-auto bg-[#F8FAFC] flex justify-center">
           <div
             id="thermal-receipt-printable"
+            dir={receiptLabels.isRtlReceipt ? 'rtl' : 'ltr'}
             className={`w-full ${
               is58mm ? 'max-w-[265px] p-3.5 text-[11px]' : 'max-w-[365px] p-5 text-xs'
-            } bg-white shadow-xs border border-[#E2E8F0] text-slate-800 font-mono leading-relaxed transition-all`}
+            } bg-white shadow-xs border border-[#E2E8F0] text-slate-800 ${
+              receiptLabels.isBilingualEnAr || receiptLabels.isRtlReceipt ? 'font-arabic' : 'font-mono'
+            } leading-relaxed transition-all`}
           >
-            {/* Store Branding Header */}
+            {/* Store Branding & Localized / Bilingual Header */}
             <div className="text-center pb-3.5 border-b border-dashed border-slate-400">
+              <div
+                data-testid="thermal-receipt-doc-header"
+                className="inline-block px-2.5 py-0.5 mb-1.5 rounded bg-[#09090B] text-white text-[10px] font-bold tracking-wide"
+              >
+                {receiptLabels.officialReceipt}
+              </div>
               <h2
                 className={`${
                   is58mm ? 'text-xs' : 'text-base'
@@ -585,26 +681,41 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                 {storeName.toUpperCase()}
               </h2>
               <p className="text-[11px] text-slate-600 mt-0.5">
-                {activeBranch?.address || '14 Allen Avenue, Ikeja, Lagos State'}
+                {activeBranch?.address || 'Main Store Outlet'}
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                TIN: 10482910-0001 • ESC/POS {printerConfig.paperWidth.toUpperCase()} (
-                {is58mm ? '32c' : '48c'})
+              <p dir="ltr" className="text-[10px] text-slate-500 mt-0.5 font-mono">
+                {activeBusiness.taxIdLabel || activeGlobalCountry.taxIdLabel}:{' '}
+                {activeBusiness.taxRegistrationNumber || 'On File'} • ESC/POS{' '}
+                {printerConfig.paperWidth.toUpperCase()} ({is58mm ? '32c' : '48c'})
               </p>
+              {isPartOrCredit && (
+                <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#2563EB] text-white font-bold text-[10px] uppercase tracking-wider">
+                  <span>
+                    {(order.amountPaidToday || 0) > 0
+                      ? receiptLabels.partPaid
+                      : receiptLabels.creditSale}
+                  </span>
+                </div>
+              )}
+              {order.priceTier === 'wholesale' && (
+                <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2563EB]/10 text-[#2563EB] border border-[#2563EB]/25 font-mono font-bold text-[9.5px] uppercase">
+                  <span>WHOLESALE TRADE PRICING</span>
+                </div>
+              )}
             </div>
 
             {/* Receipt & Active Shift Bank + POS Terminal Meta */}
             <div className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px]">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Receipt No:</span>
-                <span className="font-bold text-slate-900">{order.receiptNumber}</span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">{receiptLabels.receiptNo}:</span>
+                <span dir="ltr" className="font-mono font-bold text-slate-900">{order.receiptNumber}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Date/Time:</span>
-                <span className="tabular-nums">{formattedDate}</span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">{receiptLabels.dateTime}:</span>
+                <span dir="ltr" className="font-mono tabular-nums">{formattedDate}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Cashier:</span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">{receiptLabels.cashier}:</span>
                 <span className="font-semibold text-slate-900">{order.cashierName}</span>
               </div>
 
@@ -614,30 +725,32 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                   <Landmark className="w-3 h-3 text-emerald-600" />
                   <span>Shift Bank &amp; Terminal Binding:</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-slate-500">POS Terminal:</span>
-                  <span className="font-bold text-slate-900">
-                    {order.terminalIdentifier || order.terminalId || 'Moniepoint Terminal #1'}
+                  <span dir="ltr" className="font-mono font-bold text-slate-900">
+                    {order.terminalIdentifier || order.terminalId || 'POS Terminal #1'}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Shift Bank:</span>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Settlement Bank:</span>
                   <span className="font-bold text-slate-900">
                     {order.assignedBankName ||
                       (order.shiftBankAccountLabel
                         ? order.shiftBankAccountLabel.split('•')[0].trim()
-                        : 'Moniepoint MFB')}
+                        : 'Primary Bank Account')}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Account No:</span>
-                  <span className="font-mono font-extrabold text-slate-900 tabular-nums">
-                    {order.assignedBankAccountNumber ||
-                      (order.shiftBankAccountLabel && order.shiftBankAccountLabel.includes('•')
-                        ? order.shiftBankAccountLabel.split('•')[1].trim()
-                        : '8093829104')}
-                  </span>
-                </div>
+                {(order.assignedBankAccountNumber || order.shiftBankAccountLabel) && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Account No:</span>
+                    <span dir="ltr" className="font-mono font-extrabold text-slate-900 tabular-nums">
+                      {order.assignedBankAccountNumber ||
+                        (order.shiftBankAccountLabel && order.shiftBankAccountLabel.includes('•')
+                          ? order.shiftBankAccountLabel.split('•')[1].trim()
+                          : '')}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -648,17 +761,18 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
             >
               <div className="font-bold uppercase text-[10px] text-slate-500 flex items-center gap-1">
                 <User className="w-3 h-3 text-[#2563EB]" />
-                <span>Customer / Bill To:</span>
+                <span>{receiptLabels.customerBillTo}:</span>
               </div>
               {customerRows.map((row) => (
                 <div key={row.key} className="flex justify-between gap-2">
                   <span className="text-slate-500 shrink-0">{row.label}:</span>
                   <span
-                    className={`text-right break-words ${
+                    dir={row.key === 'phone' || row.key === 'companyOrTin' ? 'ltr' : undefined}
+                    className={`text-end break-words ${
                       row.key === 'fullName'
                         ? 'font-bold text-slate-900'
                         : row.key === 'companyOrTin' || row.key === 'phone'
-                          ? 'font-semibold text-slate-900'
+                          ? 'font-mono font-semibold text-slate-900'
                           : 'text-slate-800'
                     }`}
                   >
@@ -668,39 +782,59 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
               ))}
             </div>
 
-            {/* Itemized Table + Captured IMEI / Serial Numbers */}
+            {/* Itemized Table + Captured IMEI / Serial Numbers + Warranty */}
             <div className="py-3 border-b border-dashed border-slate-400">
               <div className="flex justify-between text-[10px] text-slate-500 font-bold uppercase pb-1 border-b border-slate-200">
-                <span>Item &amp; Serial/IMEI</span>
+                <span>Item &amp; {preferSerialLabel ? 'Serial Number' : 'Serial/IMEI'}</span>
                 <span className="text-right">Qty x Price = Total</span>
               </div>
               <div className="space-y-2.5 pt-2 text-[11px]">
                 {order.items.map((item, index) => {
-                  const unitPrice = item.product.sellingPrice || item.product.price;
+                  const pricing = computeCartItemPricing(
+                    item,
+                    item.priceTier || order.priceTier || 'retail'
+                  );
+                  const unitPrice = item.effectiveUnitPrice ?? pricing.unitPrice;
                   const lineTotal = unitPrice * item.quantity;
+                  const warrantyMonths =
+                    item.product.warrantyMonths ?? item.product.warrantyPeriodMonths ?? 0;
+                  const warrantyLabel =
+                    warrantyMonths > 0
+                      ? computeWarrantyExpiryDateLabel(warrantyMonths, order.createdAt)
+                      : null;
+
                   return (
                     <div key={index} className="space-y-0.5">
                       <div className="font-semibold text-slate-900">{item.product.name}</div>
-                      <div className="flex justify-between text-slate-600 tabular-nums text-[10px]">
-                        <span>
-                          {item.quantity} x {formatAmt(unitPrice)}
+                      <div className="flex justify-between text-slate-600 font-mono tabular-nums text-[10px]">
+                        <span dir="ltr">
+                          {item.quantity} {pricing.unitDisplayLabel} x {formatAmt(unitPrice)}
+                          {item.priceTier === 'wholesale' ? ' (Wholesale)' : ''}
                         </span>
-                        <span className="font-bold text-slate-900">{formatAmt(lineTotal)}</span>
+                        <span dir="ltr" className="font-bold text-slate-900">{formatAmt(lineTotal)}</span>
                       </div>
-                      {formatDeviceSerialLines(item).map((serialLine, sIdx) => (
+                      {formatDeviceSerialLines(item, preferSerialLabel).map((serialLine, sIdx) => (
                         <div
                           key={sIdx}
                           className="mt-1 px-2 py-1 rounded bg-[#09090B] text-white font-mono font-bold text-[10px] tracking-wide flex items-center justify-between gap-2"
                         >
                           <span className="inline-flex items-center gap-1">
                             <QrCode className="w-3 h-3 text-[#10B981] shrink-0" />
-                            <span>{serialLine}</span>
+                            <span dir="ltr">{serialLine}</span>
                           </span>
                           <span className="text-[9px] text-[#10B981] uppercase shrink-0">
                             WARRANTY BOUND
                           </span>
                         </div>
                       ))}
+                      {warrantyLabel && (
+                        <div
+                          data-testid="receipt-item-warranty-line"
+                          className="mt-1 px-2 py-0.5 rounded bg-[#10B981]/10 border border-[#10B981]/30 text-[#09090B] font-mono font-bold text-[10px]"
+                        >
+                          {warrantyLabel}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -759,34 +893,65 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
             )}
 
             {/* Totals & Loyalty / Gift Card Deductions */}
-            <div className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px] tabular-nums">
-              <div className="flex justify-between text-slate-600">
-                <span>Subtotal:</span>
-                <span>{formatAmt(order.subtotal)}</span>
+            <div
+              data-testid="thermal-receipt-totals-block"
+              className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px] tabular-nums"
+            >
+              <div className="flex justify-between gap-2 text-slate-600">
+                <span>{receiptLabels.subtotal}:</span>
+                <span dir="ltr" className="font-mono">{formatAmt(order.subtotal)}</span>
               </div>
-              <div className="flex justify-between text-slate-600">
-                <span>VAT ({order.taxRatePercent ?? 7.5}%):</span>
-                <span>{formatAmt(order.vatAmount)}</span>
+              <div className="flex justify-between gap-2 text-slate-600">
+                <span>
+                  {receiptLabels.tax} ({taxRatePercent}%{taxMode === 'inclusive' ? ' incl.' : ''}):
+                </span>
+                <span dir="ltr" className="font-mono">{formatAmt(order.vatAmount)}</span>
               </div>
 
               {(order.loyaltyDiscountAmount || 0) > 0 && (
-                <div className="flex justify-between text-emerald-700 font-bold">
+                <div className="flex justify-between gap-2 text-emerald-700 font-bold">
                   <span>Loyalty Points Redeemed ({order.loyaltyPointsRedeemed} pts):</span>
-                  <span>-{formatAmt(order.loyaltyDiscountAmount || 0)}</span>
+                  <span dir="ltr" className="font-mono">-{formatAmt(order.loyaltyDiscountAmount || 0)}</span>
                 </div>
               )}
 
               {(order.giftCardAmountDeducted || 0) > 0 && (
-                <div className="flex justify-between text-blue-700 font-bold">
+                <div className="flex justify-between gap-2 text-blue-700 font-bold">
                   <span>Gift Card ({order.giftCardCodeRedeemed}):</span>
-                  <span>-{formatAmt(order.giftCardAmountDeducted || 0)}</span>
+                  <span dir="ltr" className="font-mono">-{formatAmt(order.giftCardAmountDeducted || 0)}</span>
                 </div>
               )}
 
-              <div className="flex justify-between text-sm font-black text-slate-900 pt-1 border-t border-slate-200">
-                <span>TOTAL PAID:</span>
-                <span>{formatAmt(order.totalAmount)}</span>
+              <div className="flex justify-between gap-2 text-sm font-black text-slate-900 pt-1 border-t border-slate-200">
+                <span>{isPartOrCredit ? `${receiptLabels.totalBill}:` : `${receiptLabels.totalPaid}:`}</span>
+                <span dir="ltr" className="font-mono">{formatAmt(order.totalAmount)}</span>
               </div>
+
+              {isPartOrCredit && (
+                <div
+                  data-testid="receipt-part-payment-summary"
+                  className="mt-2 p-2.5 rounded-lg bg-[#2563EB]/[0.06] border border-[#2563EB]/25 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 font-bold text-[#2563EB]">
+                    <span>{receiptLabels.paidToday} ({order.depositPaymentMethod || 'Cash'}):</span>
+                    <span dir="ltr" className="font-mono">{formatAmt(order.amountPaidToday || 0)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 font-extrabold text-[#E11D48]">
+                    <span>{receiptLabels.balanceDue}:</span>
+                    <span dir="ltr" className="font-mono">
+                      {formatAmt(
+                        order.balanceDue ?? Math.max(0, order.totalAmount - (order.amountPaidToday || 0))
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-600 pt-0.5 border-t border-[#2563EB]/15">
+                    <span>{receiptLabels.balanceDueDate}:</span>
+                    <span dir="ltr" className="font-mono font-bold text-[#09090B]">
+                      {order.balanceDueDate || 'On Demand'}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Customer Loyalty Points Balance & Multichannel Summary */}
@@ -827,7 +992,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
               <div className="flex justify-between tabular-nums">
                 <span className="capitalize text-slate-600">Method:</span>
                 <span className="font-bold text-slate-900 uppercase">
-                  {order.paymentMethod.replace('_', ' ')}
+                  {order.paymentMethod.replace(/_/g, ' ')}
                 </span>
               </div>
               {order.rrn && (

@@ -1,7 +1,18 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Order } from '../types/paysync';
-import { formatCurrency } from './paymentAdapters';
+import { BusinessVerticalType, Order, QuoteDocument } from '../types/paysync';
+import {
+  DateFormatStyle,
+  PaperSizeFormat,
+  TaxMode,
+  formatDateByFormat,
+} from '../data/globalLocaleRegistry';
+import {
+  ReceiptLanguage,
+  UiLanguage,
+  buildReceiptDocumentLabels,
+} from '../i18n/translations';
+import { formatMoney, formatPdfMoney } from './formatMoney';
 import {
   formatDeviceSerialLines,
   formatPrescriptionReceiptLines,
@@ -10,6 +21,12 @@ import {
   buildReceiptCustomerDisplayRows,
   resolveOrderCustomerDetails,
 } from './receiptCustomerLogic';
+import {
+  computeCartItemPricing,
+  computeWarrantyExpiryDateLabel,
+  isSerialNumberVertical,
+  pluralizeUnit,
+} from './wholesaleDistributionLogic';
 
 export interface ReceiptPdfContext {
   storeName: string;
@@ -17,6 +34,12 @@ export interface ReceiptPdfContext {
   branchAddress?: string;
   branchPhone?: string;
   tinNumber?: string;
+  taxIdLabel?: string;
+  taxLabel?: string;
+  taxRatePercent?: number;
+  taxMode?: TaxMode;
+  dateFormat?: DateFormatStyle;
+  paperSize?: PaperSizeFormat;
   order: Order;
   currency?: string;
   shiftId?: string;
@@ -24,6 +47,45 @@ export interface ReceiptPdfContext {
   bankName?: string;
   bankAccountNumber?: string;
   bankAccountName?: string;
+  businessVertical?: BusinessVerticalType;
+  receiptLanguage?: ReceiptLanguage;
+  uiLanguage?: UiLanguage;
+}
+
+export interface QuotePdfContext {
+  storeName: string;
+  branchName?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  tinNumber?: string;
+  taxIdLabel?: string;
+  taxLabel?: string;
+  taxRatePercent?: number;
+  taxMode?: TaxMode;
+  dateFormat?: DateFormatStyle;
+  paperSize?: PaperSizeFormat;
+  quote: QuoteDocument;
+  currency?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankAccountName?: string;
+  receiptLanguage?: ReceiptLanguage;
+  uiLanguage?: UiLanguage;
+}
+
+export interface WaybillPdfContext {
+  storeName: string;
+  branchName?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  tinNumber?: string;
+  taxIdLabel?: string;
+  dateFormat?: DateFormatStyle;
+  paperSize?: PaperSizeFormat;
+  order: Order;
+  businessVertical?: BusinessVerticalType;
+  receiptLanguage?: ReceiptLanguage;
+  uiLanguage?: UiLanguage;
 }
 
 export interface SecureReceiptDigest {
@@ -31,6 +93,88 @@ export interface SecureReceiptDigest {
   referenceId: string;
   generatedAt: string;
   securityDisclaimer: string;
+}
+
+function formatAsciiPdfCurrency(amount: number, currency = 'USD'): string {
+  return formatPdfMoney(amount, currency);
+}
+
+const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
+
+/**
+ * Draws localized text into jsPDF. When running in a browser and the label includes
+ * Arabic script (e.g., EN+AR bilingual receipt headers like "Total Paid / الإجمالي المدفوع"),
+ * renders crisp retina text using IBM Plex Sans Arabic via Canvas PNG so cursive Arabic
+ * ligatures and RTL ordering never garble in built-in Helvetica PDF fonts.
+ */
+function drawPdfLocalizedLabel(
+  doc: jsPDF,
+  text: string,
+  x: number,
+  y: number,
+  options?: {
+    align?: 'left' | 'right';
+    fontSizePt?: number;
+    bold?: boolean;
+    colorHex?: string;
+    maxWidthMm?: number;
+  }
+): void {
+  const align = options?.align || 'left';
+  const fontSizePt = options?.fontSizePt || 8.5;
+  const bold = options?.bold ?? false;
+  const colorHex = options?.colorHex || '#09090B';
+
+  if (!ARABIC_SCRIPT_RE.test(text)) {
+    doc.text(text, x, y, align === 'right' ? { align: 'right' } : undefined);
+    return;
+  }
+
+  if (typeof document !== 'undefined') {
+    try {
+      const canvas = document.createElement('canvas');
+      const ctx2d = canvas.getContext('2d');
+      if (ctx2d) {
+        const scale = 3;
+        const pxPerMm = 3.78;
+        const fontPx = Math.round(fontSizePt * 1.333 * scale);
+        const fontSpec = `${bold ? '700' : '500'} ${fontPx}px "IBM Plex Sans Arabic", "Plus Jakarta Sans", sans-serif`;
+        ctx2d.font = fontSpec;
+        const measuredW = Math.ceil(ctx2d.measureText(text).width) + 12 * scale;
+        const heightPx = Math.ceil(fontPx * 1.5);
+        canvas.width = Math.max(24, measuredW);
+        canvas.height = Math.max(16, heightPx);
+
+        ctx2d.font = fontSpec;
+        ctx2d.fillStyle = colorHex;
+        ctx2d.textBaseline = 'middle';
+        ctx2d.textAlign = align === 'right' ? 'right' : 'left';
+        ctx2d.fillText(
+          text,
+          align === 'right' ? canvas.width - 4 * scale : 4 * scale,
+          canvas.height / 2
+        );
+
+        let widthMm = canvas.width / (pxPerMm * scale);
+        let heightMm = canvas.height / (pxPerMm * scale);
+        if (options?.maxWidthMm && widthMm > options.maxWidthMm) {
+          const ratio = options.maxWidthMm / widthMm;
+          widthMm = options.maxWidthMm;
+          heightMm = heightMm * ratio;
+        }
+        const drawX = align === 'right' ? x - widthMm : x;
+        const drawY = y - heightMm * 0.72;
+        doc.addImage(canvas.toDataURL('image/png'), 'PNG', drawX, drawY, widthMm, heightMm);
+        return;
+      }
+    } catch {
+      // Fallback safely to ASCII portion below if canvas unavailable
+    }
+  }
+
+  // Headless Node fallback: preserve Latin text cleanly without WinAnsi corruption
+  const latinOnly = text.replace(/[\u0600-\u06FF]+/g, '').replace(/\s*\/\s*$/, '').trim();
+  doc.text(latinOnly || 'RECEIPT', x, y, align === 'right' ? { align: 'right' } : undefined);
 }
 
 /**
@@ -49,7 +193,6 @@ export function computeTamperProofHash(order: Order, shiftId?: string): SecureRe
     order.paymentMethod,
   ].join('|');
 
-  // Compute 64-character deterministic hex hash (FNV-1a 32-bit cascading chunks)
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
   let h3 = 0x27d4eb2f;
@@ -81,20 +224,32 @@ export function computeTamperProofHash(order: Order, shiftId?: string): SecureRe
 }
 
 /**
- * Generates an ultra-crisp, Stripe/Ramp fintech styled PDF document using jsPDF & autotable.
+ * Generates an ultra-crisp A4 PDF receipt using jsPDF & autotable with ASCII currency formatting.
  */
 export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   const { order } = ctx;
-  const currency = ctx.currency || order.currency || 'NGN';
-  const fmt = (amt: number) => formatCurrency(amt, currency as any);
+  // Historical currency lock: prefer currency stamped onto the order first
+  const currency = order.currencyCode || order.currency || ctx.currency || 'USD';
+  const fmt = (amt: number) => formatAsciiPdfCurrency(amt, currency);
+  const preferSerial = isSerialNumberVertical(ctx.businessVertical);
+  const paperFormat = ctx.paperSize === 'LETTER' ? 'letter' : 'a4';
+  const dateFormat: DateFormatStyle = ctx.dateFormat || 'DD/MM/YYYY';
+  const taxIdLabel = ctx.taxIdLabel || 'Tax ID';
+  const taxLabel = order.taxLabel || ctx.taxLabel || 'Tax';
+  const taxRate = order.taxRatePercent ?? ctx.taxRatePercent ?? 0;
+  const taxMode: TaxMode = order.taxMode || ctx.taxMode || 'exclusive';
+  const docLabels = buildReceiptDocumentLabels({
+    receiptLanguage: ctx.receiptLanguage,
+    uiLanguage: ctx.uiLanguage,
+    customTaxLabel: taxLabel,
+  });
 
   const digest = computeTamperProofHash(order, ctx.shiftId);
 
-  // Initialize jsPDF with standard A4 or 80mm roll format (A5 portrait is ideal for crisp desktop & mobile printing)
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
-    format: 'a5', // 148 x 210 mm
+    format: paperFormat,
   });
 
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -105,46 +260,80 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   let y = 14;
 
   // 1. Top FinTech Accent Bar
-  doc.setFillColor(15, 23, 42); // slate-900 (#0F172A)
+  doc.setFillColor(9, 9, 11);
   doc.rect(leftMargin, y, contentWidth, 3, 'F');
   y += 8;
 
-  // 2. Header: Store Name, Branch Address & Contacts
+  // 2. Header: Store Name, Localized/Bilingual Document Title & Status Badge
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(9, 9, 11);
   doc.text(ctx.storeName.toUpperCase(), leftMargin, y);
+
+  // Payment Status Badge + Official Receipt Header top right
+  const isPartOrCredit =
+    Boolean(order.isCreditOrPartPayment) ||
+    order.paymentMethod === 'part_payment_credit' ||
+    (order.balanceDue !== undefined && order.balanceDue > 0);
+  const statusBadgeText = isPartOrCredit
+    ? (order.amountPaidToday || 0) > 0
+      ? docLabels.partPaid
+      : docLabels.creditSale
+    : docLabels.paidInFull;
+  doc.setFontSize(9);
+  doc.setTextColor(isPartOrCredit ? 37 : 16, isPartOrCredit ? 99 : 185, isPartOrCredit ? 235 : 129);
+  drawPdfLocalizedLabel(doc, docLabels.officialReceipt, pageWidth - rightMargin, y, {
+    align: 'right',
+    fontSizePt: 9,
+    bold: true,
+    colorHex: '#09090B',
+    maxWidthMm: 78,
+  });
   y += 5.5;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.setTextColor(100, 116, 139); // slate-500
-  const branchLine = `${ctx.branchName || 'Main Store Branch'} • ${ctx.branchAddress || 'Allen Avenue, Ikeja, Lagos'}`;
+  doc.setTextColor(100, 116, 139);
+  const branchLine = `${ctx.branchName || 'Main Store Branch'}${ctx.branchAddress ? ` - ${ctx.branchAddress}` : ''}`;
   doc.text(branchLine, leftMargin, y);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(isPartOrCredit ? 37 : 16, isPartOrCredit ? 99 : 185, isPartOrCredit ? 235 : 129);
+  drawPdfLocalizedLabel(doc, statusBadgeText, pageWidth - rightMargin, y, {
+    align: 'right',
+    fontSizePt: 8.5,
+    bold: true,
+    colorHex: isPartOrCredit ? '#2563EB' : '#10B981',
+    maxWidthMm: 72,
+  });
   y += 4.5;
 
-  const contactLine = `Phone: ${ctx.branchPhone || '+234 803 481 9201'} | TIN: ${ctx.tinNumber || '10482910-0001'} | Status: PAID`;
-  doc.text(contactLine, leftMargin, y);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(100, 116, 139);
+  const contactParts = [
+    ctx.branchPhone ? `Phone: ${ctx.branchPhone}` : '',
+    ctx.tinNumber ? `${taxIdLabel}: ${ctx.tinNumber}` : '',
+    `Currency: ${currency}`,
+  ].filter(Boolean);
+  doc.text(contactParts.join(' | '), leftMargin, y);
   y += 7;
 
-  // 3. Metadata Grid (Light Slate Box)
-  doc.setFillColor(248, 250, 252); // slate-50 (#F8FAFC)
-  doc.setDrawColor(226, 232, 240); // slate-200 (#E2E8F0)
+  // 3. Metadata Grid
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
   doc.setLineWidth(0.3);
   doc.roundedRect(leftMargin, y, contentWidth, 24, 2, 2, 'FD');
 
-  const formattedDate = new Date(order.createdAt).toLocaleString('en-NG', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+  const formattedDate = formatDateByFormat(order.createdAt, dateFormat, true);
 
   doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(71, 85, 105);
 
   const col1 = leftMargin + 4;
-  const col2 = leftMargin + 42;
-  const col3 = leftMargin + 82;
+  const col2 = leftMargin + 64;
+  const col3 = leftMargin + 124;
 
   // Row 1
   doc.text('RECEIPT NO:', col1, y + 6);
@@ -152,7 +341,7 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   doc.text('PAYMENT METHOD:', col3, y + 6);
 
   doc.setFont('helvetica', 'normal');
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(9, 9, 11);
   doc.text(order.receiptNumber, col1, y + 10);
   doc.text(formattedDate, col2, y + 10);
   doc.text((order.paymentMethod || 'CASH').replace(/_/g, ' ').toUpperCase(), col3, y + 10);
@@ -162,13 +351,17 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   doc.setTextColor(71, 85, 105);
   doc.text('CASHIER:', col1, y + 16);
   doc.text('SHIFT / TERMINAL:', col2, y + 16);
-  doc.text('ORDER TYPE:', col3, y + 16);
+  doc.text('PRICE TIER:', col3, y + 16);
 
   doc.setFont('helvetica', 'normal');
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(9, 9, 11);
   doc.text(order.cashierName || 'Cashier 01', col1, y + 20);
   doc.text(ctx.posTerminalLabel || 'POS Terminal 01 (Shift #1)', col2, y + 20);
-  doc.text((order.orderType as any) === 'dine_in' ? 'DINE-IN' : (order.orderType as any) === 'delivery' ? 'DELIVERY' : 'RETAIL POS', col3, y + 20);
+  doc.text(
+    order.priceTier === 'wholesale' ? 'WHOLESALE TRADE' : 'RETAIL STANDARD',
+    col3,
+    y + 20
+  );
 
   y += 28;
 
@@ -193,24 +386,43 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
     doc.text(`${row.label}:`, leftMargin + 3, rowY);
     doc.setFont('helvetica', idx === 0 ? 'bold' : 'normal');
     doc.setTextColor(9, 9, 11);
-    doc.text(row.value, leftMargin + 28, rowY, { maxWidth: contentWidth - 31 });
+    doc.text(row.value, leftMargin + 32, rowY, { maxWidth: contentWidth - 35 });
   });
 
   y += custBoxHeight + 4;
 
-  // 4. Itemized Table using jspdf-autotable (includes IMEI / Serial lines beneath item name)
+  // 4. Itemized Table using jspdf-autotable (includes Pack/Unit, Serial lines, and Warranty line)
   const tableRows = order.items.map((item) => {
-    const unitPrice = item.product.sellingPrice || item.product.price;
+    const pricing = computeCartItemPricing(item, item.priceTier || order.priceTier || 'retail');
+    const unitPrice = item.effectiveUnitPrice ?? pricing.unitPrice;
     const lineTotal = unitPrice * item.quantity;
-    const serialLines = formatDeviceSerialLines(item);
+    const serialLines = formatDeviceSerialLines(item, preferSerial);
+    const warrantyMonths = item.product.warrantyMonths ?? item.product.warrantyPeriodMonths ?? 0;
+    const warrantyLine =
+      warrantyMonths > 0
+        ? computeWarrantyExpiryDateLabel(warrantyMonths, order.createdAt)
+        : null;
+
+    const metaLines: string[] = [];
+    if (item.unitMode === 'bulk') {
+      metaLines.push(`Pack Mode: ${pricing.unitDisplayLabel} (${pricing.baseUnitsDeducted} base units)`);
+    }
+    if (serialLines.length > 0) {
+      metaLines.push(...serialLines);
+    }
+    if (warrantyLine) {
+      metaLines.push(warrantyLine);
+    }
+
     const description =
-      serialLines.length > 0
-        ? `${item.product.name}\n${serialLines.join('\n')}`
+      metaLines.length > 0
+        ? `${item.product.name}\n${metaLines.join('\n')}`
         : item.product.name;
+
     return [
       description,
       item.product.sku,
-      `${item.quantity}`,
+      `${item.quantity} ${pricing.unitDisplayLabel}`,
       fmt(unitPrice),
       fmt(lineTotal),
     ];
@@ -219,11 +431,11 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   autoTable(doc, {
     startY: y,
     margin: { left: leftMargin, right: rightMargin },
-    head: [['Item Description', 'SKU', 'Qty', 'Unit Price', 'Total']],
+    head: [['Item Description', 'SKU', 'Qty / Unit', 'Unit Price', 'Total']],
     body: tableRows,
     theme: 'plain',
     headStyles: {
-      fillColor: [15, 23, 42],
+      fillColor: [9, 9, 11],
       textColor: [255, 255, 255],
       fontStyle: 'bold',
       fontSize: 8.5,
@@ -232,74 +444,151 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
     bodyStyles: {
       fontSize: 8,
       cellPadding: 2,
-      textColor: [15, 23, 42],
-      lineColor: [226, 232, 240],
+      textColor: [9, 9, 11],
+      lineColor: [228, 228, 231],
       lineWidth: 0.1,
     },
     columnStyles: {
-      0: { cellWidth: 46 },
-      1: { cellWidth: 22, font: 'courier' },
-      2: { cellWidth: 10, halign: 'center' },
-      3: { cellWidth: 20, halign: 'right', font: 'courier' },
-      4: { cellWidth: 22, halign: 'right', font: 'courier', fontStyle: 'bold' },
+      0: { cellWidth: 74 },
+      1: { cellWidth: 28, font: 'courier' },
+      2: { cellWidth: 26, halign: 'center' },
+      3: { cellWidth: 26, halign: 'right', font: 'courier' },
+      4: { cellWidth: 28, halign: 'right', font: 'courier', fontStyle: 'bold' },
     },
   });
 
-  // Calculate position after autotable
-  const finalY = (doc as any).lastAutoTable ? (doc as any).lastAutoTable.finalY + 4 : y + 30;
+  const finalY = (doc as any).lastAutoTable ? (doc as any).lastAutoTable.finalY + 5 : y + 30;
   y = finalY;
 
   // 5. Totals & Reconciliation Box (Right-aligned)
-  const totalsBoxWidth = 62;
+  const taxComponents = order.taxComponents && order.taxComponents.length > 0 ? order.taxComponents : [];
+  const extraTaxRowsHeight = taxComponents.length * 4.5;
+  const totalsBoxWidth = 86;
   const totalsBoxX = pageWidth - rightMargin - totalsBoxWidth;
+  const totalsBoxHeight = (isPartOrCredit ? 36 : 23) + extraTaxRowsHeight;
 
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(totalsBoxX, y, totalsBoxWidth, 22, 1.5, 1.5, 'FD');
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(totalsBoxX, y, totalsBoxWidth, totalsBoxHeight, 1.5, 1.5, 'FD');
 
+  let ty = y + 5;
   doc.setFontSize(8);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(100, 116, 139);
-  doc.text('Subtotal:', totalsBoxX + 3, y + 5);
+  const subtotalPdfLabel =
+    docLabels.isBilingualEnAr || docLabels.effectiveLanguage !== 'en'
+      ? `${docLabels.subtotal}:`
+      : taxMode === 'inclusive'
+      ? 'Net Subtotal (Excl. Tax):'
+      : 'Subtotal:';
+  drawPdfLocalizedLabel(doc, subtotalPdfLabel, totalsBoxX + 3, ty, {
+    fontSizePt: 7.5,
+    colorHex: '#64748B',
+    maxWidthMm: 50,
+  });
   doc.setFont('courier', 'normal');
-  doc.setTextColor(15, 23, 42);
-  doc.text(fmt(order.subtotal), totalsBoxX + totalsBoxWidth - 3, y + 5, { align: 'right' });
+  doc.setTextColor(9, 9, 11);
+  doc.text(fmt(order.subtotal), totalsBoxX + totalsBoxWidth - 3, ty, { align: 'right' });
 
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(100, 116, 139);
-  doc.text('VAT / Tax (7.5%):', totalsBoxX + 3, y + 10);
-  doc.setFont('courier', 'normal');
-  doc.setTextColor(15, 23, 42);
-  doc.text(fmt(order.vatAmount || 0), totalsBoxX + totalsBoxWidth - 3, y + 10, { align: 'right' });
+  ty += 5;
+  if (taxComponents.length > 0) {
+    taxComponents.forEach((comp) => {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(100, 116, 139);
+      doc.text(`${comp.name} (${comp.ratePercent}%):`, totalsBoxX + 3, ty);
+      doc.setFont('courier', 'normal');
+      doc.setTextColor(9, 9, 11);
+      doc.text(fmt(comp.amount), totalsBoxX + totalsBoxWidth - 3, ty, { align: 'right' });
+      ty += 4.5;
+    });
+  } else {
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 116, 139);
+    const taxModeSuffix = taxMode === 'inclusive' ? ' incl.' : '';
+    drawPdfLocalizedLabel(doc, `${docLabels.tax} (${taxRate}%${taxModeSuffix}):`, totalsBoxX + 3, ty, {
+      fontSizePt: 7.5,
+      colorHex: '#64748B',
+      maxWidthMm: 52,
+    });
+    doc.setFont('courier', 'normal');
+    doc.setTextColor(9, 9, 11);
+    doc.text(fmt(order.vatAmount || 0), totalsBoxX + totalsBoxWidth - 3, ty, { align: 'right' });
+    ty += 4.5;
+  }
 
-  // Divider line
   doc.setDrawColor(203, 213, 225);
-  doc.line(totalsBoxX + 3, y + 13, totalsBoxX + totalsBoxWidth - 3, y + 13);
+  doc.line(totalsBoxX + 3, ty - 1, totalsBoxX + totalsBoxWidth - 3, ty - 1);
 
-  // Grand Total
+  ty += 4;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text('TOTAL PAID:', totalsBoxX + 3, y + 18.5);
+  doc.setTextColor(9, 9, 11);
+  drawPdfLocalizedLabel(
+    doc,
+    isPartOrCredit ? `${docLabels.totalBill}:` : `${docLabels.totalPaid}:`,
+    totalsBoxX + 3,
+    ty,
+    {
+      fontSizePt: 8.5,
+      bold: true,
+      colorHex: '#09090B',
+      maxWidthMm: 52,
+    }
+  );
   doc.setFont('courier', 'bold');
-  doc.setTextColor(5, 150, 105); // emerald-600
-  doc.text(fmt(order.totalAmount), totalsBoxX + totalsBoxWidth - 3, y + 18.5, { align: 'right' });
+  doc.setTextColor(16, 185, 129);
+  doc.text(fmt(order.totalAmount), totalsBoxX + totalsBoxWidth - 3, ty, { align: 'right' });
 
-  // Shift Vault information on the left of totals
+  if (isPartOrCredit) {
+    const paidToday = order.amountPaidToday ?? 0;
+    const balanceDue = order.balanceDue ?? Math.max(0, order.totalAmount - paidToday);
+    ty += 5.5;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(37, 99, 235);
+    drawPdfLocalizedLabel(doc, `${docLabels.paidToday}:`, totalsBoxX + 3, ty, {
+      fontSizePt: 7.5,
+      bold: true,
+      colorHex: '#2563EB',
+      maxWidthMm: 50,
+    });
+    doc.setFont('courier', 'bold');
+    doc.text(fmt(paidToday), totalsBoxX + totalsBoxWidth - 3, ty, { align: 'right' });
+
+    ty += 5;
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(225, 29, 72);
+    drawPdfLocalizedLabel(doc, `${docLabels.balanceDue}:`, totalsBoxX + 3, ty, {
+      fontSizePt: 7.5,
+      bold: true,
+      colorHex: '#E11D48',
+      maxWidthMm: 50,
+    });
+    doc.setFont('courier', 'bold');
+    doc.text(fmt(balanceDue), totalsBoxX + totalsBoxWidth - 3, ty, { align: 'right' });
+
+    ty += 4.5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(82, 82, 91);
+    doc.text(`Due Date: ${order.balanceDueDate || 'On Demand'}`, totalsBoxX + 3, ty);
+  }
+
+  // Shift Settlement Bank details on the left of totals
   if (ctx.bankName || order.assignedBankName) {
-    const bankLabel = ctx.bankName || order.assignedBankName || 'Moniepoint MFB';
-    const accLabel = ctx.bankAccountNumber || order.assignedBankAccountNumber || '8093829104';
+    const bankLabel = ctx.bankName || order.assignedBankName || 'Primary Settlement Bank';
+    const accLabel = ctx.bankAccountNumber || order.assignedBankAccountNumber || 'On File';
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(71, 85, 105);
-    doc.text('SHIFT BANK VAULT RECONCILIATION:', leftMargin, y + 6);
+    doc.text('SETTLEMENT ACCOUNT RECONCILIATION:', leftMargin, y + 6);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.text(`Bank: ${bankLabel}`, leftMargin, y + 10.5);
     doc.text(`Account No: ${accLabel} (Audited Shift Account)`, leftMargin, y + 15);
   }
 
-  y += 28;
+  y += totalsBoxHeight + 6;
 
   // 5B. Optional Pharmacy Prescription & Dosage (Rx) Block
   if (order.prescription) {
@@ -327,13 +616,13 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   }
 
   // 6. Anti-Tamper Security Footer Box
-  doc.setFillColor(241, 245, 249); // slate-100
+  doc.setFillColor(241, 245, 249);
   doc.setDrawColor(203, 213, 225);
   doc.roundedRect(leftMargin, y, contentWidth, 22, 2, 2, 'FD');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(9, 9, 11);
   doc.text('MBITEOS TAMPER-PROOF SECURITY AUDIT TRAIL', leftMargin + 3, y + 5);
 
   doc.setFont('courier', 'bold');
@@ -350,6 +639,536 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   });
 
   return doc;
+}
+
+/**
+ * Generates a Fixed A4 PROFORMA INVOICE / QUOTE PDF document.
+ */
+export function generateQuotePdf(ctx: QuotePdfContext): jsPDF {
+  const { quote } = ctx;
+  const currency = quote.currencyCode || ctx.currency || 'USD';
+  const fmt = (amt: number) => formatAsciiPdfCurrency(amt, currency);
+  const paperFormat = ctx.paperSize === 'LETTER' ? 'letter' : 'a4';
+  const dateFormat: DateFormatStyle = ctx.dateFormat || 'DD/MM/YYYY';
+  const taxIdLabel = ctx.taxIdLabel || 'Tax ID';
+  const taxLabel = quote.taxLabel || ctx.taxLabel || 'Tax';
+  const taxRate = quote.taxRatePercent ?? ctx.taxRatePercent ?? 0;
+  const docLabels = buildReceiptDocumentLabels({
+    receiptLanguage: ctx.receiptLanguage,
+    uiLanguage: ctx.uiLanguage,
+    customTaxLabel: taxLabel,
+  });
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: paperFormat,
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const leftMargin = 14;
+  const rightMargin = 14;
+  const contentWidth = pageWidth - leftMargin - rightMargin;
+  let y = 14;
+
+  // Top Bar
+  doc.setFillColor(9, 9, 11);
+  doc.rect(leftMargin, y, contentWidth, 3, 'F');
+  y += 9;
+
+  // Store Header & Document Title
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(9, 9, 11);
+  doc.text(ctx.storeName.toUpperCase(), leftMargin, y);
+
+  doc.setFontSize(13);
+  doc.setTextColor(37, 99, 235);
+  drawPdfLocalizedLabel(doc, docLabels.proformaQuote, pageWidth - rightMargin, y, {
+    align: 'right',
+    fontSizePt: 11,
+    bold: true,
+    colorHex: '#2563EB',
+    maxWidthMm: 86,
+  });
+  y += 5.5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `${ctx.branchName || 'Main Store Branch'}${ctx.branchAddress ? ` - ${ctx.branchAddress}` : ''}`,
+    leftMargin,
+    y
+  );
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(9, 9, 11);
+  doc.text(`QUOTE NO: ${quote.quoteNo}`, pageWidth - rightMargin, y, { align: 'right' });
+  y += 4.5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(100, 116, 139);
+  const quoteHeaderMeta = [
+    ctx.branchPhone ? `Phone: ${ctx.branchPhone}` : '',
+    ctx.tinNumber ? `${taxIdLabel}: ${ctx.tinNumber}` : '',
+    `Currency: ${currency}`,
+  ].filter(Boolean);
+  doc.text(quoteHeaderMeta.join(' | '), leftMargin, y);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(225, 29, 72);
+  doc.text(`VALID UNTIL: ${quote.validUntil}`, pageWidth - rightMargin, y, { align: 'right' });
+  y += 7;
+
+  // Customer & Quote Info Box
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(leftMargin, y, contentWidth, 24, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`PREPARED FOR (CUSTOMER / ${taxIdLabel.toUpperCase()}):`, leftMargin + 4, y + 5.5);
+  doc.text('QUOTE METADATA:', leftMargin + 108, y + 5.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(9, 9, 11);
+  doc.text(quote.customerDetails.fullName || 'Valued Trade Customer', leftMargin + 4, y + 10.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(63, 63, 70);
+  const custLine2 = [
+    quote.customerDetails.companyOrTin ? `${taxIdLabel}: ${quote.customerDetails.companyOrTin}` : '',
+    quote.customerDetails.phone ? `Tel: ${quote.customerDetails.phone}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  if (custLine2) doc.text(custLine2, leftMargin + 4, y + 15);
+  if (quote.customerDetails.address) {
+    doc.text(`Address: ${quote.customerDetails.address}`, leftMargin + 4, y + 19.5, {
+      maxWidth: 98,
+    });
+  }
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.text(
+    `Issued Date: ${formatDateByFormat(quote.createdAt, dateFormat)}`,
+    leftMargin + 108,
+    y + 10.5
+  );
+  doc.text(`Prepared By: ${quote.createdBy}`, leftMargin + 108, y + 15);
+  doc.text(
+    `Pricing Schedule: ${quote.priceTier === 'wholesale' ? 'WHOLESALE TIER' : 'RETAIL TIER'}`,
+    leftMargin + 108,
+    y + 19.5
+  );
+
+  y += 28;
+
+  // Itemized Table
+  const tableRows = quote.items.map((item, idx) => {
+    const warrantyLine =
+      item.warrantyMonths && item.warrantyMonths > 0
+        ? `Warranty: ${item.warrantyMonths} Months`
+        : '';
+    const descParts = [item.productName];
+    if (warrantyLine) descParts.push(warrantyLine);
+    if (item.serialOrImeiNumbers && item.serialOrImeiNumbers.length > 0) {
+      descParts.push(`Serial(s): ${item.serialOrImeiNumbers.join(', ')}`);
+    }
+
+    const lineQty = item.qty ?? item.quantity ?? 1;
+    return [
+      String(idx + 1),
+      descParts.join('\n'),
+      item.sku,
+      `${lineQty} ${item.unitLabel}`,
+      fmt(item.unitPrice),
+      fmt(item.lineTotal),
+    ];
+  });
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: leftMargin, right: rightMargin },
+    head: [['#', 'Item Description & Warranty', 'SKU', 'Pack / Unit Qty', 'Unit Price', 'Line Total']],
+    body: tableRows,
+    theme: 'plain',
+    headStyles: {
+      fillColor: [9, 9, 11],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 8.5,
+      cellPadding: 2.5,
+    },
+    bodyStyles: {
+      fontSize: 8,
+      cellPadding: 2.2,
+      textColor: [9, 9, 11],
+      lineColor: [228, 228, 231],
+      lineWidth: 0.1,
+    },
+    columnStyles: {
+      0: { cellWidth: 8, halign: 'center' },
+      1: { cellWidth: 68 },
+      2: { cellWidth: 26, font: 'courier' },
+      3: { cellWidth: 26, halign: 'center' },
+      4: { cellWidth: 26, halign: 'right', font: 'courier' },
+      5: { cellWidth: 28, halign: 'right', font: 'courier', fontStyle: 'bold' },
+    },
+  });
+
+  y = (doc as any).lastAutoTable ? (doc as any).lastAutoTable.finalY + 6 : y + 30;
+
+  // Totals & Notes + Bank Payment Details
+  const totalsBoxWidth = 78;
+  const totalsBoxX = pageWidth - rightMargin - totalsBoxWidth;
+
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(totalsBoxX, y, totalsBoxWidth, 24, 1.5, 1.5, 'FD');
+
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(100, 116, 139);
+  drawPdfLocalizedLabel(doc, `${docLabels.subtotal}:`, totalsBoxX + 3, y + 6, {
+    fontSizePt: 7.5,
+    colorHex: '#64748B',
+    maxWidthMm: 46,
+  });
+  doc.setFont('courier', 'normal');
+  doc.setTextColor(9, 9, 11);
+  doc.text(fmt(quote.subtotal), totalsBoxX + totalsBoxWidth - 3, y + 6, { align: 'right' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(100, 116, 139);
+  drawPdfLocalizedLabel(doc, `${docLabels.tax} (${taxRate}%):`, totalsBoxX + 3, y + 11.5, {
+    fontSizePt: 7.5,
+    colorHex: '#64748B',
+    maxWidthMm: 48,
+  });
+  doc.setFont('courier', 'normal');
+  doc.setTextColor(9, 9, 11);
+  doc.text(fmt(quote.taxTotal), totalsBoxX + totalsBoxWidth - 3, y + 11.5, { align: 'right' });
+
+  doc.setDrawColor(203, 213, 225);
+  doc.line(totalsBoxX + 3, y + 14.5, totalsBoxX + totalsBoxWidth - 3, y + 14.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(9, 9, 11);
+  drawPdfLocalizedLabel(doc, `${docLabels.quoteTotal}:`, totalsBoxX + 3, y + 20, {
+    fontSizePt: 8.5,
+    bold: true,
+    colorHex: '#09090B',
+    maxWidthMm: 48,
+  });
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(37, 99, 235);
+  doc.text(fmt(quote.total), totalsBoxX + totalsBoxWidth - 3, y + 20, { align: 'right' });
+
+  // Bank Payment Details on the Left
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(leftMargin, y, contentWidth - totalsBoxWidth - 6, 24, 1.5, 1.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(9, 9, 11);
+  doc.text('BANK PAYMENT DETAILS (FOR TRANSFER SETTLEMENT):', leftMargin + 3, y + 6);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(39, 39, 42);
+  doc.text(`Bank Name: ${ctx.bankName || 'Primary Business Bank'}`, leftMargin + 3, y + 11.5);
+  doc.setFont('courier', 'bold');
+  doc.text(`Account Number: ${ctx.bankAccountNumber || 'Provided on Invoice'}`, leftMargin + 3, y + 16.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    `Account Name: ${ctx.bankAccountName || ctx.storeName.toUpperCase()}`,
+    leftMargin + 3,
+    y + 21
+  );
+
+  y += 29;
+
+  if (quote.notes) {
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(228, 228, 231);
+    doc.roundedRect(leftMargin, y, contentWidth, 16, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text('DELIVERY / INSTALLATION NOTES & TERMS:', leftMargin + 3, y + 5);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(9, 9, 11);
+    doc.text(quote.notes, leftMargin + 3, y + 10, { maxWidth: contentWidth - 6 });
+  }
+
+  return doc;
+}
+
+export function downloadQuotePdf(ctx: QuotePdfContext, filename?: string): string {
+  const doc = generateQuotePdf(ctx);
+  const safeFilename =
+    filename || `MbiteOS-Quote-${ctx.quote.quoteNo.replace(/[^a-zA-Z0-9-]/g, '_')}.pdf`;
+  doc.save(safeFilename);
+  return safeFilename;
+}
+
+export function buildQuoteWhatsAppUrl(
+  quote: QuoteDocument,
+  storeName: string,
+  bankDetails?: { bankName?: string; accountNumber?: string; accountName?: string },
+  currencyCode?: string
+): string {
+  const cleanPhone = (quote.customerDetails.phone || '').replace(/\D/g, '');
+  const resolvedCurrency = quote.currencyCode || currencyCode || 'USD';
+  const fmt = (amt: number) => formatMoney(amt, resolvedCurrency);
+  const taxLabel = quote.taxLabel || 'Tax';
+  const taxRate = quote.taxRatePercent ?? 0;
+  const itemLines = quote.items.map(
+    (item, idx) =>
+      `${idx + 1}. ${item.productName} — ${item.qty ?? item.quantity ?? 1} ${item.unitLabel} x ${fmt(item.unitPrice)} = *${fmt(item.lineTotal)}*${
+        item.warrantyMonths ? ` _(Warranty: ${item.warrantyMonths}m)_` : ''
+      }`
+  );
+
+  const lines = [
+    `*${storeName.toUpperCase()} — PROFORMA INVOICE / QUOTE*`,
+    `Quote No: *${quote.quoteNo}*`,
+    `Customer: *${quote.customerDetails.fullName}*`,
+    quote.customerDetails.companyOrTin ? `Tax ID / Company: ${quote.customerDetails.companyOrTin}` : '',
+    `Valid Until: *${quote.validUntil}*`,
+    `--------------------------------`,
+    ...itemLines,
+    `--------------------------------`,
+    `Subtotal: ${fmt(quote.subtotal)}`,
+    `${taxLabel}${taxRate ? ` (${taxRate}%)` : ''}: ${fmt(quote.taxTotal)}`,
+    `*TOTAL QUOTE: ${fmt(quote.total)}*`,
+    quote.notes ? `Notes: ${quote.notes}` : '',
+    `--------------------------------`,
+    `*Bank Payment Details:*`,
+    `Bank: ${bankDetails?.bankName || 'Primary Business Bank'}`,
+    `Account No: *${bankDetails?.accountNumber || 'Provided on Invoice'}*`,
+    `Account Name: ${bankDetails?.accountName || storeName}`,
+  ].filter(Boolean);
+
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(lines.join('\n'))}`;
+}
+
+/**
+ * Generates a Price-Free A4 / US Letter WAYBILL / DELIVERY NOTE PDF document.
+ * Hides all prices and totals so warehouse loaders, drivers, and site engineers can verify quantities & serials.
+ */
+export function generateWaybillPdf(ctx: WaybillPdfContext): jsPDF {
+  const { order } = ctx;
+  const preferSerial = isSerialNumberVertical(ctx.businessVertical);
+  const paperFormat = ctx.paperSize === 'LETTER' ? 'letter' : 'a4';
+  const dateFormat: DateFormatStyle = ctx.dateFormat || 'DD/MM/YYYY';
+  const taxIdLabel = ctx.taxIdLabel || 'Tax ID';
+  const docLabels = buildReceiptDocumentLabels({
+    receiptLanguage: ctx.receiptLanguage,
+    uiLanguage: ctx.uiLanguage,
+  });
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: paperFormat,
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const leftMargin = 14;
+  const rightMargin = 14;
+  const contentWidth = pageWidth - leftMargin - rightMargin;
+  let y = 14;
+
+  // Top Bar
+  doc.setFillColor(9, 9, 11);
+  doc.rect(leftMargin, y, contentWidth, 3, 'F');
+  y += 9;
+
+  // Store Header & Title
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(9, 9, 11);
+  doc.text(ctx.storeName.toUpperCase(), leftMargin, y);
+
+  doc.setFontSize(13);
+  doc.setTextColor(9, 9, 11);
+  drawPdfLocalizedLabel(doc, docLabels.deliveryNote, pageWidth - rightMargin, y, {
+    align: 'right',
+    fontSizePt: 10.5,
+    bold: true,
+    colorHex: '#09090B',
+    maxWidthMm: 90,
+  });
+  y += 5.5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `${ctx.branchName || 'Main Store Branch'}${ctx.branchAddress ? ` - ${ctx.branchAddress}` : ''}`,
+    leftMargin,
+    y
+  );
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(9, 9, 11);
+  doc.text(`RECEIPT REF: ${order.receiptNumber}`, pageWidth - rightMargin, y, { align: 'right' });
+  y += 4.5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(100, 116, 139);
+  const waybillMeta = [
+    ctx.branchPhone ? `Phone: ${ctx.branchPhone}` : '',
+    `Dispatch Date: ${formatDateByFormat(order.createdAt, dateFormat)}`,
+  ].filter(Boolean);
+  doc.text(waybillMeta.join(' | '), leftMargin, y);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(16, 185, 129);
+  doc.text('PRICE-FREE DISPATCH COPY', pageWidth - rightMargin, y, { align: 'right' });
+  y += 7;
+
+  // Customer & Delivery Address Box
+  const customerDetails = resolveOrderCustomerDetails(order);
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(leftMargin, y, contentWidth, 22, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text('DELIVER TO (RECIPIENT & SITE ADDRESS):', leftMargin + 4, y + 5.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(9, 9, 11);
+  doc.text(customerDetails.fullName || 'Walk-in Customer', leftMargin + 4, y + 10.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(39, 39, 42);
+  const contactMeta = [
+    customerDetails.phone ? `Tel: ${customerDetails.phone}` : '',
+    customerDetails.companyOrTin ? `${taxIdLabel}: ${customerDetails.companyOrTin}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  if (contactMeta) doc.text(contactMeta, leftMargin + 4, y + 15);
+  doc.text(
+    `Delivery Address: ${customerDetails.address || customerDetails.receiptNote || 'Collected at Store Counter / Warehouse Loading Bay'}`,
+    leftMargin + 4,
+    y + 19.5,
+    { maxWidth: contentWidth - 8 }
+  );
+
+  y += 26;
+
+  // Price-Free Itemized Table
+  const tableRows = order.items.map((item, idx) => {
+    const pricing = computeCartItemPricing(item, item.priceTier || order.priceTier || 'retail');
+    const serialLines = formatDeviceSerialLines(item, preferSerial);
+    const warrantyMonths = item.product.warrantyMonths ?? item.product.warrantyPeriodMonths ?? 0;
+    const warrantyLabel =
+      warrantyMonths > 0
+        ? computeWarrantyExpiryDateLabel(warrantyMonths, order.createdAt)
+        : 'Standard';
+
+    return [
+      String(idx + 1),
+      item.product.name,
+      item.product.sku,
+      `${item.quantity} ${pricing.unitDisplayLabel}`,
+      `${pricing.baseUnitsDeducted} ${pluralizeUnit(pricing.baseUnitLabel, pricing.baseUnitsDeducted)}`,
+      serialLines.length > 0 ? serialLines.join('\n') : warrantyLabel,
+    ];
+  });
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: leftMargin, right: rightMargin },
+    head: [['#', 'Item Description', 'SKU', 'Pack / Unit Qty', 'Total Base Units', 'Serial Numbers / Warranty']],
+    body: tableRows,
+    theme: 'plain',
+    headStyles: {
+      fillColor: [9, 9, 11],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 8.5,
+      cellPadding: 2.5,
+    },
+    bodyStyles: {
+      fontSize: 8,
+      cellPadding: 2.5,
+      textColor: [9, 9, 11],
+      lineColor: [228, 228, 231],
+      lineWidth: 0.1,
+    },
+    columnStyles: {
+      0: { cellWidth: 8, halign: 'center' },
+      1: { cellWidth: 58, fontStyle: 'bold' },
+      2: { cellWidth: 26, font: 'courier' },
+      3: { cellWidth: 26, halign: 'center' },
+      4: { cellWidth: 26, halign: 'center', font: 'courier' },
+      5: { cellWidth: 38, font: 'courier' },
+    },
+  });
+
+  y = (doc as any).lastAutoTable ? (doc as any).lastAutoTable.finalY + 10 : y + 36;
+
+  // Dispatch & Receiver Signature Boxes
+  const boxWidth = (contentWidth - 8) / 3;
+  const boxHeight = 28;
+
+  const boxes = [
+    {
+      title: 'DISPATCHED BY (STORE / WAREHOUSE)',
+      sub1: `Staff: ${order.cashierName || 'Store Officer'}`,
+      sub2: 'Signature & Stamp: ___________________',
+    },
+    {
+      title: 'DRIVER NAME / VEHICLE NO.',
+      sub1: 'Driver: _____________________________',
+      sub2: 'Vehicle Plate: _______________________',
+    },
+    {
+      title: 'RECEIVED IN GOOD CONDITION',
+      sub1: 'Customer Sign: ______________________',
+      sub2: 'Date & Time: ________________________',
+    },
+  ];
+
+  boxes.forEach((b, idx) => {
+    const bx = leftMargin + idx * (boxWidth + 4);
+    doc.setFillColor(247, 247, 245);
+    doc.setDrawColor(228, 228, 231);
+    doc.roundedRect(bx, y, boxWidth, boxHeight, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(9, 9, 11);
+    doc.text(b.title, bx + 3, y + 6);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(63, 63, 70);
+    doc.text(b.sub1, bx + 3, y + 14);
+    doc.text(b.sub2, bx + 3, y + 22);
+  });
+
+  return doc;
+}
+
+export function downloadWaybillPdf(ctx: WaybillPdfContext, filename?: string): string {
+  const doc = generateWaybillPdf(ctx);
+  const safeFilename =
+    filename || `MbiteOS-Waybill-${ctx.order.receiptNumber.replace(/[^a-zA-Z0-9-]/g, '_')}.pdf`;
+  doc.save(safeFilename);
+  return safeFilename;
 }
 
 /**
@@ -388,16 +1207,23 @@ export function buildSecurePdfWhatsAppDispatchUrl(
   pdfPublicUrl?: string
 ): { whatsappUrl: string; messageText: string; digest: SecureReceiptDigest } {
   const { order, storeName } = ctx;
-  const currency = ctx.currency || order.currency || 'NGN';
-  const fmt = (amt: number) => formatCurrency(amt, currency as any);
+  const currency = order.currencyCode || order.currency || ctx.currency || 'USD';
+  const fmt = (amt: number) => formatMoney(amt, currency);
   const digest = computeTamperProofHash(order, ctx.shiftId);
+  const preferSerial = isSerialNumberVertical(ctx.businessVertical);
 
   const cleanPhone = (customerPhone || '').replace(/\D/g, '');
   const downloadUrl = pdfPublicUrl || `https://mbite.store/receipts/${digest.referenceId}`;
 
-  const serialSummaryLines = order.items.flatMap((item) => {
-    const lines = formatDeviceSerialLines(item);
-    return lines.length > 0 ? [`${item.product.name}: ${lines.join(', ')}`] : [];
+  const itemDetailLines = order.items.flatMap((item) => {
+    const lines = formatDeviceSerialLines(item, preferSerial);
+    const warrantyMonths = item.product.warrantyMonths ?? item.product.warrantyPeriodMonths ?? 0;
+    const warrantyText =
+      warrantyMonths > 0
+        ? computeWarrantyExpiryDateLabel(warrantyMonths, order.createdAt)
+        : '';
+    const combined = [...lines, warrantyText].filter(Boolean);
+    return combined.length > 0 ? [`${item.product.name}: ${combined.join(' • ')}`] : [];
   });
   const rxSummaryLines = order.prescription
     ? [`--------------------------------`, ...formatPrescriptionReceiptLines(order.prescription)]
@@ -408,6 +1234,23 @@ export function buildSecurePdfWhatsAppDispatchUrl(
     (r) => `${r.label}: ${r.value}`
   );
 
+  const isPartOrCredit =
+    Boolean(order.isCreditOrPartPayment) ||
+    order.paymentMethod === 'part_payment_credit' ||
+    (order.balanceDue !== undefined && order.balanceDue > 0);
+
+  const paymentLines = isPartOrCredit
+    ? [
+        `Status: *${(order.amountPaidToday || 0) > 0 ? 'PART-PAID' : 'CREDIT SALE'}*`,
+        `Total Bill: *${fmt(order.totalAmount)}*`,
+        `Paid Today: *${fmt(order.amountPaidToday || 0)}*`,
+        `Balance Due: *${fmt(order.balanceDue || 0)}* (Due: ${order.balanceDueDate || 'On Demand'})`,
+      ]
+    : [
+        `Total Paid: *${fmt(order.totalAmount)}*`,
+        `Payment Method: ${order.paymentMethod.replace(/_/g, ' ').toUpperCase()}`,
+      ];
+
   const messageLines = [
     `*${storeName.toUpperCase()} — OFFICIAL SECURE RECEIPT*`,
     `Receipt No: *#${order.receiptNumber}*`,
@@ -415,11 +1258,10 @@ export function buildSecurePdfWhatsAppDispatchUrl(
     `--------------------------------`,
     ...customerSummaryLines,
     `--------------------------------`,
-    `Total Paid: *${fmt(order.totalAmount)}*`,
-    `Payment Method: ${order.paymentMethod.replace(/_/g, ' ').toUpperCase()}`,
+    ...paymentLines,
     `Cashier: ${order.cashierName}`,
     `Items: ${order.items.length} line item(s)`,
-    ...serialSummaryLines,
+    ...itemDetailLines,
     ...rxSummaryLines,
     `--------------------------------`,
     `*DOWNLOAD SECURE PDF RECEIPT:*`,
@@ -463,3 +1305,4 @@ export function dispatchSecurePdfEmailReceipt(
     filename,
   };
 }
+

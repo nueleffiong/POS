@@ -1,441 +1,597 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Gift,
   Award,
-  Sparkles,
-  Plus,
-  ChevronRight,
+  Check,
   CheckCircle2,
-  Pause,
-  Play,
-  Users,
+  Copy,
   CreditCard,
-  ArrowRight,
-  Zap,
+  Gift,
+  MessageCircle,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
 import {
+  LOYALTY_POINT_NAIRA_VALUE,
+  buildGiftCardWhatsAppShareUrl,
+  computeTotalCustomerSpend,
+  deduplicateCampaignsByName,
   evaluateCampaignBudgetHealth,
   generateGiftCardCode,
 } from '../utils/autopilotAndRewardsLogic';
+import { LoyaltyCampaign } from '../types/paysync';
+import { getCurrencySymbol } from '../utils/formatMoney';
+
+type CrmTab = 'customers' | 'campaigns' | 'gift_cards';
 
 export const LoyaltyCampaignsScreen: React.FC = () => {
   const {
     loyaltyCampaigns,
     createLoyaltyCampaign,
+    updateLoyaltyCampaign,
+    deleteLoyaltyCampaign,
     updateLoyaltyCampaignStatus,
-    topUpLoyaltyCampaignBudget,
     giftCards,
     createGiftCard,
     customers,
     registerOrLookupCustomer,
+    updateCustomerTradeProfile,
+    currentTenant,
     formatAmount,
+    activeCurrencyCode,
     navigateTo,
   } = usePaySync();
 
-  // Campaign Creation State
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
+
+  const [activeTab, setActiveTab] = useState<CrmTab>('customers');
+  const [customerSearch, setCustomerSearch] = useState<string>('');
+  const [copiedCardId, setCopiedCardId] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Drawers / Modals
+  const [campaignDrawerOpen, setCampaignDrawerOpen] = useState(false);
+  const [editingCampaignId, setEditingCampaignId] = useState<string | null>(null);
+  const [giftCardDrawerOpen, setGiftCardDrawerOpen] = useState(false);
+  const [addCustomerDrawerOpen, setAddCustomerDrawerOpen] = useState(false);
+  const [inspectedCustomerId, setInspectedCustomerId] = useState<string | null>(null);
+
+  // Campaign Form State
   const [campaignName, setCampaignName] = useState<string>('');
-  const [campaignType, setCampaignType] = useState<'points_multiplier' | 'discount_tier' | 'gift_card'>('points_multiplier');
+  const [campaignType, setCampaignType] = useState<'points_multiplier' | 'discount_tier' | 'gift_card'>(
+    'points_multiplier'
+  );
   const [budgetAllocated, setBudgetAllocated] = useState<string>('150000');
   const [rewardValue, setRewardValue] = useState<string>('2');
 
-  // Gift Card Generator State
-  const [giftCodeInput, setGiftCodeInput] = useState<string>(() => generateGiftCardCode('EKO'));
+  // Gift Card Form State
+  const [giftCodeInput, setGiftCodeInput] = useState<string>(() => generateGiftCardCode('GIFT-EKO'));
   const [giftValueInput, setGiftValueInput] = useState<string>('25000');
 
-  // Customer Quick Enrollment State
+  // Add Customer Form State
   const [custName, setCustName] = useState<string>('');
   const [custPhone, setCustPhone] = useState<string>('');
   const [custEmail, setCustEmail] = useState<string>('');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [custPriceTier, setCustPriceTier] = useState<'retail' | 'wholesale'>('retail');
+  const [custCreditLimit, setCustCreditLimit] = useState<string>('');
+  const [custCompanyOrTin, setCustCompanyOrTin] = useState<string>('');
 
-  const handleCreateCampaign = async (e: React.FormEvent) => {
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 4000);
+  };
+
+  // Deduplicated campaigns list (guarantees zero duplicate Near-Expiry Batch cards)
+  const uniqueCampaigns = useMemo(
+    () => deduplicateCampaignsByName(loyaltyCampaigns),
+    [loyaltyCampaigns]
+  );
+
+  // Filtered customers
+  const filteredCustomers = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    if (!q) return customers;
+    return customers.filter(
+      (c) =>
+        c.fullName.toLowerCase().includes(q) ||
+        c.phoneNumber.toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q)
+    );
+  }, [customers, customerSearch]);
+
+  // Live KPI metrics
+  const totalBudgetAllocated = uniqueCampaigns.reduce((s, c) => s + c.budgetAllocated, 0);
+  const totalBudgetSpent = uniqueCampaigns.reduce((s, c) => s + c.budgetSpent, 0);
+  const activeGiftCards = giftCards.filter((g) => !g.isRedeemed && g.currentBalance > 0);
+  const unusedGiftCardsBalance = activeGiftCards.reduce((s, g) => s + g.currentBalance, 0);
+  const totalPointsPool = customers.reduce((s, c) => s + c.loyaltyPointsBalance, 0);
+  const totalCustomerSpend = computeTotalCustomerSpend(customers);
+  const avgCustomerSpend = customers.length > 0 ? Math.round(totalCustomerSpend / customers.length) : 0;
+
+  const inspectedCustomer = customers.find((c) => c.id === inspectedCustomerId) || null;
+  const storeName = currentTenant?.businessName || 'MbiteOS Store';
+
+  const openCreateCampaignDrawer = () => {
+    setEditingCampaignId(null);
+    setCampaignName('');
+    setCampaignType('points_multiplier');
+    setBudgetAllocated('150000');
+    setRewardValue('2');
+    setCampaignDrawerOpen(true);
+  };
+
+  const openEditCampaignDrawer = (camp: LoyaltyCampaign) => {
+    setEditingCampaignId(camp.id);
+    setCampaignName(camp.campaignName);
+    setCampaignType(camp.campaignType);
+    setBudgetAllocated(String(camp.budgetAllocated));
+    setRewardValue(String(camp.rewardValue));
+    setCampaignDrawerOpen(true);
+  };
+
+  const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!campaignName.trim()) return;
-    await createLoyaltyCampaign({
+    const payload = {
       campaignName: campaignName.trim(),
       campaignType,
       budgetAllocated: Math.max(5000, Number(budgetAllocated) || 50000),
       rewardValue: Math.max(1, Number(rewardValue) || 2),
-    });
-    setToastMessage(`Launched reward campaign: ${campaignName.trim()}`);
+    };
+
+    if (editingCampaignId) {
+      await updateLoyaltyCampaign(editingCampaignId, payload);
+      showToast(`Updated campaign: ${payload.campaignName}`);
+    } else {
+      await createLoyaltyCampaign(payload);
+      showToast(`Created campaign: ${payload.campaignName}`);
+      setActiveTab('campaigns');
+    }
+    setCampaignDrawerOpen(false);
+    setEditingCampaignId(null);
     setCampaignName('');
-    setTimeout(() => setToastMessage(null), 4000);
   };
 
-  const handleGenerateGiftCard = async (e: React.FormEvent) => {
+  const handleDeleteCampaign = async (camp: LoyaltyCampaign) => {
+    await deleteLoyaltyCampaign(camp.id);
+    showToast(`Deleted campaign: ${camp.campaignName}`);
+  };
+
+  const handleIssueGiftCard = async (e: React.FormEvent) => {
     e.preventDefault();
-    const code = giftCodeInput.trim().toUpperCase() || generateGiftCardCode('EKO');
+    const code = giftCodeInput.trim().toUpperCase() || generateGiftCardCode('GIFT-EKO');
     const val = Math.max(1000, Number(giftValueInput) || 10000);
     await createGiftCard({
       code,
       initialValue: val,
     });
-    setToastMessage(`Generated Gift Card ${code} with balance ${formatAmount(val)}`);
-    setGiftCodeInput(generateGiftCardCode('EKO'));
-    setTimeout(() => setToastMessage(null), 4000);
+    showToast(`Issued gift card ${code} (${formatAmount(val)})`);
+    setGiftCodeInput(generateGiftCardCode('GIFT-EKO'));
+    setGiftCardDrawerOpen(false);
+    setActiveTab('gift_cards');
   };
 
-  const handleEnrollCustomer = async (e: React.FormEvent) => {
+  const handleAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!custName.trim() || !custPhone.trim()) return;
     await registerOrLookupCustomer({
       fullName: custName.trim(),
       phoneNumber: custPhone.trim(),
       email: custEmail.trim(),
+      companyOrTin: custCompanyOrTin.trim() || undefined,
+      priceTier: custPriceTier,
+      creditLimit: custCreditLimit.trim() ? Math.max(0, Number(custCreditLimit) || 0) : undefined,
     });
-    setToastMessage(`Enrolled customer ${custName.trim()} (${custPhone.trim()}) into loyalty ledger.`);
+    showToast(`Added ${custName.trim()} to Customer Directory.`);
     setCustName('');
     setCustPhone('');
     setCustEmail('');
-    setTimeout(() => setToastMessage(null), 4000);
+    setCustCompanyOrTin('');
+    setCustPriceTier('retail');
+    setCustCreditLimit('');
+    setAddCustomerDrawerOpen(false);
+    setActiveTab('customers');
   };
 
-  const totalBudgetAllocated = loyaltyCampaigns.reduce((s, c) => s + c.budgetAllocated, 0);
-  const totalBudgetSpent = loyaltyCampaigns.reduce((s, c) => s + c.budgetSpent, 0);
-  const activeGiftCardsBalance = giftCards
-    .filter((g) => !g.isRedeemed)
-    .reduce((s, g) => s + g.currentBalance, 0);
-
-  const [inspectedCustomerId, setInspectedCustomerId] = useState<string | null>(null);
-  const inspectedCustomer = customers.find((c) => c.id === inspectedCustomerId) || null;
+  const handleCopyGiftCode = async (cardId: string, code: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+      }
+    } catch {
+      // Fallback gracefully in restricted contexts
+    }
+    setCopiedCardId(cardId);
+    showToast(`Copied voucher code ${code}`);
+    setTimeout(() => setCopiedCardId((prev) => (prev === cardId ? null : prev)), 2000);
+  };
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] pb-24">
-      {/* Header */}
-      <div className="relative bg-white border-b border-[#E4E4E7] px-4 sm:px-6 py-4">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] pb-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* Clean Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-              <span>Retention & Growth</span>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-blue-600 font-bold">Loyalty & Gift Card Campaign Manager</span>
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold ml-2">
-                POS CHECKOUT INTEGRATED
-              </span>
-            </div>
-            <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-              Loyalty Rewards, Discount Tiers & Branded Gift Cards
+            <h1 className="text-xl font-bold tracking-tight text-[#09090B]">
+              Customers &amp; Loyalty
             </h1>
-            <p className="text-xs text-slate-500 mt-1 max-w-2xl">
-              Configure points-based reward multipliers, automated discount rules, and branded gift card vouchers with strict budget caps monitored by AI Autopilot.
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Manage your customers, reward points, discounts, and gift cards
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => navigateTo('/app/dashboard/ai-sentinel', 'ai_sentinel')}
-              className="px-3.5 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2"
+              data-testid="crm-issue-giftcard-btn"
+              onClick={() => {
+                setGiftCodeInput(generateGiftCardCode('GIFT-EKO'));
+                setGiftCardDrawerOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer"
             >
-              <Sparkles className="w-4 h-4 text-[#2563EB]" />
-              <span>AI Watchtower</span>
+              <Plus className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Issue Gift Card</span>
             </button>
             <button
               type="button"
-              onClick={() => navigateTo('/app/pos', 'cashier')}
-              className="px-3.5 py-2 bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 tactile-btn-shadow"
+              data-testid="crm-new-campaign-btn"
+              onClick={openCreateCampaignDrawer}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
             >
-              <span>Open POS Register</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 text-[#10B981]" />
+              <span>New Campaign</span>
             </button>
           </div>
         </div>
-      </div>
 
-      <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
         {toastMessage && (
-          <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between text-xs text-emerald-900 font-semibold">
+          <div className="p-3 bg-[#10B981]/[0.08] border border-[#10B981]/25 rounded-xl flex items-center justify-between text-xs text-[#10B981] font-semibold">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{toastMessage}</span>
             </div>
             <button
               type="button"
               onClick={() => setToastMessage(null)}
-              className="text-emerald-700 font-bold cursor-pointer"
+              className="text-[#10B981] hover:opacity-75 cursor-pointer"
+              aria-label="Dismiss notification"
             >
-              ✕
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Top KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white p-4 rounded-xl border border-[#E2E8F0]">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+        {/* Top 4 KPI Cards */}
+        <div data-testid="crm-kpi-strip" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="bg-white p-4 rounded-2xl border border-[#E4E4E7] spatial-card">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500 block">
               Active Campaigns Budget
             </span>
-            <div className="text-lg font-mono font-black text-slate-900 mt-1 tabular-nums">
+            <div className="text-lg font-mono font-black text-[#09090B] mt-1 tabular-nums">
               {formatAmount(totalBudgetAllocated)}
             </div>
-            <span className="text-[11px] font-mono text-slate-500">
+            <span className="text-[11px] font-mono text-zinc-500">
               Utilized: {formatAmount(totalBudgetSpent)}
             </span>
           </div>
 
-          <div className="bg-white p-4 rounded-xl border border-[#E2E8F0]">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-              Unredeemed Gift Card Float
+          <div className="bg-white p-4 rounded-2xl border border-[#E4E4E7] spatial-card">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500 block">
+              Unused Gift Cards
             </span>
-            <div className="text-lg font-mono font-black text-blue-600 mt-1 tabular-nums">
-              {formatAmount(activeGiftCardsBalance)}
+            <div className="text-lg font-mono font-black text-[#2563EB] mt-1 tabular-nums">
+              {formatAmount(unusedGiftCardsBalance)}
             </div>
-            <span className="text-[11px] font-mono text-slate-500">
-              {giftCards.filter((g) => !g.isRedeemed).length} Active Vouchers
+            <span className="text-[11px] font-mono text-zinc-500">
+              {activeGiftCards.length} Active Voucher{activeGiftCards.length === 1 ? '' : 's'}
             </span>
           </div>
 
-          <div className="bg-white p-4 rounded-xl border border-[#E2E8F0]">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-              Enrolled Loyalty Members
+          <div className="bg-white p-4 rounded-2xl border border-[#E4E4E7] spatial-card">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500 block">
+              Enrolled Customers
             </span>
-            <div className="text-lg font-mono font-black text-emerald-600 mt-1 tabular-nums">
+            <div className="text-lg font-mono font-black text-[#10B981] mt-1 tabular-nums">
               {customers.length} Customers
             </div>
-            <span className="text-[11px] font-mono text-slate-500">
-              Total Points Pool:{' '}
-              {customers.reduce((s, c) => s + c.loyaltyPointsBalance, 0).toLocaleString()} pts
+            <span className="text-[11px] font-mono text-zinc-500">
+              Points Pool: {totalPointsPool.toLocaleString()} pts ({formatAmount(totalPointsPool * LOYALTY_POINT_NAIRA_VALUE)})
             </span>
           </div>
 
-          <div className="bg-white p-4 rounded-xl border border-[#E2E8F0]">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-              Multichannel Receipt Triggers
+          <div className="bg-white p-4 rounded-2xl border border-[#E4E4E7] spatial-card">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-500 block">
+              Total Customer Spend
             </span>
-            <div className="text-lg font-mono font-black text-slate-900 mt-1">
-              SMS • WhatsApp • Email
+            <div className="text-lg font-mono font-black text-[#09090B] mt-1 tabular-nums">
+              {formatAmount(totalCustomerSpend)}
             </div>
-            <span className="text-[11px] text-emerald-600 font-semibold">
-              ● Instant Balance Push Active
+            <span className="text-[11px] font-mono text-zinc-500">
+              Avg: {formatAmount(avgCustomerSpend)} / customer
             </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column (5 Cols): Create Campaign & Gift Card Generator */}
-          <div className="lg:col-span-5 space-y-6">
-            {/* Create Loyalty Campaign */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4">
-              <div className="flex items-center gap-2.5 pb-3 border-b border-[#E2E8F0]">
-                <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
-                  <Award className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">Create Loyalty Reward Campaign</h2>
-                  <p className="text-[11px] text-slate-500">
-                    Table: <code className="font-mono">loyalty_campaigns</code>
-                  </p>
-                </div>
+        {/* Full-Width Single-Row 3-Tab Bar */}
+        <div
+          data-testid="crm-tab-bar"
+          className="flex items-center justify-between border-b border-[#E4E4E7] pb-3 gap-3 overflow-x-auto"
+        >
+          <div className="flex items-center gap-2 flex-nowrap">
+            <button
+              type="button"
+              data-testid="crm-tab-customers"
+              onClick={() => setActiveTab('customers')}
+              className={`h-9 px-4 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap border ${
+                activeTab === 'customers'
+                  ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                  : 'bg-white text-zinc-600 border-[#E4E4E7] hover:bg-[#F7F7F5] hover:text-[#09090B]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Customers</span>
+              <span
+                className={`font-mono text-[10px] px-1.5 py-0.5 rounded-md ${
+                  activeTab === 'customers' ? 'bg-white/15 text-white' : 'bg-[#F7F7F5] text-zinc-500'
+                }`}
+              >
+                {customers.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="crm-tab-campaigns"
+              onClick={() => setActiveTab('campaigns')}
+              className={`h-9 px-4 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap border ${
+                activeTab === 'campaigns'
+                  ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                  : 'bg-white text-zinc-600 border-[#E4E4E7] hover:bg-[#F7F7F5] hover:text-[#09090B]'
+              }`}
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>Campaigns &amp; Discounts</span>
+              <span
+                className={`font-mono text-[10px] px-1.5 py-0.5 rounded-md ${
+                  activeTab === 'campaigns' ? 'bg-white/15 text-white' : 'bg-[#F7F7F5] text-zinc-500'
+                }`}
+              >
+                {uniqueCampaigns.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="crm-tab-giftcards"
+              onClick={() => setActiveTab('gift_cards')}
+              className={`h-9 px-4 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap border ${
+                activeTab === 'gift_cards'
+                  ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                  : 'bg-white text-zinc-600 border-[#E4E4E7] hover:bg-[#F7F7F5] hover:text-[#09090B]'
+              }`}
+            >
+              <Gift className="w-3.5 h-3.5" />
+              <span>Gift Cards &amp; Vouchers</span>
+              <span
+                className={`font-mono text-[10px] px-1.5 py-0.5 rounded-md ${
+                  activeTab === 'gift_cards' ? 'bg-white/15 text-white' : 'bg-[#F7F7F5] text-zinc-500'
+                }`}
+              >
+                {giftCards.length}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* TAB 1: FULL-WIDTH CUSTOMER DIRECTORY (DEFAULT) */}
+        {activeTab === 'customers' && (
+          <div
+            data-testid="crm-customers-panel"
+            className="bg-white rounded-2xl border border-[#E4E4E7] spatial-card overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-[#F7F7F5]/70 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-[#09090B]">Customer Directory</h2>
+                <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
+                  1 pt per {formatAmount(100)} spent · 1 pt = {formatAmount(LOYALTY_POINT_NAIRA_VALUE)} discount (1% cashback)
+                </p>
               </div>
 
-              <form onSubmit={handleCreateCampaign} className="space-y-3.5">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Campaign Title
-                  </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    placeholder="e.g. Month-End Payday 3x Points Multiplier"
-                    value={campaignName}
-                    onChange={(e) => setCampaignName(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-semibold border border-[#E2E8F0] rounded-lg bg-[#F8FAFC] focus:bg-white"
+                    data-testid="crm-customer-search"
+                    value={customerSearch}
+                    onChange={(e) => setCustomerSearch(e.target.value)}
+                    placeholder="Search name, phone, or email..."
+                    className="w-60 pl-8 pr-3 py-1.5 bg-white border border-[#E4E4E7] rounded-xl text-xs text-[#09090B] focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
-                      Campaign Type
-                    </label>
-                    <select
-                      value={campaignType}
-                      onChange={(e) => setCampaignType(e.target.value as any)}
-                      className="w-full px-2.5 py-2 text-xs font-semibold border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]"
-                    >
-                      <option value="points_multiplier">Points Multiplier (2x/3x)</option>
-                      <option value="discount_tier">Discount Tier (%)</option>
-                      <option value="gift_card">Gift Card Pool</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
-                      {campaignType === 'points_multiplier'
-                        ? 'Points Multiplier (x)'
-                        : campaignType === 'discount_tier'
-                          ? 'Discount (%)'
-                          : 'Voucher Value (₦)'}
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={rewardValue}
-                      onChange={(e) => setRewardValue(e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Budget Allocated Cap (₦)
-                  </label>
-                  <input
-                    type="number"
-                    min={5000}
-                    step={5000}
-                    value={budgetAllocated}
-                    onChange={(e) => setBudgetAllocated(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]"
-                  />
-                </div>
-
                 <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2"
+                  type="button"
+                  data-testid="crm-add-customer-btn"
+                  onClick={() => setAddCustomerDrawerOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>Launch Reward Campaign</span>
+                  <UserPlus className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Add Customer</span>
                 </button>
-              </form>
+              </div>
             </div>
 
-            {/* Branded Gift Card Generator */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4">
-              <div className="flex items-center gap-2.5 pb-3 border-b border-[#E2E8F0]">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
-                  <Gift className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">Generate Branded Gift Card</h2>
-                  <p className="text-[11px] text-slate-500">
-                    Table: <code className="font-mono">gift_cards</code> • Instant POS redemption
-                  </p>
-                </div>
-              </div>
-
-              <form onSubmit={handleGenerateGiftCard} className="space-y-3.5">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">Voucher Code</label>
-                    <button
-                      type="button"
-                      onClick={() => setGiftCodeInput(generateGiftCardCode('EKO'))}
-                      className="text-[10px] font-mono font-bold text-blue-600 hover:underline cursor-pointer"
-                    >
-                      Auto-Generate Code
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={giftCodeInput}
-                    onChange={(e) => setGiftCodeInput(e.target.value.toUpperCase())}
-                    className="w-full px-3 py-2 text-xs font-mono font-bold tracking-wider border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Initial Card Value (₦)
-                  </label>
-                  <input
-                    type="number"
-                    min={1000}
-                    step={1000}
-                    value={giftValueInput}
-                    onChange={(e) => setGiftValueInput(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono font-bold border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]"
-                  />
-                  <div className="flex items-center gap-1.5 pt-1.5">
-                    {[10000, 25000, 50000, 100000].map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        onClick={() => setGiftValueInput(String(amt))}
-                        className="px-2 py-1 text-[10px] font-mono font-bold rounded border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 cursor-pointer"
-                      >
-                        ₦{amt.toLocaleString()}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2"
-                >
-                  <CreditCard className="w-4 h-4 text-emerald-400" />
-                  <span>Issue Gift Card Voucher</span>
-                </button>
-              </form>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#F7F7F5]/50 text-zinc-500 uppercase font-mono font-bold text-[10px] tracking-wider border-b border-[#E4E4E7]">
+                    <th className="py-3 px-5">Customer</th>
+                    <th className="py-3 px-4">Phone &amp; Email</th>
+                    <th className="py-3 px-4">Price Tier &amp; Credit Limit</th>
+                    <th className="py-3 px-4 text-right">Points Balance</th>
+                    <th className="py-3 px-4 text-right">Discount Value</th>
+                    <th className="py-3 px-5 text-right">Lifetime Spend</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E4E4E7]">
+                  {filteredCustomers.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-xs text-zinc-500">
+                        No customers match &ldquo;{customerSearch}&rdquo;.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredCustomers.map((c) => {
+                      const discountValue = c.loyaltyPointsBalance * LOYALTY_POINT_NAIRA_VALUE;
+                      const isWholesale = c.priceTier === 'wholesale';
+                      return (
+                        <tr
+                          key={c.id}
+                          onClick={() => setInspectedCustomerId(c.id)}
+                          className="hover:bg-[#F7F7F5]/70 transition-colors cursor-pointer"
+                        >
+                          <td className="py-3.5 px-5">
+                            <div className="font-bold text-[#09090B]">{c.fullName}</div>
+                            {c.companyOrTin && (
+                              <div className="text-[11px] text-zinc-500 mt-0.5">{c.companyOrTin}</div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-[11px] text-zinc-600">
+                            <div>{c.phoneNumber}</div>
+                            {c.email && <div className="text-zinc-400">{c.email}</div>}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded uppercase border ${
+                                  isWholesale
+                                    ? 'bg-[#2563EB]/10 text-[#2563EB] border-[#2563EB]/25'
+                                    : 'bg-[#F7F7F5] text-zinc-600 border-[#E4E4E7]'
+                                }`}
+                              >
+                                {isWholesale ? 'WHOLESALE' : 'RETAIL'}
+                              </span>
+                              {c.creditLimit && c.creditLimit > 0 ? (
+                                <span className="font-mono text-[10px] text-zinc-600">
+                                  Limit: {formatAmount(c.creditLimit)}
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-mono font-bold text-[#10B981] tabular-nums">
+                            {c.loyaltyPointsBalance.toLocaleString()} pts
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-mono font-semibold text-[#2563EB] tabular-nums">
+                            {formatAmount(discountValue)}
+                          </td>
+                          <td className="py-3.5 px-5 text-right font-mono font-bold text-[#09090B] tabular-nums">
+                            {formatAmount(c.totalSpend)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
+        )}
 
-          {/* Right Column (7 Cols): Active Campaigns, Gift Cards & Customer Loyalty Directory */}
-          <div className="lg:col-span-7 space-y-6">
-            {/* Active Campaigns List */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">Active Loyalty & Discount Campaigns</h2>
-                  <p className="text-[11px] text-slate-500">
-                    Real-time budget utilization & automated POS checkout triggers
-                  </p>
-                </div>
-                <span className="text-xs font-mono font-bold text-slate-600 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded">
-                  {loyaltyCampaigns.length} Campaigns
-                </span>
+        {/* TAB 2: FULL-WIDTH CAMPAIGNS & DISCOUNTS */}
+        {activeTab === 'campaigns' && (
+          <div
+            data-testid="crm-campaigns-panel"
+            className="bg-white rounded-2xl border border-[#E4E4E7] spatial-card overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-[#F7F7F5]/70 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-[#09090B]">Campaigns &amp; Discounts</h2>
+                <p className="text-[11px] text-zinc-500 mt-0.5">
+                  Active point multipliers, instant rebates, and promotional budgets applied automatically at checkout
+                </p>
               </div>
+              <span className="font-mono text-[11px] font-semibold text-zinc-500">
+                {uniqueCampaigns.length} campaign{uniqueCampaigns.length === 1 ? '' : 's'}
+              </span>
+            </div>
 
-              <div className="space-y-3">
-                {loyaltyCampaigns.map((camp) => {
+            {uniqueCampaigns.length === 0 ? (
+              <div className="p-10 text-center space-y-3">
+                <p className="text-xs text-zinc-500">No loyalty or discount campaigns yet.</p>
+                <button
+                  type="button"
+                  onClick={openCreateCampaignDrawer}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Create First Campaign</span>
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#E4E4E7]">
+                {uniqueCampaigns.map((camp) => {
                   const health = evaluateCampaignBudgetHealth(camp);
                   return (
                     <div
                       key={camp.id}
-                      className="p-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] space-y-3"
+                      data-testid={`crm-campaign-row-${camp.id}`}
+                      className="p-5 hover:bg-[#F7F7F5]/40 transition-colors space-y-3"
                     >
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                        <div>
+                      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                        <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-sm text-slate-900">{camp.campaignName}</span>
-                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-blue-700 uppercase">
-                              {camp.campaignType.replace('_', ' ')}
+                            <span className="font-bold text-sm text-[#09090B]">
+                              {camp.campaignName}
+                            </span>
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 uppercase">
+                              {camp.campaignType === 'points_multiplier'
+                                ? 'Points Multiplier'
+                                : camp.campaignType === 'discount_tier'
+                                  ? 'Instant Discount'
+                                  : 'Gift Card Pool'}
                             </span>
                             <span
-                              className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded uppercase ${
+                              className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full uppercase border ${
                                 camp.status === 'active'
-                                  ? 'bg-emerald-100 text-emerald-800'
+                                  ? 'bg-[#10B981]/[0.1] text-[#10B981] border-[#10B981]/25'
                                   : camp.status === 'paused'
-                                    ? 'bg-zinc-100 text-zinc-700'
-                                    : 'bg-[#E11D48]/10 text-[#E11D48]'
+                                    ? 'bg-zinc-100 text-zinc-600 border-[#E4E4E7]'
+                                    : 'bg-[#E11D48]/[0.08] text-[#E11D48] border-[#E11D48]/25'
                               }`}
                             >
                               {camp.status}
                             </span>
                           </div>
-                          <div className="text-xs font-mono text-slate-600 mt-1">
+                          <div className="text-xs font-mono text-zinc-500 mt-1">
                             Reward Rule:{' '}
-                            <strong>
+                            <strong className="text-[#09090B]">
                               {camp.campaignType === 'points_multiplier'
-                                ? `${camp.rewardValue}x Loyalty Points per ₦100`
+                                ? `${camp.rewardValue}x points per ${formatAmount(100)} spent`
                                 : camp.campaignType === 'discount_tier'
-                                  ? `${camp.rewardValue}% Instant Tier Rebate`
-                                  : `${formatAmount(camp.rewardValue)} Gift Voucher`}
+                                  ? `${camp.rewardValue}% instant discount`
+                                  : `${formatAmount(camp.rewardValue)} gift voucher`}
                             </strong>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
-                            onClick={() => topUpLoyaltyCampaignBudget(camp.id, 50000)}
-                            className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-mono font-bold cursor-pointer flex items-center gap-1"
+                            onClick={() => openEditCampaignDrawer(camp)}
+                            className="px-3 py-1.5 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 transition"
                           >
-                            <Zap className="w-3 h-3" />
-                            <span>+₦50k Budget</span>
+                            <Pencil className="w-3 h-3 text-zinc-500" />
+                            <span>Edit</span>
                           </button>
+
                           <button
                             type="button"
                             onClick={() =>
@@ -444,45 +600,54 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                                 camp.status === 'active' ? 'paused' : 'active'
                               )
                             }
-                            className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold cursor-pointer flex items-center gap-1"
+                            className="px-3 py-1.5 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 transition"
                           >
                             {camp.status === 'active' ? (
                               <>
-                                <Pause className="w-3 h-3" />
+                                <Pause className="w-3 h-3 text-zinc-500" />
                                 <span>Pause</span>
                               </>
                             ) : (
                               <>
-                                <Play className="w-3 h-3" />
+                                <Play className="w-3 h-3 text-[#10B981]" />
                                 <span>Resume</span>
                               </>
                             )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCampaign(camp)}
+                            className="px-3 py-1.5 rounded-xl border border-[#E11D48]/25 bg-[#E11D48]/[0.05] hover:bg-[#E11D48]/[0.12] text-[#E11D48] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 transition"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
                           </button>
                         </div>
                       </div>
 
                       {/* Budget Utilization Bar */}
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-[11px] font-mono">
-                          <span className="text-slate-600">
-                            Spent: <strong>{formatAmount(camp.budgetSpent)}</strong> /{' '}
+                          <span className="text-zinc-600">
+                            Spent: <strong className="text-[#09090B]">{formatAmount(camp.budgetSpent)}</strong> /{' '}
                             {formatAmount(camp.budgetAllocated)}
                           </span>
                           <span
                             className={`font-bold ${
                               health.severity === 'action_required'
-                                ? 'text-rose-600'
+                                ? 'text-[#E11D48]'
                                 : health.severity === 'warning'
                                   ? 'text-[#2563EB]'
                                   : 'text-[#10B981]'
                             }`}
                           >
-                            {health.utilizationPercent}% Utilized ({formatAmount(health.remainingBudget)} left)
+                            {health.utilizationPercent}% used ({formatAmount(health.remainingBudget)} left)
                           </span>
                         </div>
-                        <div className="w-full h-2 rounded-full bg-zinc-200 overflow-hidden">
+                        <div className="w-full h-1.5 rounded-full bg-[#E4E4E7] overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${
+                            className={`h-full rounded-full transition-all ${
                               health.severity === 'action_required'
                                 ? 'bg-[#E11D48]'
                                 : health.severity === 'warning'
@@ -497,124 +662,477 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                   );
                 })}
               </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: FULL-WIDTH 3-COLUMN GIFT CARDS & VOUCHERS GRID */}
+        {activeTab === 'gift_cards' && (
+          <div data-testid="crm-giftcards-panel" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-[#09090B]">Gift Cards &amp; Vouchers</h2>
+                <p className="text-[11px] text-zinc-500 mt-0.5">
+                  Copy a code or share via WhatsApp — customers can redeem balances directly at POS checkout
+                </p>
+              </div>
+              <span className="font-mono text-[11px] text-zinc-500">
+                {activeGiftCards.length} active · {giftCards.length - activeGiftCards.length} redeemed
+              </span>
             </div>
 
-            {/* Active Gift Cards Grid */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-3">
-              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
-                <h3 className="text-sm font-bold text-slate-900">Issued Gift Cards &amp; Vouchers</h3>
-                <span className="text-[11px] font-mono text-slate-500">
-                  Redeemable at Cashier POS Counter
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {giftCards.map((gc) => (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {giftCards.map((gc) => {
+                const isRedeemed = gc.isRedeemed || gc.currentBalance <= 0;
+                const isCopied = copiedCardId === gc.id;
+                const waShareUrl = buildGiftCardWhatsAppShareUrl(gc, storeName);
+
+                return (
                   <div
                     key={gc.id}
-                    className={`p-3.5 rounded-xl border ${
-                      gc.isRedeemed
-                        ? 'bg-slate-50 border-[#E2E8F0] opacity-65'
-                        : 'bg-[#0A0F1D] text-white border-slate-800'
+                    data-testid={`crm-giftcard-${gc.code}`}
+                    className={`p-5 rounded-2xl border flex flex-col justify-between gap-4 transition ${
+                      isRedeemed
+                        ? 'bg-white border-[#E4E4E7] text-zinc-500'
+                        : 'bg-[#09090B] border-[#09090B] text-white tactile-btn-shadow'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[10px] font-mono">
-                      <span className={gc.isRedeemed ? 'text-slate-500' : 'text-emerald-400 font-bold'}>
-                        {gc.isRedeemed ? 'REDEEMED' : 'ACTIVE VOUCHER'}
-                      </span>
-                      <span className={gc.isRedeemed ? 'text-slate-400' : 'text-slate-400'}>
-                        Init: {formatAmount(gc.initialValue)}
-                      </span>
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold uppercase border ${
+                            isRedeemed
+                              ? 'bg-[#F7F7F5] text-zinc-500 border-[#E4E4E7]'
+                              : 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/30'
+                          }`}
+                        >
+                          {isRedeemed ? 'Redeemed' : 'Active'}
+                        </span>
+                        <span className={isRedeemed ? 'text-zinc-400' : 'text-zinc-400'}>
+                          Initial: {formatAmount(gc.initialValue)}
+                        </span>
+                      </div>
+
+                      <div>
+                        <div
+                          className={`font-mono font-black text-base tracking-wider ${
+                            isRedeemed ? 'text-zinc-700 line-through' : 'text-white'
+                          }`}
+                        >
+                          {gc.code}
+                        </div>
+                        <div className="mt-2 flex items-baseline justify-between">
+                          <span className="text-[11px] text-zinc-400">Available Balance</span>
+                          <span
+                            className={`text-lg font-mono font-black tabular-nums ${
+                              isRedeemed ? 'text-zinc-500' : 'text-[#10B981]'
+                            }`}
+                          >
+                            {formatAmount(gc.currentBalance)}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="font-mono font-black text-sm tracking-wider mt-1.5">
-                      {gc.code}
-                    </div>
-                    <div className="text-xs font-mono mt-2 pt-2 border-t border-slate-800/40 flex items-center justify-between">
-                      <span className={gc.isRedeemed ? 'text-slate-500' : 'text-slate-400'}>Balance:</span>
-                      <strong className={gc.isRedeemed ? 'text-slate-700' : 'text-white'}>
-                        {formatAmount(gc.currentBalance)}
-                      </strong>
+
+                    <div
+                      className={`pt-3 border-t flex items-center gap-2 ${
+                        isRedeemed ? 'border-[#E4E4E7]' : 'border-white/15'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleCopyGiftCode(gc.id, gc.code)}
+                        className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                          isRedeemed
+                            ? 'bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7]'
+                            : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+                        }`}
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy Code</span>
+                          </>
+                        )}
+                      </button>
+
+                      <a
+                        href={waShareUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+                          isRedeemed
+                            ? 'bg-white hover:bg-[#F7F7F5] text-zinc-600 border border-[#E4E4E7]'
+                            : 'bg-[#10B981] hover:bg-emerald-600 text-white'
+                        }`}
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </a>
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Customer Loyalty Directory */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4">
-              <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
-                <div className="flex items-center gap-2">
-                  <Users className="w-4 h-4 text-blue-600" />
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Customer Loyalty Directory (<code className="font-mono text-xs">customers</code>)
-                  </h3>
-                </div>
-                <span className="text-[11px] font-mono text-slate-500">
-                  1 pt = ₦10 POS Discount
-                </span>
-              </div>
-
-              <form onSubmit={handleEnrollCustomer} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                <input
-                  type="text"
-                  placeholder="Full Name"
-                  value={custName}
-                  onChange={(e) => setCustName(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]"
-                />
-                <input
-                  type="text"
-                  placeholder="Phone (e.g. 08031234567)"
-                  value={custPhone}
-                  onChange={(e) => setCustPhone(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs font-mono border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]"
-                />
-                <input
-                  type="email"
-                  placeholder="Email (optional)"
-                  value={custEmail}
-                  onChange={(e) => setCustEmail(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
-                >
-                  + Enroll Customer
-                </button>
-              </form>
-
-              <div className="divide-y divide-[#E4E4E7] border border-[#E4E4E7] rounded-xl overflow-hidden">
-                {customers.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setInspectedCustomerId(c.id)}
-                    className="w-full text-left p-3.5 bg-white hover:bg-[#F7F7F5] flex items-center justify-between text-xs transition cursor-pointer"
-                  >
-                    <div>
-                      <div className="font-bold text-[#09090B]">{c.fullName}</div>
-                      <div className="font-mono text-[11px] text-zinc-500">
-                        {c.phoneNumber} {c.email ? `· ${c.email}` : ''}
-                      </div>
-                    </div>
-                    <div className="text-right font-mono">
-                      <div className="font-bold text-[#10B981]">
-                        {c.loyaltyPointsBalance.toLocaleString()} pts (₦
-                        {(c.loyaltyPointsBalance * 10).toLocaleString()} value)
-                      </div>
-                      <div className="text-[11px] text-zinc-500">
-                        Lifetime Spend: {formatAmount(c.totalSpend)}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Right-Hand Slide-Over Drawer: Customer CRM Profile & History */}
+      {/* DRAWER 1: CREATE / EDIT CAMPAIGN */}
+      {campaignDrawerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingCampaignId ? 'Edit Campaign' : 'New Campaign'}
+          data-testid="crm-campaign-drawer"
+          className="fixed inset-0 z-50 bg-[#09090B]/45 backdrop-blur-[2px] flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCampaignDrawerOpen(false);
+          }}
+        >
+          <aside className="w-full max-w-md h-full bg-white border-l border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  LOYALTY &amp; DISCOUNTS
+                </span>
+                <h3 className="text-base font-bold text-[#09090B] tracking-tight">
+                  {editingCampaignId ? 'Edit Campaign' : 'Create New Campaign'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close campaign drawer"
+                onClick={() => setCampaignDrawerOpen(false)}
+                className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCampaign} className="p-6 flex-1 overflow-y-auto space-y-4 text-xs">
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1.5">
+                  Campaign Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Month-End Payday 2x Points"
+                  value={campaignName}
+                  onChange={(e) => setCampaignName(e.target.value)}
+                  className="w-full px-3 py-2.5 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none font-medium text-[#09090B]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">
+                    Campaign Type
+                  </label>
+                  <select
+                    value={campaignType}
+                    onChange={(e) => setCampaignType(e.target.value as any)}
+                    className="w-full px-3 py-2.5 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none font-medium text-[#09090B]"
+                  >
+                    <option value="points_multiplier">Points Multiplier (2x/3x)</option>
+                    <option value="discount_tier">Instant Discount (%)</option>
+                    <option value="gift_card">Gift Card Pool</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">
+                    {campaignType === 'points_multiplier'
+                      ? 'Points Multiplier (x)'
+                      : campaignType === 'discount_tier'
+                        ? 'Discount (%)'
+                        : `Voucher Value (${currencySymbol})`}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={rewardValue}
+                    onChange={(e) => setRewardValue(e.target.value)}
+                    className="w-full px-3 py-2.5 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1.5">
+                  Campaign Budget Cap ({currencySymbol}) *
+                </label>
+                <input
+                  type="number"
+                  min={5000}
+                  step={5000}
+                  required
+                  value={budgetAllocated}
+                  onChange={(e) => setBudgetAllocated(e.target.value)}
+                  className="w-full px-3 py-2.5 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                />
+              </div>
+
+              <div className="pt-4 border-t border-[#E4E4E7] flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCampaignDrawerOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-[#E4E4E7] text-zinc-700 hover:bg-[#F7F7F5] font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold cursor-pointer tactile-btn-shadow"
+                >
+                  {editingCampaignId ? 'Save Changes' : 'Launch Campaign'}
+                </button>
+              </div>
+            </form>
+          </aside>
+        </div>
+      )}
+
+      {/* DRAWER 2: ISSUE GIFT CARD */}
+      {giftCardDrawerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Issue Gift Card"
+          data-testid="crm-giftcard-drawer"
+          className="fixed inset-0 z-50 bg-[#09090B]/45 backdrop-blur-[2px] flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setGiftCardDrawerOpen(false);
+          }}
+        >
+          <aside className="w-full max-w-md h-full bg-white border-l border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  GIFT CARDS &amp; VOUCHERS
+                </span>
+                <h3 className="text-base font-bold text-[#09090B] tracking-tight">
+                  Issue New Gift Card
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close gift card drawer"
+                onClick={() => setGiftCardDrawerOpen(false)}
+                className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleIssueGiftCard} className="p-6 flex-1 overflow-y-auto space-y-4 text-xs">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="font-semibold text-[#09090B]">Voucher Code *</label>
+                  <button
+                    type="button"
+                    onClick={() => setGiftCodeInput(generateGiftCardCode('GIFT-EKO'))}
+                    className="font-mono text-[10px] font-bold text-[#2563EB] hover:underline cursor-pointer"
+                  >
+                    Generate New Code
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={giftCodeInput}
+                  onChange={(e) => setGiftCodeInput(e.target.value.toUpperCase())}
+                  className="w-full px-3 py-2.5 font-mono font-bold tracking-wider border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1.5">
+                  Card Value ({currencySymbol}) *
+                </label>
+                <input
+                  type="number"
+                  min={1000}
+                  step={1000}
+                  required
+                  value={giftValueInput}
+                  onChange={(e) => setGiftValueInput(e.target.value)}
+                  className="w-full px-3 py-2.5 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                />
+                <div className="flex items-center gap-1.5 pt-2 flex-wrap">
+                  {[10000, 25000, 50000, 100000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setGiftValueInput(String(amt))}
+                      className="px-2.5 py-1 text-[10px] font-mono font-bold rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] cursor-pointer"
+                    >
+                      {formatAmount(amt)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-[#E4E4E7] flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGiftCardDrawerOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-[#E4E4E7] text-zinc-700 hover:bg-[#F7F7F5] font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold cursor-pointer tactile-btn-shadow"
+                >
+                  <CreditCard className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Issue Voucher</span>
+                </button>
+              </div>
+            </form>
+          </aside>
+        </div>
+      )}
+
+      {/* DRAWER 3: ADD CUSTOMER */}
+      {addCustomerDrawerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add Customer"
+          data-testid="crm-add-customer-drawer"
+          className="fixed inset-0 z-50 bg-[#09090B]/45 backdrop-blur-[2px] flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAddCustomerDrawerOpen(false);
+          }}
+        >
+          <aside className="w-full max-w-md h-full bg-white border-l border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  CUSTOMER DIRECTORY
+                </span>
+                <h3 className="text-base font-bold text-[#09090B] tracking-tight">
+                  Add New Customer
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close add customer drawer"
+                onClick={() => setAddCustomerDrawerOpen(false)}
+                className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddCustomer} className="p-6 flex-1 overflow-y-auto space-y-4 text-xs">
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1.5">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Chidi Okonkwo"
+                  value={custName}
+                  onChange={(e) => setCustName(e.target.value)}
+                  className="w-full px-3 py-2.5 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1.5">Phone Number *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. 08031234567"
+                  value={custPhone}
+                  onChange={(e) => setCustPhone(e.target.value)}
+                  className="w-full px-3 py-2.5 font-mono border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1.5">Email (Optional)</label>
+                <input
+                  type="email"
+                  placeholder="customer@example.com"
+                  value={custEmail}
+                  onChange={(e) => setCustEmail(e.target.value)}
+                  className="w-full px-3 py-2.5 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1.5">
+                  Company Name / TIN (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. SunPeak Energy Ltd (TIN: 20491822-0001)"
+                  value={custCompanyOrTin}
+                  onChange={(e) => setCustCompanyOrTin(e.target.value)}
+                  className="w-full px-3 py-2.5 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">
+                    Price Tier
+                  </label>
+                  <select
+                    value={custPriceTier}
+                    onChange={(e) => setCustPriceTier(e.target.value as 'retail' | 'wholesale')}
+                    className="w-full px-3 py-2.5 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B] font-semibold"
+                  >
+                    <option value="retail">Retail Customer</option>
+                    <option value="wholesale">Wholesale / B2B Dealer</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">
+                    Credit Limit ({currencySymbol} — Optional)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="e.g. 500000"
+                    value={custCreditLimit}
+                    onChange={(e) => setCustCreditLimit(e.target.value)}
+                    className="w-full px-3 py-2.5 font-mono border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-[#E4E4E7] flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAddCustomerDrawerOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-[#E4E4E7] text-zinc-700 hover:bg-[#F7F7F5] font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold cursor-pointer tactile-btn-shadow"
+                >
+                  Save Customer
+                </button>
+              </div>
+            </form>
+          </aside>
+        </div>
+      )}
+
+      {/* DRAWER 4: CUSTOMER CRM PROFILE */}
       {inspectedCustomer && (
         <div
           role="dialog"
@@ -630,7 +1148,7 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
             <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
               <div>
                 <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
-                  CUSTOMER CRM PROFILE
+                  CUSTOMER PROFILE
                 </span>
                 <h3 className="text-base font-bold text-[#09090B] tracking-tight">
                   {inspectedCustomer.fullName}
@@ -640,11 +1158,12 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                 type="button"
                 aria-label="Close customer profile drawer"
                 onClick={() => setInspectedCustomerId(null)}
-                className="px-2 py-1 rounded-lg border border-[#E4E4E7] text-xs text-zinc-500 hover:text-[#09090B] cursor-pointer"
+                className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
+
             <div className="p-6 flex-1 overflow-y-auto space-y-5 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
@@ -660,7 +1179,8 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <div className="p-4 rounded-xl border border-[#E4E4E7] space-y-2 font-mono">
+
+              <div className="p-4 rounded-xl border border-[#E4E4E7] space-y-2.5 font-mono">
                 <div className="flex justify-between">
                   <span className="text-zinc-500">PHONE</span>
                   <span className="font-semibold text-[#09090B]">{inspectedCustomer.phoneNumber}</span>
@@ -674,10 +1194,73 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-zinc-500">REDEEMABLE VALUE</span>
                   <span className="font-semibold text-[#2563EB]">
-                    ₦{(inspectedCustomer.loyaltyPointsBalance * 10).toLocaleString()}
+                    {formatAmount(inspectedCustomer.loyaltyPointsBalance * LOYALTY_POINT_NAIRA_VALUE)}
                   </span>
                 </div>
               </div>
+
+              {/* Trade Profile: Price Tier & Credit Limit */}
+              <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-3">
+                <div className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  WHOLESALE &amp; CREDIT TRADE PROFILE
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#09090B] mb-1">
+                    Default POS Price Tier
+                  </label>
+                  <div className="flex p-0.5 rounded-xl bg-white border border-[#E4E4E7]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateCustomerTradeProfile(inspectedCustomer.id, { priceTier: 'retail' })
+                      }
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        (inspectedCustomer.priceTier || 'retail') === 'retail'
+                          ? 'bg-[#09090B] text-white'
+                          : 'text-zinc-600 hover:text-[#09090B]'
+                      }`}
+                    >
+                      Retail Price
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateCustomerTradeProfile(inspectedCustomer.id, { priceTier: 'wholesale' })
+                      }
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        inspectedCustomer.priceTier === 'wholesale'
+                          ? 'bg-[#2563EB] text-white'
+                          : 'text-zinc-600 hover:text-[#09090B]'
+                      }`}
+                    >
+                      Wholesale Price
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#09090B] mb-1">
+                    Credit Limit ({currencySymbol} — Max Open Debt Allowed)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={inspectedCustomer.creditLimit ?? ''}
+                    onChange={(e) =>
+                      updateCustomerTradeProfile(inspectedCustomer.id, {
+                        creditLimit:
+                          e.target.value.trim() === ''
+                            ? undefined
+                            : Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    placeholder="No limit set (e.g. 500000)"
+                    className="w-full px-3 py-2 rounded-xl bg-white border border-[#E4E4E7] font-mono text-xs text-[#09090B]"
+                  />
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={() => {

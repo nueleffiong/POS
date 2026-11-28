@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 
 export const PaySyncAICopilotModule: React.FC = () => {
-  const { customerDebts, cashierAnomalies, customerRetentionProfiles } = usePaySync();
+  const { customerDebts, cashierAnomalies, customerRetentionProfiles, formatAmount } = usePaySync();
 
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
@@ -168,7 +168,7 @@ export const PaySyncAICopilotModule: React.FC = () => {
               </div>
 
               <p className="text-xs text-zinc-600">
-                Add manual debtors, generate polite WhatsApp settlement reminders with Moniepoint transfer rails, and track partial or full repayments.
+                Add manual debtors, generate polite WhatsApp settlement reminders with instant payment links, and track partial or full repayments.
               </p>
 
               <button
@@ -200,7 +200,7 @@ export const PaySyncAICopilotModule: React.FC = () => {
               </div>
 
               <p className="text-xs text-zinc-600">
-                Speak delivery invoices (e.g. <em>&quot;2 cartons of Coke for ₦18,000, selling at ₦1,000&quot;</em>). MbiteOS parses unit costs and adds stock instantly.
+                Speak delivery invoices (e.g. <em>&quot;2 cartons of Coke for {formatAmount(18000)}, selling at {formatAmount(1000)}&quot;</em>). MbiteOS parses unit costs and adds stock instantly.
               </p>
 
               <button

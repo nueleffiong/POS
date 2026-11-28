@@ -18,9 +18,16 @@ export const EXCEL_SKU_TEMPLATE_HEADERS = [
   'Product Name',
   'Category',
   'POS Price',
+  'Wholesale Price',
   'Storefront Price',
   'Cost Price',
   'Stock Qty',
+  'Single Unit Name',
+  'Allow Decimal Qty',
+  'Pack Name',
+  'Items per Pack',
+  'Full Pack Price',
+  'Warranty Months',
   'VAT Category',
   'IMEI / Serial Numbers',
   'Sync to Storefront',
@@ -32,9 +39,16 @@ export interface ParsedExcelSkuRow {
   name: string;
   category: string;
   posPrice: number;
+  wholesalePrice?: number;
   storefrontPrice?: number;
   costPrice: number;
   stockQty: number;
+  baseUnitLabel?: string;
+  allowDecimalQty?: boolean;
+  bulkUnitLabel?: string;
+  unitsPerBulk?: number;
+  bulkPrice?: number;
+  warrantyMonths?: number;
   vatCategory: VatCategory;
   imeiSerials: string[];
   deviceUnits: DeviceSerialUnit[];
@@ -60,6 +74,9 @@ export const GADGET_CATEGORIES = new Set([
   'smartphones',
   'laptops',
   'tablets',
+  'solar',
+  'solar & inverters',
+  'power tools',
 ]);
 
 export function shouldSuggestSerialTracking(category?: string): boolean {
@@ -70,7 +87,9 @@ export function shouldSuggestSerialTracking(category?: string): boolean {
     normalized.includes('phone') ||
     normalized.includes('gadget') ||
     normalized.includes('electronic') ||
-    normalized.includes('accessor')
+    normalized.includes('accessor') ||
+    normalized.includes('solar') ||
+    normalized.includes('inverter')
   );
 }
 
@@ -192,9 +211,20 @@ export function parseSpreadsheetRowsToSkus(
       'General Retail';
 
     const rawPosPrice = getHeaderField(rec, ['POS Price', 'Selling Price', 'Price', 'Retail Price']);
+    const rawWholesalePrice = getHeaderField(rec, ['Wholesale Price', 'Trade Price', 'Dealer Price']);
     const rawStorefrontPrice = getHeaderField(rec, ['Storefront Price', 'Online Price', 'Mbite Price']);
     const rawCostPrice = getHeaderField(rec, ['Cost Price', 'Unit Cost', 'Cost', 'Purchase Price']);
     const rawStockQty = getHeaderField(rec, ['Stock Qty', 'Stock', 'Qty', 'Quantity', 'Opening Stock']);
+    const rawBaseUnit = String(
+      getHeaderField(rec, ['Single Unit Name', 'Base Unit', 'Unit Name', 'Base Unit Label']) ?? ''
+    ).trim();
+    const rawAllowDecimal = getHeaderField(rec, ['Allow Decimal Qty', 'Decimal Qty', 'Fractional Qty']);
+    const rawBulkUnit = String(
+      getHeaderField(rec, ['Pack Name', 'Bulk Unit', 'Crate/Carton Name', 'Bulk Unit Label']) ?? ''
+    ).trim();
+    const rawUnitsPerBulk = getHeaderField(rec, ['Items per Pack', 'Units per Pack', 'Units per Crate']);
+    const rawBulkPrice = getHeaderField(rec, ['Full Pack Price', 'Pack Price', 'Crate Price', 'Carton Price']);
+    const rawWarrantyMonths = getHeaderField(rec, ['Warranty Months', 'Warranty Period', 'Warranty']);
     const rawVat = getHeaderField(rec, ['VAT Category', 'VAT', 'Tax Category']);
     const rawImeis = String(
       getHeaderField(rec, ['IMEI / Serial Numbers', 'IMEI', 'Serial Numbers', 'IMEI/Serial', 'Serials']) ?? ''
@@ -202,9 +232,13 @@ export function parseSpreadsheetRowsToSkus(
     const rawSync = getHeaderField(rec, ['Sync to Storefront', 'Storefront Sync', 'Sync Online', 'Online']);
 
     const posPrice = parseNumericCell(rawPosPrice);
+    const wholesalePriceParsed = parseNumericCell(rawWholesalePrice);
     const storefrontPriceParsed = parseNumericCell(rawStorefrontPrice);
     const costPriceParsed = parseNumericCell(rawCostPrice);
     const stockQtyParsed = parseNumericCell(rawStockQty);
+    const unitsPerBulkParsed = parseNumericCell(rawUnitsPerBulk);
+    const bulkPriceParsed = parseNumericCell(rawBulkPrice);
+    const warrantyMonthsParsed = parseNumericCell(rawWarrantyMonths);
 
     const errors: string[] = [];
     if (!sku) errors.push('Missing SKU');
@@ -215,6 +249,7 @@ export function parseSpreadsheetRowsToSkus(
     const deviceUnits = parseDeviceUnitsFromText(rawImeis, sku || `ROW${rowNumber}`);
     const vatCategory = normalizeVatCategory(rawVat);
     const syncToStorefront = parseBooleanCell(rawSync, true);
+    const allowDecimalQty = parseBooleanCell(rawAllowDecimal, false);
     const costPrice =
       Number.isFinite(costPriceParsed) && costPriceParsed >= 0
         ? costPriceParsed
@@ -231,6 +266,22 @@ export function parseSpreadsheetRowsToSkus(
       Number.isFinite(storefrontPriceParsed) && storefrontPriceParsed > 0
         ? storefrontPriceParsed
         : undefined;
+    const wholesalePrice =
+      Number.isFinite(wholesalePriceParsed) && wholesalePriceParsed > 0
+        ? wholesalePriceParsed
+        : undefined;
+    const unitsPerBulk =
+      Number.isFinite(unitsPerBulkParsed) && unitsPerBulkParsed > 1
+        ? Math.floor(unitsPerBulkParsed)
+        : undefined;
+    const bulkPrice =
+      Number.isFinite(bulkPriceParsed) && bulkPriceParsed > 0
+        ? bulkPriceParsed
+        : undefined;
+    const warrantyMonths =
+      Number.isFinite(warrantyMonthsParsed) && warrantyMonthsParsed > 0
+        ? Math.floor(warrantyMonthsParsed)
+        : undefined;
 
     return {
       rowNumber,
@@ -238,9 +289,16 @@ export function parseSpreadsheetRowsToSkus(
       name,
       category,
       posPrice: Number.isFinite(posPrice) ? posPrice : 0,
+      wholesalePrice,
       storefrontPrice,
       costPrice,
       stockQty,
+      baseUnitLabel: rawBaseUnit || 'Unit',
+      allowDecimalQty,
+      bulkUnitLabel: rawBulkUnit || undefined,
+      unitsPerBulk,
+      bulkPrice,
+      warrantyMonths,
       vatCategory,
       imeiSerials: deviceUnits.map((u) => [u.imei, u.serialNumber].filter(Boolean).join(' | ')),
       deviceUnits,
@@ -275,51 +333,79 @@ export function parseWorkbookBufferToSkus(data: ArrayBuffer | Uint8Array): Parse
 export function buildExcelTemplateWorkbook(): XLSX.WorkBook {
   const sampleRows = [
     {
+      SKU: 'DRK-TROPHY-600ML',
+      'Product Name': 'Trophy Lager Beer 60cl (Crate / Bottle)',
+      Category: 'Liquor & Drinks',
+      'POS Price': 900,
+      'Wholesale Price': 800,
+      'Storefront Price': 950,
+      'Cost Price': 680,
+      'Stock Qty': 173,
+      'Single Unit Name': 'Bottle',
+      'Allow Decimal Qty': 'FALSE',
+      'Pack Name': 'Crate',
+      'Items per Pack': 12,
+      'Full Pack Price': 9200,
+      'Warranty Months': '',
+      'VAT Category': 'standard_7_5',
+      'IMEI / Serial Numbers': '',
+      'Sync to Storefront': 'TRUE',
+    },
+    {
+      SKU: 'SOL-INV-5KVA-48V',
+      'Product Name': 'Felicity 5kVA 48V Hybrid Solar Inverter',
+      Category: 'Solar & Inverters',
+      'POS Price': 685000,
+      'Wholesale Price': 640000,
+      'Storefront Price': 695000,
+      'Cost Price': 570000,
+      'Stock Qty': 6,
+      'Single Unit Name': 'Unit',
+      'Allow Decimal Qty': 'FALSE',
+      'Pack Name': '',
+      'Items per Pack': '',
+      'Full Pack Price': '',
+      'Warranty Months': 24,
+      'VAT Category': 'standard_7_5',
+      'IMEI / Serial Numbers': 'FLC-5K-2026-88101, FLC-5K-2026-88102',
+      'Sync to Storefront': 'TRUE',
+    },
+    {
+      SKU: 'HRD-CABLE-6MM-DC',
+      'Product Name': '6mm Armored Solar DC Copper Cable',
+      Category: 'Hardware & Building',
+      'POS Price': 2400,
+      'Wholesale Price': 2100,
+      'Storefront Price': 2500,
+      'Cost Price': 1750,
+      'Stock Qty': 340,
+      'Single Unit Name': 'Meter',
+      'Allow Decimal Qty': 'TRUE',
+      'Pack Name': 'Roll',
+      'Items per Pack': 100,
+      'Full Pack Price': 198000,
+      'Warranty Months': 12,
+      'VAT Category': 'standard_7_5',
+      'IMEI / Serial Numbers': '',
+      'Sync to Storefront': 'TRUE',
+    },
+    {
       SKU: 'PHN-IP15P-256',
       'Product Name': 'iPhone 15 Pro Max 256GB (Natural Titanium)',
       Category: 'Phones',
       'POS Price': 1650000,
+      'Wholesale Price': 1610000,
       'Storefront Price': 1680000,
       'Cost Price': 1490000,
       'Stock Qty': 2,
+      'Single Unit Name': 'Unit',
+      'Allow Decimal Qty': 'FALSE',
+      'Pack Name': '',
+      'Items per Pack': '',
+      'Full Pack Price': '',
+      'Warranty Months': 12,
       'VAT Category': 'standard_7_5',
       'IMEI / Serial Numbers': '354829104829101|F2LZN981Q6L, 354829104829102|F2LZN982Q6L',
-      'Sync to Storefront': 'TRUE',
-    },
-    {
-      SKU: 'GAD-AIRPODS-PRO2',
-      'Product Name': 'AirPods Pro (2nd Gen USB-C)',
-      Category: 'Accessories',
-      'POS Price': 345000,
-      'Storefront Price': 355000,
-      'Cost Price': 295000,
-      'Stock Qty': 2,
-      'VAT Category': 'standard_7_5',
-      'IMEI / Serial Numbers': 'GX8K9102L1A, GX8K9103L1A',
-      'Sync to Storefront': 'TRUE',
-    },
-    {
-      SKU: 'PHM-COARTEM-80',
-      'Product Name': 'Coartem 80/480mg Tablets (6s)',
-      Category: 'Pharmacy',
-      'POS Price': 4800,
-      'Storefront Price': '',
-      'Cost Price': 3600,
-      'Stock Qty': 40,
-      'VAT Category': 'exempt',
-      'IMEI / Serial Numbers': '',
-      'Sync to Storefront': 'FALSE',
-    },
-    {
-      SKU: 'FMCG-MILO-500G',
-      'Product Name': 'Nestle Milo Chocolate Refill 500g',
-      Category: 'Dairy & Beverages',
-      'POS Price': 4950,
-      'Storefront Price': 5200,
-      'Cost Price': 4100,
-      'Stock Qty': 25,
-      'VAT Category': 'zero_rated',
-      'IMEI / Serial Numbers': '',
       'Sync to Storefront': 'TRUE',
     },
   ];
@@ -332,9 +418,16 @@ export function buildExcelTemplateWorkbook(): XLSX.WorkBook {
     { wch: 38 },
     { wch: 18 },
     { wch: 12 },
+    { wch: 15 },
     { wch: 16 },
     { wch: 12 },
     { wch: 10 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 15 },
+    { wch: 15 },
     { wch: 15 },
     { wch: 44 },
     { wch: 18 },
@@ -442,23 +535,34 @@ export function markProductDeviceUnitsSold(
   return nextUnits;
 }
 
-export function formatDeviceSerialLines(item: CartItem): string[] {
+export function formatDeviceSerialLines(item: CartItem, preferSerialNumberLabel = false): string[] {
   const lines: string[] = [];
+  const isSolarOrHardwareItem =
+    preferSerialNumberLabel ||
+    /solar|inverter|battery|hardware|power tool/i.test(item.product.category || '');
+  const snPrefix = isSolarOrHardwareItem ? 'Serial Number' : 'S/N';
+
   if (item.selectedDeviceUnits && item.selectedDeviceUnits.length > 0) {
     item.selectedDeviceUnits.forEach((u) => {
       const parts: string[] = [];
-      if (u.imei) parts.push(`IMEI: ${u.imei}`);
-      if (u.serialNumber) parts.push(`S/N: ${u.serialNumber}`);
+      if (u.imei) {
+        parts.push(isSolarOrHardwareItem ? `Serial Number: ${u.imei}` : `IMEI: ${u.imei}`);
+      }
+      if (u.serialNumber) {
+        parts.push(`${snPrefix}: ${u.serialNumber}`);
+      }
       if (parts.length > 0) lines.push(parts.join(' | '));
     });
   } else if (item.serialOrImeiNumber && item.serialOrImeiNumber.trim()) {
     const raw = item.serialOrImeiNumber.trim();
-    if (/imei|s\/n/i.test(raw)) {
-      lines.push(raw);
-    } else if (/^\d{14,17}$/.test(raw)) {
+    if (/imei|s\/n|serial/i.test(raw)) {
+      lines.push(
+        isSolarOrHardwareItem ? raw.replace(/^(imei|s\/n)[:\s]*/i, 'Serial Number: ') : raw
+      );
+    } else if (/^\d{14,17}$/.test(raw) && !isSolarOrHardwareItem) {
       lines.push(`IMEI: ${raw}`);
     } else {
-      lines.push(`S/N: ${raw}`);
+      lines.push(`${snPrefix}: ${raw}`);
     }
   }
   return lines;

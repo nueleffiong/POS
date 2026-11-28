@@ -259,12 +259,30 @@ export function canAccessRoute(
     };
   }
 
-  // Merchant Settlement Bank Accounts, Branches, Business Profile, Inventory, Shifts, Campaigns, AI Sentinel & Hardware Hub
+  // Agent 4: Bank & Sales Reconciliation requires Store Owner or Manager (hidden for Cashier/Dispatch)
+  if (route === '/finance/reconciliation') {
+    if (
+      role === 'owner' ||
+      role === 'manager' ||
+      role === 'paysyncos_internal_admin'
+    ) {
+      return { allowed: true, redirectTo: route };
+    }
+    return {
+      allowed: false,
+      redirectTo: '/app/pos',
+      reason: 'Bank & Sales Reconciliation (Agent 4) requires Store Owner or Manager privileges.',
+    };
+  }
+
+  // Merchant Settlement Bank Accounts, Branches, Business Profile, Inventory, Suppliers & Restock, Shifts, Campaigns, AI Sentinel & Hardware Hub
   if (
     route === '/app/dashboard/branches' ||
+    route === '/workspace/branches' ||
     route === '/app/dashboard/settings/business-profile' ||
     route === '/app/dashboard/settings/branches' ||
     route === '/app/dashboard/inventory' ||
+    route === '/inventory/suppliers' ||
     route === '/app/dashboard/settings/bank-accounts' ||
     route === '/app/dashboard/settings/terminals' ||
     route === '/app/dashboard/settings/hardware' ||
@@ -278,6 +296,7 @@ export function canAccessRoute(
       role === 'paysyncos_internal_admin' ||
       ((route === '/app/dashboard/shifts' ||
         route === '/app/dashboard/inventory' ||
+        route === '/inventory/suppliers' ||
         route === '/app/dashboard/settings/hardware') &&
         (role === 'supervisor' || role === 'stock_manager'))
     ) {
@@ -375,6 +394,7 @@ export function canAccessModule(
   if (role === 'supervisor' || role === 'manager') {
     if (
       module === 'inventory' ||
+      module === 'suppliers_restock' ||
       module === 'storefront_settings' ||
       module === 'team_roles' ||
       module === 'copilot' ||
@@ -383,6 +403,7 @@ export function canAccessModule(
       module === 'business_wizard' ||
       module === 'hardware_hub' ||
       ((module === 'bank_accounts' ||
+        module === 'bank_reconciliation' ||
         module === 'campaigns_hub' ||
         module === 'ai_sentinel') &&
         role === 'manager')
@@ -397,7 +418,11 @@ export function canAccessModule(
   }
 
   if (role === 'stock_manager') {
-    if (module === 'inventory' || module === 'hardware_hub') {
+    if (
+      module === 'inventory' ||
+      module === 'suppliers_restock' ||
+      module === 'hardware_hub'
+    ) {
       return { allowed: true, fallbackModule: module };
     }
     return {
@@ -422,7 +447,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     return ['cashier', 'landing'];
   }
   if (role === 'supervisor') {
-    return ['cashier', 'shifts_hub', 'branches_hub', 'business_profile', 'inventory', 'hardware_hub', 'team_roles', 'copilot', 'landing'];
+    return ['cashier', 'shifts_hub', 'branches_hub', 'business_profile', 'inventory', 'suppliers_restock', 'hardware_hub', 'team_roles', 'copilot', 'landing'];
   }
   if (role === 'manager') {
     return [
@@ -430,8 +455,10 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'branches_hub',
       'business_profile',
       'inventory',
+      'suppliers_restock',
       'shifts_hub',
       'bank_accounts',
+      'bank_reconciliation',
       'campaigns_hub',
       'ai_sentinel',
       'hardware_hub',
@@ -442,7 +469,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     ];
   }
   if (role === 'stock_manager') {
-    return ['inventory', 'hardware_hub', 'cashier', 'landing'];
+    return ['inventory', 'suppliers_restock', 'hardware_hub', 'cashier', 'landing'];
   }
   if (role === 'paysyncos_internal_admin') {
     return [
@@ -450,8 +477,10 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'branches_hub',
       'business_profile',
       'inventory',
+      'suppliers_restock',
       'shifts_hub',
       'bank_accounts',
+      'bank_reconciliation',
       'campaigns_hub',
       'ai_sentinel',
       'hardware_hub',
@@ -473,8 +502,10 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     'branches_hub',
     'business_profile',
     'inventory',
+    'suppliers_restock',
     'shifts_hub',
     'bank_accounts',
+    'bank_reconciliation',
     'campaigns_hub',
     'ai_sentinel',
     'hardware_hub',
@@ -631,3 +662,45 @@ export function verifyStaffPin(
     staff: { id: match.id, name: match.name, role: match.role },
   };
 }
+
+export interface Agent4ReconciliationPermissions {
+  canView: boolean;
+  canUploadAndInspect: boolean;
+  canSignOffAndLock: boolean;
+  canResolveMissingCredit: boolean;
+}
+
+/**
+ * Agent 4: Bank & Sales Reconciliation RBAC Guardrails
+ * - Store Owner (owner / paysyncos_internal_admin): Full access including Sign Off & Lock and Mark Missing Credit Resolved.
+ * - Admin / Manager (manager): Can upload statements, inspect exceptions, and stage draft notes,
+ *   but Sign Off & Lock and Mark Missing Credit Resolved are locked (Store Owner approval required).
+ * - Cashier / Supervisor / Fulfillment / Dispatch: Completely hidden.
+ */
+export function getAgent4Permissions(
+  role?: StaffRole | null
+): Agent4ReconciliationPermissions {
+  if (role === 'owner' || role === 'paysyncos_internal_admin') {
+    return {
+      canView: true,
+      canUploadAndInspect: true,
+      canSignOffAndLock: true,
+      canResolveMissingCredit: true,
+    };
+  }
+  if (role === 'manager') {
+    return {
+      canView: true,
+      canUploadAndInspect: true,
+      canSignOffAndLock: false,
+      canResolveMissingCredit: false,
+    };
+  }
+  return {
+    canView: false,
+    canUploadAndInspect: false,
+    canSignOffAndLock: false,
+    canResolveMissingCredit: false,
+  };
+}
+

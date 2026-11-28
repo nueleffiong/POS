@@ -11,6 +11,7 @@ export const MerchantOnboardingModal: React.FC = () => {
     setActiveModule,
     capturedReferralCode,
     setCapturedReferralCode,
+    formatAmount,
   } = usePaySync();
 
   const [formData, setFormData] = useState({
@@ -206,9 +207,9 @@ export const MerchantOnboardingModal: React.FC = () => {
                     onChange={(e) => setFormData({ ...formData, subscriptionTier: e.target.value as any })}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white font-medium"
                   >
-                    <option value="Starter">Starter (₦7,500/mo)</option>
-                    <option value="Growth">Growth (₦20,000/mo) - Popular</option>
-                    <option value="Enterprise">Enterprise (₦45,000/mo)</option>
+                    <option value="Starter">Starter ({formatAmount(7500)}/mo)</option>
+                    <option value="Growth">Growth ({formatAmount(20000)}/mo) - Popular</option>
+                    <option value="Enterprise">Enterprise ({formatAmount(45000)}/mo)</option>
                   </select>
                 </div>
               </div>

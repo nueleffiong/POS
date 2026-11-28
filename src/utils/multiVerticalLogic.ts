@@ -373,6 +373,187 @@ export const BUSINESS_VERTICAL_CONFIGS: Record<BusinessVerticalType, VerticalPro
       },
     ],
   },
+  solar_energy: {
+    id: 'solar_energy',
+    label: 'Solar & Energy Dealers',
+    shortTag: 'SOLAR & ENERGY',
+    badgeColor: 'bg-blue-50 text-blue-800 border-blue-200',
+    description:
+      'Inverters, lithium batteries, solar panels, DC cables sold per meter or full roll, serial number warranty receipts, proforma quotes, and delivery waybills.',
+    posCatalogSubtitle: 'Solar & Energy Catalog • Serial Number Warranty & Roll-to-Meter Selling',
+    skuAttributeLabel: 'Capacity / Serial & Warranty',
+    skuAttributePlaceholder: 'e.g. 5kVA 48V Hybrid • 24M Warranty • Serial Tracked',
+    featureFlags: {
+      enableBatchAndExpiry: false,
+      enablePosExpiryLockout: false,
+      enableSerialImeiCapture: true,
+      enableSizeColorVariants: false,
+      enableRecipeBomDepletion: false,
+    },
+    defaultCategories: [
+      'Solar & Energy',
+      'Inverters & Hybrid',
+      'Lithium Batteries',
+      'Solar Panels',
+      'Cables & Breakers',
+    ],
+    defaultBrands: [
+      'Felicity Solar',
+      'Luminous Power Tech',
+      'Deye Hybrid Systems',
+      'Jinko Solar',
+      'Canadian Solar',
+    ],
+    sampleCsvHeader: 'sku_code,item_name,category,brand,cost_price,selling_price,stock_quantity,variant_meta',
+    sampleCsvRows: [
+      'SOL-FEL-5KVA,Felicity 5kVA 48V Hybrid Solar Inverter,Inverters & Hybrid,Felicity Solar,485000,590000,12,Serial Tracked • 24M Warranty',
+      'SOL-CBL-6MM,6mm Armored Solar DC Cable,Cables & Breakers,Luminous Power Tech,1750,2400,300,Sold by Meter or 100m Roll',
+    ],
+    suggestedUpgrades: [
+      {
+        title: 'Automated Serial Number & Warranty Expiry Printing',
+        description:
+          'Prints exact inverter and lithium battery serial numbers with calculated warranty valid-until dates on every A4 & thermal receipt.',
+        impactMetric: '100% Warranty Traceability',
+        category: 'Solar Serialization',
+      },
+    ],
+  },
+  wholesale_fmcg: {
+    id: 'wholesale_fmcg',
+    label: 'B2B / FMCG Distributors',
+    shortTag: 'WHOLESALE & FMCG',
+    badgeColor: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    description:
+      'Carton-to-unit dual stock tracking, 1-click Retail vs. Wholesale price tier switcher, B2B credit limit guardrails, and price-free driver waybills.',
+    posCatalogSubtitle: 'B2B Wholesale & FMCG Catalog • Carton/Unit Dual Stock & Trade Credit Guard',
+    skuAttributeLabel: 'Pack / Carton & Batch',
+    skuAttributePlaceholder: 'e.g. Carton of 40 • Wholesale Trade Tier',
+    featureFlags: {
+      enableBatchAndExpiry: true,
+      enablePosExpiryLockout: true,
+      enableSerialImeiCapture: false,
+      enableSizeColorVariants: false,
+      enableRecipeBomDepletion: false,
+    },
+    defaultCategories: [
+      'Bulk Cartons & Grains',
+      'Provisions & Dairy',
+      'Beverages & Drinks',
+      'Food & Grains',
+      'Toiletries & Household',
+    ],
+    defaultBrands: [
+      'Dangote Group',
+      'Dufil Prima / Indomie',
+      'Golden Penny',
+      'FrieslandCampina Peak',
+      'Nestle Nigeria',
+    ],
+    sampleCsvHeader: 'sku_code,item_name,category,brand,cost_price,selling_price,stock_quantity,variant_meta',
+    sampleCsvRows: [
+      'FMCG-IND-40,Indomie Super Pack (Carton of 40),Bulk Cartons & Grains,Dufil Prima / Indomie,310,400,480,Carton of 40 Packs',
+    ],
+    suggestedUpgrades: [
+      {
+        title: 'B2B Trade Credit Limit & Part-Payment Guard',
+        description:
+          'Automatically enforces per-distributor credit ceilings at POS checkout and requires Manager approval when exceeded.',
+        impactMetric: 'Zero Bad Debt Leakage',
+        category: 'Trade Credit Control',
+      },
+    ],
+  },
+  liquor_drinks: {
+    id: 'liquor_drinks',
+    label: 'Wholesale & Liquor Stores',
+    shortTag: 'LIQUOR & DRINKS',
+    badgeColor: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    description:
+      'Live Crate + Bottle dual inventory breakdown (e.g. 14 Crates, 5 Bottles), instant POS Crate/Bottle pill toggle, and lounge/event proforma quotes.',
+    posCatalogSubtitle: 'Wholesale Liquor & Beverage Catalog • Crate-to-Bottle Dual Pool Active',
+    skuAttributeLabel: 'Bottle / Crate Ratio',
+    skuAttributePlaceholder: 'e.g. 60cl Bottle • Crate of 12',
+    featureFlags: {
+      enableBatchAndExpiry: true,
+      enablePosExpiryLockout: false,
+      enableSerialImeiCapture: false,
+      enableSizeColorVariants: false,
+      enableRecipeBomDepletion: false,
+    },
+    defaultCategories: [
+      'Drinks & Alcohol',
+      'Beverages & Drinks',
+      'Spirits & Wine',
+      'Soft Drinks & Malt',
+      'Bulk Crates',
+    ],
+    defaultBrands: [
+      'Nigerian Breweries',
+      'Guinness / Diageo',
+      'International Breweries',
+      'Hennessy / Moet',
+      'Coca-Cola HBC',
+    ],
+    sampleCsvHeader: 'sku_code,item_name,category,brand,cost_price,selling_price,stock_quantity,variant_meta',
+    sampleCsvRows: [
+      'LIQ-TRP-60,Trophy Lager Beer 60cl,Drinks & Alcohol,International Breweries,650,900,173,Crate of 12 Bottles',
+    ],
+    suggestedUpgrades: [
+      {
+        title: 'Single-Pool Crate & Bottle Depletion',
+        description:
+          'Deducts 12 bottles when 1 Crate is sold and 1 bottle when a single is sold from one unified stock pool.',
+        impactMetric: '100% Crate Reconciliation',
+        category: 'Beverage Logistics',
+      },
+    ],
+  },
+  hardware_building: {
+    id: 'hardware_building',
+    label: 'Hardware & Building Materials',
+    shortTag: 'HARDWARE & BUILDING',
+    badgeColor: 'bg-slate-100 text-slate-800 border-slate-300',
+    description:
+      'Cement bags/pallets, decimal quantities for cables/pipes/paint (e.g. 2.5m), power tool serial warranties, formal contractor quotes, and price-free waybills.',
+    posCatalogSubtitle: 'Hardware & Building Materials • Fractional Qty, Pallets & Waybills Active',
+    skuAttributeLabel: 'Unit / Pack & Warranty',
+    skuAttributePlaceholder: 'e.g. 50kg Bag • Pallet of 50 • Contractor Wholesale',
+    featureFlags: {
+      enableBatchAndExpiry: false,
+      enablePosExpiryLockout: false,
+      enableSerialImeiCapture: true,
+      enableSizeColorVariants: false,
+      enableRecipeBomDepletion: false,
+    },
+    defaultCategories: [
+      'Building Materials',
+      'Electrical & Cables',
+      'Plumbing & Pipes',
+      'Power Tools',
+      'Paints & Finishes',
+    ],
+    defaultBrands: [
+      'Dangote Cement',
+      'Lafarge Africa',
+      'Bosch Professional',
+      'Coleman Wires & Cables',
+      'Berger Paints',
+    ],
+    sampleCsvHeader: 'sku_code,item_name,category,brand,cost_price,selling_price,stock_quantity,variant_meta',
+    sampleCsvRows: [
+      'HRD-DNG-50,Dangote 3X Portland Cement 50kg,Building Materials,Dangote Cement,7600,8800,250,50kg Bag • Pallet of 50',
+    ],
+    suggestedUpgrades: [
+      {
+        title: 'Price-Free Warehouse Delivery Waybill',
+        description:
+          'Prints an A4 warehouse dispatch waybill with item quantities and serial numbers while hiding all prices from drivers and site loaders.',
+        impactMetric: 'Secure Site Dispatch',
+        category: 'Contractor Logistics',
+      },
+    ],
+  },
 };
 
 export function getVerticalFeatureFlags(businessType: BusinessVerticalType): VerticalFeatureFlags {

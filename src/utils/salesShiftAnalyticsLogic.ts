@@ -36,6 +36,10 @@ export const ANALYTICS_VERTICAL_OPTIONS: {
   { id: 'phones_gadgets', label: 'Phones, Gadgets & Accessories', shortLabel: 'Phones & Gadgets' },
   { id: 'pharmacy', label: 'Pharmacy & Health', shortLabel: 'Pharmacy' },
   { id: 'fashion_beauty', label: 'Fashion, Beauty & Social Commerce', shortLabel: 'Fashion & Beauty' },
+  { id: 'solar_energy', label: 'Solar & Energy Dealers', shortLabel: 'Solar & Energy' },
+  { id: 'wholesale_fmcg', label: 'B2B / FMCG Distributors', shortLabel: 'Wholesale & FMCG' },
+  { id: 'liquor_drinks', label: 'Wholesale & Liquor Stores', shortLabel: 'Liquor & Drinks' },
+  { id: 'hardware_building', label: 'Hardware & Building Materials', shortLabel: 'Hardware & Building' },
   { id: 'general_retail', label: 'General Retail', shortLabel: 'General Retail' },
 ];
 
@@ -54,6 +58,14 @@ export function mapBusinessVerticalToAnalytics(
     case 'supermarket':
     case 'supermarket_grocery':
       return 'supermarket_grocery';
+    case 'solar_energy':
+      return 'solar_energy';
+    case 'wholesale_fmcg':
+      return 'wholesale_fmcg';
+    case 'liquor_drinks':
+      return 'liquor_drinks';
+    case 'hardware_building':
+      return 'hardware_building';
     default:
       return 'general_retail';
   }
@@ -69,6 +81,14 @@ export function mapAnalyticsToBusinessVertical(v: AnalyticsVerticalId): Business
       return 'boutique';
     case 'supermarket_grocery':
       return 'supermarket';
+    case 'solar_energy':
+      return 'solar_energy';
+    case 'wholesale_fmcg':
+      return 'wholesale_fmcg';
+    case 'liquor_drinks':
+      return 'liquor_drinks';
+    case 'hardware_building':
+      return 'hardware_building';
     default:
       return 'general_retail';
   }
@@ -110,7 +130,10 @@ export function classifyPaymentRail(
   ) {
     return 'voucher';
   }
-  switch (order.paymentMethod) {
+  const effectiveMethod = order.isCreditOrPartPayment
+    ? order.depositPaymentMethod || 'cash'
+    : order.paymentMethod;
+  switch (effectiveMethod) {
     case 'cash':
       return 'cash';
     case 'bank_transfer':
@@ -196,7 +219,9 @@ export function recomputeShiftMetrics(shift: CashierShift, orders: Order[]): Cas
       }
     } else {
       const rail = classifyPaymentRail(order);
-      const netTender = Math.max(0, Number(order.totalAmount || 0));
+      const netTender = order.isCreditOrPartPayment
+        ? Math.max(0, Number(order.amountPaidToday ?? 0))
+        : Math.max(0, Number(order.totalAmount || 0));
       if (rail === 'cash') totalsByPayment.cash += netTender;
       else if (rail === 'bankTransfer' || rail === 'storefrontEscrow')
         totalsByPayment.bankTransfer += netTender;

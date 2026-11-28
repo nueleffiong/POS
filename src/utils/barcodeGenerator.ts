@@ -218,6 +218,10 @@ const VERTICAL_PREFIX_MAP: Record<BusinessVerticalType, string> = {
   homeware: 'HMW',
   qsr_eatery: 'QSR',
   general_retail: 'RTL',
+  solar_energy: 'SOL',
+  wholesale_fmcg: 'WHL',
+  liquor_drinks: 'DRK',
+  hardware_building: 'HRD',
 };
 
 /**
@@ -257,6 +261,10 @@ export function generateVerticalCode128(options: {
       homeware: 'DEC',
       qsr_eatery: 'CBO',
       general_retail: 'GEN',
+      solar_energy: 'INV',
+      wholesale_fmcg: 'CTN',
+      liquor_drinks: 'CRT',
+      hardware_building: 'BLD',
     };
     middleToken = defaults[vertical] || 'GEN';
   }

@@ -6,6 +6,7 @@ import {
   computeOfflineSyncMetrics,
   orderToOfflineSyncItem,
   reconcileOfflineBatchWithNibss,
+  getPlainOfflineSyncStatusLabel,
   INITIAL_OFFLINE_SYNC_QUEUE,
 } from './offlineSyncLogic';
 import { Order } from '../types/paysync';
@@ -99,6 +100,19 @@ describe('Offline Sync & NIBSS Queue Logic', () => {
       assert.equal(result.syncedValue, 127925);
       assert.ok(result.updatedQueue.every((item) => item.status === 'synced'));
       assert.ok(result.newlySyncedItems.every((item) => item.syncedAt === now));
+    });
+  });
+
+  describe('plain-English labels & MBT-OFF- prefixes', () => {
+    it('uses MBT-OFF- receipt prefixes across seeded offline transactions', () => {
+      assert.ok(INITIAL_OFFLINE_SYNC_QUEUE.every((item) => item.receiptNumber.startsWith('MBT-OFF-')));
+      assert.ok(INITIAL_OFFLINE_SYNC_QUEUE.every((item) => !item.receiptNumber.startsWith('PS-OFF-')));
+    });
+
+    it('maps internal statuses to plain-English labels', () => {
+      assert.equal(getPlainOfflineSyncStatusLabel('pending_sync'), 'Waiting to Sync');
+      assert.equal(getPlainOfflineSyncStatusLabel('conflict_flagged'), 'Sync Failed — Retry');
+      assert.equal(getPlainOfflineSyncStatusLabel('synced'), 'Synced');
     });
   });
 });

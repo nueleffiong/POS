@@ -254,11 +254,24 @@ export function reconcileOfflineBatchWithNibss(
 
 const BASE_NOW = Date.now();
 
+export function getPlainOfflineSyncStatusLabel(status: OfflineSyncStatus): string {
+  switch (status) {
+    case 'pending_sync':
+      return 'Waiting to Sync';
+    case 'conflict_flagged':
+      return 'Sync Failed — Retry';
+    case 'synced':
+      return 'Synced';
+    default:
+      return 'Waiting to Sync';
+  }
+}
+
 export const INITIAL_OFFLINE_SYNC_QUEUE: OfflineSyncTransactionItem[] = [
   {
     id: 'off-sync-101',
-    receiptNumber: 'PS-OFF-8841',
-    offlineReference: 'OFFLINE-SY-8841',
+    receiptNumber: 'MBT-OFF-8841',
+    offlineReference: 'MBT-OFF-8841',
     nibssSessionId: '000013261109115804000188410921',
     branchId: 'ikeja',
     branchName: 'Ikeja Supermarket (Main)',
@@ -272,12 +285,12 @@ export const INITIAL_OFFLINE_SYNC_QUEUE: OfflineSyncTransactionItem[] = [
     createdAt: BASE_NOW - 1000 * 60 * 14, // 14 mins ago
     status: 'pending_sync',
     retryCount: 0,
-    contentHash: generateLocalContentHash('PS-OFF-8841', 42462.5, BASE_NOW - 1000 * 60 * 14),
+    contentHash: generateLocalContentHash('MBT-OFF-8841', 42462.5, BASE_NOW - 1000 * 60 * 14),
     itemsSummary: '2x Indomie Super Pack Carton, 2x Power Oil 3L',
     itemsCount: 4,
     orderData: {
       id: 'off-sync-101',
-      receiptNumber: 'PS-OFF-8841',
+      receiptNumber: 'MBT-OFF-8841',
       items: [],
       subtotal: 39500,
       vatAmount: 2962.5,
@@ -292,18 +305,18 @@ export const INITIAL_OFFLINE_SYNC_QUEUE: OfflineSyncTransactionItem[] = [
       sessionId: '000013261109115804000188410921',
       rrn: '261109884109',
       senderName: 'CHUKWUMA ADEBAYO',
-      senderBank: 'GTBank NIP',
+      senderBank: 'GTBank Transfer',
       createdAt: BASE_NOW - 1000 * 60 * 14,
       status: 'paid',
       isVatApplied: true,
       isOffline: true,
-      offlineReference: 'OFFLINE-SY-8841',
+      offlineReference: 'MBT-OFF-8841',
     },
   },
   {
     id: 'off-sync-102',
-    receiptNumber: 'PS-OFF-8842',
-    offlineReference: 'OFFLINE-SY-8842',
+    receiptNumber: 'MBT-OFF-8842',
+    offlineReference: 'MBT-OFF-8842',
     nibssSessionId: '000013261109120319000188420418',
     branchId: 'ikeja',
     branchName: 'Ikeja Supermarket (Main)',
@@ -317,12 +330,12 @@ export const INITIAL_OFFLINE_SYNC_QUEUE: OfflineSyncTransactionItem[] = [
     createdAt: BASE_NOW - 1000 * 60 * 8, // 8 mins ago
     status: 'pending_sync',
     retryCount: 0,
-    contentHash: generateLocalContentHash('PS-OFF-8842', 19887.5, BASE_NOW - 1000 * 60 * 8),
+    contentHash: generateLocalContentHash('MBT-OFF-8842', 19887.5, BASE_NOW - 1000 * 60 * 8),
     itemsSummary: '3x Peak Milk Refill 400g, 1x Golden Penny Semovita 10kg',
     itemsCount: 4,
     orderData: {
       id: 'off-sync-102',
-      receiptNumber: 'PS-OFF-8842',
+      receiptNumber: 'MBT-OFF-8842',
       items: [],
       subtotal: 18500,
       vatAmount: 1387.5,
@@ -342,13 +355,13 @@ export const INITIAL_OFFLINE_SYNC_QUEUE: OfflineSyncTransactionItem[] = [
       status: 'paid',
       isVatApplied: true,
       isOffline: true,
-      offlineReference: 'OFFLINE-SY-8842',
+      offlineReference: 'MBT-OFF-8842',
     },
   },
   {
     id: 'off-sync-103',
-    receiptNumber: 'PS-OFF-8843',
-    offlineReference: 'OFFLINE-SY-8843',
+    receiptNumber: 'MBT-OFF-8843',
+    offlineReference: 'MBT-OFF-8843',
     nibssSessionId: '000013261109120645000188430772',
     branchId: 'lekki',
     branchName: 'Lekki Phase 1 Express',
@@ -362,13 +375,13 @@ export const INITIAL_OFFLINE_SYNC_QUEUE: OfflineSyncTransactionItem[] = [
     createdAt: BASE_NOW - 1000 * 60 * 4, // 4 mins ago
     status: 'conflict_flagged',
     retryCount: 2,
-    failureReason: 'NIBSS Switch Timeout (HTTP 504) — Local IndexedDB Hash Locked',
-    contentHash: generateLocalContentHash('PS-OFF-8843', 65575, BASE_NOW - 1000 * 60 * 4),
+    failureReason: 'Connection timed out — tap Retry to sync',
+    contentHash: generateLocalContentHash('MBT-OFF-8843', 65575, BASE_NOW - 1000 * 60 * 4),
     itemsSummary: '4x Coca-Cola Crate (24 Bottles), 2x Kellogg Cornflakes',
     itemsCount: 6,
     orderData: {
       id: 'off-sync-103',
-      receiptNumber: 'PS-OFF-8843',
+      receiptNumber: 'MBT-OFF-8843',
       items: [],
       subtotal: 61000,
       vatAmount: 4575,
@@ -383,18 +396,18 @@ export const INITIAL_OFFLINE_SYNC_QUEUE: OfflineSyncTransactionItem[] = [
       sessionId: '000013261109120645000188430772',
       rrn: '261109884307',
       senderName: 'BOLA TINUBU VENTURES',
-      senderBank: 'Zenith Bank NIP',
+      senderBank: 'Zenith Bank Transfer',
       createdAt: BASE_NOW - 1000 * 60 * 4,
       status: 'paid',
       isVatApplied: true,
       isOffline: true,
-      offlineReference: 'OFFLINE-SY-8843',
+      offlineReference: 'MBT-OFF-8843',
     },
   },
   {
     id: 'off-sync-100',
-    receiptNumber: 'PS-OFF-8839',
-    offlineReference: 'OFFLINE-SY-8839',
+    receiptNumber: 'MBT-OFF-8839',
+    offlineReference: 'MBT-OFF-8839',
     nibssSessionId: '000013261109113012000188390114',
     branchId: 'ikeja',
     branchName: 'Ikeja Supermarket (Main)',
@@ -409,12 +422,12 @@ export const INITIAL_OFFLINE_SYNC_QUEUE: OfflineSyncTransactionItem[] = [
     syncedAt: BASE_NOW - 1000 * 60 * 22,
     status: 'synced',
     retryCount: 0,
-    contentHash: generateLocalContentHash('PS-OFF-8839', 15587.5, BASE_NOW - 1000 * 60 * 38),
+    contentHash: generateLocalContentHash('MBT-OFF-8839', 15587.5, BASE_NOW - 1000 * 60 * 38),
     itemsSummary: '1x Indomie Super Pack Carton (40 pcs)',
     itemsCount: 1,
     orderData: {
       id: 'off-sync-100',
-      receiptNumber: 'PS-OFF-8839',
+      receiptNumber: 'MBT-OFF-8839',
       items: [],
       subtotal: 14500,
       vatAmount: 1087.5,
@@ -432,7 +445,7 @@ export const INITIAL_OFFLINE_SYNC_QUEUE: OfflineSyncTransactionItem[] = [
       status: 'paid',
       isVatApplied: true,
       isOffline: true,
-      offlineReference: 'OFFLINE-SY-8839',
+      offlineReference: 'MBT-OFF-8839',
     },
   },
 ];

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { usePaySync } from '../../context/PaySyncContext';
 import { AnomalyPatternType, CashierAnomalyAlert, ShiftRiskLevel } from '../../types/paysync';
 import { evaluateShiftRiskLevel } from '../../utils/aiCopilotLogic';
-import { formatNaira } from '../../utils/reconciliation';
+import { getCurrencySymbol } from '../../utils/formatMoney';
 import {
   ShieldAlert,
   AlertTriangle,
@@ -24,7 +24,10 @@ export const CashierAnomalyFeedTab: React.FC = () => {
     simulateCashierAnomaly,
     shiftReports,
     activeBranchId,
+    formatAmount,
+    activeCurrencyCode,
   } = usePaySync();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   const [patternFilter, setPatternFilter] = useState<'all' | AnomalyPatternType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | CashierAnomalyAlert['status']>('all');
@@ -174,7 +177,7 @@ export const CashierAnomalyFeedTab: React.FC = () => {
               <Banknote className="w-4 h-4 text-rose-400" />
             </div>
             <div className="text-xl font-black font-mono tabular-nums text-rose-300 mt-1">
-              {formatNaira(totalExposure)}
+              {formatAmount(totalExposure)}
             </div>
             <div className="text-[10px] text-rose-200 mt-0.5">
               Protected by supervisor audit lock
@@ -286,7 +289,7 @@ export const CashierAnomalyFeedTab: React.FC = () => {
               <div className="text-left md:text-right">
                 <div className="text-[10px] uppercase font-bold text-slate-400">Est. Leakage Exposure</div>
                 <div className="text-base font-black font-mono tabular-nums text-rose-600">
-                  {formatNaira(anom.estimatedExposure)}
+                  {formatAmount(anom.estimatedExposure)}
                 </div>
               </div>
 
@@ -343,7 +346,7 @@ export const CashierAnomalyFeedTab: React.FC = () => {
                 <th className="py-3 px-4">Branch</th>
                 <th className="py-3 px-4 text-center">Post-Cash Voids</th>
                 <th className="py-3 px-4 text-center">Unlinked Drawer Pops</th>
-                <th className="py-3 px-4 text-right">Cash Variance (₦)</th>
+                <th className="py-3 px-4 text-right">Cash Variance ({currencySymbol})</th>
                 <th className="py-3 px-4 text-right">14-Day Avg Shortage</th>
                 <th className="py-3 px-4 text-center">AI Risk Indicator</th>
               </tr>
@@ -387,10 +390,10 @@ export const CashierAnomalyFeedTab: React.FC = () => {
                         shf.cashVariance < 0 ? 'text-rose-600' : 'text-emerald-600'
                       }`}
                     >
-                      {shf.cashVariance === 0 ? '₦0' : formatNaira(shf.cashVariance)}
+                      {shf.cashVariance === 0 ? formatAmount(0) : formatAmount(shf.cashVariance)}
                     </td>
                     <td className="py-3 px-4 text-right font-mono text-slate-500 tabular-nums">
-                      -{formatNaira(shf.fourteenDayAvgShortage ?? 350)}
+                      -{formatAmount(shf.fourteenDayAvgShortage ?? 350)}
                     </td>
                     <td className="py-3 px-4 text-center">{renderRiskBadge(riskEval.riskLevel)}</td>
                   </tr>

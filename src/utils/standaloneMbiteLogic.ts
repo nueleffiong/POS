@@ -258,6 +258,10 @@ export interface StandaloneMbiteOrder {
   virtualAccountNumber?: string;
   virtualAccountBank?: string;
   virtualAccountExpiresAt?: string;
+  // Storefront Loyalty Points Tracking
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountAmount?: number;
+  loyaltyPointsEarned?: number;
   nibssSessionId?: string;
   deliveryPinHash?: string;
   deliveryPinDisplay?: string;
@@ -1150,6 +1154,256 @@ export interface MbiteCheckoutBreakdown {
   finalTotal: number;
   appliedCoupon: StandaloneMbiteCoupon | null;
   couponError: string | null;
+  loyaltyPointsAvailable: number;
+  loyaltyPointsRedeemed: number;
+  loyaltyDiscountAmount: number;
+  loyaltyPointsEarnedPreview: number;
+}
+
+export interface StorefrontLoyaltyExpiryStatus {
+  hasExpiringSoon: boolean;
+  expiringPoints: number;
+  daysUntilExpiry: number;
+  expiryDateLabel: string;
+}
+
+export function computeStorefrontExpiringLoyaltyPoints(params: {
+  availablePoints: number;
+  expiringPoints?: number;
+  daysUntilExpiry?: number;
+  expiresAtTimestamp?: number;
+  nowTimestamp?: number;
+}): StorefrontLoyaltyExpiryStatus {
+  const available = Math.max(0, Math.floor(params.availablePoints || 0));
+  if (available <= 0) {
+    return {
+      hasExpiringSoon: false,
+      expiringPoints: 0,
+      daysUntilExpiry: 0,
+      expiryDateLabel: '',
+    };
+  }
+
+  const now = params.nowTimestamp ?? Date.now();
+  let daysUntilExpiry =
+    typeof params.daysUntilExpiry === 'number' && Number.isFinite(params.daysUntilExpiry)
+      ? Math.max(1, Math.round(params.daysUntilExpiry))
+      : undefined;
+
+  if (
+    daysUntilExpiry === undefined &&
+    typeof params.expiresAtTimestamp === 'number' &&
+    Number.isFinite(params.expiresAtTimestamp)
+  ) {
+    const diffMs = params.expiresAtTimestamp - now;
+    daysUntilExpiry = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+  }
+
+  if (daysUntilExpiry === undefined) {
+    daysUntilExpiry = 14;
+  }
+
+  const hasExpiringSoon = daysUntilExpiry > 0 && daysUntilExpiry <= 30;
+  const rawExpiring =
+    typeof params.expiringPoints === 'number' && Number.isFinite(params.expiringPoints)
+      ? Math.max(0, Math.floor(params.expiringPoints))
+      : Math.min(available, Math.max(50, Math.min(200, Math.floor(available * 0.4))));
+  const expiringPoints = hasExpiringSoon ? Math.min(available, rawExpiring) : 0;
+
+  const targetDate = new Date(now + daysUntilExpiry * 24 * 60 * 60 * 1000);
+  const expiryDateLabel = targetDate.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+
+  return {
+    hasExpiringSoon: hasExpiringSoon && expiringPoints > 0,
+    expiringPoints,
+    daysUntilExpiry,
+    expiryDateLabel,
+  };
+}
+
+export interface StorefrontLoyaltyTransaction {
+  id: string;
+  orderRef: string;
+  type: 'earned' | 'redeemed';
+  points: number;
+  nairaEquivalent: number;
+  balanceAfter: number;
+  description: string;
+  dateLabel: string;
+  timestamp: number;
+}
+
+export const INITIAL_STOREFRONT_LOYALTY_HISTORY: StorefrontLoyaltyTransaction[] = [
+  {
+    id: 'loy-tx-05',
+    orderRef: 'MB-89402',
+    type: 'earned',
+    points: 185,
+    nairaEquivalent: 185,
+    balanceAfter: 500,
+    description: 'Order Completed · Lattafa Khamrah EDP & Oud',
+    dateLabel: 'Nov 24',
+    timestamp: 1732449600000,
+  },
+  {
+    id: 'loy-tx-04',
+    orderRef: 'MB-89315',
+    type: 'redeemed',
+    points: 150,
+    nairaEquivalent: 150,
+    balanceAfter: 315,
+    description: 'Points Discount Applied at Checkout',
+    dateLabel: 'Nov 19',
+    timestamp: 1732017600000,
+  },
+  {
+    id: 'loy-tx-03',
+    orderRef: 'MB-89120',
+    type: 'earned',
+    points: 240,
+    nairaEquivalent: 240,
+    balanceAfter: 465,
+    description: 'Order Completed · Emerald Adire Silk Kaftan',
+    dateLabel: 'Nov 12',
+    timestamp: 1731412800000,
+  },
+  {
+    id: 'loy-tx-02',
+    orderRef: 'MB-88940',
+    type: 'redeemed',
+    points: 100,
+    nairaEquivalent: 100,
+    balanceAfter: 225,
+    description: 'Points Discount Applied at Checkout',
+    dateLabel: 'Nov 05',
+    timestamp: 1730808000000,
+  },
+  {
+    id: 'loy-tx-01',
+    orderRef: 'MB-88710',
+    type: 'earned',
+    points: 325,
+    nairaEquivalent: 325,
+    balanceAfter: 325,
+    description: 'Order Completed · Baccarat Rouge 540 Atomizer',
+    dateLabel: 'Oct 28',
+    timestamp: 1730116800000,
+  },
+];
+
+export function getRecentStorefrontLoyaltyHistory(
+  transactions?: StorefrontLoyaltyTransaction[],
+  limit = 5
+): StorefrontLoyaltyTransaction[] {
+  let sourceList = transactions;
+  if (!sourceList || sourceList.length === 0) {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const saved = window.localStorage.getItem('mbite_storefront_loyalty_history_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            sourceList = parsed;
+          }
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+    }
+  }
+  const activeList =
+    sourceList && sourceList.length > 0 ? sourceList : INITIAL_STOREFRONT_LOYALTY_HISTORY;
+  const maxItems = Math.max(1, Math.floor(limit));
+
+  return activeList
+    .filter(
+      (tx) =>
+        tx &&
+        (tx.type === 'earned' || tx.type === 'redeemed') &&
+        typeof tx.points === 'number' &&
+        tx.points > 0
+    )
+    .slice(0, maxItems);
+}
+
+export function appendStorefrontLoyaltyTransactions(
+  existing: StorefrontLoyaltyTransaction[],
+  params: {
+    orderRef: string;
+    pointsEarned: number;
+    pointsRedeemed: number;
+    startingBalance: number;
+    description?: string;
+    timestamp?: number;
+  }
+): StorefrontLoyaltyTransaction[] {
+  const now = params.timestamp ?? Date.now();
+  const dateLabel = new Date(now).toLocaleDateString('en-US', {
+    month: 'short',
+    day: '2-digit',
+  });
+  const cleanRef = (params.orderRef || 'MB-ORDER').replace(/^#/, '').trim();
+  const baseList =
+    existing && existing.length > 0 ? existing : INITIAL_STOREFRONT_LOYALTY_HISTORY;
+  const newEntries: StorefrontLoyaltyTransaction[] = [];
+
+  let runningBalance = Math.max(0, Math.floor(params.startingBalance));
+  const redeemed = Math.max(0, Math.floor(params.pointsRedeemed || 0));
+  const earned = Math.max(0, Math.floor(params.pointsEarned || 0));
+
+  if (redeemed > 0) {
+    runningBalance = Math.max(0, runningBalance - redeemed);
+    newEntries.unshift({
+      id: `loy-tx-red-${cleanRef}-${now}`,
+      orderRef: cleanRef,
+      type: 'redeemed',
+      points: redeemed,
+      nairaEquivalent: redeemed,
+      balanceAfter: runningBalance,
+      description: 'Points Discount Applied at Checkout',
+      dateLabel,
+      timestamp: now,
+    });
+  }
+
+  if (earned > 0) {
+    runningBalance = Math.max(0, runningBalance + earned);
+    newEntries.unshift({
+      id: `loy-tx-ern-${cleanRef}-${now + 1}`,
+      orderRef: cleanRef,
+      type: 'earned',
+      points: earned,
+      nairaEquivalent: earned,
+      balanceAfter: runningBalance,
+      description: params.description?.trim() || `Order Completed · #${cleanRef}`,
+      dateLabel,
+      timestamp: now + 1,
+    });
+  }
+
+  if (newEntries.length === 0) return baseList;
+  return [...newEntries, ...baseList];
+}
+
+export function resolveAvailableStorefrontLoyaltyPoints(explicitPoints?: number): number {
+  if (typeof explicitPoints === 'number' && Number.isFinite(explicitPoints)) {
+    return Math.max(0, Math.floor(explicitPoints));
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const saved = window.localStorage.getItem('mbite_storefront_buyer_points_v1');
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= 0) return Math.floor(parsed);
+      }
+    } catch {
+      // Ignore localStorage access errors
+    }
+  }
+  return 500;
 }
 
 export function computeMbiteCheckoutBreakdown(params: {
@@ -1162,6 +1416,9 @@ export function computeMbiteCheckoutBreakdown(params: {
   escrowEnabled?: boolean;
   escrowSelected?: boolean;
   escrowFeeRate?: number;
+  redeemLoyaltyPoints?: boolean;
+  availableLoyaltyPoints?: number;
+  loyaltyDiscountAmount?: number;
 }): MbiteCheckoutBreakdown {
   const baseCurrency = (params.baseCurrency || 'NGN').toUpperCase();
   const displayCurrency = (params.displayCurrency || baseCurrency).toUpperCase();
@@ -1207,18 +1464,82 @@ export function computeMbiteCheckoutBreakdown(params: {
     }
   }
 
-  const netDeliveryFee = Math.max(0, deliveryFeeRaw - shippingDiscount);
-  const netItemSubtotal = Math.max(0, subtotal - discountAmount);
-  const preEscrowTotal = netItemSubtotal + netDeliveryFee;
   const isWhole = displayCurrency === 'NGN' || displayCurrency === 'KES';
+  const subtotalAfterCoupon = Math.max(0, subtotal - discountAmount);
+
+  // Loyalty Points Redemption & Earning Preview (1 point = ₦1 NGN base, capped at 50% of net item subtotal)
+  const shouldRedeemLoyaltyPoints = Boolean(params.redeemLoyaltyPoints);
+  const loyaltyPointsAvailable = resolveAvailableStorefrontLoyaltyPoints(
+    params.availableLoyaltyPoints
+  );
+  const subtotalAfterCouponInNgn = convertMbiteAmount({
+    amountInBase: subtotalAfterCoupon,
+    fromCurrency: displayCurrency,
+    toCurrency: 'NGN',
+  });
+  const maxRedeemablePoints = Math.floor(subtotalAfterCouponInNgn * 0.5);
+
+  let loyaltyPointsRedeemed = 0;
+  let loyaltyDiscountAmount = 0;
+
+  if (shouldRedeemLoyaltyPoints && subtotalAfterCoupon > 0) {
+    if (
+      typeof params.loyaltyDiscountAmount === 'number' &&
+      Number.isFinite(params.loyaltyDiscountAmount) &&
+      params.loyaltyDiscountAmount > 0
+    ) {
+      const cappedExplicit = Math.min(subtotalAfterCoupon * 0.5, params.loyaltyDiscountAmount);
+      loyaltyDiscountAmount = isWhole
+        ? Math.round(cappedExplicit)
+        : Math.round(cappedExplicit * 100) / 100;
+      loyaltyPointsRedeemed = Math.max(
+        0,
+        Math.floor(
+          convertMbiteAmount({
+            amountInBase: loyaltyDiscountAmount,
+            fromCurrency: displayCurrency,
+            toCurrency: 'NGN',
+          })
+        )
+      );
+    } else if (loyaltyPointsAvailable > 0) {
+      loyaltyPointsRedeemed = Math.min(loyaltyPointsAvailable, maxRedeemablePoints);
+      const rawLoyaltyDiscount =
+        loyaltyPointsRedeemed > 0
+          ? convertMbiteAmount({
+              amountInBase: loyaltyPointsRedeemed,
+              fromCurrency: 'NGN',
+              toCurrency: displayCurrency,
+            })
+          : 0;
+      loyaltyDiscountAmount = Math.min(
+        subtotalAfterCoupon,
+        isWhole ? Math.round(rawLoyaltyDiscount) : Math.round(rawLoyaltyDiscount * 100) / 100
+      );
+    }
+  }
+
+  const netDeliveryFee = Math.max(0, deliveryFeeRaw - shippingDiscount);
+  const itemSubtotalBeforeLoyalty = subtotalAfterCoupon;
+  const netItemSubtotal = shouldRedeemLoyaltyPoints
+    ? Math.max(0, itemSubtotalBeforeLoyalty - loyaltyDiscountAmount)
+    : itemSubtotalBeforeLoyalty;
+  const netItemSubtotalInNgn = convertMbiteAmount({
+    amountInBase: netItemSubtotal,
+    fromCurrency: displayCurrency,
+    toCurrency: 'NGN',
+  });
+  const loyaltyPointsEarnedPreview = Math.max(0, Math.floor(netItemSubtotalInNgn / 100));
+
+  const preEscrowTotal = netItemSubtotal + netDeliveryFee;
   const escrowProtected = Boolean(params.escrowEnabled && params.escrowSelected && preEscrowTotal > 0);
   const feeRate = params.escrowFeeRate ?? 0.01;
 
-  // Phase 1: 1% escrow fee calculated on item_subtotal (net of discount) via src/utils/escrow.ts
+  // Phase 1: 1% escrow fee calculated on item_subtotal (net of promo + loyalty discount) via src/utils/escrow.ts
   const escrowCalc = calculateEscrowBreakdown({
     itemSubtotal: subtotal,
     deliveryFee: netDeliveryFee,
-    discountAmount,
+    discountAmount: discountAmount + (shouldRedeemLoyaltyPoints ? loyaltyDiscountAmount : 0),
     escrowOptIn: escrowProtected,
     feeRate,
   });
@@ -1226,7 +1547,12 @@ export function computeMbiteCheckoutBreakdown(params: {
   const escrowFee = isWhole
     ? Math.round(escrowCalc.escrowFee)
     : Math.round(escrowCalc.escrowFee * 100) / 100;
-  const finalTotal = netItemSubtotal + escrowFee + netDeliveryFee;
+
+  // Automatically adjust finalTotal by applying the loyalty discount amount when redeemLoyaltyPoints is true
+  const baseTotalBeforeLoyalty = itemSubtotalBeforeLoyalty + escrowFee + netDeliveryFee;
+  const adjustedFinalTotal = shouldRedeemLoyaltyPoints
+    ? Math.max(0, baseTotalBeforeLoyalty - loyaltyDiscountAmount)
+    : baseTotalBeforeLoyalty;
 
   return {
     currency: displayCurrency,
@@ -1237,9 +1563,15 @@ export function computeMbiteCheckoutBreakdown(params: {
     netDeliveryFee,
     escrowFee,
     escrowProtected,
-    finalTotal: isWhole ? Math.round(finalTotal) : Math.round(finalTotal * 100) / 100,
+    finalTotal: isWhole
+      ? Math.round(adjustedFinalTotal)
+      : Math.round(adjustedFinalTotal * 100) / 100,
     appliedCoupon,
     couponError,
+    loyaltyPointsAvailable,
+    loyaltyPointsRedeemed,
+    loyaltyDiscountAmount,
+    loyaltyPointsEarnedPreview,
   };
 }
 
@@ -1292,6 +1624,8 @@ export interface StandaloneWhatsAppCheckoutInput {
   platformEscrowAccounts?: PlatformEscrowAccountsConfig;
   paymentReference?: string;
   initialEscrowStatus?: 'escrow_funded' | 'escrow_held';
+  redeemLoyaltyPoints?: boolean;
+  availableLoyaltyPoints?: number;
 }
 
 export function formatStandaloneMbiteWhatsAppCheckout(
@@ -1302,6 +1636,9 @@ export function formatStandaloneMbiteWhatsAppCheckout(
   totalAmount: number;
   subtotal: number;
   discountAmount: number;
+  loyaltyPointsRedeemed: number;
+  loyaltyDiscountAmount: number;
+  loyaltyPointsEarned: number;
   deliveryFee: number;
   escrowFee: number;
   escrowProtected: boolean;
@@ -1327,6 +1664,8 @@ export function formatStandaloneMbiteWhatsAppCheckout(
     platformEscrowAccounts,
     paymentReference,
     initialEscrowStatus,
+    redeemLoyaltyPoints = false,
+    availableLoyaltyPoints,
   } = input;
 
   const baseCurrency = vendor.currency || 'NGN';
@@ -1343,6 +1682,8 @@ export function formatStandaloneMbiteWhatsAppCheckout(
     coupons: normalizedVendor.marketingConfig?.coupons || [],
     escrowEnabled: normalizedVendor.escrowEnabled ?? true,
     escrowSelected,
+    redeemLoyaltyPoints,
+    availableLoyaltyPoints,
   });
 
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
@@ -1430,10 +1771,17 @@ export function formatStandaloneMbiteWhatsAppCheckout(
     );
   }
 
+  const loyaltyPointsRedeemed = breakdown.loyaltyPointsRedeemed ?? 0;
+  const loyaltyDiscountAmount = breakdown.loyaltyDiscountAmount ?? 0;
+  const loyaltyPointsEarned = breakdown.loyaltyPointsEarnedPreview ?? 0;
+
   const totalSummaryLines = [
     `Subtotal: ${fmt(breakdown.subtotal)}`,
     ...(breakdown.appliedCoupon && breakdown.discountAmount > 0
       ? [`Promo Discount (${breakdown.appliedCoupon.code}): -${fmt(breakdown.discountAmount)}`]
+      : []),
+    ...(loyaltyPointsRedeemed > 0 && loyaltyDiscountAmount > 0
+      ? [`Loyalty Points Discount (${loyaltyPointsRedeemed} pts): -${fmt(loyaltyDiscountAmount)}`]
       : []),
     ...(deliveryZone
       ? [
@@ -1451,6 +1799,7 @@ export function formatStandaloneMbiteWhatsAppCheckout(
         ]
       : []),
     `Total: ${fmt(breakdown.finalTotal)}`,
+    ...(loyaltyPointsEarned > 0 ? [`Loyalty Reward Earned: +${loyaltyPointsEarned} pts`] : []),
   ];
 
   const resolvedEscrowStatus = initialEscrowStatus || 'escrow_held';
@@ -1485,7 +1834,7 @@ export function formatStandaloneMbiteWhatsAppCheckout(
         currency,
         itemSubtotal: breakdown.subtotal,
         deliveryFee: breakdown.netDeliveryFee,
-        discountAmount: breakdown.discountAmount,
+        discountAmount: breakdown.discountAmount + loyaltyDiscountAmount,
         escrowOptIn: true,
         transferReceiptRef: paymentReference,
         initialStatus: resolvedEscrowStatus,
@@ -1498,6 +1847,9 @@ export function formatStandaloneMbiteWhatsAppCheckout(
     totalAmount: breakdown.finalTotal,
     subtotal: breakdown.subtotal,
     discountAmount: breakdown.discountAmount,
+    loyaltyPointsRedeemed,
+    loyaltyDiscountAmount,
+    loyaltyPointsEarned,
     deliveryFee: breakdown.netDeliveryFee,
     escrowFee: breakdown.escrowFee,
     escrowProtected: breakdown.escrowProtected,

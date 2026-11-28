@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import * as dotenv from 'dotenv';
 import { Server as SocketIOServer } from 'socket.io';
 import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI, Type } from '@google/genai';
 import { requireAuth, AuthRequest } from './src/middleware/auth.ts';
 import {
   computeWebhookHmacSha512,
@@ -69,6 +70,7 @@ async function startServer() {
 
   app.use(
     express.json({
+      limit: '15mb',
       verify: (req, _res, buf) => {
         (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
       },
@@ -1184,6 +1186,205 @@ async function startServer() {
       dispatch: publicDispatch,
       wallet: result.wallet,
     });
+  });
+
+  // ============================================================================
+  // AGENT 4: BANK & SALES RECONCILIATION — SERVER-SIDE GEMINI EXTRACTION ROUTES
+  // AI ONLY extracts messy PDF/screenshot rows & classifies ambiguous narrations.
+  // 100% of balance verification and financial matching runs in deterministic TS.
+  // ============================================================================
+  app.post('/api/reconciliation/extract-statement', async (req, res) => {
+    try {
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(503).json({
+          ok: false,
+          error:
+            'Server GEMINI_API_KEY is not configured. Upload a CSV/Excel statement or use the sample statement loader.',
+        });
+      }
+
+      const { mimeType, base64Data, fileName } = req.body || {};
+      const allowedMimeTypes = new Set([
+        'application/pdf',
+        'image/png',
+        'image/jpeg',
+        'image/jpg',
+        'image/webp',
+      ]);
+
+      if (!mimeType || !allowedMimeTypes.has(String(mimeType).toLowerCase())) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Unsupported file type. Upload a PDF, PNG, JPG, or WEBP bank statement.',
+        });
+      }
+
+      if (!base64Data || typeof base64Data !== 'string') {
+        return res.status(400).json({
+          ok: false,
+          error: 'Missing statement file content.',
+        });
+      }
+
+      const cleanBase64 = base64Data.includes(',')
+        ? base64Data.split(',')[1]
+        : base64Data;
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: String(mimeType) === 'image/jpg' ? 'image/jpeg' : String(mimeType),
+                data: cleanBase64,
+              },
+            },
+            {
+              text: [
+                `Extract every transaction row and account header balances from this bank statement (${fileName || 'statement'}).`,
+                'STRICT RULES:',
+                '1. Extract ONLY printed rows and printed numbers. Do NOT calculate totals or verify balances.',
+                '2. Format all dates as ISO YYYY-MM-DD.',
+                '3. Return numeric debit and credit amounts as positive numbers (0 if blank).',
+                '4. Preserve exact NIBSS Session IDs, Paystack/Monnify references, and narrations verbatim.',
+                '5. If runningBalance is not printed on a row, return null for runningBalance.',
+              ].join('\n'),
+            },
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              bankName: { type: Type.STRING },
+              accountMasked: { type: Type.STRING },
+              openingBalance: { type: Type.NUMBER },
+              closingBalance: { type: Type.NUMBER },
+              rows: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    date: { type: Type.STRING },
+                    valueDate: { type: Type.STRING },
+                    narration: { type: Type.STRING },
+                    reference: { type: Type.STRING },
+                    debit: { type: Type.NUMBER },
+                    credit: { type: Type.NUMBER },
+                    runningBalance: { type: Type.NUMBER, nullable: true },
+                  },
+                  required: ['date', 'narration', 'reference', 'debit', 'credit'],
+                },
+              },
+            },
+            required: ['bankName', 'accountMasked', 'openingBalance', 'closingBalance', 'rows'],
+          },
+        },
+      });
+
+      const rawText = response.text;
+      if (!rawText) {
+        return res.status(502).json({
+          ok: false,
+          error: 'Statement extraction returned an empty payload.',
+        });
+      }
+
+      const extracted = JSON.parse(rawText);
+      return res.status(200).json({ ok: true, extracted });
+    } catch (error: any) {
+      console.error('Agent 4 extract-statement failed:', error);
+      return res.status(500).json({
+        ok: false,
+        error: error?.message || 'Failed to extract statement rows.',
+      });
+    }
+  });
+
+  app.post('/api/reconciliation/classify-narrations', async (req, res) => {
+    try {
+      const apiKey = process.env.GEMINI_API_KEY;
+      const { narrations } = req.body || {};
+      if (!Array.isArray(narrations) || narrations.length === 0) {
+        return res.status(200).json({ ok: true, classifications: [] });
+      }
+      if (!apiKey) {
+        return res.status(503).json({
+          ok: false,
+          fallbackRequired: true,
+          error: 'GEMINI_API_KEY is not configured.',
+        });
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: [
+          'Classify each Nigerian/African retail store bank debit narration into clean bookkeeping metadata.',
+          'Allowed categories: "Diesel / Generator Fuel", "NEPA / Power Utility", "Cashier & Staff Wages", "Store Rent & Plaza Levies", "Shop Maintenance & Repairs", "Packaging & Nylon Bags", "Logistics", "Others".',
+          'For bank charges, EMTL, stamp duty, SMS alerts, or stock/supplier restocks, set category="Others" and provide a clear customCategory (e.g., "Bank Charges & Stamp Duty" or "Supplier Restock").',
+          'Do NOT calculate balances or change amounts.',
+          `Input narrations JSON: ${JSON.stringify(narrations.slice(0, 40))}`,
+        ].join('\n'),
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              classifications: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    vendorName: { type: Type.STRING },
+                    category: { type: Type.STRING },
+                    customCategory: { type: Type.STRING },
+                    hasVatInvoice: { type: Type.BOOLEAN },
+                    confidence: { type: Type.NUMBER },
+                  },
+                  required: ['id', 'vendorName', 'category', 'customCategory', 'hasVatInvoice'],
+                },
+              },
+            },
+            required: ['classifications'],
+          },
+        },
+      });
+
+      const rawText = response.text;
+      if (!rawText) {
+        return res.status(502).json({ ok: false, fallbackRequired: true, error: 'Empty AI classification response.' });
+      }
+      const parsed = JSON.parse(rawText);
+      return res.status(200).json({
+        ok: true,
+        classifications: Array.isArray(parsed.classifications) ? parsed.classifications : [],
+      });
+    } catch (error: any) {
+      console.error('Agent 4 classify-narrations failed:', error);
+      return res.status(500).json({
+        ok: false,
+        fallbackRequired: true,
+        error: error?.message || 'Narration classification failed.',
+      });
+    }
   });
 
   // Vite middleware for development

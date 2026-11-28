@@ -51,9 +51,9 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
         section: 'inventory_catalog',
       },
       {
-        id: 'branches_hub',
+        id: 'suppliers_restock',
         label: 'Suppliers & Restock',
-        route: '/app/dashboard/branches',
+        route: '/inventory/suppliers',
         section: 'inventory_catalog',
       },
       {
@@ -75,9 +75,9 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
         section: 'finance_ledger',
       },
       {
-        id: 'bank_accounts',
-        label: 'Transfer Reconciliation',
-        route: '/app/dashboard/settings/bank-accounts',
+        id: 'bank_reconciliation',
+        label: 'Bank Reconciliation',
+        route: '/finance/reconciliation',
         section: 'finance_ledger',
       },
       {
@@ -92,6 +92,12 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
     id: 'workspace',
     title: 'WORKSPACE',
     items: [
+      {
+        id: 'branches_hub',
+        label: 'Business & Branches',
+        route: '/workspace/branches',
+        section: 'workspace',
+      },
       {
         id: 'campaigns_hub',
         label: 'Customers CRM',
@@ -158,16 +164,19 @@ export function getMbiteOsBreadcrumb(activeModule: ActiveModule, currentRoute?: 
       return { section: 'Point of Sale', page: 'Sales & Shifts' };
     case 'inventory':
       return { section: 'Inventory & Catalog', page: 'Products & Stock' };
+    case 'suppliers_restock':
+      return { section: 'Inventory & Catalog', page: 'Suppliers & Restock' };
     case 'branches_hub':
     case 'business_profile':
     case 'business_wizard':
-      return { section: 'Inventory & Catalog', page: 'Branches & Restock' };
+      return { section: 'Workspace', page: 'Business & Branches' };
     case 'storefront_settings':
       return { section: 'Inventory & Catalog', page: 'Mbite Storefront Sync' };
     case 'bookkeeping':
       return { section: 'Finance & Ledger', page: 'Bookkeeping & Expenses' };
+    case 'bank_reconciliation':
     case 'bank_accounts':
-      return { section: 'Finance & Ledger', page: 'Transfer Reconciliation' };
+      return { section: 'Finance & Ledger', page: 'Bank Reconciliation' };
     case 'owner':
       return { section: 'Finance & Ledger', page: 'Sales & Reports' };
     case 'campaigns_hub':

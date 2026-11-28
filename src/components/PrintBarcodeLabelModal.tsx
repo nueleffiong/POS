@@ -18,7 +18,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { BusinessVerticalType, Product } from '../types/paysync';
-import { formatNaira } from '../utils/reconciliation';
+import { usePaySync } from '../context/PaySyncContext';
 import {
   BarcodeStandardFormat,
   DEFAULT_STICKER_METADATA_CONFIG,
@@ -56,6 +56,7 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
   activeVertical = 'supermarket',
   onAutoAssignBarcode,
 }) => {
+  const { formatAmount } = usePaySync();
   const [selectedPresetId, setSelectedPresetId] = useState<LabelPresetId>('thermal_40x30');
   const [metadataConfig, setMetadataConfig] = useState<StickerMetadataConfig>(
     DEFAULT_STICKER_METADATA_CONFIG
@@ -358,7 +359,7 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
               isCompact ? 'text-xs' : 'text-sm'
             } my-0.5`}
           >
-            {formatNaira(item.product.price)}
+            {formatAmount(item.product.price)}
           </div>
         )}
 
@@ -532,7 +533,7 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                             </span>
                             <span>·</span>
                             <span className="font-bold text-[#0F172A]">
-                              {formatNaira(item.product.price)}
+                              {formatAmount(item.product.price)}
                             </span>
                           </div>
                         </div>

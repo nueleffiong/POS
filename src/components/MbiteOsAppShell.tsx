@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
+import { useI18n } from '../context/I18nContext';
+import { TranslationKey } from '../i18n/translations';
 import { ActiveModule } from '../types/paysync';
-import { COUNTRY_PROFILES, CountryCode } from '../utils/paymentAdapters';
 import { canAccessModule } from '../utils/rbacLogic';
 import { getTierFeatureEntitlements } from '../utils/routeAndTierGuardLogic';
 import {
@@ -13,6 +14,8 @@ import {
   type MbiteOsNavItem,
 } from '../utils/mbiteOsBrand';
 import { MbiteOsLogo } from './MbiteOsLogo';
+import { OfflineSyncModal } from './OfflineSyncDashboard';
+import { TopBarLanguageSwitcher, TopBarLocaleQuickSwitcher } from './GlobalLocalePickers';
 import {
   ArrowUpRight,
   BarChart3,
@@ -34,15 +37,18 @@ import {
   PauseCircle,
   Printer,
   Radar,
+  Scale,
   Search,
   ShieldAlert,
   ShoppingCart,
   Store,
+  Truck,
   Users,
   Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
+import { getBusinessTypeLabel } from '../utils/businessIsolationLogic';
 
 interface MbiteOsAppShellProps {
   children: React.ReactNode;
@@ -57,12 +63,16 @@ const getNavIcon = (item: MbiteOsNavItem) => {
       return <Clock className="w-4 h-4 shrink-0" />;
     case 'inventory':
       return <Package className="w-4 h-4 shrink-0" />;
+    case 'suppliers_restock':
+      return <Truck className="w-4 h-4 shrink-0" />;
     case 'branches_hub':
       return <Building2 className="w-4 h-4 shrink-0" />;
     case 'storefront_settings':
       return <Store className="w-4 h-4 shrink-0" />;
     case 'bookkeeping':
       return <BookOpen className="w-4 h-4 shrink-0" />;
+    case 'bank_reconciliation':
+      return <Scale className="w-4 h-4 shrink-0" />;
     case 'bank_accounts':
       return <Landmark className="w-4 h-4 shrink-0" />;
     case 'owner':
@@ -87,6 +97,10 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     toggleOffline,
     offlineQueue,
     offlineSyncQueue,
+    businesses,
+    activeBusinessId,
+    activeBusiness,
+    setActiveBusinessId,
     branches,
     activeBranchId,
     setActiveBranchId,
@@ -96,9 +110,10 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     logout,
     loginWithDemoAccount,
     navigateTo,
-    selectedCountry,
-    countryProfile,
-    setCountryProfile,
+    activeGlobalCountry,
+    activeCurrencyCode,
+    applyCountryDefaults,
+    setBusinessCurrencyOverride,
     subscription,
     parkedOrders,
     setIsQueueDrawerOpen,
@@ -107,14 +122,49 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     formatAmount,
     cashierAnomalies,
   } = usePaySync();
+  const { t, isRtl } = useI18n();
+
+  const getSectionLabel = (sectionId: string, fallback: string): string => {
+    const map: Record<string, TranslationKey> = {
+      point_of_sale: 'nav.section.point_of_sale',
+      inventory_catalog: 'nav.section.inventory_catalog',
+      finance_ledger: 'nav.section.finance_ledger',
+      workspace: 'nav.section.workspace',
+    };
+    return map[sectionId] ? t(map[sectionId]) : fallback;
+  };
+
+  const getItemLabel = (item: { id: ActiveModule; label: string; actionHint?: string }): string => {
+    if (item.actionHint === 'open_held_carts') return t('nav.item.held_carts');
+    const map: Partial<Record<ActiveModule, TranslationKey>> = {
+      cashier: 'nav.item.cashier',
+      inventory: 'nav.item.inventory',
+      suppliers_restock: 'nav.item.suppliers_restock',
+      storefront_settings: 'nav.item.storefront_settings',
+      bookkeeping: 'nav.item.bookkeeping',
+      bank_reconciliation: 'nav.item.bank_reconciliation',
+      owner: 'nav.item.owner',
+      branches_hub: 'nav.item.branches_hub',
+      campaigns_hub: 'nav.item.campaigns_hub',
+      team_roles: 'nav.item.team_roles',
+      hardware_hub: 'nav.item.hardware_hub',
+      ai_sentinel: 'nav.item.ai_sentinel',
+      regional_setup: 'nav.item.regional_setup',
+      billing: 'nav.item.billing',
+      agent_portal: 'nav.item.agent_portal',
+      superadmin: 'nav.item.superadmin',
+    };
+    const key = map[item.id];
+    return key ? t(key) : item.label;
+  };
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [countryMenuOpen, setCountryMenuOpen] = useState(false);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [quickSearchQuery, setQuickSearchQuery] = useState('');
+  const [offlineSyncModalOpen, setOfflineSyncModalOpen] = useState(false);
 
   const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
   const isLiteTier = subscription.tier === 'Starter';
@@ -172,9 +222,9 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
         setQuickSearchOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
         setQuickSearchOpen(false);
+        setOfflineSyncModalOpen(false);
         setBranchMenuOpen(false);
         setUserMenuOpen(false);
-        setCountryMenuOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -211,7 +261,11 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           className="hidden lg:inline-flex w-7 h-7 rounded-lg border border-[#E4E4E7] bg-white hover:bg-zinc-100 text-zinc-600 hover:text-[#09090B] items-center justify-center cursor-pointer transition-colors shrink-0"
         >
-          {collapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+          {collapsed ? (
+            <ChevronRight className={`w-3.5 h-3.5 ${isRtl ? 'rotate-180' : ''}`} />
+          ) : (
+            <ChevronLeft className={`w-3.5 h-3.5 ${isRtl ? 'rotate-180' : ''}`} />
+          )}
         </button>
         <button
           type="button"
@@ -226,63 +280,126 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
       {/* Pinned Store / Branch Switcher Card with Live Network Status */}
       {!collapsed && (
         <div className="p-3 border-b border-[#E4E4E7] shrink-0 relative">
-          <button
-            type="button"
-            data-testid="sidebar-branch-switcher"
-            onClick={() => setBranchMenuOpen((o) => !o)}
-            className="w-full text-left p-3 rounded-xl bg-white border border-[#E4E4E7] hover:border-[#09090B]/40 spatial-card transition-colors cursor-pointer space-y-2"
-          >
-            <div className="flex items-center justify-between gap-2">
+          <div className="w-full rounded-xl bg-white border border-[#E4E4E7] hover:border-[#09090B]/40 spatial-card transition-colors overflow-hidden">
+            <button
+              type="button"
+              data-testid="sidebar-branch-switcher"
+              onClick={() => setBranchMenuOpen((o) => !o)}
+              className="w-full text-start px-3 pt-3 pb-2.5 cursor-pointer flex items-center justify-between gap-2 hover:bg-[#F7F7F5]/60 transition-colors"
+            >
               <div className="min-w-0">
                 <div className="text-xs font-bold text-[#09090B] tracking-tight truncate">
                   {currentTenant?.businessName || 'MbiteOS Retail'}
                 </div>
                 <div className="text-[11px] text-zinc-500 truncate mt-0.5">
-                  {activeBranchId === 'all' ? 'All Branches (Consolidated)' : activeBranch.name}
+                  {activeBranchId === 'all' ? t('shell.allBranches') : activeBranch.name}
                 </div>
               </div>
               <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            </div>
+            </button>
 
-            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#E4E4E7]/80">
+            <button
+              type="button"
+              data-testid="sidebar-network-pill"
+              onClick={() => {
+                setBranchMenuOpen(false);
+                setOfflineSyncModalOpen(true);
+              }}
+              title="View offline sales sync queue"
+              className="w-full px-3 py-2 border-t border-[#E4E4E7]/80 flex items-center justify-between gap-2 hover:bg-[#F7F7F5] transition-colors cursor-pointer"
+            >
               <span
-                data-testid="sidebar-network-pill"
                 className={`font-mono text-[10px] font-bold uppercase inline-flex items-center gap-1.5 ${
-                  isOffline ? 'text-[#E11D48]' : 'text-[#10B981]'
+                  isOffline
+                    ? 'text-[#E11D48]'
+                    : pendingSyncCount > 0
+                    ? 'text-[#2563EB]'
+                    : 'text-[#10B981]'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    isOffline ? 'bg-[#E11D48]' : 'bg-[#10B981]'
+                    isOffline
+                      ? 'bg-[#E11D48]'
+                      : pendingSyncCount > 0
+                      ? 'bg-[#2563EB]'
+                      : 'bg-[#10B981]'
                   }`}
                 />
-                {isOffline ? 'OFFLINE MODE' : 'ONLINE & SYNCED'}
+                {isOffline
+                  ? t('shell.offlineMode')
+                  : pendingSyncCount > 0
+                  ? `${pendingSyncCount} ${t('shell.pendingSync')}`
+                  : t('shell.onlineSynced')}
               </span>
-              <span className="font-mono text-[10px] text-zinc-500">
+              <span dir="ltr" className="font-mono text-[10px] text-zinc-500">
                 {activeBranchId === 'all' ? 'ALL' : activeBranch.code}
               </span>
-            </div>
-          </button>
+            </button>
+          </div>
 
           {branchMenuOpen && (
-            <div className="absolute left-3 right-3 mt-1.5 bg-white border border-[#E4E4E7] rounded-xl shadow-xl py-1.5 z-50 text-xs divide-y divide-[#E4E4E7]">
-              <div className="px-3 py-1.5 flex items-center justify-between">
-                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
-                  Switch Branch
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBranchMenuOpen(false);
-                    navigateTo('/app/dashboard/branches', 'branches_hub');
-                  }}
-                  className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
-                >
-                  Manage
-                </button>
+            <div className="absolute inset-x-3 mt-1.5 bg-white border border-[#E4E4E7] rounded-xl shadow-xl py-1.5 z-50 text-xs divide-y divide-[#E4E4E7]">
+              {/* Switch Business Section */}
+              <div>
+                <div className="px-3 py-1.5 flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                    {t('shell.switchBusiness')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBranchMenuOpen(false);
+                      navigateTo('/workspace/branches', 'branches_hub');
+                    }}
+                    className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                  >
+                    {t('shell.manage')}
+                  </button>
+                </div>
+                <div className="py-1 max-h-40 overflow-y-auto">
+                  {businesses.map((biz) => {
+                    const isCurrentBiz = biz.id === activeBusinessId;
+                    return (
+                      <button
+                        key={biz.id}
+                        type="button"
+                        data-testid={`switch-business-${biz.id}`}
+                        onClick={() => {
+                          setActiveBusinessId(biz.id);
+                          setBranchMenuOpen(false);
+                        }}
+                        className={`w-full text-start px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#F7F7F5] cursor-pointer ${
+                          isCurrentBiz
+                            ? 'bg-[#2563EB]/[0.06] text-[#2563EB] font-semibold'
+                            : 'text-[#09090B]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs">{biz.name}</div>
+                          <div className="text-[10px] text-zinc-500 truncate">
+                            {getBusinessTypeLabel(biz.businessType)}
+                          </div>
+                        </div>
+                        {isCurrentBiz && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="py-1 max-h-56 overflow-y-auto">
-                {branches.map((b, idx) => {
+
+              {/* Switch Branch Section (Scoped to Active Business) */}
+              <div>
+                <div className="px-3 py-1.5 flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                    {activeBusiness.name.split(' ')[0]}
+                  </span>
+                  <span dir="ltr" className="font-mono text-[10px] text-zinc-400">
+                    {branches.length}
+                  </span>
+                </div>
+                <div className="py-1 max-h-44 overflow-y-auto">
+                  {branches.map((b, idx) => {
                   const selected = activeBranchId === b.id;
                   const locked = !tierEntitlements.allowMultiBranchSwitching && idx > 0;
                   return (
@@ -298,7 +415,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                         setActiveBranchId(b.id);
                         setBranchMenuOpen(false);
                       }}
-                      className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#F7F7F5] cursor-pointer ${
+                      className={`w-full text-start px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#F7F7F5] cursor-pointer ${
                         selected ? 'bg-[#2563EB]/[0.06] text-[#2563EB] font-semibold' : 'text-[#09090B]'
                       } ${locked ? 'opacity-50' : ''}`}
                     >
@@ -307,24 +424,25 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!tierEntitlements.allowMultiBranchSwitching) {
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!tierEntitlements.allowMultiBranchSwitching) {
+                        setBranchMenuOpen(false);
+                        navigateTo('/app/billing', 'billing');
+                        return;
+                      }
+                      setActiveBranchId('all');
                       setBranchMenuOpen(false);
-                      navigateTo('/app/billing', 'billing');
-                      return;
-                    }
-                    setActiveBranchId('all');
-                    setBranchMenuOpen(false);
-                  }}
-                  className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#F7F7F5] border-t border-[#E4E4E7] cursor-pointer ${
-                    activeBranchId === 'all' ? 'text-[#2563EB] font-semibold' : 'text-zinc-700'
-                  }`}
-                >
-                  <span>All Branches (Consolidated)</span>
-                  {activeBranchId === 'all' && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
-                </button>
+                    }}
+                    className={`w-full text-start px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#F7F7F5] border-t border-[#E4E4E7] cursor-pointer ${
+                      activeBranchId === 'all' ? 'text-[#2563EB] font-semibold' : 'text-zinc-700'
+                    }`}
+                  >
+                    <span>{t('shell.allBranches')}</span>
+                    {activeBranchId === 'all' && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
+                  </button>
+                </div>
               </div>
               <div className="px-3 py-2">
                 <button
@@ -338,12 +456,12 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   {isOffline ? (
                     <>
                       <Wifi className="w-3.5 h-3.5 text-[#10B981]" />
-                      <span>Go Online &amp; Sync</span>
+                      <span>{t('shell.goOnline')}</span>
                     </>
                   ) : (
                     <>
                       <WifiOff className="w-3.5 h-3.5 text-[#E11D48]" />
-                      <span>Simulate Offline Mode</span>
+                      <span>{t('shell.simulateOffline')}</span>
                     </>
                   )}
                 </button>
@@ -361,8 +479,8 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
         {sidebarSections.map((section) => (
           <div key={section.id} className="space-y-1">
             {!collapsed && (
-              <div className="px-2.5 pb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                {section.title}
+              <div className="px-2.5 pb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400 text-start">
+                {getSectionLabel(section.id, section.title)}
               </div>
             )}
             {section.items.map((item) => {
@@ -370,14 +488,18 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               const isActive = isHeldCartsItem
                 ? currentRoute === '/app/pos/queue'
                 : activeModule === item.id && currentRoute !== '/app/pos/queue';
+              const localizedLabel = getItemLabel(item);
 
               return (
                 <button
                   key={`${section.id}-${item.label}`}
                   type="button"
-                  title={collapsed ? item.label : undefined}
+                  data-testid={
+                    isHeldCartsItem ? 'nav-item-held_carts' : `nav-item-${item.id}`
+                  }
+                  title={collapsed ? localizedLabel : undefined}
                   onClick={() => handleNavClick(item)}
-                  className={`w-full flex items-center ${
+                  className={`w-full flex items-center text-start ${
                     collapsed ? 'justify-center px-2' : 'justify-between px-2.5'
                   } py-2 rounded-xl text-[13px] font-medium transition-all cursor-pointer ${
                     isActive
@@ -389,10 +511,11 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                     <span className={isActive ? 'text-white' : 'text-zinc-500'}>
                       {getNavIcon(item)}
                     </span>
-                    {!collapsed && <span className="truncate">{item.label}</span>}
+                    {!collapsed && <span className="truncate">{localizedLabel}</span>}
                   </span>
                   {!collapsed && isHeldCartsItem && parkedOrders.length > 0 && (
                     <span
+                      dir="ltr"
                       className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
                         isActive
                           ? 'bg-white/20 text-white'
@@ -411,8 +534,8 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
         {/* Secondary / Admin Utilities */}
         {!collapsed && visibleSecondaryItems.length > 0 && (
           <div className="space-y-1 pt-3 border-t border-[#E4E4E7]">
-            <div className="px-2.5 pb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-              EXTENSIONS &amp; ADMIN
+            <div className="px-2.5 pb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400 text-start">
+              {t('nav.section.extensions')}
             </div>
             {visibleSecondaryItems.map((item) => {
               const isActive = activeModule === item.id;
@@ -421,7 +544,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   key={item.id}
                   type="button"
                   onClick={() => handleSecondaryClick(item.id, item.route)}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-start transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-[#2563EB] text-white font-semibold'
                       : 'text-zinc-600 hover:bg-white hover:text-[#09090B]'
@@ -438,7 +561,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   ) : (
                     <Users className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">{getItemLabel(item)}</span>
                 </button>
               );
             })}
@@ -468,7 +591,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                     .toUpperCase()}
                 </div>
                 {!collapsed && (
-                  <div className="min-w-0 text-left">
+                  <div className="min-w-0 text-start">
                     <div className="text-xs font-bold text-[#09090B] truncate">
                       {currentUser.name}
                     </div>
@@ -484,9 +607,9 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
             </button>
 
             {userMenuOpen && (
-              <div className="absolute left-3 right-3 bottom-16 bg-white border border-[#E4E4E7] rounded-xl shadow-2xl py-1.5 z-50 text-xs divide-y divide-[#E4E4E7]">
-                <div className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase text-zinc-500">
-                  Switch Workspace Role
+              <div className="absolute inset-x-3 bottom-16 bg-white border border-[#E4E4E7] rounded-xl shadow-2xl py-1.5 z-50 text-xs divide-y divide-[#E4E4E7]">
+                <div className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase text-zinc-500 text-start">
+                  {t('shell.switchRole')}
                 </div>
                 <div className="py-1">
                   {[
@@ -507,7 +630,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                         loginWithDemoAccount(acct.role as any);
                         setUserMenuOpen(false);
                       }}
-                      className="w-full text-left px-3 py-2 hover:bg-[#F7F7F5] transition-colors cursor-pointer"
+                      className="w-full text-start px-3 py-2 hover:bg-[#F7F7F5] transition-colors cursor-pointer"
                     >
                       <div className="font-semibold text-[#09090B]">{acct.name}</div>
                       <div className="font-mono text-[10px] text-zinc-500">{acct.sub}</div>
@@ -521,10 +644,10 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                       logout();
                       setUserMenuOpen(false);
                     }}
-                    className="w-full text-left px-3 py-2 text-[#E11D48] hover:bg-[#E11D48]/[0.05] flex items-center gap-2 font-semibold cursor-pointer"
+                    className="w-full text-start px-3 py-2 text-[#E11D48] hover:bg-[#E11D48]/[0.05] flex items-center gap-2 font-semibold cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>Sign Out</span>
+                    <span>{t('shell.signOut')}</span>
                   </button>
                 </div>
               </div>
@@ -537,7 +660,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
             className="w-full py-2 px-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer tactile-btn-shadow"
           >
             <LogIn className="w-3.5 h-3.5" />
-            {!collapsed && <span>Sign In</span>}
+            {!collapsed && <span>{t('shell.signIn')}</span>}
           </button>
         )}
       </div>
@@ -546,10 +669,10 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
 
   return (
     <div className="min-h-screen w-full bg-[#F7F7F5] text-[#09090B] flex overflow-x-hidden">
-      {/* Desktop Collapsible 240px Left Sidebar Rail */}
+      {/* Desktop Collapsible 240px Sidebar Rail (RTL-safe border-e) */}
       <aside
         data-testid="mbiteos-sidebar-rail"
-        className={`hidden lg:flex flex-col shrink-0 bg-[#F7F7F5] border-r border-[#E4E4E7] sticky top-0 h-screen transition-[width] duration-200 ${
+        className={`hidden lg:flex flex-col shrink-0 bg-[#F7F7F5] border-e border-[#E4E4E7] sticky top-0 h-screen transition-[width] duration-200 ${
           sidebarCollapsed ? 'w-[72px]' : 'w-[240px]'
         }`}
       >
@@ -567,7 +690,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
             if (e.target === e.currentTarget) setMobileDrawerOpen(false);
           }}
         >
-          <aside className="w-[260px] max-w-[85vw] h-full bg-[#F7F7F5] border-r border-[#E4E4E7] shadow-2xl">
+          <aside className="w-[260px] max-w-[85vw] h-full bg-[#F7F7F5] border-e border-[#E4E4E7] shadow-2xl">
             {renderSidebarContent(false)}
           </aside>
         </div>
@@ -592,16 +715,30 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
 
             <div className="flex items-center gap-1.5 text-xs min-w-0 whitespace-nowrap">
               <span className="hidden sm:inline font-mono text-[11px] uppercase text-zinc-400">
-                {breadcrumb.section}
+                {(() => {
+                  const sectionMap: Record<string, Parameters<typeof t>[0]> = {
+                    'POINT OF SALE': 'nav.section.point_of_sale',
+                    'INVENTORY & CATALOG': 'nav.section.inventory_catalog',
+                    'FINANCE & LEDGER': 'nav.section.finance_ledger',
+                    WORKSPACE: 'nav.section.workspace',
+                    'EXTENSIONS & ADMIN': 'nav.section.extensions',
+                  };
+                  const key = sectionMap[breadcrumb.section.toUpperCase()];
+                  return key ? t(key) : breadcrumb.section;
+                })()}
               </span>
               <span className="hidden sm:inline text-zinc-300">/</span>
               <span className="font-bold tracking-tight text-[#09090B] truncate">
-                {breadcrumb.page}
+                {getItemLabel({
+                  id: activeModule,
+                  label: breadcrumb.page,
+                  actionHint: currentRoute === '/app/pos/queue' ? 'open_held_carts' : undefined,
+                })}
               </span>
             </div>
           </div>
 
-          {/* Right: ⌘K Quick Search, Offline Queue Telemetry, Currency, Open Register CTA */}
+          {/* Right: ⌘K Quick Search, Offline Queue Telemetry, Language, Currency, Open Register CTA */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -610,75 +747,67 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/60 border border-[#E4E4E7] text-xs text-zinc-600 hover:text-[#09090B] transition-colors cursor-pointer whitespace-nowrap"
             >
               <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-              <span className="hidden md:inline">Quick Search / Barcode Jump</span>
-              <kbd className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-[#E4E4E7] text-zinc-500">
+              <span className="hidden xl:inline">{t('shell.quickSearch')}</span>
+              <kbd dir="ltr" className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-[#E4E4E7] text-zinc-500">
                 ⌘K
               </kbd>
             </button>
 
-            {/* Offline Queue Telemetry Indicator */}
+            {/* Offline Sync Status Indicator */}
             <button
               type="button"
               data-testid="topbar-sync-indicator"
-              onClick={toggleOffline}
-              title="Click to toggle Offline Resilience Mode"
+              onClick={() => setOfflineSyncModalOpen(true)}
+              title="View offline sales sync queue"
               className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-[10px] font-bold uppercase cursor-pointer transition-colors whitespace-nowrap ${
-                isOffline || pendingSyncCount > 0
+                isOffline
                   ? 'bg-[#E11D48]/[0.06] border-[#E11D48]/30 text-[#E11D48]'
+                  : pendingSyncCount > 0
+                  ? 'bg-[#2563EB]/[0.06] border-[#2563EB]/30 text-[#2563EB]'
                   : 'bg-[#10B981]/[0.06] border-[#10B981]/30 text-[#10B981]'
               }`}
             >
-              {isOffline ? (
-                <WifiOff className="w-3 h-3 shrink-0" />
-              ) : (
-                <Wifi className="w-3 h-3 shrink-0" />
-              )}
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isOffline
+                    ? 'bg-[#E11D48]'
+                    : pendingSyncCount > 0
+                    ? 'bg-[#2563EB]'
+                    : 'bg-[#10B981]'
+                }`}
+              />
               <span>
-                {pendingSyncCount > 0
-                  ? `[ OFFLINE_QUEUE: ${pendingSyncCount} ]`
-                  : isOffline
-                  ? '[ OFFLINE_MODE ]'
-                  : '[ SYNC: LIVE ]'}
+                {isOffline
+                  ? t('shell.offlineMode')
+                  : pendingSyncCount > 0
+                  ? `${pendingSyncCount} ${t('shell.pendingSync')}`
+                  : t('shell.onlineSynced')}
               </span>
             </button>
 
-            {/* Compact Regional Currency Switcher */}
-            <div className="relative hidden xl:block">
-              <button
-                type="button"
-                onClick={() => setCountryMenuOpen((o) => !o)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] font-mono text-[11px] font-semibold text-[#09090B] cursor-pointer whitespace-nowrap"
-              >
-                <span>{countryProfile.flag}</span>
-                <span>{countryProfile.currency}</span>
-                <ChevronDown className="w-3 h-3 text-zinc-400" />
-              </button>
-              {countryMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-52 bg-white border border-[#E4E4E7] rounded-xl shadow-xl py-1 z-50 text-xs">
-                  {(Object.keys(COUNTRY_PROFILES) as CountryCode[]).map((code) => {
-                    const prof = COUNTRY_PROFILES[code];
-                    return (
-                      <button
-                        key={code}
-                        type="button"
-                        onClick={() => {
-                          setCountryProfile(code);
-                          setCountryMenuOpen(false);
-                        }}
-                        className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-[#F7F7F5] cursor-pointer ${
-                          selectedCountry === code ? 'font-bold text-[#2563EB]' : 'text-[#09090B]'
-                        }`}
-                      >
-                        <span>
-                          {prof.flag} {prof.name}
-                        </span>
-                        <span className="font-mono text-[10px] text-zinc-500">{prof.currency}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            {/* Quick Globe Language Switcher (UI Language + EN/AR Bilingual Receipts) */}
+            <TopBarLanguageSwitcher
+              onOpenFullSettings={() => {
+                if (typeof window !== 'undefined') {
+                  window.location.hash = '#region-tax';
+                }
+                navigateTo('/workspace/branches', 'branches_hub');
+              }}
+            />
+
+            {/* Searchable Global Country & Currency Quick Switcher */}
+            <TopBarLocaleQuickSwitcher
+              countryIso2={activeGlobalCountry.iso2}
+              currencyCode={activeCurrencyCode}
+              onSelectCountry={(iso2) => applyCountryDefaults(iso2)}
+              onSelectCurrency={(code) => setBusinessCurrencyOverride(code)}
+              onOpenFullSettings={() => {
+                if (typeof window !== 'undefined') {
+                  window.location.hash = '#region-tax';
+                }
+                navigateTo('/workspace/branches', 'branches_hub');
+              }}
+            />
 
             {/* Subtle Alerts Bell Icon */}
             {canViewAlertsBell && (
@@ -704,7 +833,10 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               >
                 <Bell className="w-3.5 h-3.5" />
                 {unresolvedAlertsCount > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#E11D48] text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  <span
+                    dir="ltr"
+                    className="absolute -top-1 -end-1 min-w-[16px] h-4 px-1 rounded-full bg-[#E11D48] text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums"
+                  >
                     {unresolvedAlertsCount}
                   </span>
                 )}
@@ -718,8 +850,8 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               onClick={() => navigateTo('/app/pos', 'cashier')}
               className="px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors tactile-btn-shadow whitespace-nowrap shrink-0"
             >
-              <span>Open Register</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <span>{t('shell.openRegister')}</span>
+              <ArrowUpRight className={`w-3.5 h-3.5 ${isRtl ? '-scale-x-100' : ''}`} />
             </button>
           </div>
         </header>
@@ -781,21 +913,21 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                       setQuickSearchOpen(false);
                       setQuickSearchQuery('');
                     }}
-                    className="w-full text-left px-4 py-3 hover:bg-[#F7F7F5] flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                    className="w-full text-start px-4 py-3 hover:bg-[#F7F7F5] flex items-center justify-between gap-3 cursor-pointer transition-colors"
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-[#09090B] truncate">{match.title}</div>
-                      <div className="font-mono text-[10px] text-zinc-500 truncate mt-0.5">
+                      <div dir="ltr" className="font-mono text-[10px] text-zinc-500 truncate mt-0.5 text-start">
                         {match.subtitle}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {match.product && (
-                        <span className="font-mono text-xs font-bold text-[#09090B] tabular-nums">
+                        <span dir="ltr" className="font-mono text-xs font-bold text-[#09090B] tabular-nums">
                           {formatAmount(match.product.price)}
                         </span>
                       )}
-                      <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600">
+                      <span dir="ltr" className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600">
                         {match.badge}
                       </span>
                     </div>
@@ -806,6 +938,12 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
           </div>
         </div>
       )}
+
+      {/* Offline Sales Sync Modal (triggered from sidebar status pill or topbar sync badge) */}
+      <OfflineSyncModal
+        isOpen={offlineSyncModalOpen}
+        onClose={() => setOfflineSyncModalOpen(false)}
+      />
     </div>
   );
 };

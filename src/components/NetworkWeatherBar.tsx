@@ -61,7 +61,7 @@ export const NetworkWeatherBar: React.FC<NetworkWeatherBarProps> = ({
         <div className="flex items-center gap-2 overflow-x-auto w-full md:w-auto py-0.5 no-scrollbar">
           <div className="flex items-center gap-1.5 text-slate-300 font-semibold uppercase tracking-wider shrink-0 mr-1 text-[11px]">
             <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-            <span>NIBSS Rail Weather:</span>
+            <span>Payment Rail Status:</span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">

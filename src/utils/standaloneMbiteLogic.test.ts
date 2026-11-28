@@ -49,6 +49,10 @@ import {
   formatMbiteSocialDmSnippet,
   parseMbiteStorefrontQueryParams,
   resolveMbiteAutocartProduct,
+  computeStorefrontExpiringLoyaltyPoints,
+  INITIAL_STOREFRONT_LOYALTY_HISTORY,
+  getRecentStorefrontLoyaltyHistory,
+  appendStorefrontLoyaltyTransactions,
 } from './standaloneMbiteLogic';
 import {
   DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
@@ -826,7 +830,157 @@ describe('Standalone Mbite Storefront SaaS & Anti-Fraud KYC Logic', () => {
     const matched = resolveMbiteAutocartProduct(INITIAL_STANDALONE_PRODUCTS, parsedFromPath.sku);
     assert.equal(matched?.id, kaftan.id);
   });
+
+  it('calculates loyalty points discount (1 pt = ₦1, capped at 50% of net item subtotal) and points earned preview (1 pt per ₦100)', () => {
+    const product = INITIAL_STANDALONE_PRODUCTS[0]; // ₦38,500
+    const withoutRedemption = computeMbiteCheckoutBreakdown({
+      items: [{ product, quantity: 1 }],
+      baseCurrency: 'NGN',
+      displayCurrency: 'NGN',
+      availableLoyaltyPoints: 500,
+      redeemLoyaltyPoints: false,
+      escrowEnabled: true,
+      escrowSelected: false,
+    });
+    assert.equal(withoutRedemption.subtotal, 38500);
+    assert.equal(withoutRedemption.loyaltyPointsAvailable, 500);
+    assert.equal(withoutRedemption.loyaltyPointsRedeemed, 0);
+    assert.equal(withoutRedemption.loyaltyDiscountAmount, 0);
+    assert.equal(withoutRedemption.loyaltyPointsEarnedPreview, 385);
+    assert.equal(withoutRedemption.finalTotal, 38500);
+
+    const withRedemption = computeMbiteCheckoutBreakdown({
+      items: [{ product, quantity: 1 }],
+      baseCurrency: 'NGN',
+      displayCurrency: 'NGN',
+      availableLoyaltyPoints: 500,
+      redeemLoyaltyPoints: true,
+      escrowEnabled: true,
+      escrowSelected: false,
+    });
+    assert.equal(withRedemption.loyaltyPointsRedeemed, 500);
+    assert.equal(withRedemption.loyaltyDiscountAmount, 500);
+    assert.equal(withRedemption.finalTotal, 38000);
+    assert.equal(withRedemption.loyaltyPointsEarnedPreview, 380);
+
+    // 50% cap enforcement when buyer has more points than 50% of subtotal
+    const cappedRedemption = computeMbiteCheckoutBreakdown({
+      items: [{ product, quantity: 1 }],
+      baseCurrency: 'NGN',
+      displayCurrency: 'NGN',
+      availableLoyaltyPoints: 30000,
+      redeemLoyaltyPoints: true,
+      escrowEnabled: true,
+      escrowSelected: false,
+    });
+    assert.equal(cappedRedemption.loyaltyPointsRedeemed, 19250);
+    assert.equal(cappedRedemption.loyaltyDiscountAmount, 19250);
+    assert.equal(cappedRedemption.finalTotal, 19250);
+
+    // Automatically detects redeemLoyaltyPoints=true even when availableLoyaltyPoints is omitted or explicit loyaltyDiscountAmount is provided
+    const autoResolvedRedemption = computeMbiteCheckoutBreakdown({
+      items: [{ product, quantity: 1 }],
+      baseCurrency: 'NGN',
+      displayCurrency: 'NGN',
+      redeemLoyaltyPoints: true,
+      escrowEnabled: true,
+      escrowSelected: false,
+    });
+    assert.equal(autoResolvedRedemption.loyaltyPointsAvailable, 500);
+    assert.equal(autoResolvedRedemption.loyaltyDiscountAmount, 500);
+    assert.equal(autoResolvedRedemption.finalTotal, 38000);
+
+    const explicitDiscountRedemption = computeMbiteCheckoutBreakdown({
+      items: [{ product, quantity: 1 }],
+      baseCurrency: 'NGN',
+      displayCurrency: 'NGN',
+      redeemLoyaltyPoints: true,
+      loyaltyDiscountAmount: 1500,
+      escrowEnabled: true,
+      escrowSelected: false,
+    });
+    assert.equal(explicitDiscountRedemption.loyaltyDiscountAmount, 1500);
+    assert.equal(explicitDiscountRedemption.finalTotal, 37000);
+
+    // WhatsApp checkout message includes loyalty points discount and earned points
+    const vendor = INITIAL_STANDALONE_VENDORS[0];
+    const checkout = formatStandaloneMbiteWhatsAppCheckout({
+      vendor,
+      buyerName: 'Tunde Bakare',
+      buyerPhone: '08031112222',
+      deliveryAddress: '15 Victoria Island, Lagos',
+      items: [{ product, quantity: 1 }],
+      availableLoyaltyPoints: 500,
+      redeemLoyaltyPoints: true,
+    });
+    assert.equal(checkout.loyaltyPointsRedeemed, 500);
+    assert.equal(checkout.loyaltyDiscountAmount, 500);
+    assert.equal(checkout.loyaltyPointsEarned, 380);
+    assert.equal(checkout.totalAmount, 38000);
+    assert.ok(checkout.messageText.includes('Loyalty Points Discount (500 pts): -₦500'));
+    assert.ok(checkout.messageText.includes('Loyalty Reward Earned: +380 pts'));
+
+    // 30-day expiring loyalty points warning computation
+    const expiringSoonDefault = computeStorefrontExpiringLoyaltyPoints({
+      availablePoints: 500,
+    });
+    assert.equal(expiringSoonDefault.hasExpiringSoon, true);
+    assert.equal(expiringSoonDefault.expiringPoints, 200);
+    assert.equal(expiringSoonDefault.daysUntilExpiry, 14);
+    assert.ok(expiringSoonDefault.expiryDateLabel.length > 0);
+
+    const expiringCustomWithin30 = computeStorefrontExpiringLoyaltyPoints({
+      availablePoints: 500,
+      expiringPoints: 350,
+      daysUntilExpiry: 7,
+    });
+    assert.equal(expiringCustomWithin30.hasExpiringSoon, true);
+    assert.equal(expiringCustomWithin30.expiringPoints, 350);
+    assert.equal(expiringCustomWithin30.daysUntilExpiry, 7);
+
+    const notExpiringWithin30 = computeStorefrontExpiringLoyaltyPoints({
+      availablePoints: 500,
+      expiringPoints: 200,
+      daysUntilExpiry: 45,
+    });
+    assert.equal(notExpiringWithin30.hasExpiringSoon, false);
+    assert.equal(notExpiringWithin30.expiringPoints, 0);
+
+    const zeroPointsExpiry = computeStorefrontExpiringLoyaltyPoints({
+      availablePoints: 0,
+    });
+    assert.equal(zeroPointsExpiry.hasExpiringSoon, false);
+
+    // Loyalty History (last 5 earned or redeemed transactions)
+    const recent5 = getRecentStorefrontLoyaltyHistory();
+    assert.equal(recent5.length, 5);
+    assert.equal(recent5[0].orderRef, 'MB-89402');
+    assert.equal(recent5[0].type, 'earned');
+    assert.equal(recent5[0].points, 185);
+    assert.equal(recent5[1].type, 'redeemed');
+    assert.equal(recent5[1].points, 150);
+
+    // Appending a new checkout order where points are both redeemed and earned prepends 2 entries and caps view at 5
+    const updatedHistory = appendStorefrontLoyaltyTransactions(INITIAL_STOREFRONT_LOYALTY_HISTORY, {
+      orderRef: 'MB-90100',
+      pointsRedeemed: 200,
+      pointsEarned: 380,
+      startingBalance: 500,
+      description: 'Order Completed · Lattafa Khamrah EDP',
+    });
+    const latest5 = getRecentStorefrontLoyaltyHistory(updatedHistory, 5);
+    assert.equal(latest5.length, 5);
+    assert.equal(latest5[0].orderRef, 'MB-90100');
+    assert.equal(latest5[0].type, 'earned');
+    assert.equal(latest5[0].points, 380);
+    assert.equal(latest5[0].balanceAfter, 680);
+    assert.equal(latest5[1].orderRef, 'MB-90100');
+    assert.equal(latest5[1].type, 'redeemed');
+    assert.equal(latest5[1].points, 200);
+    assert.equal(latest5[1].balanceAfter, 300);
+  });
 });
+
 
 
 

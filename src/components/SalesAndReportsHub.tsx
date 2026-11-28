@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -26,7 +26,8 @@ import {
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react';
-import { usePaySync } from '../context/PaySyncContext';
+import { useMbiteCore } from '../context/MbiteCoreContext';
+import { useI18n } from '../context/I18nContext';
 import { CashierShift, Order } from '../types/paysync';
 import {
   AnalyticsTimeframePreset,
@@ -43,15 +44,20 @@ import {
 } from '../utils/salesShiftAnalyticsLogic';
 import { formatDeviceSerialLines } from '../utils/mbiteUpgradesLogic';
 import {
+  buildQuoteWhatsAppUrl,
   buildSecurePdfWhatsAppDispatchUrl,
+  downloadQuotePdf,
   downloadReceiptPdf,
+  downloadWaybillPdf,
 } from '../utils/receiptPdfGenerator';
 import {
   buildReceiptCustomerDisplayRows,
   resolveOrderCustomerDetails,
 } from '../utils/receiptCustomerLogic';
+import { DailyExpiringSoonReportView } from './DailyExpiringSoonReportView';
+import { getCurrencySymbol } from '../utils/formatMoney';
 
-type HubTab = 'overview' | 'staff_shifts' | 'receipts';
+type HubTab = 'overview' | 'staff_shifts' | 'receipts' | 'quotes' | 'expiring_soon';
 type SimpleTimeFilter = 'today' | 'yesterday' | 'week_7d' | 'month_30d' | 'year_12m' | 'custom';
 type SimplePaymentFilter = 'all' | 'cash' | 'transfer' | 'card' | 'online';
 
@@ -131,7 +137,21 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
     formatAmount,
     setReceiptModalOrder,
     voidOrRefundOrder,
-  } = usePaySync();
+    quotes,
+    convertQuoteToSaleCart,
+    navigateTo,
+    settlementAccounts,
+    dailyExpiringSoonReport,
+    unacknowledgedExpiryCount,
+    openOwnerExpiryReportRequested,
+    clearOwnerExpiryReportRequest,
+    activeBusiness,
+    activeGlobalCountry,
+    activeCurrencyCode,
+  } = useMbiteCore();
+
+  const { t, uiLanguage, receiptLanguage } = useI18n();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   const role = currentUser?.role || 'owner';
   const isCashierOnly = role === 'cashier';
@@ -143,7 +163,16 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
     role === 'paysyncos_internal_admin';
 
   // Primary navigation & time filter
-  const [activeTab, setActiveTab] = useState<HubTab>(defaultTab);
+  const [activeTab, setActiveTab] = useState<HubTab>(
+    openOwnerExpiryReportRequested ? 'expiring_soon' : defaultTab
+  );
+
+  useEffect(() => {
+    if (openOwnerExpiryReportRequested) {
+      setActiveTab('expiring_soon');
+      clearOwnerExpiryReportRequest();
+    }
+  }, [openOwnerExpiryReportRequested, clearOwnerExpiryReportRequest]);
   const [timeFilter, setTimeFilter] = useState<SimpleTimeFilter>('month_30d');
   const [customStart, setCustomStart] = useState<string>(
     new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10)
@@ -172,6 +201,8 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
   const [whatsAppSummaryOpen, setWhatsAppSummaryOpen] = useState<boolean>(false);
   const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
   const [exportConfirmed, setExportConfirmed] = useState<boolean>(false);
+  const [quoteStatusFilter, setQuoteStatusFilter] = useState<'all' | 'open' | 'converted'>('all');
+  const [quoteToastMsg, setQuoteToastMsg] = useState<string | null>(null);
 
   // Combined live + offline orders (newest first)
   const allCombinedOrders = useMemo(() => {
@@ -500,10 +531,10 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[#09090B]">
-              Sales &amp; Reports
+              {t('sales.title')}
             </h1>
             <p className="text-sm text-zinc-500 mt-1">
-              Shop Summary for {currentTenant.businessName} · {activeBranch.name}
+              {t('sales.subtitlePrefix')} {currentTenant.businessName} · {activeBranch.name}
             </p>
           </div>
 
@@ -514,7 +545,7 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                 onClick={showTerminalSetupAction}
                 className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-xs font-semibold text-[#09090B] transition cursor-pointer"
               >
-                Bank &amp; Terminal Setup
+                {t('sales.bankTerminalSetup')}
               </button>
             )}
 
@@ -524,7 +555,7 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-xs font-semibold text-[#09090B] transition cursor-pointer"
             >
               <Send className="w-3.5 h-3.5 text-[#10B981]" />
-              <span>WhatsApp Summary</span>
+              <span>{t('sales.whatsappSummary')}</span>
             </button>
 
             <button
@@ -535,43 +566,55 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
               {exportConfirmed ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-[#10B981]" />
-                  <span>Report Exported</span>
+                  <span>{t('sales.reportExported')}</span>
                 </>
               ) : (
-                <span>Export Report ↓</span>
+                <span>{t('sales.exportReport')} ↓</span>
               )}
             </button>
           </div>
         </div>
 
-        {/* Simple Time Filter + 3-Tab Switcher */}
+        {/* Simple Time Filter + 4-Tab Switcher */}
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-4 border-t border-[#E4E4E7]">
-          {/* 3 Clean Tabs */}
+          {/* 5 Clean Tabs (including Daily 'Expiring Soon' Report) */}
           <div
             role="tablist"
             aria-label="Sales and Reports tabs"
-            className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] self-start"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] self-start"
           >
             {(
               [
-                { id: 'overview', label: 'Overview' },
-                { id: 'staff_shifts', label: 'Staff & Shifts' },
-                { id: 'receipts', label: 'All Receipts' },
+                { id: 'overview', label: t('sales.tab.overview') },
+                { id: 'staff_shifts', label: t('sales.tab.staffShifts') },
+                { id: 'receipts', label: t('sales.tab.receipts') },
+                {
+                  id: 'quotes',
+                  label: `${t('sales.tab.quotes')} (${quotes.filter((q) => q.status === 'open').length})`,
+                },
+                {
+                  id: 'expiring_soon',
+                  label: `${t('sales.tab.expiringSoon')} (${dailyExpiringSoonReport.summary.totalFlaggedSkus})`,
+                },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 role="tab"
+                data-testid={`sales-tab-${tab.id}`}
                 aria-selected={activeTab === tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
                   activeTab === tab.id
                     ? 'bg-[#09090B] text-white'
                     : 'text-zinc-600 hover:text-[#09090B]'
                 }`}
               >
-                {tab.label}
+                <span>{tab.label}</span>
+                {tab.id === 'expiring_soon' && unacknowledgedExpiryCount > 0 && activeTab !== 'expiring_soon' && (
+                  <span className="w-2 h-2 rounded-full bg-[#E11D48]" aria-hidden="true" />
+                )}
               </button>
             ))}
           </div>
@@ -580,12 +623,12 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'today', label: 'Today' },
-                { id: 'yesterday', label: 'Yesterday' },
-                { id: 'week_7d', label: 'This Week' },
-                { id: 'month_30d', label: 'This Month' },
-                { id: 'year_12m', label: 'This Year' },
-                { id: 'custom', label: 'Pick Dates' },
+                { id: 'today', label: t('sales.filter.today') },
+                { id: 'yesterday', label: t('sales.filter.yesterday') },
+                { id: 'week_7d', label: t('sales.filter.week') },
+                { id: 'month_30d', label: t('sales.filter.month') },
+                { id: 'year_12m', label: t('sales.filter.year') },
+                { id: 'custom', label: t('sales.filter.custom') },
               ] as const
             ).map((opt) => (
               <button
@@ -603,7 +646,7 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
             ))}
 
             {timeFilter === 'custom' && (
-              <div className="flex items-center gap-1.5 ml-1">
+              <div className="flex items-center gap-1.5 ms-1">
                 <input
                   type="date"
                   aria-label="Start date"
@@ -638,8 +681,11 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
           >
             {/* Card 1: Total Sales */}
             <div className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-2">
-              <div className="text-xs font-semibold text-zinc-500">Total Sales</div>
-              <div className="font-mono text-3xl font-extrabold text-[#09090B] tabular-nums tracking-tight">
+              <div className="text-xs font-semibold text-zinc-500">{t('sales.kpi.totalSales')}</div>
+              <div
+                dir="ltr"
+                className="font-mono text-3xl font-extrabold text-[#09090B] tabular-nums tracking-tight inline-block [unicode-bidi:isolate]"
+              >
                 {formatAmount(snapshot.kpis.netSales)}
               </div>
               {periodDelta && (
@@ -749,10 +795,10 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                     tickLine={false}
                     tickFormatter={(val) =>
                       val >= 1_000_000
-                        ? `₦${(val / 1_000_000).toFixed(1)}M`
+                        ? `${currencySymbol}${(val / 1_000_000).toFixed(1)}M`
                         : val >= 1000
-                        ? `₦${Math.round(val / 1000)}k`
-                        : `₦${val}`
+                        ? `${currencySymbol}${Math.round(val / 1000)}k`
+                        : `${currencySymbol}${val}`
                     }
                   />
                   <Tooltip
@@ -989,6 +1035,95 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
               >
                 View
               </button>
+            </div>
+          )}
+
+          {/* Daily 'Expiring Soon' Report Summary Card (Owner Dashboard Overview) */}
+          {!isCashierOnly && (
+            <div
+              data-testid="owner-overview-expiry-report-card"
+              className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/25 text-[#E11D48] flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-bold text-[#09090B]">
+                        Daily &ldquo;Expiring Soon&rdquo; Report
+                      </h2>
+                      <span className="px-2 py-0.5 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10px] font-bold text-[#09090B]">
+                        {dailyExpiringSoonReport.reportDate}
+                      </span>
+                      {unacknowledgedExpiryCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#E11D48] text-white font-mono text-[10px] font-bold">
+                          {unacknowledgedExpiryCount} NEW ALERTS
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      {dailyExpiringSoonReport.summary.totalFlaggedSkus} active batch
+                      {dailyExpiringSoonReport.summary.totalFlaggedSkus === 1 ? '' : 'es'} flagged
+                      within {dailyExpiringSoonReport.thresholdDays} days · Cost at risk:{' '}
+                      <strong className="font-mono text-[#E11D48]">
+                        {formatAmount(dailyExpiringSoonReport.summary.totalCostAtRisk)}
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="owner-overview-open-expiry-report-btn"
+                  onClick={() => setActiveTab('expiring_soon')}
+                  className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow self-start sm:self-center"
+                >
+                  Open Daily Report →
+                </button>
+              </div>
+
+              {dailyExpiringSoonReport.items.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                  {dailyExpiringSoonReport.items.slice(0, 3).map((item) => (
+                    <div
+                      key={`${item.productId}-${item.expiryDate}`}
+                      className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex flex-col justify-between gap-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#09090B] truncate">
+                            {item.productName}
+                          </div>
+                          <div className="font-mono text-[10px] text-zinc-500">
+                            {item.sku} · {item.stockQty} units
+                          </div>
+                        </div>
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold shrink-0 ${
+                            item.severity === 'expired'
+                              ? 'bg-[#E11D48] text-white'
+                              : item.severity === 'critical'
+                              ? 'bg-[#E11D48]/[0.1] text-[#E11D48] border border-[#E11D48]/30'
+                              : 'bg-[#2563EB]/[0.1] text-[#2563EB] border border-[#2563EB]/25'
+                          }`}
+                        >
+                          {item.daysRemaining < 0
+                            ? `EXPIRED`
+                            : `${item.daysRemaining}D LEFT`}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between font-mono text-[10.5px] pt-1 border-t border-[#E4E4E7]">
+                        <span className="text-zinc-500">Exp: {item.expiryDate}</span>
+                        <span className="font-bold text-[#E11D48]">
+                          {formatAmount(item.costAtRisk)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1466,6 +1601,234 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
       )}
 
       {/* ===================================================================== */}
+      {/* TAB 4: QUOTES ("Proforma Invoices & B2B Quotes")                      */}
+      {/* ===================================================================== */}
+      {activeTab === 'quotes' && (
+        <div className="bg-white rounded-2xl border border-[#E4E4E7] overflow-hidden space-y-0">
+          <div className="p-5 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#09090B]">
+                Proforma Invoices &amp; Formal Quotes
+              </h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Download A4 proforma PDFs, send quotes on WhatsApp, or convert any quote into a live POS sale in 1 click
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All Quotes (${quotes.length})` },
+                  {
+                    id: 'open',
+                    label: `Open (${quotes.filter((q) => q.status === 'open').length})`,
+                  },
+                  {
+                    id: 'converted',
+                    label: `Converted (${quotes.filter((q) => q.status === 'converted').length})`,
+                  },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setQuoteStatusFilter(f.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer border ${
+                    quoteStatusFilter === f.id
+                      ? 'bg-[#09090B] text-white border-[#09090B]'
+                      : 'bg-white text-zinc-600 border-[#E4E4E7] hover:bg-[#F7F7F5] hover:text-[#09090B]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {quoteToastMsg && (
+            <div className="mx-5 mt-4 p-3 rounded-xl bg-[#10B981]/[0.1] border border-[#10B981]/25 text-[#10B981] text-xs font-semibold flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{quoteToastMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuoteToastMsg(null)}
+                className="font-mono text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#F7F7F5] border-b border-[#E4E4E7] text-zinc-500 font-semibold">
+                  <th className="py-3.5 px-5">Quote #</th>
+                  <th className="py-3.5 px-4">Customer / Company</th>
+                  <th className="py-3.5 px-4">Items &amp; Pack Mode</th>
+                  <th className="py-3.5 px-4">Valid Until</th>
+                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-4 text-right">Total Amount</th>
+                  <th className="py-3.5 px-5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E4E4E7]">
+                {quotes
+                  .filter((q) =>
+                    quoteStatusFilter === 'all' ? true : q.status === quoteStatusFilter
+                  )
+                  .map((quote) => {
+                    const defaultBank = settlementAccounts?.[0];
+                    return (
+                      <tr key={quote.id} className="hover:bg-[#F7F7F5]/70 transition">
+                        <td className="py-3.5 px-5 font-mono font-bold text-[#09090B] whitespace-nowrap">
+                          {quote.quoteNo}
+                          <div className="text-[10px] font-normal text-zinc-500 mt-0.5">
+                            {quote.priceTier === 'wholesale' ? 'Wholesale Tier' : 'Retail Tier'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-[#09090B]">
+                            {quote.customerDetails.fullName}
+                          </div>
+                          {quote.customerDetails.companyOrTin && (
+                            <div className="text-[11px] text-[#2563EB] font-medium">
+                              {quote.customerDetails.companyOrTin}
+                            </div>
+                          )}
+                          {quote.customerDetails.phone && (
+                            <div className="font-mono text-[10px] text-zinc-500">
+                              {quote.customerDetails.phone}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="space-y-0.5">
+                            {quote.items.map((it, idx) => (
+                              <div key={idx} className="text-[11px] text-zinc-700">
+                                <span className="font-mono font-bold text-[#09090B]">
+                                  {it.qty}×
+                                </span>{' '}
+                                {it.productName}{' '}
+                                <span className="font-mono text-[10px] text-zinc-500">
+                                  ({it.unitLabel || 'Unit'})
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-zinc-700 whitespace-nowrap">
+                          {quote.validUntil}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {quote.status === 'converted' ? (
+                            <span className="px-2.5 py-0.5 rounded-md font-mono text-[10px] font-bold bg-[#10B981]/[0.1] text-[#10B981] border border-[#10B981]/25">
+                              CONVERTED
+                            </span>
+                          ) : quote.status === 'expired' ? (
+                            <span className="px-2.5 py-0.5 rounded-md font-mono text-[10px] font-bold bg-[#E11D48]/[0.1] text-[#E11D48] border border-[#E11D48]/25">
+                              EXPIRED
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-md font-mono text-[10px] font-bold bg-[#2563EB]/[0.1] text-[#2563EB] border border-[#2563EB]/25">
+                              OPEN
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-end font-mono font-bold text-[#09090B] tabular-nums whitespace-nowrap">
+                          <span dir="ltr" className="inline-block [unicode-bidi:isolate]">
+                            {formatAmount(quote.total, quote.currencyCode)}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-5 text-end whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              data-testid={`quote-download-pdf-btn-${quote.quoteNo}`}
+                              onClick={() => {
+                                downloadQuotePdf({
+                                  storeName: currentTenant.businessName,
+                                  branchName: activeBranch.name,
+                                  branchAddress: activeBranch.address,
+                                  tinNumber: activeBusiness.taxRegistrationNumber,
+                                  taxIdLabel: activeBusiness.taxIdLabel || activeGlobalCountry.taxIdLabel,
+                                  taxLabel: quote.taxLabel || activeBusiness.taxLabel || activeGlobalCountry.taxLabel,
+                                  taxMode: quote.taxMode || activeBusiness.taxMode,
+                                  paperSize: activeBusiness.paperSize || activeGlobalCountry.paperSize,
+                                  dateFormat: activeBusiness.dateFormat || activeGlobalCountry.dateFormat,
+                                  currency: quote.currencyCode || activeCurrencyCode,
+                                  receiptLanguage,
+                                  uiLanguage,
+                                  quote,
+                                  bankName: defaultBank?.bankName || 'Primary Bank Account',
+                                  bankAccountNumber: defaultBank?.accountNumber || '',
+                                  bankAccountName: defaultBank?.accountName || currentTenant.businessName,
+                                });
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-xs font-semibold text-[#09090B] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5 text-[#2563EB]" />
+                              <span>View / Download PDF</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              data-testid={`quote-whatsapp-btn-${quote.quoteNo}`}
+                              onClick={() => {
+                                const waUrl = buildQuoteWhatsAppUrl(
+                                  quote,
+                                  currentTenant.businessName,
+                                  {
+                                    bankName: defaultBank?.bankName || 'Primary Bank Account',
+                                    accountNumber: defaultBank?.accountNumber || '',
+                                    accountName: defaultBank?.accountName || currentTenant.businessName,
+                                  }
+                                );
+                                if (navigator.clipboard?.writeText) {
+                                  navigator.clipboard.writeText(waUrl).catch(() => {});
+                                }
+                                setQuoteToastMsg(
+                                  `Quote ${quote.quoteNo} summary ready for WhatsApp dispatch to ${quote.customerDetails.fullName}.`
+                                );
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#10B981]/[0.1] hover:bg-[#10B981]/15 border border-[#10B981]/30 text-xs font-semibold text-[#09090B] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5 text-[#10B981]" />
+                              <span>Send on WhatsApp</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              data-testid={`quote-convert-to-sale-btn-${quote.quoteNo}`}
+                              onClick={() => {
+                                const converted = convertQuoteToSaleCart(quote.id);
+                                if (converted) {
+                                  navigateTo('/app/pos', 'cashier');
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer tactile-btn-shadow"
+                            >
+                              <span>Convert to Sale →</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 5: DAILY 'EXPIRING SOON' REPORT (OWNER DASHBOARD)                 */}
+      {/* ===================================================================== */}
+      {activeTab === 'expiring_soon' && <DailyExpiringSoonReportView />}
+
+      {/* ===================================================================== */}
       {/* TIDY RECEIPT MODAL (FROM "VIEW" BUTTON)                               */}
       {/* ===================================================================== */}
       {viewingReceipt && (
@@ -1702,13 +2065,43 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                       storeName: currentTenant.businessName,
                       branchName: activeBranch.name,
                       branchAddress: activeBranch.address,
+                      tinNumber: activeBusiness.taxRegistrationNumber,
+                      taxIdLabel: activeBusiness.taxIdLabel || activeGlobalCountry.taxIdLabel,
+                      taxLabel: viewingReceipt.taxLabel || activeBusiness.taxLabel || activeGlobalCountry.taxLabel,
+                      taxMode: viewingReceipt.taxMode || activeBusiness.taxMode,
+                      paperSize: activeBusiness.paperSize || activeGlobalCountry.paperSize,
+                      dateFormat: activeBusiness.dateFormat || activeGlobalCountry.dateFormat,
+                      currency: viewingReceipt.currencyCode || viewingReceipt.currency || activeCurrencyCode,
+                      receiptLanguage,
+                      uiLanguage,
                       order: viewingReceipt,
                     });
                   }}
                   className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download PDF</span>
+                  <span>{t('receipt.downloadPdf')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="all-receipts-download-waybill-btn"
+                  onClick={() => {
+                    downloadWaybillPdf({
+                      storeName: currentTenant.businessName,
+                      branchName: activeBranch.name,
+                      branchAddress: activeBranch.address,
+                      paperSize: activeBusiness.paperSize || activeGlobalCountry.paperSize,
+                      dateFormat: activeBusiness.dateFormat || activeGlobalCountry.dateFormat,
+                      receiptLanguage,
+                      uiLanguage,
+                      order: viewingReceipt,
+                    });
+                  }}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] font-semibold cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>{t('receipt.downloadWaybill')}</span>
                 </button>
 
                 <button

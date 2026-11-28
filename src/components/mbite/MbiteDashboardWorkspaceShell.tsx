@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatCurrency } from '../../utils/currency';
+import { getCurrencySymbol } from '../../utils/formatMoney';
 import type { StandaloneMbiteVendor } from '../../utils/standaloneMbiteLogic';
 import {
   MBITE_TEAM_ROLE_PERMISSIONS,
@@ -91,7 +92,7 @@ function getStoreMonogram(name: string): string {
 }
 
 function formatCompactBalance(amount: number, currency: string): string {
-  const symbol = currency === 'USD' ? '$' : currency === 'GBP' ? '£' : currency === 'GHS' ? '₵' : '₦';
+  const symbol = getCurrencySymbol(currency);
   if (amount >= 1_000_000) {
     return `${symbol}${(amount / 1_000_000).toFixed(1)}m`;
   }

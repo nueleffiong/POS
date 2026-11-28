@@ -4,7 +4,7 @@ import {
   OfflineOutboxRecord,
   LocalVaultHealthMetrics,
 } from '../services/offlineSyncEngine';
-import { formatNaira } from '../utils/reconciliation';
+import { usePaySync } from '../context/PaySyncContext';
 import {
   X,
   Database,
@@ -46,6 +46,7 @@ export const OfflineOutboxDrawer: React.FC<OfflineOutboxDrawerProps> = ({
   onExportBackup,
   onReprintReceipt,
 }) => {
+  const { formatAmount } = usePaySync();
   const [actionFeedback, setActionFeedback] = React.useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
 
@@ -181,7 +182,7 @@ export const OfflineOutboxDrawer: React.FC<OfflineOutboxDrawerProps> = ({
                   {vaultHealth.pendingOutboxCount} Sales
                 </div>
                 <div className="font-mono text-[10px] text-slate-600 mt-0.5 tabular-nums">
-                  {formatNaira(vaultHealth.pendingOutboxTotalNaira)}
+                  {formatAmount(vaultHealth.pendingOutboxTotalNaira)}
                 </div>
               </div>
 
@@ -202,12 +203,14 @@ export const OfflineOutboxDrawer: React.FC<OfflineOutboxDrawerProps> = ({
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="text-slate-600">Cached Shift Bank &amp; Terminal:</span>
                 <strong className="font-mono text-slate-900">
-                  {activeShiftSession?.assignedBankName || 'Moniepoint MFB'} •{' '}
-                  {activeShiftSession?.assignedBankAccountNumber || '8093829104'}
+                  {activeShiftSession?.assignedBankName || 'Primary Bank Account'}
+                  {activeShiftSession?.assignedBankAccountNumber
+                    ? ` • ${activeShiftSession.assignedBankAccountNumber}`
+                    : ''}
                 </strong>
               </div>
               <span className="font-mono text-[11px] text-slate-600">
-                {activeShiftSession?.terminalIdentifier || 'Moniepoint Terminal #1'}
+                {activeShiftSession?.terminalIdentifier || 'POS Terminal #1'}
               </span>
             </div>
           </div>
@@ -337,7 +340,7 @@ export const OfflineOutboxDrawer: React.FC<OfflineOutboxDrawerProps> = ({
                             {timeStr}
                           </td>
                           <td className="py-2.5 px-3 font-mono font-extrabold text-slate-900 tabular-nums">
-                            {formatNaira(rec.invoice_payload.total_amount)}
+                            {formatAmount(rec.invoice_payload.total_amount)}
                           </td>
                           <td className="py-2.5 px-3">
                             <span className="font-mono text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-[#E2E8F0]">

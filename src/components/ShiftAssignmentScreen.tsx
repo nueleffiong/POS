@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
 import { PHYSICAL_POS_TERMINAL_LABELS } from '../data/paysyncMockData';
+import { getCurrencySymbol } from '../utils/formatMoney';
 
 export const ShiftAssignmentScreen: React.FC = () => {
   const {
@@ -24,8 +25,11 @@ export const ShiftAssignmentScreen: React.FC = () => {
     startCashierShift,
     endCashierShift,
     formatAmount,
+    activeCurrencyCode,
     navigateTo,
   } = usePaySync();
+
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   const activeVaultAccounts = registeredBankAccounts.filter((b) => b.isActive);
   const cashiersList = staffMembers.filter((s) => s.role === 'cashier' || s.role === 'supervisor');
@@ -179,12 +183,12 @@ export const ShiftAssignmentScreen: React.FC = () => {
                 </label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-slate-400">
-                    ₦
+                    {currencySymbol}
                   </span>
                   <input
                     type="number"
                     min={0}
-                    step={500}
+                    step="any"
                     value={startingFloatInput}
                     onChange={(e) => setStartingFloatInput(e.target.value)}
                     className="w-full pl-8 pr-3 py-2 text-sm font-mono font-bold border border-[#E2E8F0] rounded-lg bg-[#F8FAFC] focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -198,7 +202,7 @@ export const ShiftAssignmentScreen: React.FC = () => {
                       onClick={() => setStartingFloatInput(String(preset))}
                       className="px-2 py-1 text-[10px] font-mono font-bold rounded border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 cursor-pointer"
                     >
-                      ₦{preset.toLocaleString()}
+                      {formatAmount(preset)}
                     </button>
                   ))}
                 </div>
@@ -374,7 +378,7 @@ export const ShiftAssignmentScreen: React.FC = () => {
                   <div className="space-y-2">
                     <div>
                       <label className="text-[10px] font-semibold text-slate-600 block mb-1">
-                        Physical Cash Counted (₦)
+                        Physical Cash Counted ({currencySymbol})
                       </label>
                       <input
                         type="number"

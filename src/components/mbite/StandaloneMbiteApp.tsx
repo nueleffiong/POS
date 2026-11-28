@@ -104,6 +104,7 @@ import {
 } from '../../utils/mbiteGrowthWalletLogic';
 import { formatCurrency } from '../../utils/currency';
 import { ProductImageUpload } from '../ProductImageUpload';
+import { useMbiteCore } from '../../context/MbiteCoreContext';
 import {
   Store,
   ShieldCheck,
@@ -224,6 +225,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   userRole,
   onSetUserRole,
 }) => {
+  const {
+    getBuyerLoyaltyPoints,
+    redeemStorefrontPoints,
+    setRedeemStorefrontPoints,
+    recordStorefrontOrderLoyalty,
+  } = useMbiteCore();
+
   const [internalAdminRole, setInternalAdminRole] = useState<string>(
     userRole || 'paysyncos_internal_admin'
   );
@@ -959,6 +967,41 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   };
 
   const handleMarkOrderPaid = (orderId: string) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    if (targetOrder) {
+      const netSpendNgn = convertMbiteAmount({
+        amountInBase: targetOrder.totalAmount,
+        fromCurrency: targetOrder.currency || activeVendor.currency || 'NGN',
+        toCurrency: 'NGN',
+      });
+      const loyaltyRes = recordStorefrontOrderLoyalty({
+        orderRef: targetOrder.orderRef,
+        buyerName: targetOrder.buyerName,
+        buyerPhone: targetOrder.buyerPhone,
+        netSpendNaira: netSpendNgn,
+        pointsRedeemed: targetOrder.loyaltyPointsRedeemed || 0,
+        discountNaira: targetOrder.loyaltyDiscountAmount || 0,
+      });
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId
+            ? {
+                ...o,
+                paymentStatus: 'paid',
+                loyaltyPointsEarned: o.loyaltyPointsEarned || loyaltyRes.pointsEarned,
+              }
+            : o
+        )
+      );
+      showToast(
+        `✓ Customer payment confirmed!${
+          !loyaltyRes.alreadyRewarded && loyaltyRes.pointsEarned > 0
+            ? ` (+${loyaltyRes.pointsEarned} loyalty pts credited)`
+            : ''
+        }`
+      );
+      return;
+    }
     setOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, paymentStatus: 'paid' } : o))
     );
@@ -1226,6 +1269,22 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   };
 
   const handleReleaseEscrowFunds = (orderId: string) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    if (targetOrder) {
+      const netSpendNgn = convertMbiteAmount({
+        amountInBase: targetOrder.totalAmount,
+        fromCurrency: targetOrder.currency || activeVendor.currency || 'NGN',
+        toCurrency: 'NGN',
+      });
+      recordStorefrontOrderLoyalty({
+        orderRef: targetOrder.orderRef,
+        buyerName: targetOrder.buyerName,
+        buyerPhone: targetOrder.buyerPhone,
+        netSpendNaira: netSpendNgn,
+        pointsRedeemed: targetOrder.loyaltyPointsRedeemed || 0,
+        discountNaira: targetOrder.loyaltyDiscountAmount || 0,
+      });
+    }
     setOrders((prev) => releaseMbiteEscrowFunds(prev, orderId));
     showToast('✓ Delivery confirmed! Escrow funds released to your settled payout balance.');
   };
@@ -1949,6 +2008,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     );
   };
 
+  const activeBuyerAvailablePoints = useMemo(
+    () => getBuyerLoyaltyPoints(buyerPhone),
+    [getBuyerLoyaltyPoints, buyerPhone]
+  );
+
   const publicCheckoutBreakdown = useMemo(
     () =>
       computeMbiteCheckoutBreakdown({
@@ -1960,6 +2024,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         coupons: publicStoreVendor.marketingConfig?.coupons || [],
         escrowEnabled: publicStoreVendor.escrowEnabled ?? true,
         escrowSelected,
+        redeemLoyaltyPoints: redeemStorefrontPoints,
+        availableLoyaltyPoints: activeBuyerAvailablePoints,
       }),
     [
       buyerCart,
@@ -1970,6 +2036,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       selectedDeliveryZone,
       appliedPromoCode,
       escrowSelected,
+      redeemStorefrontPoints,
+      activeBuyerAvailablePoints,
     ]
   );
 
@@ -2058,7 +2126,27 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       platformEscrowAccounts: isEscrow ? platformEscrowAccounts : undefined,
       paymentReference: isEscrow ? cleanProofRef : undefined,
       initialEscrowStatus: isEscrow ? 'escrow_funded' : undefined,
+      redeemLoyaltyPoints: redeemStorefrontPoints,
+      availableLoyaltyPoints: activeBuyerAvailablePoints,
     });
+
+    const netSpendNgn = convertMbiteAmount({
+      amountInBase: Math.max(
+        0,
+        payload.subtotal - payload.discountAmount - payload.loyaltyDiscountAmount
+      ),
+      fromCurrency: payload.currency,
+      toCurrency: 'NGN',
+    });
+    const loyaltyRes = recordStorefrontOrderLoyalty({
+      orderRef: payload.orderRef,
+      buyerName: buyerName.trim() || 'Instagram / WhatsApp Shopper',
+      buyerPhone: buyerPhone.trim(),
+      netSpendNaira: netSpendNgn,
+      pointsRedeemed: payload.loyaltyPointsRedeemed,
+      discountNaira: payload.loyaltyPointsRedeemed,
+    });
+    setRedeemStorefrontPoints(false);
 
     const timestampNow = formatSupportTimestamp(new Date());
 
@@ -2081,6 +2169,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       deliveryFee: payload.deliveryFee,
       couponCode: payload.appliedCouponCode || undefined,
       discountAmount: payload.discountAmount,
+      loyaltyPointsRedeemed: payload.loyaltyPointsRedeemed,
+      loyaltyDiscountAmount: payload.loyaltyDiscountAmount,
+      loyaltyPointsEarned: loyaltyRes.pointsEarned,
       escrowProtected: payload.escrowProtected,
       escrowFee: payload.escrowFee,
       escrowStatus: payload.escrowProtected ? 'escrow_funded' : undefined,
@@ -2139,7 +2230,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
     if (payload.escrowProtected) {
       showToast(
-        `✓ Escrow funded (#${payload.orderRef}) — Super Admin Escrow Vault alerted!`
+        `✓ Escrow funded (#${payload.orderRef}) — +${loyaltyRes.pointsEarned} loyalty pts earned!`
+      );
+    } else if (loyaltyRes.pointsEarned > 0) {
+      showToast(
+        `✓ Order #${payload.orderRef} completed — +${loyaltyRes.pointsEarned} loyalty pts earned!`
       );
     }
 
@@ -2206,6 +2301,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         escrowSelected: true,
         platformEscrowAccounts,
         initialEscrowStatus: 'escrow_funded',
+        redeemLoyaltyPoints: redeemStorefrontPoints,
+        availableLoyaltyPoints: activeBuyerAvailablePoints,
       });
 
       const orderId = `mb-ord-${Date.now()}`;
@@ -2248,7 +2345,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         throw new Error(regData.error || 'Failed to register virtual account order.');
       }
 
-      // 2. Trigger server-signed HMAC-SHA512 NIBSS webhook simulation
+      // 2. Trigger server-signed HMAC-SHA512 instant bank webhook simulation
       const simRes = await fetch('/api/mbite/webhooks/simulate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2261,8 +2358,26 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       });
       const simData = await simRes.json();
       if (!simRes.ok || !simData.ok || !simData.order) {
-        throw new Error(simData.error || 'NIBSS webhook auto-verification failed.');
+        throw new Error(simData.error || 'Instant bank webhook auto-verification failed.');
       }
+
+      const netSpendNgn = convertMbiteAmount({
+        amountInBase: Math.max(
+          0,
+          payload.subtotal - payload.discountAmount - payload.loyaltyDiscountAmount
+        ),
+        fromCurrency: params.settlementCurrency,
+        toCurrency: 'NGN',
+      });
+      const loyaltyRes = recordStorefrontOrderLoyalty({
+        orderRef: payload.orderRef,
+        buyerName: effectiveBuyerName,
+        buyerPhone: effectiveBuyerPhone,
+        netSpendNaira: netSpendNgn,
+        pointsRedeemed: payload.loyaltyPointsRedeemed,
+        discountNaira: payload.loyaltyPointsRedeemed,
+      });
+      setRedeemStorefrontPoints(false);
 
       const timestampNow = formatSupportTimestamp(new Date());
       const srvOrder = simData.order;
@@ -2290,6 +2405,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         deliveryFee: payload.deliveryFee,
         couponCode: payload.appliedCouponCode || undefined,
         discountAmount: payload.discountAmount,
+        loyaltyPointsRedeemed: payload.loyaltyPointsRedeemed,
+        loyaltyDiscountAmount: payload.loyaltyDiscountAmount,
+        loyaltyPointsEarned: loyaltyRes.pointsEarned,
         escrowProtected: true,
         escrowFee: payload.escrowFee,
         escrowStatus: 'escrow_funded',
@@ -2324,7 +2442,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             id: `ord-msg-wh-${Date.now()}`,
             senderRole: 'system',
             senderName: 'Mbite Escrow Vault',
-            body: `Auto-verified via ${params.virtualAccount.provider} NIBSS Webhook (Session: ${simData.nibss_session_id}). 4-Digit Delivery PIN routed to ${simData.plain_pin_routed_to || effectiveBuyerName}.`,
+            body: `Auto-verified via ${params.virtualAccount.provider} Instant Bank Webhook (Session: ${simData.nibss_session_id}). 4-Digit Delivery PIN routed to ${simData.plain_pin_routed_to || effectiveBuyerName}.`,
             createdAt: timestampNow,
           },
         ],
@@ -2342,11 +2460,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       setCartDrawerOpen(false);
       setSocialQuickCheckoutModalOpen(false);
       showToast(
-        `✓ Instant NIBSS Webhook verified (#${payload.orderRef}) — 4-Digit Delivery PIN issued!`
+        `✓ Instant Bank Webhook verified (#${payload.orderRef}) — +${loyaltyRes.pointsEarned} loyalty pts earned!`
       );
       onNavigate(`/order/${payload.orderRef}`);
     } catch (err: any) {
-      setWebhookSimError(err?.message || 'Unable to simulate NIBSS webhook.');
+      setWebhookSimError(err?.message || 'Unable to simulate payment webhook.');
     } finally {
       setWebhookSimulating(false);
     }
@@ -2361,6 +2479,24 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       <MbiteRiderDispatchPortal
         dispatchToken={dispatchToken}
         onOrderReleased={({ orderRef, dropoffLat, dropoffLng, deliveredAt }) => {
+          const matchedOrd = orders.find(
+            (o) => o.orderRef.toUpperCase() === orderRef.toUpperCase()
+          );
+          if (matchedOrd) {
+            const netSpendNgn = convertMbiteAmount({
+              amountInBase: matchedOrd.totalAmount,
+              fromCurrency: matchedOrd.currency || 'NGN',
+              toCurrency: 'NGN',
+            });
+            recordStorefrontOrderLoyalty({
+              orderRef: matchedOrd.orderRef,
+              buyerName: matchedOrd.buyerName,
+              buyerPhone: matchedOrd.buyerPhone,
+              netSpendNaira: netSpendNgn,
+              pointsRedeemed: matchedOrd.loyaltyPointsRedeemed || 0,
+              discountNaira: matchedOrd.loyaltyDiscountAmount || 0,
+            });
+          }
           setOrders((prev) =>
             prev.map((o) => {
               if (o.orderRef.toUpperCase() !== orderRef.toUpperCase()) return o;
@@ -2410,6 +2546,22 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         vendor={trackedVendor}
         requestedOrderId={requestedOrderId}
         onConfirmDeliveryRelease={(orderId) => {
+          const matchedOrd = orders.find((o) => o.id === orderId);
+          if (matchedOrd) {
+            const netSpendNgn = convertMbiteAmount({
+              amountInBase: matchedOrd.totalAmount,
+              fromCurrency: matchedOrd.currency || 'NGN',
+              toCurrency: 'NGN',
+            });
+            recordStorefrontOrderLoyalty({
+              orderRef: matchedOrd.orderRef,
+              buyerName: matchedOrd.buyerName,
+              buyerPhone: matchedOrd.buyerPhone,
+              netSpendNaira: netSpendNgn,
+              pointsRedeemed: matchedOrd.loyaltyPointsRedeemed || 0,
+              discountNaira: matchedOrd.loyaltyDiscountAmount || 0,
+            });
+          }
           setOrders((prev) => releaseMbiteEscrowFunds(prev, orderId));
         }}
         onSubmitDispute={({ orderId, reason, evidence, attachmentName }) => {
@@ -3081,7 +3233,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">Price (₦) *</label>
+                    <label className="block font-bold text-zinc-700 mb-1">Unit Price *</label>
                     <input
                       type="number"
                       required
@@ -3765,7 +3917,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                   <div className="font-mono text-[10px] text-zinc-500 mt-0.5 truncate">
                                     {ord.virtualAccountBank || ord.paymentMethod || 'Direct Bank Transfer'}
                                     {ord.deliveryZoneName ? ` • ${ord.deliveryZoneName}` : ''}
-                                    {ord.nibssSessionId ? ` • NIBSS ${ord.nibssSessionId.slice(-8)}` : ''}
+                                    {ord.nibssSessionId ? ` • Ref ${ord.nibssSessionId.slice(-8)}` : ''}
                                   </div>
                                   {ord.isGift && (
                                     <div
@@ -4177,7 +4329,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {(
                       [
-                        { code: 'NGN', label: 'NGN (₦ Naira)', rateHint: 'Base Currency' },
+                        { code: 'NGN', label: 'NGN (Nigerian Naira)', rateHint: 'Nigeria Buyers' },
                         { code: 'GHS', label: 'GHS (GH₵ Cedi)', rateHint: 'Ghana Buyers' },
                         { code: 'KES', label: 'KES (KSh)', rateHint: 'Kenya Buyers' },
                         { code: 'USD', label: 'USD ($ Dollar)', rateHint: 'Diaspora / Global' },
@@ -5835,6 +5987,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         onSimulateInstantBankWebhook={handleSimulateInstantBankWebhook}
         webhookSimulating={webhookSimulating}
         webhookSimError={webhookSimError}
+        availableLoyaltyPoints={activeBuyerAvailablePoints}
+        redeemLoyaltyPoints={redeemStorefrontPoints}
+        onToggleRedeemLoyaltyPoints={setRedeemStorefrontPoints}
       />
 
       {/* WhatsApp Order Dispatch Modal */}

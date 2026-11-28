@@ -1,4 +1,6 @@
 import { CartItem } from '../types/paysync';
+import { formatMoney } from './formatMoney';
+import { GLOBAL_CURRENCIES_MAP } from '../data/globalLocaleRegistry';
 
 /**
  * PaySyncOS Global Multi-Currency & FX Engine + POS Multi-Customer Queue Logic
@@ -6,23 +8,23 @@ import { CartItem } from '../types/paysync';
  * and ISO-3166-1 alpha-3 / alpha-2 country codes (NGA, KEN, GHA, ZAF, USA, GBR, EUR).
  */
 
-export type BaseCurrencyCode = 'NGN' | 'KES' | 'GHS' | 'ZAR' | 'USD' | 'EUR' | 'GBP';
+export type BaseCurrencyCode = 'NGN' | 'KES' | 'GHS' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | (string & {});
 export type ForeignTenderCurrencyCode = BaseCurrencyCode | 'USDT' | 'USDC';
-export type Iso3CountryCode = 'NGA' | 'KEN' | 'GHA' | 'ZAF' | 'USA' | 'GBR' | 'EUR';
+export type Iso3CountryCode = 'NGA' | 'KEN' | 'GHA' | 'ZAF' | 'USA' | 'GBR' | 'EUR' | (string & {});
 
 export interface GlobalCurrencyMeta {
   code: BaseCurrencyCode;
   symbol: string;
   name: string;
   countryCodeIso3: Iso3CountryCode;
-  countryCodeIso2: 'NG' | 'KE' | 'GH' | 'ZA' | 'GLOBAL' | 'UK' | 'EU';
+  countryCodeIso2: 'NG' | 'KE' | 'GH' | 'ZA' | 'GLOBAL' | 'UK' | 'EU' | (string & {});
   countryName: string;
   flag: string;
   locale: string;
   defaultDecimals: number;
 }
 
-export const GLOBAL_CURRENCIES: Record<BaseCurrencyCode, GlobalCurrencyMeta> = {
+export const GLOBAL_CURRENCIES: Record<string, GlobalCurrencyMeta> = {
   NGN: {
     code: 'NGN',
     symbol: '₦',
@@ -119,7 +121,7 @@ export interface ExchangeRateEntry {
  * Reference USD Cross-Rates (1 USD = X units of Currency)
  * Used to compute accurate cross-rates between any org `base_currency` and any foreign tender.
  */
-export const USD_REFERENCE_RATES: Record<ForeignTenderCurrencyCode, number> = {
+export const USD_REFERENCE_RATES: Record<string, number> = {
   USD: 1.0,
   USDT: 1.0,
   USDC: 1.0,
@@ -134,7 +136,7 @@ export const USD_REFERENCE_RATES: Record<ForeignTenderCurrencyCode, number> = {
 /**
  * Default Exchange Rates Table (JSON & Relational Reference Mapping)
  */
-export const DEFAULT_EXCHANGE_RATES_MAP: Record<ForeignTenderCurrencyCode, number> = {
+export const DEFAULT_EXCHANGE_RATES_MAP: Record<string, number> = {
   ...USD_REFERENCE_RATES,
 };
 
@@ -159,13 +161,18 @@ export function formatCurrency(
   const meta = GLOBAL_CURRENCIES[normalizedCode];
   const isStablecoin = normalizedCode === ('USDT' as any) || normalizedCode === ('USDC' as any);
 
+  // If the currency is one of the 150+ global ISO 4217 codes outside the 7 legacy presets, use formatMoney
+  if (!meta && !isStablecoin && GLOBAL_CURRENCIES_MAP[normalizedCode]) {
+    return formatMoney(amount, normalizedCode, localeOverride);
+  }
+
   const symbol = meta
     ? meta.symbol
     : isStablecoin
     ? `${normalizedCode} `
     : normalizedCode === 'USD'
     ? '$'
-    : '₦';
+    : `${normalizedCode} `;
 
   if (typeof amount !== 'number' || Number.isNaN(amount)) {
     return normalizedCode === 'KES' || isStablecoin ? `${symbol.trim()} 0` : `${symbol}0`;
@@ -203,15 +210,21 @@ export function formatCurrency(
 export function getCrossExchangeRate(
   baseCurrency: BaseCurrencyCode,
   tenderCurrency: ForeignTenderCurrencyCode,
-  ratesPerUsd: Record<ForeignTenderCurrencyCode, number> = DEFAULT_EXCHANGE_RATES_MAP,
+  ratesPerUsd: Record<string, number> = DEFAULT_EXCHANGE_RATES_MAP,
   customOverrideRate?: number
 ): number {
   if (baseCurrency === tenderCurrency) return 1;
   if (typeof customOverrideRate === 'number' && customOverrideRate > 0) {
     return customOverrideRate;
   }
-  const basePerUsd = ratesPerUsd[baseCurrency] || 1;
-  const tenderPerUsd = ratesPerUsd[tenderCurrency] || 1;
+  const basePerUsd =
+    ratesPerUsd[baseCurrency] ||
+    GLOBAL_CURRENCIES_MAP[String(baseCurrency).toUpperCase()]?.usdRate ||
+    1;
+  const tenderPerUsd =
+    ratesPerUsd[tenderCurrency] ||
+    GLOBAL_CURRENCIES_MAP[String(tenderCurrency).toUpperCase()]?.usdRate ||
+    1;
   // 1 unit of tenderCurrency in USD = 1 / tenderPerUsd
   // In baseCurrency = basePerUsd / tenderPerUsd
   const rawRate = basePerUsd / tenderPerUsd;
@@ -224,7 +237,7 @@ export interface ForeignTenderCalculationInput {
   tenderCurrency: ForeignTenderCurrencyCode;
   tenderAmountReceived: number;
   customRateBasePerUnitTender?: number;
-  ratesPerUsd?: Record<ForeignTenderCurrencyCode, number>;
+  ratesPerUsd?: Record<string, number>;
 }
 
 export interface ForeignTenderCalculationResult {

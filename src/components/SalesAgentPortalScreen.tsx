@@ -10,7 +10,7 @@ import {
   computeAgentPortalMetrics,
   formatAgentSignupLink,
 } from '../utils/salesAgentLogic';
-import { formatNaira } from '../utils/reconciliation';
+import { getCurrencySymbol } from '../utils/formatMoney';
 import {
   Copy,
   Check,
@@ -52,7 +52,10 @@ export const SalesAgentPortalScreen: React.FC = () => {
     currentUser,
     authenticatedAgentId,
     loginAsSalesAgent,
+    formatAmount,
+    activeCurrencyCode,
   } = usePaySync();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   const isInternalSuperAdmin = currentUser?.role === 'paysyncos_internal_admin';
   const [agentLoginModalOpen, setAgentLoginModalOpen] = useState(false);
@@ -462,31 +465,31 @@ export const SalesAgentPortalScreen: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white rounded-xl border border-[#E2E8F0] p-5">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Total Earnings (₦)</span>
+            <span>Total Earnings ({currencySymbol})</span>
             <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
               Lifetime
             </span>
           </div>
           <div className="mt-2 text-2xl font-mono font-black text-slate-900 tabular-nums">
-            {formatNaira(agentMetrics.totalEarningsNaira)}
+            {formatAmount(agentMetrics.totalEarningsNaira)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 font-mono">
-            Paid Out: <strong className="text-emerald-700">{formatNaira(agentMetrics.paidOutNaira)}</strong>
+            Paid Out: <strong className="text-emerald-700">{formatAmount(agentMetrics.paidOutNaira)}</strong>
           </div>
         </div>
 
         <div className="bg-white rounded-xl border border-[#E2E8F0] p-5">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Pending Commissions (₦)</span>
-            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+            <span>Pending Commissions ({currencySymbol})</span>
+            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
               Friday Queue
             </span>
           </div>
-          <div className="mt-2 text-2xl font-mono font-black text-amber-700 tabular-nums">
-            {formatNaira(agentMetrics.pendingCommissionsNaira)}
+          <div className="mt-2 text-2xl font-mono font-black text-[#2563EB] tabular-nums">
+            {formatAmount(agentMetrics.pendingCommissionsNaira)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 font-mono">
-            Ready to Clear: <strong className="text-blue-700">{formatNaira(agentMetrics.readyForPayoutNaira)}</strong>
+            Ready to Clear: <strong className="text-blue-700">{formatAmount(agentMetrics.readyForPayoutNaira)}</strong>
           </div>
         </div>
 
@@ -622,7 +625,7 @@ export const SalesAgentPortalScreen: React.FC = () => {
                   50% Instant Credit
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Earn <span className="font-mono font-bold text-slate-800">₦7,500</span> on every ₦15,000 Pro Plan
+                  Earn <span className="font-mono font-bold text-slate-800">{formatAmount(7500)}</span> on every {formatAmount(15000)} Pro Plan
                 </div>
               </div>
 
@@ -632,7 +635,7 @@ export const SalesAgentPortalScreen: React.FC = () => {
                   50% Setup Share
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Earn <span className="font-mono font-bold text-slate-800">₦10,000</span> on ₦20,000 catalog migration
+                  Earn <span className="font-mono font-bold text-slate-800">{formatAmount(10000)}</span> on {formatAmount(20000)} catalog migration
                 </div>
               </div>
 
@@ -976,7 +979,7 @@ export const SalesAgentPortalScreen: React.FC = () => {
                 </p>
               </div>
               <span className="text-xs font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded">
-                Total Earned: {formatNaira(agentMetrics.totalEarningsNaira)}
+                Total Earned: {formatAmount(agentMetrics.totalEarningsNaira)}
               </span>
             </div>
 
@@ -989,7 +992,7 @@ export const SalesAgentPortalScreen: React.FC = () => {
                     <th className="py-3 px-4">Plan / Item</th>
                     <th className="py-3 px-4 text-right">Gross Paid</th>
                     <th className="py-3 px-4 text-right">Commission Rate (%)</th>
-                    <th className="py-3 px-4 text-right">Your Earnings (₦)</th>
+                    <th className="py-3 px-4 text-right">Your Earnings ({currencySymbol})</th>
                     <th className="py-3 px-4">Payout Status</th>
                   </tr>
                 </thead>
@@ -1017,13 +1020,13 @@ export const SalesAgentPortalScreen: React.FC = () => {
                           </div>
                         </td>
                         <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                          {formatNaira(comm.grossAmount)}
+                          {formatAmount(comm.grossAmount)}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-blue-700 tabular-nums">
                           {comm.commissionPercentage}%
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-black text-slate-900 tabular-nums">
-                          {formatNaira(comm.commissionEarned)}
+                          {formatAmount(comm.commissionEarned)}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span

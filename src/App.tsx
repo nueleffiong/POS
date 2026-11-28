@@ -1,5 +1,6 @@
 import React from 'react';
 import { PaySyncProvider, usePaySync } from './context/PaySyncContext';
+import { I18nProvider } from './context/I18nContext';
 import { MbiteOsAppShell } from './components/MbiteOsAppShell';
 import { LandingPage } from './components/LandingPage';
 import { CashierModule } from './components/CashierModule';
@@ -11,10 +12,12 @@ import { SuperAdminModule } from './components/SuperAdminModule';
 import { RegionalPaymentSetupScreen } from './components/RegionalPaymentSetupScreen';
 import { TeamRolesManagementScreen } from './components/TeamRolesManagementScreen';
 import { MerchantBankAccountsScreen } from './components/MerchantBankAccountsScreen';
+import { BankReconciliationAgentScreen } from './components/BankReconciliationAgentScreen';
 import { SalesAndShiftHistoryModule } from './components/SalesAndShiftHistoryModule';
 import { LoyaltyCampaignsScreen } from './components/LoyaltyCampaignsScreen';
 import { AIAutopilotWatchtowerScreen } from './components/AIAutopilotWatchtowerScreen';
 import { BranchManagementHubScreen } from './components/BranchManagementHubScreen';
+import { SuppliersAndRestockScreen } from './components/SuppliersAndRestockScreen';
 import { HardwarePeripheralsHubScreen } from './components/HardwarePeripheralsHubScreen';
 import { PaySyncAICopilotModule } from './components/copilot/PaySyncAICopilotModule';
 import { MerchantOnboardingModal } from './components/MerchantOnboardingModal';
@@ -135,6 +138,9 @@ function AppContent() {
     (activeModule === 'landing' &&
       !currentRoute.startsWith('/app') &&
       !currentRoute.startsWith('/pos') &&
+      !currentRoute.startsWith('/workspace') &&
+      !currentRoute.startsWith('/inventory') &&
+      !currentRoute.startsWith('/finance') &&
       currentRoute !== '/dashboard')
   ) {
     return (
@@ -283,11 +289,13 @@ function AppContent() {
               activeModule === 'business_wizard') && <BranchManagementHubScreen />}
             {activeModule === 'shifts_hub' && <SalesAndShiftHistoryModule />}
             {activeModule === 'bank_accounts' && <MerchantBankAccountsScreen />}
+            {activeModule === 'bank_reconciliation' && <BankReconciliationAgentScreen />}
             {activeModule === 'campaigns_hub' && <LoyaltyCampaignsScreen />}
             {activeModule === 'ai_sentinel' && <AIAutopilotWatchtowerScreen />}
             {activeModule === 'hardware_hub' && <HardwarePeripheralsHubScreen />}
             {activeModule === 'storefront_settings' && <StorefrontSettingsScreen />}
             {activeModule === 'inventory' && <InventoryModule />}
+            {activeModule === 'suppliers_restock' && <SuppliersAndRestockScreen />}
             {activeModule === 'bookkeeping' && <BookkeepingModule />}
             {activeModule === 'owner' && <OwnerModule />}
             {activeModule === 'regional_setup' && <RegionalPaymentSetupScreen />}
@@ -331,7 +339,9 @@ function AppContent() {
 export default function App() {
   return (
     <PaySyncProvider>
-      <AppContent />
+      <I18nProvider>
+        <AppContent />
+      </I18nProvider>
     </PaySyncProvider>
   );
 }

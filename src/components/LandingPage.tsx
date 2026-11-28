@@ -35,7 +35,6 @@ import {
 import { SEOHead } from './SEOHead';
 import { MbiteOsLogo } from './MbiteOsLogo';
 import { PAYSYNCOS_FAQ_ITEMS } from '../utils/seoAndFaqSchema';
-import { formatNaira } from '../utils/reconciliation';
 
 type SimulatorTab = 'pos' | 'offline' | 'reconcile';
 
@@ -61,6 +60,7 @@ export const LandingPage: React.FC = () => {
     login,
     loginAsSalesAgent,
     publishedPlans,
+    formatAmount,
   } = usePaySync();
 
   const [previewVertical, setPreviewVertical] = useState<BusinessVerticalType>(
@@ -117,7 +117,7 @@ export const LandingPage: React.FC = () => {
 
   const handleSimCompleteSale = () => {
     if (simCart.length === 0) return;
-    setSimCheckoutToast(`Receipt #MBT-${Math.floor(1000 + Math.random() * 9000)} settled (${formatNaira(simTotal)})`);
+    setSimCheckoutToast(`Receipt #MBT-${Math.floor(1000 + Math.random() * 9000)} settled (${formatAmount(simTotal)})`);
     setSimCart([]);
   };
 
@@ -528,7 +528,7 @@ export const LandingPage: React.FC = () => {
                         </div>
                         <div className="flex items-center justify-between gap-1 pt-1">
                           <span className="font-mono text-xs font-bold text-[#09090B] tabular-nums">
-                            {formatNaira(prod.price)}
+                            {formatAmount(prod.price)}
                           </span>
                           <button
                             type="button"
@@ -549,7 +549,7 @@ export const LandingPage: React.FC = () => {
                         ACTIVE CART ({simCart.reduce((s, i) => s + i.qty, 0)} ITEMS)
                       </div>
                       <div className="font-mono text-base font-extrabold text-[#09090B] tabular-nums">
-                        {formatNaira(simTotal)}
+                        {formatAmount(simTotal)}
                       </div>
                     </div>
                     <button
@@ -615,7 +615,7 @@ export const LandingPage: React.FC = () => {
                         </div>
                         <div className="flex items-center gap-3">
                           <span className="font-mono font-bold text-[#09090B] tabular-nums">
-                            {formatNaira(tx.amount)}
+                            {formatAmount(tx.amount)}
                           </span>
                           <span
                             className={`font-mono text-[10px] font-bold uppercase ${
@@ -676,21 +676,21 @@ export const LandingPage: React.FC = () => {
                     <div className="rounded-2xl border border-[#E4E4E7] p-3 bg-white">
                       <div className="font-mono text-[10px] uppercase text-zinc-500">CASH DRAWER</div>
                       <div className="font-mono text-sm font-extrabold text-[#09090B] tabular-nums mt-1">
-                        ₦214,500
+                        {formatAmount(214500)}
                       </div>
                       <div className="font-mono text-[10px] text-[#10B981] mt-0.5">MATCHED</div>
                     </div>
                     <div className="rounded-2xl border border-[#E4E4E7] p-3 bg-white">
                       <div className="font-mono text-[10px] uppercase text-zinc-500">TRANSFERS</div>
                       <div className="font-mono text-sm font-extrabold text-[#2563EB] tabular-nums mt-1">
-                        ₦486,200
+                        {formatAmount(486200)}
                       </div>
                       <div className="font-mono text-[10px] text-[#10B981] mt-0.5">14 ALERTS OK</div>
                     </div>
                     <div className="rounded-2xl border border-[#E4E4E7] p-3 bg-white">
                       <div className="font-mono text-[10px] uppercase text-zinc-500">POS CARD</div>
                       <div className="font-mono text-sm font-extrabold text-[#09090B] tabular-nums mt-1">
-                        ₦168,000
+                        {formatAmount(168000)}
                       </div>
                       <div className="font-mono text-[10px] text-[#10B981] mt-0.5">BYOT SETTLED</div>
                     </div>
@@ -698,7 +698,7 @@ export const LandingPage: React.FC = () => {
 
                   <div className="rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] px-4 py-3 flex items-center justify-between text-xs">
                     <span className="font-mono text-[11px] font-semibold text-zinc-600">
-                      TOTAL SHIFT GROSS: <strong className="text-[#09090B]">₦868,700</strong>
+                      TOTAL SHIFT GROSS: <strong className="text-[#09090B]">{formatAmount(868700)}</strong>
                     </span>
                     <button
                       type="button"
@@ -1033,7 +1033,7 @@ export const LandingPage: React.FC = () => {
         <div className="max-w-6xl mx-auto space-y-10">
           <div className="space-y-3 max-w-2xl">
             <span className="inline-block font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-white border border-[#E4E4E7] text-zinc-600">
-              TRANSPARENT NAIRA PRICING • BYOT COMPATIBLE
+              TRANSPARENT GLOBAL PRICING • BYOT COMPATIBLE
             </span>
             <h2 className="text-2xl sm:text-4xl font-extrabold tracking-[-0.03em] text-[#09090B]">
               Bring your own POS terminal. Scale without hardware lock-in.
@@ -1054,7 +1054,7 @@ export const LandingPage: React.FC = () => {
                 </div>
                 <div>
                   <div className="font-mono text-3xl font-extrabold text-[#09090B] tabular-nums">
-                    {formatNaira(litePlan.monthlyPriceNgn)}
+                    {formatAmount(litePlan.monthlyPriceNgn)}
                     <span className="text-xs font-normal text-zinc-500">/mo</span>
                   </div>
                   <p className="text-xs text-zinc-600 mt-1.5">{litePlan.description}</p>
@@ -1090,7 +1090,7 @@ export const LandingPage: React.FC = () => {
                 </div>
                 <div>
                   <div className="font-mono text-3xl font-extrabold text-white tabular-nums">
-                    {formatNaira(proPlan.monthlyPriceNgn)}
+                    {formatAmount(proPlan.monthlyPriceNgn)}
                     <span className="text-xs font-normal text-zinc-400">/mo</span>
                   </div>
                   <p className="text-xs text-zinc-300 mt-1.5">{proPlan.description}</p>
@@ -1128,7 +1128,7 @@ export const LandingPage: React.FC = () => {
                 </div>
                 <div>
                   <div className="font-mono text-3xl font-extrabold text-[#09090B] tabular-nums">
-                    {formatNaira(enterprisePlan.monthlyPriceNgn)}
+                    {formatAmount(enterprisePlan.monthlyPriceNgn)}
                     <span className="text-xs font-normal text-zinc-500">/mo</span>
                   </div>
                   <p className="text-xs text-zinc-600 mt-1.5">{enterprisePlan.description}</p>

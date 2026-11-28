@@ -567,7 +567,7 @@ export const MbiteSuperAdminVaultTab: React.FC<MbiteSuperAdminVaultTabProps> = (
                       id: 'sandbox' as const,
                       title: 'Sandbox Simulator',
                       tag: 'DEV / QA',
-                      desc: 'Instant HMAC-SHA512 simulated NIBSS credits with zero live funds.',
+                      desc: 'Instant HMAC-SHA512 simulated bank transfer credits with zero live funds.',
                     },
                     {
                       id: 'paystack' as const,
@@ -579,7 +579,7 @@ export const MbiteSuperAdminVaultTab: React.FC<MbiteSuperAdminVaultTabProps> = (
                       id: 'monnify' as const,
                       title: 'Monnify Reserved Accounts',
                       tag: 'MONNIFY-SIGNATURE',
-                      desc: 'Moniepoint / Wema reserved NUBANs with live NIBSS reconciliation.',
+                      desc: 'Reserved bank virtual accounts with live instant bank reconciliation.',
                     },
                   ] as const
                 ).map((opt) => {

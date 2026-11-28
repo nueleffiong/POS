@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { usePaySync } from '../../context/PaySyncContext';
 import { ShieldAlert, X, KeyRound, CheckCircle, AlertTriangle } from 'lucide-react';
-import { formatNaira } from '../../utils/reconciliation';
 import { speakAlert } from '../../utils/speech';
 
 export const SupervisorPinModal: React.FC = () => {
@@ -12,6 +11,7 @@ export const SupervisorPinModal: React.FC = () => {
     logSecurityAction,
     currentUser,
     activeBranch,
+    formatAmount,
   } = usePaySync();
 
   const [pin, setPin] = useState('');
@@ -103,7 +103,7 @@ export const SupervisorPinModal: React.FC = () => {
               <div className="pt-1 text-xs font-semibold text-[#09090B]">
                 Impact Value:{' '}
                 <span className="font-mono tabular-nums font-bold text-[#E11D48]">
-                  {formatNaira(supervisorModalState.amount)}
+                  {formatAmount(supervisorModalState.amount)}
                 </span>
               </div>
             )}

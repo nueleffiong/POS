@@ -15,7 +15,6 @@ import {
   ShieldCheck,
   CheckCheck,
 } from 'lucide-react';
-import { formatNaira } from '../../utils/reconciliation';
 
 interface ChatMessage {
   id: string;
@@ -35,6 +34,7 @@ export const WhatsAppCFOChat: React.FC<{ isEmbeddedDrawer?: boolean }> = ({ isEm
     unclaimedTransfersCount,
     currentTenant,
     currentUser,
+    formatAmount,
   } = usePaySync();
 
   const [inputQuery, setInputQuery] = useState('');
@@ -79,16 +79,16 @@ export const WhatsAppCFOChat: React.FC<{ isEmbeddedDrawer?: boolean }> = ({ isEm
     {
       id: 'msg-3',
       sender: 'copilot',
-      text: `Today across ${cfoContext.activeBranchName}, you recorded ${formatNaira(
+      text: `Today across ${cfoContext.activeBranchName}, you recorded ${formatAmount(
         cfoContext.grossSales
-      )} gross sales. After deducting COGS (${formatNaira(cfoContext.cogs)}) and Moniepoint/OPay gateway fees (${formatNaira(
+      )} gross sales. After deducting COGS (${formatAmount(cfoContext.cogs)}) and payment gateway fees (${formatAmount(
         cfoContext.posFees
-      )}), your true net profit today is **${formatNaira(cfoContext.netProfit)}**.`,
+      )}), your true net profit today is **${formatAmount(cfoContext.netProfit)}**.`,
       timestamp: '10:01 AM',
       highlightMetrics: [
-        { label: 'Gross Sales', value: formatNaira(cfoContext.grossSales) },
-        { label: 'POS Fees', value: `-${formatNaira(cfoContext.posFees)}` },
-        { label: 'Clean Profit', value: formatNaira(cfoContext.netProfit) },
+        { label: 'Gross Sales', value: formatAmount(cfoContext.grossSales) },
+        { label: 'POS Fees', value: `-${formatAmount(cfoContext.posFees)}` },
+        { label: 'Clean Profit', value: formatAmount(cfoContext.netProfit) },
       ],
     },
   ];

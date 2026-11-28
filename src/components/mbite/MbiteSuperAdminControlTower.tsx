@@ -1312,7 +1312,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-bold text-zinc-700 mb-1">
-                          Monthly Price (NGN ₦)
+                          Monthly Price (Base Currency)
                         </label>
                         <input
                           type="number"
@@ -1331,7 +1331,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                       </div>
                       <div>
                         <label className="block text-[11px] font-bold text-zinc-700 mb-1">
-                          Annual Price (NGN ₦)
+                          Annual Price (Base Currency)
                         </label>
                         <input
                           type="number"

@@ -7,6 +7,7 @@ import {
 } from '../utils/liteTierAndStorefrontLogic';
 import { ProductImageUpload } from './ProductImageUpload';
 import { getProductDisplayImageUrl } from '../utils/imageStorage';
+import { getCurrencySymbol } from '../utils/formatMoney';
 import {
   Store,
   Globe,
@@ -42,9 +43,12 @@ export const StorefrontSettingsScreen: React.FC = () => {
     subscription,
     navigateTo,
     formatAmount,
+    activeCurrencyCode,
     registeredBankAccounts,
     updateBranch,
   } = usePaySync();
+
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   // Store status: Live / Online vs Paused
   const [storeStatus, setStoreStatus] = useState<'live' | 'paused'>(
@@ -176,7 +180,7 @@ export const StorefrontSettingsScreen: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="px-2.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-[10px] font-bold uppercase flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              NATIVE ECOSYSTEM MODULE • INCLUDED IN LITE (₦6,500/MO) &amp; PRO
+              NATIVE ECOSYSTEM MODULE • INCLUDED IN LITE &amp; PRO PLANS
             </span>
             <span className="font-mono text-[11px] text-slate-500">
               • Direct WhatsApp Selling Engine
@@ -556,7 +560,7 @@ export const StorefrontSettingsScreen: React.FC = () => {
               </div>
               <div>
                 <label className="block text-slate-600 text-[11px] font-medium mb-1">
-                  Selling Price (₦)
+                  Selling Price ({currencySymbol})
                 </label>
                 <input
                   type="number"

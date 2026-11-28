@@ -19,7 +19,7 @@ import {
   parseWorkbookBufferToSkus,
   triggerExcelTemplateDownload,
 } from '../utils/mbiteUpgradesLogic';
-import { formatNaira } from '../utils/reconciliation';
+import { usePaySync } from '../context/PaySyncContext';
 
 interface BulkCSVImportModalProps {
   isOpen: boolean;
@@ -92,6 +92,7 @@ export const BulkCSVImportModal: React.FC<BulkCSVImportModalProps> = ({
   activeBranchId,
   existingProducts,
 }) => {
+  const { formatAmount } = usePaySync();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string>(
     'MbiteOS_Sample_Preview.xlsx'
@@ -148,12 +149,19 @@ export const BulkCSVImportModal: React.FC<BulkCSVImportModalProps> = ({
     costPrice: row.costPrice,
     sellingPrice: row.posPrice,
     price: row.posPrice,
+    wholesalePrice: row.wholesalePrice,
     storefrontPrice: row.storefrontPrice,
     vatCategory: row.vatCategory,
     syncToStorefront: row.syncToStorefront,
     stock: row.stockQty,
     reorderLevel: Math.max(2, Math.floor(row.stockQty * 0.2)),
-    unit: 'Unit',
+    unit: row.baseUnitLabel || 'Unit',
+    baseUnitLabel: row.baseUnitLabel || 'Unit',
+    allowDecimalQty: row.allowDecimalQty,
+    bulkUnitLabel: row.bulkUnitLabel,
+    unitsPerBulk: row.unitsPerBulk,
+    bulkPrice: row.bulkPrice,
+    warrantyMonths: row.warrantyMonths,
     expiryDate: '2028-12-31',
     requiresSerialTracking: row.requiresSerialTracking,
     deviceUnits: row.deviceUnits.length > 0 ? row.deviceUnits : undefined,
@@ -381,16 +389,16 @@ export const BulkCSVImportModal: React.FC<BulkCSVImportModalProps> = ({
                     <td className="py-2.5 px-3 text-zinc-600">{row.category}</td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       <div className="font-bold text-[#09090B]">
-                        {row.posPrice > 0 ? formatNaira(row.posPrice) : '—'}
+                        {row.posPrice > 0 ? formatAmount(row.posPrice) : '—'}
                       </div>
                       {row.storefrontPrice && (
                         <div className="text-[10px] text-[#2563EB]">
-                          Web: {formatNaira(row.storefrontPrice)}
+                          Web: {formatAmount(row.storefrontPrice)}
                         </div>
                       )}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono text-zinc-600 tabular-nums">
-                      {formatNaira(row.costPrice)}
+                      {formatAmount(row.costPrice)}
                     </td>
                     <td className="py-2.5 px-3 text-center font-mono font-bold text-[#09090B] tabular-nums">
                       {row.stockQty}

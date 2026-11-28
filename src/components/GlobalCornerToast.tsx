@@ -105,17 +105,17 @@ export const GlobalCornerToast: React.FC = () => {
       aria-live="polite"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
-      className="fixed top-16 right-4 z-50 max-w-sm sm:max-w-md w-full sm:w-auto pointer-events-auto transition-all transform ease-out duration-200"
+      className="fixed bottom-5 right-5 z-50 max-w-sm sm:max-w-md w-full sm:w-auto pointer-events-auto transition-all transform ease-out duration-200"
     >
-      <div className="bg-slate-900/95 backdrop-blur-md text-white border border-slate-700/80 shadow-2xl rounded-xl p-3 sm:p-3.5 flex items-start gap-3 relative overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+      <div className="bg-[#09090B]/95 backdrop-blur-md text-white border border-zinc-700/80 shadow-2xl rounded-xl p-3 sm:p-3.5 flex items-start gap-3 relative overflow-hidden">
         {/* Status Indicator Icon */}
         <div className="mt-0.5 shrink-0">
           {isErrorOrDenied ? (
-            <div className="w-5 h-5 rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center">
+            <div className="w-5 h-5 rounded-full bg-[#E11D48]/20 text-[#E11D48] border border-[#E11D48]/30 flex items-center justify-center">
               <ShieldAlert className="w-3.5 h-3.5" />
             </div>
           ) : isWarning ? (
-            <div className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center">
+            <div className="w-5 h-5 rounded-full bg-[#E11D48]/20 text-[#E11D48] border border-[#E11D48]/30 flex items-center justify-center">
               <AlertTriangle className="w-3.5 h-3.5" />
             </div>
           ) : isSuccess ? (
@@ -153,13 +153,11 @@ export const GlobalCornerToast: React.FC = () => {
         <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-slate-800">
           <div
             className={`h-full transition-all duration-75 ${
-              isErrorOrDenied
-                ? 'bg-rose-500'
-                : isWarning
-                ? 'bg-amber-400'
+              isErrorOrDenied || isWarning
+                ? 'bg-[#E11D48]'
                 : isSuccess
-                ? 'bg-emerald-400'
-                : 'bg-blue-400'
+                ? 'bg-[#10B981]'
+                : 'bg-[#2563EB]'
             }`}
             style={{ width: `${progress}%` }}
           />

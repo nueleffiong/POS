@@ -2,7 +2,13 @@ import React, { useState } from 'react';
 import { X, Truck, Plus, Trash2, CheckCircle2, Smartphone } from 'lucide-react';
 import { Product, PurchaseOrderGRN, Supplier } from '../types/paysync';
 import { normalizeManualGrnLines, shouldSuggestSerialTracking } from '../utils/mbiteUpgradesLogic';
-import { formatNaira } from '../utils/reconciliation';
+import {
+  convertGrnReceivedToBaseUnits,
+  getEffectiveBaseUnitLabel,
+  getEffectiveBulkConfig,
+} from '../utils/wholesaleDistributionLogic';
+import { usePaySync } from '../context/PaySyncContext';
+import { getCurrencySymbol } from '../utils/formatMoney';
 
 interface ManualGrnModalProps {
   isOpen: boolean;
@@ -19,6 +25,10 @@ interface GrnDraftLine {
   productName: string;
   category: string;
   quantityReceived: number;
+  receiveUnitMode: 'base' | 'bulk';
+  unitsPerBulk: number;
+  baseUnitLabel: string;
+  bulkUnitLabel: string;
   costPerUnit: number;
   sellingPrice: number;
   imeiSerialsText: string;
@@ -31,6 +41,10 @@ const createEmptyLine = (seed: number): GrnDraftLine => ({
   productName: '',
   category: 'General Retail',
   quantityReceived: 1,
+  receiveUnitMode: 'base',
+  unitsPerBulk: 12,
+  baseUnitLabel: 'Unit',
+  bulkUnitLabel: 'Crate',
   costPerUnit: 0,
   sellingPrice: 0,
   imeiSerialsText: '',
@@ -43,6 +57,8 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
   products,
   onSubmitGrn,
 }) => {
+  const { formatAmount, activeCurrencyCode } = usePaySync();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
   const [supplierName, setSupplierName] = useState(suppliers[0]?.name || '');
   const [invoiceNumber, setInvoiceNumber] = useState(
     `INV-GRN-${Math.floor(1000 + Math.random() * 9000)}`
@@ -53,27 +69,41 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
   const [paymentStatus, setPaymentStatus] = useState<'paid' | 'partial' | 'unpaid'>('paid');
   const [amountPaid, setAmountPaid] = useState<string>('');
   const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState<GrnDraftLine[]>(() => [
-    products[0]
-      ? {
-          id: 'line-1',
-          productId: products[0].id,
-          sku: products[0].sku,
-          productName: products[0].name,
-          category: products[0].category,
-          quantityReceived: 10,
-          costPerUnit: products[0].costPrice,
-          sellingPrice: products[0].price,
-          imeiSerialsText: '',
-        }
-      : createEmptyLine(1),
-  ]);
+  const [lines, setLines] = useState<GrnDraftLine[]>(() => {
+    const p0 = products[0];
+    if (!p0) return [createEmptyLine(1)];
+    const bulkCfg = getEffectiveBulkConfig(p0);
+    return [
+      {
+        id: 'line-1',
+        productId: p0.id,
+        sku: p0.sku,
+        productName: p0.name,
+        category: p0.category,
+        quantityReceived: 10,
+        receiveUnitMode: 'base',
+        unitsPerBulk: bulkCfg?.unitsPerBulk || p0.unitsPerBulk || 12,
+        baseUnitLabel: getEffectiveBaseUnitLabel(p0),
+        bulkUnitLabel: bulkCfg?.bulkUnitLabel || p0.bulkUnitLabel || 'Crate',
+        costPerUnit: p0.costPrice,
+        sellingPrice: p0.price,
+        imeiSerialsText: '',
+      },
+    ];
+  });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
+  const getLineBaseQty = (line: GrnDraftLine): number =>
+    convertGrnReceivedToBaseUnits(
+      line.quantityReceived,
+      line.receiveUnitMode,
+      line.unitsPerBulk
+    );
+
   const totalCost = lines.reduce(
-    (sum, line) => sum + Math.max(0, line.quantityReceived) * Math.max(0, line.costPerUnit),
+    (sum, line) => sum + getLineBaseQty(line) * Math.max(0, line.costPerUnit),
     0
   );
 
@@ -90,6 +120,7 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
         p.sku.toLowerCase() === selectedValue.trim().toLowerCase()
     );
     if (matched) {
+      const bulkCfg = getEffectiveBulkConfig(matched);
       updateLine(lineId, {
         productId: matched.id,
         sku: matched.sku,
@@ -97,6 +128,10 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
         category: matched.category,
         costPerUnit: matched.costPrice,
         sellingPrice: matched.price,
+        baseUnitLabel: getEffectiveBaseUnitLabel(matched),
+        bulkUnitLabel: bulkCfg?.bulkUnitLabel || matched.bulkUnitLabel || 'Crate',
+        unitsPerBulk: bulkCfg?.unitsPerBulk || matched.unitsPerBulk || 12,
+        receiveUnitMode: 'base',
       });
     } else {
       updateLine(lineId, {
@@ -129,7 +164,7 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
         sku: l.sku,
         productName: l.productName,
         category: l.category,
-        quantityReceived: l.quantityReceived,
+        quantityReceived: getLineBaseQty(l),
         costPerUnit: l.costPerUnit,
         sellingPrice: l.sellingPrice,
         imeiSerialsText: l.imeiSerialsText,
@@ -407,10 +442,42 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                       <div>
                         <label className="block font-semibold text-zinc-700 mb-1">
-                          Quantity Received *
+                          Receive In
+                        </label>
+                        <div className="flex p-0.5 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7]">
+                          <button
+                            type="button"
+                            onClick={() => updateLine(line.id, { receiveUnitMode: 'base' })}
+                            className={`flex-1 py-1.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                              line.receiveUnitMode === 'base'
+                                ? 'bg-[#09090B] text-white'
+                                : 'text-zinc-600 hover:text-[#09090B]'
+                            }`}
+                          >
+                            {line.baseUnitLabel}s
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateLine(line.id, { receiveUnitMode: 'bulk' })}
+                            className={`flex-1 py-1.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                              line.receiveUnitMode === 'bulk'
+                                ? 'bg-[#2563EB] text-white'
+                                : 'text-zinc-600 hover:text-[#09090B]'
+                            }`}
+                          >
+                            {line.bulkUnitLabel} ({line.unitsPerBulk})
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-zinc-700 mb-1">
+                          {line.receiveUnitMode === 'bulk'
+                            ? `${line.bulkUnitLabel}s Received *`
+                            : `${line.baseUnitLabel}s Received *`}
                         </label>
                         <input
                           type="number"
@@ -424,15 +491,21 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
                           }
                           className="w-full px-2.5 py-2 bg-[#F7F7F5] border border-[#E4E4E7] rounded-lg font-mono text-xs tabular-nums text-[#09090B]"
                         />
+                        {line.receiveUnitMode === 'bulk' && (
+                          <span className="text-[10px] font-mono font-bold text-[#2563EB] block mt-0.5">
+                            = {getLineBaseQty(line)} {line.baseUnitLabel}s added to stock
+                          </span>
+                        )}
                       </div>
 
                       <div>
                         <label className="block font-semibold text-zinc-700 mb-1">
-                          Unit Cost Price (₦) *
+                          Unit Cost Price ({currencySymbol} / {line.baseUnitLabel}) *
                         </label>
                         <input
                           type="number"
                           min="0"
+                          step="any"
                           required
                           value={line.costPerUnit}
                           onChange={(e) =>
@@ -446,7 +519,7 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
 
                       <div>
                         <label className="block font-semibold text-zinc-700 mb-1">
-                          POS Selling Price (₦)
+                          POS Selling Price ({currencySymbol})
                         </label>
                         <input
                           type="number"
@@ -494,7 +567,7 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
                 TOTAL GRN INVOICE COST
               </span>
               <span className="font-mono text-base font-extrabold text-[#09090B] tabular-nums">
-                {formatNaira(totalCost)}
+                {formatAmount(totalCost)}
               </span>
             </div>
 
@@ -513,7 +586,7 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
               </div>
               <div>
                 <label className="block font-semibold text-zinc-700 mb-1">
-                  Amount Paid (₦)
+                  Amount Paid ({currencySymbol})
                 </label>
                 <input
                   type="number"

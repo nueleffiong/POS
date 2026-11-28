@@ -262,7 +262,7 @@ export const MbiteSuperAdminPayoutsTab: React.FC<MbiteSuperAdminPayoutsTabProps>
                       htmlFor={`min-wdr-${id}`}
                       className="block text-[11px] font-bold text-zinc-600"
                     >
-                      Min Limit (₦)
+                      Min Limit
                     </label>
                     <input
                       id={`min-wdr-${id}`}
@@ -285,7 +285,7 @@ export const MbiteSuperAdminPayoutsTab: React.FC<MbiteSuperAdminPayoutsTabProps>
                       htmlFor={`fee-val-${id}`}
                       className="block text-[11px] font-bold text-zinc-600"
                     >
-                      Fee ({rail.feeType === 'percent' ? '%' : '₦ Flat'})
+                      Fee ({rail.feeType === 'percent' ? '%' : 'Flat Amount'})
                     </label>
                     <input
                       id={`fee-val-${id}`}
@@ -319,7 +319,7 @@ export const MbiteSuperAdminPayoutsTab: React.FC<MbiteSuperAdminPayoutsTabProps>
                     }
                     className="px-2 py-0.5 rounded border border-[#E4E4E7] bg-white font-mono text-[10px] text-zinc-700"
                   >
-                    <option value="flat">Flat ₦</option>
+                    <option value="flat">Flat Fee</option>
                     <option value="percent">% Rate</option>
                   </select>
                 </div>

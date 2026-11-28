@@ -7,6 +7,7 @@ import {
   validatePinFormat,
   calculateShiftDiscrepancy,
 } from '../utils/rbacLogic';
+import { getCurrencySymbol } from '../utils/formatMoney';
 import {
   Shield,
   ShieldAlert,
@@ -50,7 +51,11 @@ export const TeamRolesManagementScreen: React.FC = () => {
     startCashierShift,
     endCashierShift,
     logSecurityAction,
+    formatAmount,
+    activeCurrencyCode,
   } = usePaySync();
+
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   // Branch filter state
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<string>('all');
@@ -375,17 +380,17 @@ export const TeamRolesManagementScreen: React.FC = () => {
                         <div className="text-[10px] text-slate-400">({durationHours} hrs active)</div>
                       </td>
                       <td className="py-3.5 px-4 text-slate-900 font-semibold">
-                        ₦{shift.startingFloat.toLocaleString()}
+                        {formatAmount(shift.startingFloat)}
                       </td>
                       <td className="py-3.5 px-4 text-emerald-600 font-semibold">
-                        +₦{shift.totalCashSales.toLocaleString()}
+                        +{formatAmount(shift.totalCashSales)}
                       </td>
                       <td className="py-3.5 px-4 text-slate-600 text-xs">
-                        <div>Transfers: ₦{shift.totalTransferSales.toLocaleString()}</div>
-                        <div>POS Cards: ₦{shift.totalPosSales.toLocaleString()}</div>
+                        <div>Transfers: {formatAmount(shift.totalTransferSales)}</div>
+                        <div>POS Cards: {formatAmount(shift.totalPosSales)}</div>
                       </td>
                       <td className="py-3.5 px-4 font-bold text-slate-900 text-base">
-                        ₦{expectedCash.toLocaleString()}
+                        {formatAmount(expectedCash)}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <button
@@ -1022,21 +1027,21 @@ export const TeamRolesManagementScreen: React.FC = () => {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Starting Drawer Float:</span>
-                      <strong className="text-slate-900">₦{session.startingFloat.toLocaleString()}</strong>
+                      <strong className="text-slate-900">{formatAmount(session.startingFloat)}</strong>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Total Shift Cash Sales:</span>
-                      <strong className="text-emerald-600">+₦{session.totalCashSales.toLocaleString()}</strong>
+                      <strong className="text-emerald-600">+{formatAmount(session.totalCashSales)}</strong>
                     </div>
                     <div className="flex justify-between border-t border-slate-200 pt-1.5 text-sm font-bold">
                       <span className="text-slate-800">Expected Physical Cash:</span>
-                      <span className="text-slate-900">₦{expectedCash.toLocaleString()}</span>
+                      <span className="text-slate-900">{formatAmount(expectedCash)}</span>
                     </div>
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Counted Physical Cash in Drawer (₦) *
+                      Counted Physical Cash in Drawer ({currencySymbol}) *
                     </label>
                     <input
                       type="number"

@@ -1,225 +1,285 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
 import {
-  SetupCountryCode,
-  REGIONAL_SETUP_COUNTRIES,
-  DEFAULT_NIGERIA_SETUP,
-  DEFAULT_KENYA_SETUP,
-  DEFAULT_GHANA_SETUP,
-  NigeriaSetupFormState,
-  KenyaSetupFormState,
-  GhanaSetupFormState,
-  NigeriaGatewayOption,
-  KenyaProviderOption,
-  GhanaProviderOption,
-  buildRegionalHandshakeResult,
-  HandshakeSimulationResult,
-} from '../utils/regionalSetupLogic';
+  GLOBAL_PAYMENT_RAIL_PROVIDERS,
+  GlobalPaymentRailProvider,
+  PaymentRailGroupId,
+} from '../data/globalLocaleRegistry';
 import { validateNewTerminalBinding } from '../utils/paymentRailsLogic';
 import { speakAlert } from '../utils/speech';
 import {
-  Globe,
-  ShieldCheck,
+  ArrowLeft,
   CheckCircle2,
+  Cpu,
+  CreditCard,
   Eye,
   EyeOff,
-  Cpu,
-  Plus,
-  Trash2,
-  Radio,
-  RefreshCw,
-  Lock,
-  Save,
-  ArrowLeft,
-  Building2,
-  Smartphone,
+  Globe,
   KeyRound,
-  AlertTriangle,
-  X,
-  Check,
+  Lock,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
   Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
+
+interface RailConnectionState {
+  enabled: boolean;
+  merchantId: string;
+  apiKey: string;
+  webhookSecret: string;
+  status: 'idle' | 'testing' | 'connected' | 'error';
+  lastVerifiedAt?: number;
+  latencyMs?: number;
+}
+
+const REGION_GROUP_META: {
+  id: PaymentRailGroupId;
+  title: string;
+  subtitle: string;
+}[] = [
+  {
+    id: 'global',
+    title: 'Global Payment Rails',
+    subtitle: 'Stripe, Adyen, Square, and PayPal / Zettle for cards, tap-to-pay, and digital wallets worldwide.',
+  },
+  {
+    id: 'africa',
+    title: 'Africa Payment Rails',
+    subtitle: 'Paystack, Monnify, Flutterwave, and Safaricom M-Pesa for instant bank transfers and mobile money.',
+  },
+  {
+    id: 'mena',
+    title: 'Middle East & North Africa (MENA)',
+    subtitle: 'Telr, Tap Payments, and Moyasar for Mada, Apple Pay, KNET, and GCC settlement.',
+  },
+  {
+    id: 'asia_latam',
+    title: 'Asia-Pacific & Latin America',
+    subtitle: 'Razorpay for India UPI / cards and Mercado Pago for LATAM Pix, PSE, and installments.',
+  },
+];
+
+const INITIAL_CONNECTED_IDS = new Set(['stripe', 'monnify', 'paystack']);
 
 export const RegionalPaymentSetupScreen: React.FC = () => {
   const {
-    selectedCountry,
-    setCountryProfile,
+    activeGlobalCountry,
+    activeCurrencyCode,
+    activeBusiness,
+    activeBranch,
     gatewaySettings,
     updateGatewaySettings,
     verifyWebhookConnection,
     terminals,
     bindTerminal,
     removeTerminal,
-    updatePaymentAdapterSettings,
     togglePaymentAdapter,
+    updatePaymentAdapterSettings,
     navigateTo,
-    activeBranch,
   } = usePaySync();
 
-  // Active wizard country (defaults to current selectedCountry if NG/KE/GH, else NG)
-  const [wizardCountry, setWizardCountry] = useState<SetupCountryCode>(() =>
-    selectedCountry === 'KE' || selectedCountry === 'GH' ? selectedCountry : 'NG'
-  );
+  const [regionFilter, setRegionFilter] = useState<'all' | PaymentRailGroupId>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showSecrets, setShowSecrets] = useState(false);
 
-  // Country-specific Form States
-  const [ngForm, setNgForm] = useState<NigeriaSetupFormState>(() => ({
-    ...DEFAULT_NIGERIA_SETUP,
-    businessLegalName: gatewaySettings.businessLegalName || DEFAULT_NIGERIA_SETUP.businessLegalName,
-    rcNumber: gatewaySettings.rcNumber || DEFAULT_NIGERIA_SETUP.rcNumber,
-    contractCodeOrMerchantId:
-      gatewaySettings.monnifyContractCode || DEFAULT_NIGERIA_SETUP.contractCodeOrMerchantId,
-  }));
+  const [railStates, setRailStates] = useState<Record<string, RailConnectionState>>(() => {
+    const map: Record<string, RailConnectionState> = {};
+    for (const provider of GLOBAL_PAYMENT_RAIL_PROVIDERS) {
+      const preConnected = INITIAL_CONNECTED_IDS.has(provider.id);
+      map[provider.id] = {
+        enabled: preConnected,
+        merchantId:
+          provider.id === 'monnify'
+            ? gatewaySettings.monnifyContractCode || 'ACCT-8840129'
+            : preConnected
+            ? `${provider.id.toUpperCase()}-LIVE-9021`
+            : '',
+        apiKey: preConnected ? `pk_live_${provider.id}_94a8b20c7f` : '',
+        webhookSecret: preConnected ? `whsec_${provider.id}_verified` : '',
+        status: preConnected ? 'connected' : 'idle',
+        lastVerifiedAt: preConnected ? Date.now() - 3600_000 : undefined,
+        latencyMs: preConnected ? 148 : undefined,
+      };
+    }
+    return map;
+  });
 
-  const [keForm, setKeForm] = useState<KenyaSetupFormState>(DEFAULT_KENYA_SETUP);
-  const [ghForm, setGhForm] = useState<GhanaSetupFormState>(DEFAULT_GHANA_SETUP);
+  const [configuringId, setConfiguringId] = useState<string | null>(null);
+  const [savedToast, setSavedToast] = useState<string | null>(null);
 
-  // Visibility toggles for sensitive API keys
-  const [showSecrets, setShowSecrets] = useState<boolean>(false);
-
-  // Handshake verification & save states
-  const [isTestingConnection, setIsTestingConnection] = useState<boolean>(false);
-  const [handshakeResult, setHandshakeResult] = useState<HandshakeSimulationResult | null>(null);
-  const [configLockedSaved, setConfigLockedSaved] = useState<boolean>(false);
-
-  // Nigeria Physical POS Terminal Modal State
-  const [terminalModalOpen, setTerminalModalOpen] = useState<boolean>(false);
-  const [newTerminalProvider, setNewTerminalProvider] = useState<'Moniepoint' | 'OPay' | 'Squad GTCO'>(
-    'Moniepoint'
-  );
-  const [newTerminalSn, setNewTerminalSn] = useState<string>('MP-8839201');
-  const [newTerminalCounter, setNewTerminalCounter] = useState<string>(
-    'Checkout Counter 1 (Front Till)'
-  );
+  // Physical POS Terminal Modal State
+  const [terminalModalOpen, setTerminalModalOpen] = useState(false);
+  const [newTerminalProvider, setNewTerminalProvider] = useState<string>('Stripe Terminal');
+  const [newTerminalSn, setNewTerminalSn] = useState('POS-TERM-88392');
+  const [newTerminalCounter, setNewTerminalCounter] = useState('Checkout Counter 1 (Front Till)');
   const [terminalModalError, setTerminalModalError] = useState<string | null>(null);
   const [testingTermId, setTestingTermId] = useState<string | null>(null);
 
-  const handleSelectCountryCard = (code: SetupCountryCode) => {
-    setWizardCountry(code);
-    setHandshakeResult(null);
-    setConfigLockedSaved(false);
+  const configuringProvider = useMemo(
+    () => GLOBAL_PAYMENT_RAIL_PROVIDERS.find((p) => p.id === configuringId) || null,
+    [configuringId]
+  );
+
+  const isRecommendedForActiveCountry = (provider: GlobalPaymentRailProvider): boolean => {
+    if (provider.recommendedCountries?.includes(activeGlobalCountry.iso2)) return true;
+    return provider.recommendedForRegions.includes(activeGlobalCountry.region);
   };
 
-  // Run automated simulation handshake for the active region
-  const handleTestAndVerifyConnection = () => {
-    setIsTestingConnection(true);
-    setHandshakeResult(null);
-    setConfigLockedSaved(false);
+  const filteredGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return REGION_GROUP_META.filter(
+      (g) => regionFilter === 'all' || g.id === regionFilter
+    )
+      .map((group) => {
+        const providers = GLOBAL_PAYMENT_RAIL_PROVIDERS.filter((p) => {
+          if (p.group !== group.id) return false;
+          if (!q) return true;
+          return (
+            p.name.toLowerCase().includes(q) ||
+            p.regionCoverage.toLowerCase().includes(q) ||
+            p.supportedMethods.some((m) => m.toLowerCase().includes(q)) ||
+            p.groupLabel.toLowerCase().includes(q)
+          );
+        });
+        return { ...group, providers };
+      })
+      .filter((g) => g.providers.length > 0);
+  }, [regionFilter, searchQuery]);
 
-    setTimeout(() => {
-      const result = buildRegionalHandshakeResult(wizardCountry, ngForm, keForm, ghForm);
-      setIsTestingConnection(false);
-      setHandshakeResult(result);
+  const activeRailsCount = useMemo(
+    () => Object.values(railStates).filter((s) => s.enabled).length,
+    [railStates]
+  );
 
-      if (result.success) {
-        speakAlert(
-          wizardCountry === 'NG'
-            ? 'Monnify and Nigerian POS gateway connection verified.'
-            : wizardCountry === 'KE'
-            ? 'Safaricom M-Pesa Daraja sandbox connection verified.'
-            : 'Ghana Mobile Money gateway connection verified.'
-        );
-      }
-    }, 550);
-  };
+  const handleToggleRail = (provider: GlobalPaymentRailProvider) => {
+    setRailStates((prev) => {
+      const current = prev[provider.id];
+      const nextEnabled = !current.enabled;
+      return {
+        ...prev,
+        [provider.id]: {
+          ...current,
+          enabled: nextEnabled,
+          merchantId:
+            nextEnabled && !current.merchantId
+              ? `${provider.id.toUpperCase()}-MERCH-4410`
+              : current.merchantId,
+          apiKey:
+            nextEnabled && !current.apiKey
+              ? `pk_live_${provider.id}_71e4c92a`
+              : current.apiKey,
+          status: nextEnabled ? 'connected' : 'idle',
+        },
+      };
+    });
 
-  // Lock settings & update active payment adapters in PaySyncProvider
-  const handleSaveConfiguration = (e: React.FormEvent) => {
-    e.preventDefault();
-    const check = buildRegionalHandshakeResult(wizardCountry, ngForm, keForm, ghForm);
-    if (!check.success) {
-      setHandshakeResult(check);
-      return;
+    if (provider.id === 'mpesa') {
+      togglePaymentAdapter('mpesa_stk', !railStates[provider.id]?.enabled);
+    } else if (provider.id === 'stripe' || provider.id === 'adyen' || provider.id === 'square') {
+      togglePaymentAdapter('stripe_card', true);
+    } else if (provider.id === 'monnify') {
+      togglePaymentAdapter('moniepoint_pos', !railStates[provider.id]?.enabled);
     }
 
-    // 1. Update global Country Profile in PaySyncProvider
-    setCountryProfile(wizardCountry);
+    setSavedToast(`${provider.name} ${railStates[provider.id]?.enabled ? 'disabled' : 'enabled'} for ${activeBusiness.name}.`);
+  };
 
-    // 2. Sync region-specific credentials & active adapters
-    if (wizardCountry === 'NG') {
+  const handleTestRailConnection = (provider: GlobalPaymentRailProvider) => {
+    setRailStates((prev) => ({
+      ...prev,
+      [provider.id]: { ...prev[provider.id], status: 'testing' },
+    }));
+
+    setTimeout(() => {
+      const latency = 95 + Math.floor(Math.random() * 140);
+      setRailStates((prev) => ({
+        ...prev,
+        [provider.id]: {
+          ...prev[provider.id],
+          enabled: true,
+          status: 'connected',
+          lastVerifiedAt: Date.now(),
+          latencyMs: latency,
+        },
+      }));
+      verifyWebhookConnection();
+      setSavedToast(`${provider.name} live handshake verified (${latency}ms).`);
+      speakAlert(`${provider.name} payment rail verified.`);
+    }, 450);
+  };
+
+  const handleSaveProviderConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!configuringProvider) return;
+    const state = railStates[configuringProvider.id];
+
+    if (configuringProvider.id === 'monnify') {
       updateGatewaySettings({
-        primaryPartner:
-          ngForm.primaryGateway === 'monnify_moniepoint'
-            ? 'moniepoint_monnify'
-            : ngForm.primaryGateway,
-        businessLegalName: ngForm.businessLegalName,
-        rcNumber: ngForm.rcNumber,
-        monnifyContractCode:
-          ngForm.primaryGateway === 'monnify_moniepoint'
-            ? ngForm.contractCodeOrMerchantId
-            : gatewaySettings.monnifyContractCode,
-        opayMerchantId:
-          ngForm.primaryGateway === 'opay_business'
-            ? ngForm.contractCodeOrMerchantId
-            : gatewaySettings.opayMerchantId,
-        squadMerchantId:
-          ngForm.primaryGateway === 'squad_gtco'
-            ? ngForm.contractCodeOrMerchantId
-            : gatewaySettings.squadMerchantId,
-        webhookSecretKey: ngForm.secretKey,
+        monnifyContractCode: state.merchantId,
+        webhookSecretKey: state.webhookSecret,
         isWebhookVerified: true,
         lastVerifiedAt: Date.now(),
       });
-      verifyWebhookConnection();
-      togglePaymentAdapter('moniepoint_pos', true);
-      togglePaymentAdapter('opay_pos', true);
-      togglePaymentAdapter('squad_pos', true);
-      togglePaymentAdapter('nibss_transfer', true);
-    } else if (wizardCountry === 'KE') {
+    } else if (configuringProvider.id === 'mpesa') {
       updatePaymentAdapterSettings('mpesa_stk', {
-        isEnabled: true,
-        merchantIdOrAccount: keForm.tillOrPaybillNumber,
-        apiKeyOrSecret: keForm.consumerKey,
-        passkeyOrPin: keForm.consumerSecret,
+        isEnabled: state.enabled,
+        merchantIdOrAccount: state.merchantId,
+        apiKeyOrSecret: state.apiKey,
         testStatus: 'connected',
         lastTestedAt: Date.now(),
       });
-      togglePaymentAdapter('mpesa_stk', true);
-      togglePaymentAdapter('airtel_money', true);
-      togglePaymentAdapter('pesalink', true);
-    } else if (wizardCountry === 'GH') {
-      const targetAdapter = ghForm.provider === 'telecel_cash' ? 'telecel_cash' : 'mtn_momo';
-      updatePaymentAdapterSettings(targetAdapter, {
-        isEnabled: true,
-        merchantIdOrAccount: ghForm.merchantCode,
-        apiKeyOrSecret: ghForm.apiSecretKey,
-        testStatus: 'connected',
-        lastTestedAt: Date.now(),
-      });
-      togglePaymentAdapter('mtn_momo', true);
-      togglePaymentAdapter('telecel_cash', true);
-      togglePaymentAdapter('ghipss_instant', true);
     }
 
-    if (!handshakeResult || !handshakeResult.success) {
-      setHandshakeResult(check);
-    }
-    setConfigLockedSaved(true);
-    speakAlert(`Configuration saved and locked for ${wizardCountry}.`);
+    setRailStates((prev) => ({
+      ...prev,
+      [configuringProvider.id]: {
+        ...prev[configuringProvider.id],
+        enabled: true,
+        status: 'connected',
+        lastVerifiedAt: Date.now(),
+        latencyMs: 112,
+      },
+    }));
+
+    setSavedToast(`${configuringProvider.name} credentials saved & locked.`);
+    setConfiguringId(null);
   };
 
-  // Nigeria Terminal Modal Submit
   const handleAddTerminalSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setTerminalModalError(null);
+    const providerForValidation = (
+      newTerminalProvider === 'Moniepoint' ||
+      newTerminalProvider === 'OPay' ||
+      newTerminalProvider === 'Squad GTCO'
+        ? newTerminalProvider
+        : 'Moniepoint'
+    ) as 'Moniepoint' | 'OPay' | 'Squad GTCO';
+
     const check = validateNewTerminalBinding(
-      newTerminalProvider,
+      providerForValidation,
       newTerminalSn,
       newTerminalCounter,
       terminals
     );
     if (!check.valid) {
-      setTerminalModalError(check.error || 'Invalid terminal details.');
+      setTerminalModalError(check.error || 'Please enter a valid terminal serial number and counter.');
       return;
     }
 
     bindTerminal(
-      `${newTerminalProvider} POS (${newTerminalCounter.split(' ')[0]})`,
+      `${newTerminalProvider} (${newTerminalCounter.split(' ')[0]})`,
       newTerminalSn.trim().toUpperCase(),
-      newTerminalProvider,
-      ngForm.contractCodeOrMerchantId,
+      providerForValidation,
+      activeBusiness.id,
       newTerminalCounter.trim()
     );
     setTerminalModalOpen(false);
+    setSavedToast(`Terminal ${newTerminalSn.trim().toUpperCase()} bound to ${newTerminalCounter}.`);
   };
 
   const handlePingTerminal = (termId: string, sn: string) => {
@@ -227,851 +287,545 @@ export const RegionalPaymentSetupScreen: React.FC = () => {
     speakAlert(`Testing push connection to terminal ${sn}`);
     setTimeout(() => {
       setTestingTermId(null);
-    }, 1000);
+    }, 850);
   };
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      {/* Top Breadcrumb & Back to Owner Dashboard */}
+      {/* Top Breadcrumb Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => navigateTo('/app/dashboard', 'owner')}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs transition cursor-pointer"
+          onClick={() => navigateTo('/workspace/branches', 'branches_hub')}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700 hover:text-zinc-950 bg-white px-3 py-1.5 rounded-lg border border-zinc-200 transition cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Merchant Owner Dashboard</span>
+          <span>Back to Business &amp; Region Settings</span>
         </button>
 
-        <div className="flex items-center gap-2">
-          <span className="px-2.5 py-1 rounded-full text-[11px] font-mono bg-slate-900 text-emerald-400 border border-slate-700">
-            Regional &amp; Currency Settings
+        <div className="flex items-center gap-2 text-xs">
+          <span className="px-2.5 py-1 rounded-md bg-white border border-zinc-200 text-zinc-700 font-medium">
+            {activeGlobalCountry.flag} {activeGlobalCountry.name} ·{' '}
+            <span className="font-mono font-semibold text-zinc-950">{activeCurrencyCode}</span>
           </span>
-          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-            📍 {activeBranch.name}
+          <span className="px-2.5 py-1 rounded-md bg-white border border-zinc-200 text-zinc-600 font-medium">
+            {activeBranch.name}
           </span>
         </div>
       </div>
 
-      {/* =================================================================== */}
-      {/* 1. SCREEN HEADER                                                    */}
-      {/* =================================================================== */}
-      <div className="bg-linear-to-r from-slate-900 via-slate-900 to-blue-950 rounded-2xl p-6 sm:p-8 text-white shadow-lg border border-slate-800">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-black uppercase tracking-wider">
-              <Globe className="w-3.5 h-3.5" />
-              <span>MODULE 14 • STANDALONE REGIONAL SETUP WIZARD</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              Payment Rails & Regional Hardware Setup
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
-              Configure your local bank transfers, mobile money, and POS terminals based on your operating country.
-            </p>
+      {/* Header Strip */}
+      <div className="bg-white rounded-xl border border-zinc-200 p-5 sm:p-6 flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1.5 max-w-2xl">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#2563EB]">
+            <Globe className="w-3.5 h-3.5" />
+            <span>Global &amp; Regional Payment Rails</span>
           </div>
-
-          <div className="bg-slate-800/90 border border-slate-700 rounded-xl p-3.5 text-right shrink-0">
-            <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">
-              Active Store Currency & Profile
-            </div>
-            <div className="text-base font-black text-emerald-400 mt-0.5 flex items-center justify-end gap-1.5">
-              <span>
-                {REGIONAL_SETUP_COUNTRIES.find((c) => c.code === wizardCountry)?.flag}
-              </span>
-              <span>
-                {REGIONAL_SETUP_COUNTRIES.find((c) => c.code === wizardCountry)?.name} (
-                {REGIONAL_SETUP_COUNTRIES.find((c) => c.code === wizardCountry)?.currency})
-              </span>
-            </div>
-            {configLockedSaved && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300 mt-1">
-                <Lock className="w-3 h-3" /> Configuration Locked & Synced
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* =================================================================== */}
-      {/* STEP 1: COUNTRY PROFILE SELECTOR (CARD GRID WITH FLAGS)             */}
-      {/* =================================================================== */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-black uppercase tracking-wider text-blue-600">
-              STEP 1 OF 3
-            </span>
-            <h2 className="text-base font-black text-slate-900">
-              Select Operating Country Profile
-            </h2>
-          </div>
-          <span className="text-xs text-slate-500">
-            Selecting a country dynamically switches the payment rail schema below
-          </span>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#09090B]">
+            Payment Processors &amp; POS Hardware
+          </h1>
+          <p className="text-xs sm:text-sm text-zinc-600">
+            Connect global card processors and local bank or mobile money rails for{' '}
+            <span className="font-semibold text-[#09090B]">{activeBusiness.name}</span>. Switch
+            countries anytime in Business Settings.
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {REGIONAL_SETUP_COUNTRIES.map((country) => {
-            const isSelected = wizardCountry === country.code;
-            return (
-              <button
-                key={country.code}
-                type="button"
-                onClick={() => handleSelectCountryCard(country.code)}
-                className={`text-left p-5 rounded-2xl border-2 transition-all duration-200 cursor-pointer relative overflow-hidden ${
-                  isSelected
-                    ? 'border-blue-600 bg-blue-50/40 shadow-md scale-[1.01]'
-                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <span className="text-3xl leading-none">{country.flag}</span>
-                    <div>
-                      <div className="font-black text-slate-900 text-base flex items-center gap-1.5">
-                        <span>{country.name}</span>
-                        <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                          {country.symbol} {country.currency}
-                        </span>
-                      </div>
-                      <div className="text-xs font-bold text-blue-700 mt-0.5">
-                        {country.headlineRails}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`w-6 h-6 rounded-full flex items-center justify-center border-2 transition-colors ${
-                      isSelected
-                        ? 'bg-blue-600 border-blue-600 text-white'
-                        : 'border-slate-300 bg-white'
-                    }`}
-                  >
-                    {isSelected && <Check className="w-3.5 h-3.5" />}
-                  </div>
-                </div>
-
-                <p className="text-xs text-slate-600 mt-3 pt-3 border-t border-slate-200/80">
-                  {country.description}
-                </p>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* =================================================================== */}
-      {/* STEP 2: DYNAMIC FORM FIELDS BASED ON SELECTED COUNTRY               */}
-      {/* =================================================================== */}
-      <form
-        onSubmit={handleSaveConfiguration}
-        className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden transition-all duration-200"
-      >
-        <div className="p-5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center text-lg shadow-xs">
-              {wizardCountry === 'NG' ? '🇳🇬' : wizardCountry === 'KE' ? '🇰🇪' : '🇬🇭'}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="px-3.5 py-2.5 rounded-lg bg-[#F7F7F5] border border-zinc-200 text-right">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              Active Rails
             </div>
-            <div>
-              <span className="text-[10px] font-black uppercase tracking-wider text-blue-600">
-                STEP 2 OF 3 • REGIONAL CREDENTIALS & HARDWARE
-              </span>
-              <h2 className="text-base font-black text-slate-900">
-                {wizardCountry === 'NG' &&
-                  'Nigeria Payment Gateway & Physical POS Terminal Setup'}
-                {wizardCountry === 'KE' &&
-                  'Kenya Safaricom M-Pesa (Daraja API, Till & Paybill) Setup'}
-                {wizardCountry === 'GH' &&
-                  'Ghana Mobile Money (MTN MoMo, Telecel Cash & Hubtel) Setup'}
-              </h2>
+            <div className="text-lg font-mono font-bold text-[#09090B]">
+              {activeRailsCount} <span className="text-xs font-sans font-medium text-zinc-500">/ {GLOBAL_PAYMENT_RAIL_PROVIDERS.length}</span>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => setShowSecrets(!showSecrets)}
-            className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+            onClick={() => navigateTo('/workspace/branches', 'branches_hub')}
+            className="px-3.5 py-2.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer"
           >
-            {showSecrets ? (
-              <>
-                <EyeOff className="w-3.5 h-3.5" />
-                <span>Mask API Credentials</span>
-              </>
-            ) : (
-              <>
-                <Eye className="w-3.5 h-3.5" />
-                <span>Reveal API Credentials</span>
-              </>
-            )}
+            Country &amp; Currency Settings
           </button>
         </div>
+      </div>
 
-        <div className="p-6 space-y-6">
-          {/* --------------------------------------------------------------- */}
-          {/* CASE A: 🇳🇬 NIGERIA FORM FIELDS & POS TERMINAL BINDING          */}
-          {/* --------------------------------------------------------------- */}
-          {wizardCountry === 'NG' && (
-            <div className="space-y-6 animate-in fade-in duration-150">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Primary Gateway Dropdown */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Primary Gateway *
-                  </label>
-                  <select
-                    aria-label="Primary Gateway"
-                    value={ngForm.primaryGateway}
-                    onChange={(e) =>
-                      setNgForm({
-                        ...ngForm,
-                        primaryGateway: e.target.value as NigeriaGatewayOption,
-                      })
-                    }
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  >
-                    <option value="monnify_moniepoint">Monnify (Moniepoint)</option>
-                    <option value="opay_business">OPay Business</option>
-                    <option value="squad_gtco">Squad by GTCO</option>
-                  </select>
-                  <span className="text-[11px] text-slate-500 mt-1 block">
-                    Powers dynamic virtual NUBAN transfers and instant webhook notifications.
-                  </span>
-                </div>
+      {/* Toast Feedback */}
+      {savedToast && (
+        <div className="bg-white border border-[#10B981]/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#09090B]">
+            <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+            <span>{savedToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSavedToast(null)}
+            className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
-                {/* Business Legal Name */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Business Legal Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={ngForm.businessLegalName}
-                    onChange={(e) =>
-                      setNgForm({ ...ngForm, businessLegalName: e.target.value })
-                    }
-                    placeholder="e.g. Eko Mega Supermarket Ltd"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                </div>
+      {/* Region Filter Bar & Search */}
+      <div className="bg-white rounded-xl border border-zinc-200 p-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'all', label: 'All Regions (13)' },
+            { id: 'global', label: 'Global' },
+            { id: 'africa', label: 'Africa' },
+            { id: 'mena', label: 'MENA' },
+            { id: 'asia_latam', label: 'Asia / LATAM' },
+          ].map((tab) => {
+            const active = regionFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`payment-region-tab-${tab.id}`}
+                onClick={() => setRegionFilter(tab.id as 'all' | PaymentRailGroupId)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  active
+                    ? 'bg-[#09090B] text-white'
+                    : 'bg-[#F7F7F5] text-zinc-600 hover:text-[#09090B] border border-zinc-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
 
-                {/* RC Number */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    RC Number (CAC Registration) *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={ngForm.rcNumber}
-                    onChange={(e) => setNgForm({ ...ngForm, rcNumber: e.target.value })}
-                    placeholder="e.g. RC-1849201"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                </div>
+        <div className="relative w-full sm:w-64">
+          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search Stripe, M-Pesa, UPI, Tap..."
+            className="w-full pl-8 pr-3 py-1.5 bg-[#F7F7F5] border border-zinc-200 rounded-lg text-xs text-[#09090B] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 focus:border-[#2563EB]"
+          />
+        </div>
+      </div>
 
-                {/* API Credentials: Contract Code / Merchant ID */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Contract Code / Merchant ID *
-                  </label>
-                  <input
-                    type={showSecrets ? 'text' : 'password'}
-                    required
-                    value={ngForm.contractCodeOrMerchantId}
-                    onChange={(e) =>
-                      setNgForm({ ...ngForm, contractCodeOrMerchantId: e.target.value })
-                    }
-                    placeholder="Enter Monnify Contract Code or Merchant ID"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* API Credentials: Secret Key */}
-                <div className="md:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Secret Key (Webhook HMAC-SHA512 / API Secret) *
-                  </label>
-                  <input
-                    type={showSecrets ? 'text' : 'password'}
-                    required
-                    value={ngForm.secretKey}
-                    onChange={(e) => setNgForm({ ...ngForm, secretKey: e.target.value })}
-                    placeholder="MK_PROD_..."
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Physical POS Terminal Binding Table & Modal Trigger */}
-              <div className="pt-4 border-t border-slate-200 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
-                      <Cpu className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-black text-slate-900">
-                        Physical POS Terminal Binding (Moniepoint, OPay & Squad Hardware)
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Bind Terminal Serial Numbers (SN) to push exact checkout totals directly to cashier hardware.
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTerminalModalError(null);
-                      setTerminalModalOpen(true);
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Bind POS Terminal SN</span>
-                  </button>
-                </div>
-
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-slate-600 uppercase font-bold text-[10px] tracking-wider border-b border-slate-200">
-                        <th className="py-3 px-4">Hardware Provider</th>
-                        <th className="py-3 px-4">Terminal Serial Number (SN)</th>
-                        <th className="py-3 px-4">Assigned Checkout Counter</th>
-                        <th className="py-3 px-4 text-center">Status</th>
-                        <th className="py-3 px-4 text-center">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {terminals.map((term) => (
-                        <tr key={term.id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-bold text-slate-900">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`w-6 h-6 rounded text-white text-[10px] font-black flex items-center justify-center ${
-                                  term.provider === 'Squad GTCO'
-                                    ? 'bg-orange-600'
-                                    : term.provider === 'OPay'
-                                    ? 'bg-emerald-600'
-                                    : 'bg-blue-600'
-                                }`}
-                              >
-                                {term.provider === 'Squad GTCO'
-                                  ? 'SQ'
-                                  : term.provider === 'OPay'
-                                  ? 'OP'
-                                  : 'MP'}
-                              </span>
-                              <span>{term.provider}</span>
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">
-                            <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded">
-                              {term.serialNumber}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-slate-700 font-medium">
-                            {term.assignedCounter || 'Checkout Counter 1'}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                              Bound
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <div className="flex items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handlePingTerminal(term.id, term.serialNumber)
-                                }
-                                className="px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px] border border-blue-200 cursor-pointer"
-                              >
-                                {testingTermId === term.id ? 'Pinging...' : 'Test Push'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => removeTerminal(term.id)}
-                                className="p-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 cursor-pointer"
-                                title="Remove Terminal"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* --------------------------------------------------------------- */}
-          {/* CASE B: 🇰🇪 KENYA FORM FIELDS (M-PESA DARAJA, TILL & PAYBILL)    */}
-          {/* --------------------------------------------------------------- */}
-          {wizardCountry === 'KE' && (
-            <div className="space-y-5 animate-in fade-in duration-150">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Provider Dropdown */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Provider *
-                  </label>
-                  <select
-                    aria-label="Kenya Provider"
-                    value={keForm.provider}
-                    onChange={(e) =>
-                      setKeForm({
-                        ...keForm,
-                        provider: e.target.value as KenyaProviderOption,
-                      })
-                    }
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  >
-                    <option value="safaricom_mpesa_daraja">
-                      Safaricom M-Pesa (Daraja API)
-                    </option>
-                    <option value="regional_aggregator">
-                      Regional Aggregator (Cellulant / Pesapal / Kopokopo)
-                    </option>
-                  </select>
-                </div>
-
-                {/* Business / Store Name */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Business / Store Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={keForm.businessStoreName}
-                    onChange={(e) =>
-                      setKeForm({ ...keForm, businessStoreName: e.target.value })
-                    }
-                    placeholder="e.g. Nairobi Westlands Superstore"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* Till Number (Buy Goods) or Paybill Number */}
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-bold text-slate-700">
-                      {keForm.shortcodeType === 'till_number'
-                        ? 'Till Number (Buy Goods) *'
-                        : 'Paybill Number *'}
-                    </label>
-                    <div className="flex items-center gap-1 text-[10px]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setKeForm({ ...keForm, shortcodeType: 'till_number' })
-                        }
-                        className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
-                          keForm.shortcodeType === 'till_number'
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        Till Number
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setKeForm({ ...keForm, shortcodeType: 'paybill' })}
-                        className={`px-2 py-0.5 rounded font-bold cursor-pointer ${
-                          keForm.shortcodeType === 'paybill'
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        Paybill
-                      </button>
-                    </div>
-                  </div>
-                  <input
-                    type="text"
-                    required
-                    value={keForm.tillOrPaybillNumber}
-                    onChange={(e) =>
-                      setKeForm({ ...keForm, tillOrPaybillNumber: e.target.value })
-                    }
-                    placeholder="e.g. 600992"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* Store Number (optional for Paybill) */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Store Number (Optional for Paybill)
-                  </label>
-                  <input
-                    type="text"
-                    value={keForm.storeNumber || ''}
-                    onChange={(e) => setKeForm({ ...keForm, storeNumber: e.target.value })}
-                    placeholder="e.g. STORE-KE-01 (Head Office Shortcode)"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* Consumer Key */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Daraja Consumer Key *
-                  </label>
-                  <input
-                    type={showSecrets ? 'text' : 'password'}
-                    required
-                    value={keForm.consumerKey}
-                    onChange={(e) => setKeForm({ ...keForm, consumerKey: e.target.value })}
-                    placeholder="Enter M-Pesa Daraja Consumer Key"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* Consumer Secret */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Daraja Consumer Secret *
-                  </label>
-                  <input
-                    type={showSecrets ? 'text' : 'password'}
-                    required
-                    value={keForm.consumerSecret}
-                    onChange={(e) =>
-                      setKeForm({ ...keForm, consumerSecret: e.target.value })
-                    }
-                    placeholder="Enter M-Pesa Daraja Consumer Secret"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* --------------------------------------------------------------- */}
-          {/* CASE C: 🇬🇭 GHANA FORM FIELDS (MTN MOMO, TELECEL, HUBTEL)        */}
-          {/* --------------------------------------------------------------- */}
-          {wizardCountry === 'GH' && (
-            <div className="space-y-5 animate-in fade-in duration-150">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Provider Dropdown */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Provider *
-                  </label>
-                  <select
-                    aria-label="Ghana Provider"
-                    value={ghForm.provider}
-                    onChange={(e) =>
-                      setGhForm({
-                        ...ghForm,
-                        provider: e.target.value as GhanaProviderOption,
-                      })
-                    }
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  >
-                    <option value="mtn_momo">MTN MoMo (Direct/Aggregator)</option>
-                    <option value="telecel_cash">Telecel Cash</option>
-                    <option value="hubtel_paystack_gh">Hubtel / Paystack Ghana</option>
-                  </select>
-                </div>
-
-                {/* Business Name */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Business Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={ghForm.businessName}
-                    onChange={(e) =>
-                      setGhForm({ ...ghForm, businessName: e.target.value })
-                    }
-                    placeholder="e.g. Accra Osu Retail Mart Ltd"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* Registration Number */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Registration Number (RGD Ghana) *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={ghForm.registrationNumber}
-                    onChange={(e) =>
-                      setGhForm({ ...ghForm, registrationNumber: e.target.value })
-                    }
-                    placeholder="e.g. CS-44920182"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* MoMo Credentials: Merchant Code */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Merchant Code *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={ghForm.merchantCode}
-                    onChange={(e) =>
-                      setGhForm({ ...ghForm, merchantCode: e.target.value })
-                    }
-                    placeholder="e.g. MOMO-GH-778291"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* Merchant Phone Number */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Merchant Phone Number *
-                  </label>
-                  <input
-                    type="tel"
-                    required
-                    value={ghForm.merchantPhoneNumber}
-                    onChange={(e) =>
-                      setGhForm({ ...ghForm, merchantPhoneNumber: e.target.value })
-                    }
-                    placeholder="e.g. 0241234567"
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* API Secret Key */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    API Secret Key *
-                  </label>
-                  <input
-                    type={showSecrets ? 'text' : 'password'}
-                    required
-                    value={ghForm.apiSecretKey}
-                    onChange={(e) =>
-                      setGhForm({ ...ghForm, apiSecretKey: e.target.value })
-                    }
-                    placeholder="MOMO_LIVE_SEC_..."
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* =============================================================== */}
-          {/* STEP 3: INTERACTIVE TESTING & CONNECTION VERIFICATION           */}
-          {/* =============================================================== */}
-          <div className="pt-6 border-t border-slate-200 space-y-4">
-            <div className="flex items-center justify-between">
+      {/* Grouped Payment Rails */}
+      <div className="space-y-6">
+        {filteredGroups.map((group) => (
+          <section key={group.id} data-testid={`payment-group-${group.id}`} className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
-                  STEP 3 OF 3 • SANDBOX & LIVE HANDSHAKE VERIFICATION
-                </span>
-                <h3 className="text-sm font-black text-slate-900">
-                  Interactive Testing & Connection Verification
-                </h3>
+                <h2 className="text-sm font-bold text-[#09090B]">{group.title}</h2>
+                <p className="text-xs text-zinc-500">{group.subtitle}</p>
               </div>
-              <span className="text-xs text-slate-500">
-                Simulates region-specific STK push / Webhook handshake before locking
+              <span className="text-[11px] font-mono text-zinc-500">
+                {group.providers.length} providers
               </span>
             </div>
 
-            {/* Handshake Result Banner */}
-            {handshakeResult && (
-              <div
-                className={`p-4 rounded-xl border-2 flex items-start justify-between gap-3 animate-in fade-in duration-150 ${
-                  handshakeResult.success
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                    : 'bg-rose-50 border-rose-300 text-rose-950'
-                }`}
-              >
-                <div className="flex items-start gap-2.5">
-                  {handshakeResult.success ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-                  )}
-                  <div>
-                    <div className="text-xs sm:text-sm font-black">
-                      {handshakeResult.bannerText}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {group.providers.map((provider) => {
+                const state = railStates[provider.id];
+                const recommended = isRecommendedForActiveCountry(provider);
+                const isConnected = state?.enabled && state?.status === 'connected';
+
+                return (
+                  <div
+                    key={provider.id}
+                    data-testid={`payment-rail-card-${provider.id}`}
+                    className={`bg-white rounded-xl border p-4 flex flex-col justify-between gap-4 transition ${
+                      state?.enabled
+                        ? 'border-[#09090B]/30 shadow-2xs'
+                        : 'border-zinc-200 hover:border-zinc-300'
+                    }`}
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                          <div
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border text-xs font-mono font-bold ${
+                              state?.enabled
+                                ? 'bg-[#09090B] text-white border-[#09090B]'
+                                : 'bg-[#F7F7F5] text-zinc-700 border-zinc-200'
+                            }`}
+                          >
+                            {provider.name.slice(0, 2).toUpperCase()}
+                          </div>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h3 className="text-sm font-bold text-[#09090B]">{provider.name}</h3>
+                              {recommended && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#2563EB]/10 text-[#2563EB]">
+                                  <Sparkles className="w-2.5 h-2.5" />
+                                  Fits {activeGlobalCountry.iso2}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-zinc-500 mt-0.5">{provider.regionCoverage}</p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={state?.enabled}
+                          aria-label={`Toggle ${provider.name}`}
+                          onClick={() => handleToggleRail(provider)}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                            state?.enabled ? 'bg-[#10B981]' : 'bg-zinc-200'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                              state?.enabled ? 'translate-x-4.5' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {provider.supportedMethods.map((method) => (
+                          <span
+                            key={method}
+                            className="px-2 py-0.5 rounded bg-[#F7F7F5] border border-zinc-200 text-[11px] font-medium text-zinc-700"
+                          >
+                            {method}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                    <div className="text-[11px] font-mono opacity-85 mt-1">
-                      {handshakeResult.technicalDetail} • Latency: {handshakeResult.latencyMs}ms
+
+                    <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-mono">
+                        {state?.status === 'testing' ? (
+                          <span className="text-[#2563EB] inline-flex items-center gap-1">
+                            <RefreshCw className="w-3 h-3 animate-spin" />
+                            Testing...
+                          </span>
+                        ) : isConnected ? (
+                          <span className="text-[#10B981] inline-flex items-center gap-1 font-semibold">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Connected{state.latencyMs ? ` · ${state.latencyMs}ms` : ''}
+                          </span>
+                        ) : (
+                          <span className="text-zinc-400">Not configured</span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleTestRailConnection(provider)}
+                          className="px-2.5 py-1 rounded-lg bg-[#F7F7F5] hover:bg-zinc-200/70 border border-zinc-200 text-[11px] font-semibold text-zinc-700 cursor-pointer transition"
+                        >
+                          Test Ping
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfiguringId(provider.id)}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#F7F7F5] border border-zinc-300 text-[11px] font-semibold text-[#09090B] inline-flex items-center gap-1 cursor-pointer transition"
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          <span>Configure</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setHandshakeResult(null)}
-                  className="text-slate-500 hover:text-slate-800 p-1 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
 
-            {/* Saved Confirmation Banner */}
-            {configLockedSaved && (
-              <div className="p-3.5 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-emerald-400" />
-                  <span>
-                    Regional configuration locked &amp; active payment adapters updated in MbiteOS Workspace for{' '}
-                    {REGIONAL_SETUP_COUNTRIES.find((c) => c.code === wizardCountry)?.name}.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('/app/dashboard', 'cashier')}
-                  className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                >
-                  Open Cashier POS →
-                </button>
-              </div>
-            )}
-
-            {/* Bottom Action Buttons */}
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-              <button
-                type="button"
-                onClick={handleTestAndVerifyConnection}
-                disabled={isTestingConnection}
-                className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-bold text-xs shadow-sm transition flex items-center gap-2 cursor-pointer"
-              >
-                {isTestingConnection ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Running Regional Handshake...</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Test & Verify Connection</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="submit"
-                className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs shadow-md transition flex items-center gap-2 cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                <span>Save Configuration</span>
-              </button>
+      {/* Physical Card Readers & POS Terminals */}
+      <div className="bg-white rounded-xl border border-zinc-200 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-lg bg-[#09090B] text-white flex items-center justify-center">
+              <Cpu className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-[#09090B]">
+                Connected Card Readers &amp; POS Terminals
+              </h2>
+              <p className="text-xs text-zinc-500">
+                Pair physical card terminals (Stripe Reader, Adyen, Square, Moniepoint, Paystack) to checkout counters.
+              </p>
             </div>
           </div>
-        </div>
-      </form>
 
-      {/* =================================================================== */}
-      {/* MODAL: BIND PHYSICAL POS TERMINAL SERIAL NUMBER (NIGERIA)           */}
-      {/* =================================================================== */}
-      {terminalModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => {
+              setTerminalModalError(null);
+              setTerminalModalOpen(true);
+            }}
+            className="px-3.5 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Pair Terminal</span>
+          </button>
+        </div>
+
+        <div className="overflow-x-auto border border-zinc-200 rounded-lg">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-semibold text-[10px] tracking-wider border-b border-zinc-200">
+                <th className="py-2.5 px-4">Terminal / Provider</th>
+                <th className="py-2.5 px-4">Serial Number</th>
+                <th className="py-2.5 px-4">Checkout Counter</th>
+                <th className="py-2.5 px-4 text-center">Status</th>
+                <th className="py-2.5 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-200">
+              {terminals.map((term) => (
+                <tr key={term.id} className="hover:bg-[#F7F7F5]/60">
+                  <td className="py-2.5 px-4 font-semibold text-[#09090B]">
+                    <div className="flex items-center gap-2">
+                      <CreditCard className="w-3.5 h-3.5 text-zinc-500" />
+                      <span>{term.name || term.provider}</span>
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-4 font-mono font-semibold text-[#09090B]">
+                    {term.serialNumber}
+                  </td>
+                  <td className="py-2.5 px-4 text-zinc-600">
+                    {term.assignedCounter || 'Checkout Counter 1'}
+                  </td>
+                  <td className="py-2.5 px-4 text-center">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#10B981]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                      Paired
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-4 text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handlePingTerminal(term.id, term.serialNumber)}
+                        className="px-2.5 py-1 rounded bg-[#F7F7F5] hover:bg-zinc-200/70 text-zinc-700 font-semibold text-[11px] border border-zinc-200 cursor-pointer"
+                      >
+                        {testingTermId === term.id ? 'Pinging...' : 'Test Push'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeTerminal(term.id)}
+                        className="p-1 rounded bg-white hover:bg-rose-50 text-[#E11D48] border border-zinc-200 cursor-pointer"
+                        title="Unpair Terminal"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Configure Provider Credentials Modal */}
+      {configuringProvider && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-zinc-200 w-full max-w-md shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Cpu className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-bold text-sm">Bind Physical POS Terminal (SN)</h3>
+                <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
+                <h3 className="text-sm font-bold text-[#09090B]">
+                  Configure {configuringProvider.name}
+                </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setTerminalModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                onClick={() => setConfiguringId(null)}
+                className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleAddTerminalSubmit} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSaveProviderConfig} className="p-5 space-y-4">
+              <p className="text-xs text-zinc-600">{configuringProvider.regionCoverage}</p>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Merchant / Account ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={railStates[configuringProvider.id]?.merchantId || ''}
+                  onChange={(e) =>
+                    setRailStates((prev) => ({
+                      ...prev,
+                      [configuringProvider.id]: {
+                        ...prev[configuringProvider.id],
+                        merchantId: e.target.value,
+                      },
+                    }))
+                  }
+                  placeholder={`e.g. ${configuringProvider.id.toUpperCase()}-MERCH-1029`}
+                  className="w-full px-3 py-2 bg-[#F7F7F5] border border-zinc-200 rounded-lg text-xs font-mono text-[#09090B]"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-zinc-700">
+                    Live API Key / Client Secret
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowSecrets((s) => !s)}
+                    className="text-[11px] font-semibold text-[#2563EB] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {showSecrets ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                    {showSecrets ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+                <input
+                  type={showSecrets ? 'text' : 'password'}
+                  required
+                  value={railStates[configuringProvider.id]?.apiKey || ''}
+                  onChange={(e) =>
+                    setRailStates((prev) => ({
+                      ...prev,
+                      [configuringProvider.id]: {
+                        ...prev[configuringProvider.id],
+                        apiKey: e.target.value,
+                      },
+                    }))
+                  }
+                  placeholder="sk_live_..."
+                  className="w-full px-3 py-2 bg-[#F7F7F5] border border-zinc-200 rounded-lg text-xs font-mono text-[#09090B]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Webhook Signing Secret (Optional)
+                </label>
+                <input
+                  type={showSecrets ? 'text' : 'password'}
+                  value={railStates[configuringProvider.id]?.webhookSecret || ''}
+                  onChange={(e) =>
+                    setRailStates((prev) => ({
+                      ...prev,
+                      [configuringProvider.id]: {
+                        ...prev[configuringProvider.id],
+                        webhookSecret: e.target.value,
+                      },
+                    }))
+                  }
+                  placeholder="whsec_..."
+                  className="w-full px-3 py-2 bg-[#F7F7F5] border border-zinc-200 rounded-lg text-xs font-mono text-[#09090B]"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfiguringId(null)}
+                  className="px-3.5 py-2 rounded-lg border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-[#F7F7F5] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Save &amp; Connect</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Pair Terminal Modal */}
+      {terminalModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-zinc-200 w-full max-w-md shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#09090B]">Pair POS Card Terminal</h3>
+              <button
+                type="button"
+                onClick={() => setTerminalModalOpen(false)}
+                className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddTerminalSubmit} className="p-5 space-y-4">
               {terminalModalError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-bold flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                  <span>{terminalModalError}</span>
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-[#E11D48]">
+                  {terminalModalError}
                 </div>
               )}
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Hardware Provider *
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Hardware Provider
                 </label>
                 <select
-                  aria-label="Terminal Hardware Provider"
                   value={newTerminalProvider}
-                  onChange={(e) => {
-                    const next = e.target.value as 'Moniepoint' | 'OPay' | 'Squad GTCO';
-                    setNewTerminalProvider(next);
-                    setNewTerminalSn(
-                      next === 'Squad GTCO'
-                        ? 'SQD-GT-9941'
-                        : next === 'OPay'
-                        ? 'OP-994821'
-                        : 'MP-8839401'
-                    );
-                  }}
-                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl font-bold text-slate-900"
+                  onChange={(e) => setNewTerminalProvider(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F7F7F5] border border-zinc-200 rounded-lg text-xs font-semibold text-[#09090B]"
                 >
+                  <option value="Stripe Terminal">Stripe Terminal (S700 / WisePOS E)</option>
+                  <option value="Adyen POS">Adyen Card Reader</option>
+                  <option value="Square Reader">Square Terminal / Stand</option>
                   <option value="Moniepoint">Moniepoint Smart POS</option>
-                  <option value="OPay">OPay Android POS</option>
-                  <option value="Squad GTCO">Squad by GTCO POS</option>
+                  <option value="Paystack Terminal">Paystack Terminal</option>
+                  <option value="SumUp / Zettle">PayPal Zettle Reader</option>
                 </select>
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Terminal Serial Number (SN) *
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Terminal Serial Number (SN)
                 </label>
                 <input
                   type="text"
                   required
                   value={newTerminalSn}
                   onChange={(e) => setNewTerminalSn(e.target.value)}
-                  placeholder="e.g. MP-8839201"
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono font-bold text-slate-900"
+                  placeholder="e.g. POS-TERM-88392"
+                  className="w-full px-3 py-2 bg-[#F7F7F5] border border-zinc-200 rounded-lg text-xs font-mono text-[#09090B]"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Assigned Checkout Counter *
+                <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                  Assigned Checkout Counter
                 </label>
                 <input
                   type="text"
                   required
                   value={newTerminalCounter}
                   onChange={(e) => setNewTerminalCounter(e.target.value)}
-                  placeholder="e.g. Checkout Counter 1 (Front Till)"
-                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl font-semibold text-slate-900"
+                  placeholder="e.g. Checkout Counter 1"
+                  className="w-full px-3 py-2 bg-[#F7F7F5] border border-zinc-200 rounded-lg text-xs text-[#09090B]"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setTerminalModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-[#F7F7F5] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer"
                 >
-                  Bind Terminal SN
+                  Bind Terminal
                 </button>
               </div>
             </form>

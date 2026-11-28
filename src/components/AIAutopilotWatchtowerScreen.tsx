@@ -141,16 +141,16 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
         {/* Dedicated Featured Guardrail Cards (Expiry Guardrail + Serial/Variance Alert) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* 1. Expiry Guardrail Alert Card */}
-          <div className="bg-white rounded-xl border border-amber-300 p-5 flex flex-col justify-between gap-4 shadow-2xs">
+          <div className="bg-white rounded-xl border border-[#E4E4E7] p-5 flex flex-col justify-between gap-4 shadow-2xs">
             <div className="space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0">
-                  <div className="w-10 h-10 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
                     <Calendar className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center flex-wrap gap-2">
-                      <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+                      <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-blue-100 text-blue-900">
                         EXPIRY GUARDRAIL ALERT (30–60 DAYS)
                       </span>
                       <span className="text-[10px] font-mono text-slate-500">FEFO WATCH</span>
@@ -160,8 +160,8 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
                     </h2>
                   </div>
                 </div>
-                <span className="font-mono text-xs font-black text-amber-800 bg-amber-50 px-2.5 py-1 rounded border border-amber-200 shrink-0">
-                  3 Batches • ₦1.43M
+                <span className="font-mono text-xs font-black text-blue-800 bg-blue-50 px-2.5 py-1 rounded border border-blue-200 shrink-0">
+                  3 Batches • {formatAmount(1430000)}
                 </span>
               </div>
 
@@ -212,12 +212,12 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
                   </div>
                 </div>
                 <span className="font-mono text-xs font-black text-rose-700 bg-rose-50 px-2.5 py-1 rounded border border-rose-200 shrink-0">
-                  -₦7,500 Float
+                  -{formatAmount(7500)} Float
                 </span>
               </div>
 
               <p className="text-xs text-slate-600 leading-relaxed">
-                Flagged unusual post-tender void rate (4 voids in 35 mins on Counter #02), a 1.8kg QSR Jollof chicken Recipe BOM depletion mismatch, and a <strong className="font-mono text-rose-700">-₦7,500</strong> cashier shift float shortage on Moniepoint Terminal #3.
+                Flagged unusual post-tender void rate (4 voids in 35 mins on Counter #02), a 1.8kg recipe BOM depletion mismatch, and a <strong className="font-mono text-rose-700">-{formatAmount(7500)}</strong> cashier shift float shortage on Terminal #3.
               </p>
             </div>
 
@@ -439,7 +439,7 @@ export const AIAutopilotWatchtowerScreen: React.FC = () => {
                         className="w-full sm:w-auto py-3 px-4 text-center text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer inline-flex items-center justify-center gap-2"
                       >
                         <Zap className="w-4 h-4 shrink-0" />
-                        <span>Top Up +₦100,000</span>
+                        <span>Top Up +{formatAmount(100000)}</span>
                       </button>
                     )}
 

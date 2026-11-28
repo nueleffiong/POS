@@ -13,23 +13,21 @@ import {
   Layers,
   ArrowRight,
 } from 'lucide-react';
-import { formatNaira } from '../../utils/reconciliation';
+import { getCurrencySymbol } from '../../utils/formatMoney';
 import { speakAlert } from '../../utils/speech';
 
 export const VoiceStockIntakeModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
 }> = ({ isOpen, onClose }) => {
-  const { addProduct, products, activeBranchId } = usePaySync();
+  const { addProduct, formatAmount, activeCurrencyCode } = usePaySync();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
+  const defaultPrompt = `We just bought 2 cartons of Coca-Cola for ${currencySymbol}18,000 total, selling price is ${currencySymbol}1,000 per bottle.`;
 
   const [isListening, setIsListening] = useState(false);
-  const [speechText, setSpeechText] = useState(
-    'We just bought 2 cartons of Coca-Cola for ₦18,000 total, selling price is ₦1,000 per bottle.'
-  );
+  const [speechText, setSpeechText] = useState(defaultPrompt);
   const [parsedData, setParsedData] = useState<ParsedVoiceIntake>(() =>
-    parseVoiceStockIntake(
-      'We just bought 2 cartons of Coca-Cola for ₦18,000 total, selling price is ₦1,000 per bottle.'
-    )
+    parseVoiceStockIntake(defaultPrompt)
   );
   const [isSuccess, setIsSuccess] = useState(false);
 
@@ -38,19 +36,19 @@ export const VoiceStockIntakeModal: React.FC<{
   const samplePresets = [
     {
       title: 'Coca-Cola (2 Cartons)',
-      text: 'We just bought 2 cartons of Coca-Cola for ₦18,000 total, selling price is ₦1,000 per bottle.',
+      text: `We just bought 2 cartons of Coca-Cola for ${currencySymbol}18,000 total, selling price is ${currencySymbol}1,000 per bottle.`,
     },
     {
       title: 'Indomie Super Pack (5 Cartons)',
-      text: 'Received 5 cartons of Indomie Super Pack for ₦61,000 total, selling price is ₦14,500 per carton.',
+      text: `Received 5 cartons of Indomie Super Pack for ${currencySymbol}61,000 total, selling price is ${currencySymbol}14,500 per carton.`,
     },
     {
       title: 'Peak Milk Refill (10 Pouches)',
-      text: 'Restocked 10 pouches of Peak Milk Refill 400g at ₦34,000, selling price is ₦4,200 each.',
+      text: `Restocked 10 pouches of Peak Milk Refill 400g at ${currencySymbol}34,000, selling price is ${currencySymbol}4,200 each.`,
     },
     {
       title: 'Power Oil 3L (4 Jugs)',
-      text: 'Supplied 4 jugs of Power Oil Pure Veg Oil 3L for ₦37,600 total, selling price is ₦11,200 per jug.',
+      text: `Supplied 4 jugs of Power Oil Pure Veg Oil 3L for ${currencySymbol}37,600 total, selling price is ${currencySymbol}11,200 per jug.`,
     },
   ];
 
@@ -191,7 +189,7 @@ export const VoiceStockIntakeModal: React.FC<{
                 setParsedData(parseVoiceStockIntake(e.target.value));
               }}
               className="w-full p-3 text-xs rounded-xl border border-slate-300 bg-slate-50 font-mono focus:ring-2 focus:ring-blue-500 focus:bg-white transition"
-              placeholder="e.g. We just bought 2 cartons of Coca-Cola for ₦18,000 total, selling price is ₦1,000 per bottle."
+              placeholder={`e.g. We just bought 2 cartons of Coca-Cola for ${currencySymbol}18,000 total, selling price is ${currencySymbol}1,000 per bottle.`}
             />
           </div>
 
@@ -227,19 +225,19 @@ export const VoiceStockIntakeModal: React.FC<{
               <div>
                 <span className="text-[10px] text-slate-400 block">Total Invoice Cost:</span>
                 <span className="font-mono font-bold text-slate-900 tabular-nums">
-                  {formatNaira(parsedData.totalCost)}
+                  {formatAmount(parsedData.totalCost)}
                 </span>
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 block">Cost Per Unit:</span>
                 <span className="font-mono font-bold text-slate-900 tabular-nums">
-                  {formatNaira(parsedData.costPerUnit)}
+                  {formatAmount(parsedData.costPerUnit)}
                 </span>
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 block">Target Selling Price:</span>
                 <span className="font-mono font-bold text-emerald-600 tabular-nums">
-                  {formatNaira(parsedData.sellingPrice)}
+                  {formatAmount(parsedData.sellingPrice)}
                 </span>
               </div>
             </div>
@@ -249,7 +247,7 @@ export const VoiceStockIntakeModal: React.FC<{
               <div className="flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-emerald-600" />
                 <span className="text-emerald-950 font-semibold">
-                  Unit Profit: <strong>{formatNaira(parsedData.profitPerUnit)}</strong>
+                  Unit Profit: <strong>{formatAmount(parsedData.profitPerUnit)}</strong>
                 </span>
               </div>
               <div className="text-right">

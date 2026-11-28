@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { IncomingTransfer, CartItem } from '../types/pos';
-import { formatNaira } from '../utils/reconciliation';
+import { usePaySync } from '../context/PaySyncContext';
 import {
   ShieldCheck,
   Search,
@@ -31,6 +31,7 @@ export const TransferListenerDrawer: React.FC<TransferListenerDrawerProps> = ({
   onClaimTransferAtomic,
   onRefreshFeed,
 }) => {
+  const { formatAmount } = usePaySync();
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'unclaimed' | 'linked'>('all');
 
@@ -74,8 +75,8 @@ export const TransferListenerDrawer: React.FC<TransferListenerDrawerProps> = ({
             Real-Time Bank Transfer Listener
           </h1>
           <p className="text-xs text-slate-300 mt-1 max-w-xl">
-            Stream of raw inbound credits verified directly by NIBSS switches. Protects store
-            cashiers from Photoshop alert receipts and uncredited customer transfers.
+            Stream of raw inbound credits verified directly by bank settlement webhooks. Protects store
+            cashiers from forged transfer screenshots and uncredited payments.
           </p>
         </div>
 
@@ -133,9 +134,9 @@ export const TransferListenerDrawer: React.FC<TransferListenerDrawerProps> = ({
               type="button"
               onClick={() => setFilterStatus('unclaimed')}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                filterStatus === 'unclaimed'
-                  ? 'bg-white text-amber-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  filterStatus === 'unclaimed'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Unclaimed ({transfers.filter((t) => t.status === 'unclaimed').length})
@@ -177,7 +178,7 @@ export const TransferListenerDrawer: React.FC<TransferListenerDrawerProps> = ({
                   tx.status === 'unclaimed'
                     ? isAmountMatch
                       ? 'border-indigo-400 ring-2 ring-indigo-200 bg-indigo-50/20'
-                      : 'border-amber-200 bg-amber-50/10'
+                      : 'border-blue-200 bg-blue-50/10'
                     : 'border-slate-200 opacity-90'
                 }`}
               >
@@ -186,12 +187,12 @@ export const TransferListenerDrawer: React.FC<TransferListenerDrawerProps> = ({
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-lg font-black text-slate-900 tabular-nums">
-                        {formatNaira(tx.amount)}
+                        {formatAmount(tx.amount)}
                       </span>
 
                       {/* Status Badge */}
                       {tx.status === 'unclaimed' ? (
-                        <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                        <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
                           Unclaimed / Unmatched
                         </span>
                       ) : (
@@ -221,7 +222,7 @@ export const TransferListenerDrawer: React.FC<TransferListenerDrawerProps> = ({
                     </div>
 
                     <div className="text-[10px] text-slate-400 font-mono break-all">
-                      NIBSS Session: {tx.sessionId}
+                      Settlement Ref: {tx.sessionId}
                     </div>
                   </div>
 

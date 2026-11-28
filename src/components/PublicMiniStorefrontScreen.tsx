@@ -8,6 +8,8 @@ import {
   formatStorefrontSlug,
 } from '../utils/liteTierAndStorefrontLogic';
 import { getProductDisplayImageUrl } from '../utils/imageStorage';
+import { GLOBAL_CURRENCIES_LIST } from '../data/globalLocaleRegistry';
+import { convertCurrencyAmount, formatMoney } from '../utils/formatMoney';
 import {
   ShoppingBag,
   Search,
@@ -44,9 +46,20 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
     currentRoute,
     navigateTo,
     formatAmount,
+    activeCurrencyCode,
     registeredBankAccounts,
     subscription,
   } = usePaySync();
+
+  const [buyerCurrencyCode, setBuyerCurrencyCode] = useState<string>(activeCurrencyCode || 'USD');
+  const formatBuyerAmount = (baseAmount: number) => {
+    const baseCode = activeCurrencyCode || 'USD';
+    if (!buyerCurrencyCode || buyerCurrencyCode === baseCode) {
+      return formatAmount(baseAmount);
+    }
+    const converted = convertCurrencyAmount(baseAmount, baseCode, buyerCurrencyCode);
+    return formatMoney(converted, buyerCurrencyCode);
+  };
 
   // Resolve branch from URL (/store/[branch_id]) or active branch
   const resolvedBranch = useMemo(() => {
@@ -183,9 +196,9 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
       deliveryAddress: deliveryAddress.trim(),
       customerNote: customerNote.trim(),
       items: cart,
-      currency: currentTenant.baseCurrency || 'NGN',
-      shiftBankName: activeBankVault?.bankName || 'Moniepoint MFB',
-      shiftBankAccountNumber: activeBankVault?.accountNumber || '8093829104',
+      currency: buyerCurrencyCode || activeCurrencyCode || 'USD',
+      shiftBankName: activeBankVault?.bankName || 'Primary Bank Account',
+      shiftBankAccountNumber: activeBankVault?.accountNumber || '',
       domainPrefix: 'mbite',
     });
 
@@ -217,7 +230,7 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
                   <ShieldCheck className="w-3 h-3" /> MBITE VERIFIED
                 </span>
                 {isStorePaused && (
-                  <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-bold">
+                  <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 font-mono text-[10px] font-bold">
                     PAUSED
                   </span>
                 )}
@@ -233,7 +246,20 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              aria-label="Buyer Display Currency"
+              data-testid="storefront-currency-selector"
+              value={buyerCurrencyCode}
+              onChange={(e) => setBuyerCurrencyCode(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-mono font-bold cursor-pointer focus:outline-none"
+            >
+              {GLOBAL_CURRENCIES_LIST.map((cur) => (
+                <option key={cur.code} value={cur.code}>
+                  {cur.code} ({cur.symbol})
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={() => navigateTo('/app/dashboard/mbite', 'storefront_settings')}
@@ -245,7 +271,7 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
             <div className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-mono font-extrabold inline-flex items-center gap-1.5">
               <ShoppingBag className="w-3.5 h-3.5" />
               <span>
-                {totalItemsInCart} items • {formatAmount(cartSubtotal)}
+                {totalItemsInCart} items • {formatBuyerAmount(cartSubtotal)}
               </span>
             </div>
           </div>
@@ -377,7 +403,7 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
 
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
                       <div className="font-mono font-black text-sm sm:text-base text-slate-900 tabular-nums">
-                        {formatAmount(unitPrice)}
+                        {formatBuyerAmount(unitPrice)}
                       </div>
                       {inCartItem ? (
                         <div className="inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-300 rounded-lg px-2 py-1">
@@ -464,7 +490,7 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
                       <div className="min-w-0 flex-1">
                         <div className="font-bold text-slate-900 truncate">{item.product.name}</div>
                         <div className="text-[11px] text-slate-500 font-mono">
-                          {formatAmount(unitPrice)} × {item.quantity}
+                          {formatBuyerAmount(unitPrice)} × {item.quantity}
                         </div>
                       </div>
                     </div>
@@ -506,13 +532,13 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span>Items Subtotal ({totalItemsInCart}):</span>
               <span className="font-mono font-bold text-slate-900 tabular-nums">
-                {formatAmount(cartSubtotal)}
+                {formatBuyerAmount(cartSubtotal)}
               </span>
             </div>
             <div className="flex items-center justify-between text-sm font-extrabold text-slate-900 pt-1.5 border-t border-[#E2E8F0]">
               <span>Order Total:</span>
               <span className="font-mono text-base text-emerald-700 tabular-nums">
-                {formatAmount(cartSubtotal)}
+                {formatBuyerAmount(cartSubtotal)}
               </span>
             </div>
           </div>
@@ -596,7 +622,7 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
             </div>
 
             {isStorePaused && (
-              <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold">
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-300 text-rose-950 text-xs font-bold">
                 ⚠️ Storefront Checkout is currently paused by the merchant. Please check back shortly.
               </div>
             )}
@@ -652,7 +678,7 @@ export const PublicMiniStorefrontScreen: React.FC<PublicMiniStorefrontScreenProp
                 <div className="text-right">
                   <div className="text-[10px] uppercase text-emerald-700 font-bold">Order Value</div>
                   <div className="font-mono text-sm font-black">
-                    {formatAmount(dispatchedOrderModal.subtotal)}
+                    {formatBuyerAmount(dispatchedOrderModal.subtotal)}
                   </div>
                 </div>
               </div>

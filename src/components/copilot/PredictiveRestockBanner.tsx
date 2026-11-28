@@ -17,10 +17,9 @@ import {
   Truck,
   ArrowRight,
 } from 'lucide-react';
-import { formatNaira } from '../../utils/reconciliation';
 
 export const PredictiveRestockBanner: React.FC<{ limit?: number }> = ({ limit = 3 }) => {
-  const { products, orders, currentTenant, currentUser, restockViaGRN } = usePaySync();
+  const { products, orders, currentTenant, currentUser, restockViaGRN, formatAmount } = usePaySync();
   const alerts = getPredictiveRestockAlerts(products, orders);
 
   const [selectedAlert, setSelectedAlert] = useState<PredictiveRestockAlert | null>(null);
@@ -62,10 +61,10 @@ export const PredictiveRestockBanner: React.FC<{ limit?: number }> = ({ limit = 
 
   return (
     <>
-      <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-rose-500/10 border border-amber-300 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+      <div className="bg-white border border-[#E4E4E7] rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
+            <div className="w-8 h-8 rounded-xl bg-[#2563EB] text-white flex items-center justify-center shadow-xs">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
@@ -73,7 +72,7 @@ export const PredictiveRestockBanner: React.FC<{ limit?: number }> = ({ limit = 
                 <h3 className="font-bold text-sm text-slate-900">
                   AGENT 2: Predictive Restock & Supplier Copilot
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                   {alerts.length} Predicted Stockouts
                 </span>
               </div>
@@ -92,7 +91,7 @@ export const PredictiveRestockBanner: React.FC<{ limit?: number }> = ({ limit = 
               className={`p-3.5 rounded-xl border bg-white flex flex-col justify-between transition-all hover:shadow-xs ${
                 alert.urgency === 'critical'
                   ? 'border-rose-300 ring-1 ring-rose-200'
-                  : 'border-amber-200'
+                  : 'border-[#E4E4E7]'
               }`}
             >
               <div className="space-y-1.5">
@@ -104,7 +103,7 @@ export const PredictiveRestockBanner: React.FC<{ limit?: number }> = ({ limit = 
                     className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
                       alert.urgency === 'critical'
                         ? 'bg-rose-100 text-rose-800'
-                        : 'bg-amber-100 text-amber-800'
+                        : 'bg-blue-50 text-blue-700'
                     }`}
                   >
                     {alert.daysRemaining <= 1
@@ -194,7 +193,7 @@ export const PredictiveRestockBanner: React.FC<{ limit?: number }> = ({ limit = 
                 <div>
                   <span className="text-slate-400 block text-[10px]">Estimated Order Cost:</span>
                   <span className="font-bold text-emerald-700 font-mono tabular-nums">
-                    {formatNaira(selectedAlert.estimatedCost)}
+                    {formatAmount(selectedAlert.estimatedCost)}
                   </span>
                 </div>
               </div>

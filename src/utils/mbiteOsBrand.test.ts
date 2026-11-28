@@ -22,8 +22,21 @@ test('MbiteOS sidebar navigation groups into 4 sections and enforces Cashier RBA
 
   const ownerLabels = ownerSections.flatMap((s) => s.items.map((i) => i.label));
   assert.equal(ownerLabels.includes('Sales & Shifts'), false);
+  assert.equal(ownerLabels.includes('Transfer Reconciliation'), false);
+  assert.ok(ownerLabels.includes('Bank Reconciliation'));
+  assert.ok(ownerLabels.includes('Suppliers & Restock'));
+  assert.ok(ownerLabels.includes('Business & Branches'));
   assert.ok(ownerLabels.includes('Sales & Reports'));
   assert.ok(ownerLabels.includes('Hardware & Receipts'));
+
+  const inventorySection = ownerSections.find((s) => s.id === 'inventory_catalog');
+  assert.equal(
+    inventorySection?.items.find((i) => i.label === 'Suppliers & Restock')?.id,
+    'suppliers_restock'
+  );
+  const workspaceSection = ownerSections.find((s) => s.id === 'workspace');
+  assert.equal(workspaceSection?.items[0]?.label, 'Business & Branches');
+  assert.equal(workspaceSection?.items[0]?.id, 'branches_hub');
 
   const cashierSections = getMbiteOsSidebarSections({ role: 'cashier', isLiteTier: false });
   const cashierModuleIds = cashierSections.flatMap((s) => s.items.map((i) => i.id));
@@ -44,6 +57,14 @@ test('Breadcrumb resolver maps active modules and held-cart route cleanly', () =
   assert.deepEqual(getMbiteOsBreadcrumb('inventory'), {
     section: 'Inventory & Catalog',
     page: 'Products & Stock',
+  });
+  assert.deepEqual(getMbiteOsBreadcrumb('suppliers_restock'), {
+    section: 'Inventory & Catalog',
+    page: 'Suppliers & Restock',
+  });
+  assert.deepEqual(getMbiteOsBreadcrumb('branches_hub'), {
+    section: 'Workspace',
+    page: 'Business & Branches',
   });
   assert.deepEqual(getMbiteOsBreadcrumb('team_roles'), {
     section: 'Workspace',

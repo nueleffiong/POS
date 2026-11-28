@@ -1,7 +1,14 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
-import { BusinessVerticalType, CashierShift, PaymentMethod, Product } from '../types/paysync';
-import { formatNaira } from '../utils/reconciliation';
+import { useI18n } from '../context/I18nContext';
+import {
+  BusinessVerticalType,
+  CashierShift,
+  PaymentMethod,
+  Product,
+  QuoteDocument,
+} from '../types/paysync';
+import { getCurrencySymbol } from '../utils/formatMoney';
 import {
   aggregateShiftItemsSold,
   exportShiftItemsCsv,
@@ -31,6 +38,19 @@ import {
   normalizeReceiptCustomerDetails,
 } from '../utils/receiptCustomerLogic';
 import {
+  computeCartItemPricing,
+  evaluateCustomerCreditLimit,
+  formatDualPackStock,
+  getEffectiveBaseUnitLabel,
+  getEffectiveBulkConfig,
+  isSerialNumberVertical,
+  pluralizeUnit,
+} from '../utils/wholesaleDistributionLogic';
+import {
+  buildQuoteWhatsAppUrl,
+  downloadQuotePdf,
+} from '../utils/receiptPdfGenerator';
+import {
   Search,
   Barcode,
   ShoppingCart,
@@ -59,6 +79,7 @@ import {
   Smartphone,
   User,
   Pencil,
+  ExternalLink,
 } from 'lucide-react';
 import { calculateShiftDiscrepancy } from '../utils/rbacLogic';
 import { useUniversalScanner, playHardwareScannerBeep } from '../services/barcodeScannerEngine';
@@ -78,6 +99,10 @@ export const CashierModule: React.FC = () => {
     cart,
     addToCart,
     updateCartQuantity,
+    setCartItemQuantity,
+    setCartItemUnitMode,
+    cartPriceTier,
+    setCartPriceTier,
     removeFromCart,
     clearCart,
     activePrescription,
@@ -142,7 +167,16 @@ export const CashierModule: React.FC = () => {
     activeCashierShift,
     openCashierShift,
     closeCashierShiftBlind,
+    saveCartAsQuote,
+    customerDebts,
+    activeBusiness,
+    activeGlobalCountry,
+    activeCurrencyCode,
   } = usePaySync();
+
+  const { t, isRtl, uiLanguage, receiptLanguage } = useI18n();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
+  const preferSerialLabel = isSerialNumberVertical(businessVertical);
 
   // Offline-First IndexedDB Vault & Outbox Queue Hook
   const { outboxRecords, vaultHealth, exportOfflineBackup } = useOfflineSyncManager();
@@ -179,8 +213,30 @@ export const CashierModule: React.FC = () => {
   const [redeemLoyaltyPoints, setRedeemLoyaltyPoints] = useState<boolean>(false);
   const [giftCardCodeInput, setGiftCardCodeInput] = useState<string>('');
   const [segmentedPayment, setSegmentedPayment] = useState<
-    'cash' | 'bank_transfer' | 'moniepoint_pos' | 'split'
+    'cash' | 'bank_transfer' | 'moniepoint_pos' | 'split' | 'part_payment_credit'
   >('cash');
+
+  // Part-Payment / Credit State
+  const [amountPaidTodayInput, setAmountPaidTodayInput] = useState<string>('0');
+  const [depositPaymentMethod, setDepositPaymentMethod] = useState<
+    'cash' | 'bank_transfer' | 'moniepoint_pos'
+  >('cash');
+  const [balanceDueDateInput, setBalanceDueDateInput] = useState<string>(
+    () => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
+  );
+  const [creditManagerApproved, setCreditManagerApproved] = useState<boolean>(false);
+  const [partPaymentError, setPartPaymentError] = useState<string | null>(null);
+
+  // Save as Quote (Proforma) Mini-Modal State
+  const [isQuoteModalOpen, setIsQuoteModalOpen] = useState<boolean>(false);
+  const [quoteValidDays, setQuoteValidDays] = useState<7 | 14 | 30>(14);
+  const [quoteNotes, setQuoteNotes] = useState<string>('');
+  const [quoteCustomerNameInput, setQuoteCustomerNameInput] = useState<string>('');
+  const [quoteCustomerPhoneInput, setQuoteCustomerPhoneInput] = useState<string>('');
+  const [quoteCustomerTinInput, setQuoteCustomerTinInput] = useState<string>('');
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [savedQuoteResult, setSavedQuoteResult] = useState<QuoteDocument | null>(null);
+
   const [showCrmAndFxExtras, setShowCrmAndFxExtras] = useState<boolean>(false);
   const [isCustomerPanelOpen, setIsCustomerPanelOpen] = useState<boolean>(false);
   const [customerCrmQuery, setCustomerCrmQuery] = useState<string>('');
@@ -433,7 +489,7 @@ export const CashierModule: React.FC = () => {
     if (cart.length === 0) return;
     requestSupervisorAuthorization({
       title: 'Supervisor Approval Required: Void Active Cart',
-      actionDescription: `Cashier requested basket void for ${cart.length} item(s) totaling ${formatNaira(cartTotal)}.`,
+      actionDescription: `Cashier requested basket void for ${cart.length} item(s) totaling ${formatAmount(cartTotal)}.`,
       actionType: 'cart_void',
       amount: cartTotal,
       onAuthorized: () => {
@@ -459,7 +515,7 @@ export const CashierModule: React.FC = () => {
     const discountAmount = Math.round(cartSubtotal * 0.05); // 5% discount
     requestSupervisorAuthorization({
       title: 'Supervisor Approval: 5% Wholesale Courtesy Discount',
-      actionDescription: `Authorize 5% discount on bill totaling ${formatNaira(cartTotal)} (Discount: ${formatNaira(discountAmount)}).`,
+      actionDescription: `Authorize 5% discount on bill totaling ${formatAmount(cartTotal)} (Discount: ${formatAmount(discountAmount)}).`,
       actionType: 'custom_discount',
       amount: discountAmount,
       onAuthorized: () => {
@@ -539,7 +595,7 @@ export const CashierModule: React.FC = () => {
       addToCart(matched, 'single');
       playScannerBeep('success');
       setContinuousScanCount((prev) => prev + 1);
-      setBarcodeFeedback(`✓ Scanned: ${matched.name} (${formatNaira(matched.price)})`);
+      setBarcodeFeedback(`✓ Scanned: ${matched.name} (${formatAmount(matched.price)})`);
       setBarcodeInput('');
       setTimeout(() => setBarcodeFeedback(null), 3000);
 
@@ -596,6 +652,74 @@ export const CashierModule: React.FC = () => {
     },
   });
 
+  const creditLimitEval = useMemo(() => {
+    const custName =
+      activeReceiptCustomer.fullName === DEFAULT_WALK_IN_CUSTOMER_NAME
+        ? ''
+        : activeReceiptCustomer.fullName;
+    const custPhone = activeReceiptCustomer.phone || selectedPosCustomer?.phoneNumber || '';
+    return evaluateCustomerCreditLimit({
+      customer: selectedPosCustomer,
+      existingDebts: customerDebts,
+      customerName: custName,
+      customerPhone: custPhone,
+      totalBill: cartTotal,
+      amountPaidToday: Number(amountPaidTodayInput) || 0,
+      userRole: currentUser?.role,
+    });
+  }, [
+    selectedPosCustomer,
+    customerDebts,
+    activeReceiptCustomer.fullName,
+    activeReceiptCustomer.phone,
+    cartTotal,
+    amountPaidTodayInput,
+    currentUser?.role,
+  ]);
+
+  const handleOpenSaveQuoteModal = () => {
+    if (cart.length === 0) return;
+    const isWalkIn = activeReceiptCustomer.fullName === DEFAULT_WALK_IN_CUSTOMER_NAME;
+    setQuoteCustomerNameInput(isWalkIn ? '' : activeReceiptCustomer.fullName);
+    setQuoteCustomerPhoneInput(activeReceiptCustomer.phone || '');
+    setQuoteCustomerTinInput(activeReceiptCustomer.companyOrTin || '');
+    setQuoteValidDays(14);
+    setQuoteNotes(activeReceiptCustomer.receiptNote || '');
+    setQuoteError(null);
+    setSavedQuoteResult(null);
+    setIsQuoteModalOpen(true);
+  };
+
+  const handleSaveQuoteSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = quoteCustomerNameInput.trim();
+    if (!cleanName) {
+      setQuoteError('Customer Name is required to save a formal Proforma Quote.');
+      return;
+    }
+    const custDetails = normalizeReceiptCustomerDetails({
+      customerId: activeReceiptCustomer.customerId,
+      fullName: cleanName,
+      phone: quoteCustomerPhoneInput.trim(),
+      email: activeReceiptCustomer.email,
+      companyOrTin: quoteCustomerTinInput.trim(),
+      address: activeReceiptCustomer.address,
+      receiptNote: quoteNotes.trim() || activeReceiptCustomer.receiptNote,
+    });
+    setActiveReceiptCustomer(custDetails);
+    const createdQuote = saveCartAsQuote({
+      validDays: quoteValidDays,
+      notes: quoteNotes.trim() || undefined,
+      customerDetails: custDetails,
+    });
+    if (!createdQuote) {
+      setQuoteError('Unable to create quote — verify cart and customer name.');
+      return;
+    }
+    setQuoteError(null);
+    setSavedQuoteResult(createdQuote);
+  };
+
   const handleCompletePosSale = async () => {
     if (cart.length === 0) return;
     if (!activeCashierShift) {
@@ -606,6 +730,56 @@ export const CashierModule: React.FC = () => {
       setActivePaymentMethod('split');
       return;
     }
+
+    if (segmentedPayment === 'part_payment_credit') {
+      const custName =
+        activeReceiptCustomer.fullName === DEFAULT_WALK_IN_CUSTOMER_NAME
+          ? ''
+          : activeReceiptCustomer.fullName.trim();
+      const custPhone = (activeReceiptCustomer.phone || selectedPosCustomer?.phoneNumber || '').trim();
+      if (!custName || !custPhone) {
+        setPartPaymentError(
+          'Part-Payment / Credit requires a named Customer with a Phone Number. Click "+ Add Details" above or enter Customer Name & Phone below.'
+        );
+        return;
+      }
+      const paidToday = Math.max(0, Math.min(cartTotal, Number(amountPaidTodayInput) || 0));
+      if (
+        creditLimitEval.isExceeded &&
+        !creditLimitEval.canProceedWithoutOverride &&
+        !creditManagerApproved
+      ) {
+        setPartPaymentError(
+          creditLimitEval.warningMessage ||
+            'Credit limit exceeded — Owner/Manager approval required.'
+        );
+        return;
+      }
+      setPartPaymentError(null);
+      const completedOrder = await confirmInstantPosPayment({
+        paymentMethod: 'part_payment_credit',
+        redeemLoyaltyPoints,
+        giftCardCode: giftCardCodeInput,
+        isCreditOrPartPayment: true,
+        amountPaidToday: paidToday,
+        depositPaymentMethod,
+        balanceDueDate: balanceDueDateInput,
+      });
+      if (completedOrder && printerConfig.autoPrintOnConfirm) {
+        await printOrderReceipt(completedOrder, {
+          storeName: currentTenant?.businessName || 'MBITEOS RETAIL & HOSPITALITY',
+          branchName: activeBranch.name,
+          branchAddress: activeBranch.address,
+          triggerBrowserPrintFallback: false,
+        });
+      }
+      setRedeemLoyaltyPoints(false);
+      setGiftCardCodeInput('');
+      setAmountPaidTodayInput('0');
+      setCreditManagerApproved(false);
+      return;
+    }
+
     const completedOrder = await confirmInstantPosPayment({
       paymentMethod: segmentedPayment,
       redeemLoyaltyPoints,
@@ -635,8 +809,11 @@ export const CashierModule: React.FC = () => {
             >
               <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
               <span className="text-xs font-semibold text-[#09090B] tabular-nums">
-                On Shift: {activeCashierShift.cashierName} •{' '}
-                <strong className="font-mono">{formatAmount(activeCashierShift.grossSales)} Sold</strong>
+                {t('pos.onShift')}: {activeCashierShift.cashierName} •{' '}
+                <strong dir="ltr" className="font-mono inline-block [unicode-bidi:isolate]">
+                  {formatAmount(activeCashierShift.grossSales)}
+                </strong>{' '}
+                <span>{t('pos.sold')}</span>
               </span>
             </div>
           ) : (
@@ -646,14 +823,14 @@ export const CashierModule: React.FC = () => {
               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-[#E11D48] text-xs font-semibold cursor-pointer"
             >
               <span className="w-2 h-2 rounded-full bg-[#E11D48]" />
-              <span>Not on shift — Start Shift</span>
+              <span>{t('pos.notOnShiftStart')}</span>
             </button>
           )}
 
           <span className="hidden xl:inline-flex items-center gap-1.5 font-mono text-[10px] text-zinc-500 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7]">
             <span>VAULT:</span>
-            <strong className="text-[#09090B]">
-              {activeShiftSession?.assignedBankName || registeredBankAccounts[0]?.bankName || 'Moniepoint MFB'} ·{' '}
+            <strong dir="ltr" className="text-[#09090B] inline-block [unicode-bidi:isolate]">
+              {activeShiftSession?.assignedBankName || registeredBankAccounts[0]?.bankName || 'Primary Bank Account'} ·{' '}
               {activeShiftSession?.assignedBankAccountNumber ||
                 registeredBankAccounts[0]?.accountNumber ||
                 '8093829104'}
@@ -666,7 +843,7 @@ export const CashierModule: React.FC = () => {
             className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 font-mono text-[10px] font-bold uppercase hover:text-[#09090B] transition cursor-pointer"
           >
             <Barcode className="w-3 h-3 text-[#10B981]" />
-            <span>SCANNER READY</span>
+            <span>{t('pos.scannerReady')}</span>
           </button>
 
           <button
@@ -675,12 +852,12 @@ export const CashierModule: React.FC = () => {
             className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600 hover:text-[#09090B] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
           >
             <Printer className="w-3 h-3 text-[#2563EB]" />
-            <span>{printerConfig.paperWidth} THERMAL</span>
+            <span dir="ltr">{printerConfig.paperWidth} THERMAL</span>
           </button>
 
           {universalLastScan && (
             <span className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10px] text-zinc-600">
-              LAST: <strong className="text-[#09090B]">{universalLastScan.code}</strong>
+              LAST: <strong dir="ltr" className="text-[#09090B]">{universalLastScan.code}</strong>
             </span>
           )}
         </div>
@@ -693,7 +870,9 @@ export const CashierModule: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2563EB]/[0.08] hover:bg-[#2563EB]/15 border border-[#2563EB]/25 text-[#2563EB] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
           >
             <Clock className="w-3 h-3" />
-            <span>HELD ({parkedOrders.length})</span>
+            <span>
+              {t('pos.held')} (<span dir="ltr">{parkedOrders.length}</span>)
+            </span>
           </button>
 
           {/* Local Offline Vault Button */}
@@ -711,8 +890,8 @@ export const CashierModule: React.FC = () => {
               {vaultHealth.pendingOutboxCount > 0
                 ? `OUTBOX (${vaultHealth.pendingOutboxCount})`
                 : isOffline
-                ? 'LOCAL VAULT'
-                : 'SYNCED'}
+                ? t('pos.localVault')
+                : t('pos.synced')}
             </span>
           </button>
 
@@ -728,7 +907,7 @@ export const CashierModule: React.FC = () => {
             title="Send RJ11 Cash Drawer Kick Pulse"
           >
             <Zap className="w-3 h-3 text-[#2563EB]" />
-            <span>KICK DRAWER</span>
+            <span>{t('pos.kickDrawer')}</span>
           </button>
 
           {/* Simple Shift Controls: Check Shift & End Shift */}
@@ -736,14 +915,16 @@ export const CashierModule: React.FC = () => {
             <>
               <button
                 type="button"
+                data-testid="pos-check-shift-btn"
                 onClick={() => setIsXReportModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] text-xs font-semibold transition cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Check Shift</span>
+                <span>{t('pos.checkShift')}</span>
               </button>
               <button
                 type="button"
+                data-testid="pos-end-shift-btn"
                 onClick={() => {
                   setCloseCountedCash('');
                   setCloseNotes('');
@@ -754,17 +935,18 @@ export const CashierModule: React.FC = () => {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
               >
                 <Coins className="w-3.5 h-3.5 text-[#10B981]" />
-                <span>End Shift</span>
+                <span>{t('pos.endShift')}</span>
               </button>
             </>
           ) : (
             <button
               type="button"
+              data-testid="pos-start-shift-btn"
               onClick={() => setIsShiftInitModalOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
             >
               <Lock className="w-3.5 h-3.5 text-[#10B981]" />
-              <span>Start Shift</span>
+              <span>{t('pos.startShift')}</span>
             </button>
           )}
         </div>
@@ -783,7 +965,9 @@ export const CashierModule: React.FC = () => {
             }`}
           >
             <Package className="w-3.5 h-3.5" />
-            <span>Catalog ({filteredProducts.length})</span>
+            <span>
+              {t('pos.catalog')} (<span dir="ltr">{filteredProducts.length}</span>)
+            </span>
           </button>
           <button
             type="button"
@@ -796,7 +980,10 @@ export const CashierModule: React.FC = () => {
           >
             <ShoppingCart className="w-3.5 h-3.5" />
             <span>
-              Cart ({cart.reduce((s, i) => s + i.quantity, 0)}) · {formatAmount(cartTotal)}
+              {t('pos.cart')} (<span dir="ltr">{cart.reduce((s, i) => s + i.quantity, 0)}</span>) ·{' '}
+              <span dir="ltr" className="inline-block [unicode-bidi:isolate]">
+                {formatAmount(cartTotal)}
+              </span>
             </span>
           </button>
         </div>
@@ -819,26 +1006,27 @@ export const CashierModule: React.FC = () => {
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               {/* Combined Instant Search Input */}
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-zinc-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   ref={searchInputRef}
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search catalog by name, SKU, brand, or variant..."
-                  className="w-full pl-10 pr-4 py-2.5 rounded-full bg-white border border-[#E4E4E7] text-xs font-medium text-[#09090B] placeholder:text-zinc-400 focus:border-[#09090B] focus:outline-none shadow-2xs"
+                  className="w-full ps-10 pe-4 py-2.5 rounded-full bg-white border border-[#E4E4E7] text-xs font-medium text-[#09090B] placeholder:text-zinc-400 focus:border-[#09090B] focus:outline-none shadow-2xs"
                 />
               </div>
 
               {/* Barcode Laser / Camera Pill */}
               <form
                 onSubmit={handleBarcodeSubmit}
-                className="flex items-center gap-1.5 bg-white border border-[#E4E4E7] rounded-full p-1 pl-3 shadow-2xs"
+                className="flex items-center gap-1.5 bg-white border border-[#E4E4E7] rounded-full p-1 ps-3 shadow-2xs"
               >
                 <Barcode className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                 <input
                   ref={barcodeInputRef}
                   type="text"
+                  dir="ltr"
                   value={barcodeInput}
                   onChange={(e) => setBarcodeInput(e.target.value)}
                   placeholder="Scan barcode (F2)..."
@@ -928,6 +1116,16 @@ export const CashierModule: React.FC = () => {
               const isOutOfStock = prod.stock === 0;
               const isExpired = isProductExpired(prod.expiryDate);
               const isNearExp = isProductNearExpiry(prod.expiryDate, 60);
+              const dualStock = formatDualPackStock(prod.stock, prod);
+              const bulkCfg = getEffectiveBulkConfig(prod);
+              const activeTilePrice =
+                cartPriceTier === 'wholesale' && prod.wholesalePrice && prod.wholesalePrice > 0
+                  ? prod.wholesalePrice
+                  : prod.price;
+              const isSolarOrHardwareItem =
+                preferSerialLabel ||
+                /solar|inverter|battery|hardware|power tool/i.test(prod.category || '');
+              const serialBtnLabel = isSolarOrHardwareItem ? 'Serial Number' : 'IMEI';
 
               return (
                 <div
@@ -942,7 +1140,10 @@ export const CashierModule: React.FC = () => {
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-1.5">
-                      <span className="font-mono text-[10px] font-semibold text-zinc-400 uppercase truncate">
+                      <span
+                        dir="ltr"
+                        className="font-mono text-[10px] font-semibold text-zinc-400 uppercase truncate inline-block [unicode-bidi:isolate]"
+                      >
                         {prod.sku}
                       </span>
                       {isExpired ? (
@@ -951,13 +1152,14 @@ export const CashierModule: React.FC = () => {
                         </span>
                       ) : (
                         <span
-                          className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded uppercase shrink-0 ${
+                          dir="ltr"
+                          className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded uppercase shrink-0 inline-block [unicode-bidi:isolate] ${
                             stockState.tone === 'crimson'
                               ? 'bg-[#E11D48]/[0.08] text-[#E11D48] border border-[#E11D48]/25'
                               : 'bg-[#F7F7F5] text-zinc-600 border border-[#E4E4E7]'
                           }`}
                         >
-                          {stockState.label}
+                          {dualStock.hasBulk ? dualStock.primaryLabel : stockState.label}
                         </span>
                       )}
                     </div>
@@ -970,7 +1172,17 @@ export const CashierModule: React.FC = () => {
                       <span className="text-[10px] text-zinc-500">{prod.category}</span>
                       {prod.requiresSerialTracking && (
                         <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#2563EB]/[0.08] text-[#2563EB] border border-[#2563EB]/20">
-                          IMEI
+                          {serialBtnLabel.toUpperCase()}
+                        </span>
+                      )}
+                      {bulkCfg.hasBulk && (
+                        <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#10B981]/[0.08] text-[#09090B] border border-[#10B981]/25">
+                          {bulkCfg.bulkUnitLabel} ({bulkCfg.unitsPerBulk})
+                        </span>
+                      )}
+                      {(prod.warrantyMonths || prod.warrantyPeriodMonths) && (
+                        <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#F7F7F5] text-zinc-700 border border-[#E4E4E7]">
+                          {prod.warrantyMonths || prod.warrantyPeriodMonths}M WARR
                         </span>
                       )}
                       {isNearExp && !isExpired && (
@@ -988,9 +1200,19 @@ export const CashierModule: React.FC = () => {
                   </div>
 
                   <div className="pt-2.5 border-t border-[#E4E4E7] flex items-center justify-between gap-2">
-                    <span className="font-mono text-sm font-extrabold text-[#09090B] tabular-nums">
-                      {formatAmount(prod.price)}
-                    </span>
+                    <div>
+                      <span
+                        dir="ltr"
+                        className="font-mono text-sm font-extrabold text-[#09090B] tabular-nums inline-block [unicode-bidi:isolate]"
+                      >
+                        {formatAmount(activeTilePrice)}
+                      </span>
+                      {cartPriceTier === 'wholesale' && prod.wholesalePrice && (
+                        <span className="font-mono text-[9.5px] font-bold text-[#2563EB] whitespace-nowrap block">
+                          Wholesale / {getEffectiveBaseUnitLabel(prod)}
+                        </span>
+                      )}
+                    </div>
                     {isExpired ? (
                       <span className="font-mono text-[10px] font-bold text-[#E11D48] uppercase">
                         LOCKED
@@ -1004,7 +1226,7 @@ export const CashierModule: React.FC = () => {
                         className="px-2.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
-                        <span>{prod.requiresSerialTracking ? 'IMEI' : 'Add'}</span>
+                        <span>{prod.requiresSerialTracking ? serialBtnLabel : 'Add'}</span>
                       </button>
                     )}
                   </div>
@@ -1018,42 +1240,89 @@ export const CashierModule: React.FC = () => {
         <aside
           aria-label="POS Checkout Pane"
           data-testid="pos-checkout-pane"
-          className={`bg-white lg:border-l border-[#E4E4E7] flex flex-col lg:sticky lg:top-[56px] lg:h-[calc(100vh-56px)] min-w-0 ${
+          className={`bg-white lg:border-s border-[#E4E4E7] flex flex-col lg:sticky lg:top-[56px] lg:h-[calc(100vh-56px)] lg:overflow-y-auto min-w-0 ${
             mobilePosPane === 'catalog' ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          {/* Checkout Pane Header */}
-          <div className="px-5 py-3.5 border-b border-[#E4E4E7] flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <h2 className="text-sm font-bold tracking-tight text-[#09090B]">Current Sale</h2>
-              <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] tabular-nums">
-                {cart.reduce((s, i) => s + i.quantity, 0)} ITEMS
-              </span>
-            </div>
+          {/* Checkout Pane Header + 1-Click Retail vs. Wholesale Price Switcher */}
+          <div className="px-5 py-3 border-b border-[#E4E4E7] space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm font-bold tracking-tight text-[#09090B]">
+                  {t('pos.currentSale')}
+                </h2>
+                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] tabular-nums">
+                  <span dir="ltr">{cart.reduce((s, i) => s + i.quantity, 0)}</span> {t('pos.items')}
+                </span>
+              </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={cart.length === 0}
-                onClick={() => setIsParkOrderModalOpen(true)}
-                className="px-2.5 py-1 rounded-lg bg-[#F7F7F5] hover:bg-zinc-200/70 disabled:opacity-40 border border-[#E4E4E7] text-[#09090B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                title="Hold / Park Cart"
-              >
-                <PauseCircle className="w-3 h-3 text-[#2563EB]" />
-                <span>Hold</span>
-              </button>
-              {cart.length > 0 && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={handleClearCartRequest}
-                  className="px-2.5 py-1 rounded-lg bg-[#E11D48]/[0.06] hover:bg-[#E11D48]/15 border border-[#E11D48]/25 text-[#E11D48] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  title="Void active cart (Supervisor PIN)"
+                  disabled={cart.length === 0}
+                  onClick={() => setIsParkOrderModalOpen(true)}
+                  className="px-2.5 py-1 rounded-lg bg-[#F7F7F5] hover:bg-zinc-200/70 disabled:opacity-40 border border-[#E4E4E7] text-[#09090B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  title="Hold / Park Cart"
                 >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Void</span>
+                  <PauseCircle className="w-3 h-3 text-[#2563EB]" />
+                  <span>{t('pos.hold')}</span>
                 </button>
-              )}
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearCartRequest}
+                    className="px-2.5 py-1 rounded-lg bg-[#E11D48]/[0.06] hover:bg-[#E11D48]/15 border border-[#E11D48]/25 text-[#E11D48] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    title="Void active cart (Supervisor PIN)"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{t('pos.void')}</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* 1-Click Retail vs. Wholesale Price Switcher */}
+            <div className="flex items-center justify-between gap-2">
+              <div
+                data-testid="pos-price-tier-switcher"
+                className="inline-flex p-0.5 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7] w-full"
+              >
+                <button
+                  type="button"
+                  data-testid="pos-price-tier-retail-btn"
+                  onClick={() => setCartPriceTier('retail')}
+                  className={`flex-1 py-1 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                    cartPriceTier === 'retail'
+                      ? 'bg-[#09090B] text-white shadow-2xs'
+                      : 'text-zinc-600 hover:text-[#09090B]'
+                  }`}
+                >
+                  {t('pos.retailPrice')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="pos-price-tier-wholesale-btn"
+                  onClick={() => setCartPriceTier('wholesale')}
+                  className={`flex-1 py-1 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                    cartPriceTier === 'wholesale'
+                      ? 'bg-[#2563EB] text-white shadow-2xs'
+                      : 'text-zinc-600 hover:text-[#09090B]'
+                  }`}
+                >
+                  {t('pos.wholesalePrice')}
+                </button>
+              </div>
+            </div>
+
+            {selectedPosCustomer?.priceTier === 'wholesale' && cartPriceTier === 'wholesale' && (
+              <div
+                data-testid="pos-wholesale-customer-badge"
+                className="px-2.5 py-1 rounded-lg bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] font-mono text-[10px] font-bold flex items-center justify-between"
+              >
+                <span>● Wholesale Customer Pricing Applied</span>
+                <span>{selectedPosCustomer.fullName}</span>
+              </div>
+            )}
           </div>
 
           {/* Order Mode + Universal Customer Details for Receipt + Loyalty/FX */}
@@ -1229,6 +1498,7 @@ export const CashierModule: React.FC = () => {
                               >
                                 <span className="font-semibold text-[#09090B] truncate">
                                   {c.fullName}
+                                  {c.priceTier === 'wholesale' ? ' (Wholesale)' : ''}
                                 </span>
                                 <span className="font-mono text-[10.5px] text-zinc-500 shrink-0">
                                   {c.phoneNumber}
@@ -1392,6 +1662,7 @@ export const CashierModule: React.FC = () => {
                   {customers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.fullName} · {c.phoneNumber} ({c.loyaltyPointsBalance} pts)
+                      {c.priceTier === 'wholesale' ? ' • WHOLESALE' : ''}
                     </option>
                   ))}
                 </select>
@@ -1436,7 +1707,7 @@ export const CashierModule: React.FC = () => {
                       -
                       {formatAmount(
                         Math.min(
-                          selectedPosCustomer.loyaltyPointsBalance * 10,
+                          selectedPosCustomer.loyaltyPointsBalance,
                           Math.floor(cartTotal * 0.5)
                         )
                       )}
@@ -1527,7 +1798,7 @@ export const CashierModule: React.FC = () => {
           {/* Itemized Cart List */}
           <div
             data-testid="pos-cart-items"
-            className="flex-1 overflow-y-auto px-5 py-3 divide-y divide-[#E4E4E7]"
+            className="flex-1 min-h-[120px] overflow-y-auto px-5 py-3 divide-y divide-[#E4E4E7]"
           >
             {cart.length === 0 ? (
               <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center space-y-2">
@@ -1540,71 +1811,149 @@ export const CashierModule: React.FC = () => {
                 </p>
               </div>
             ) : (
-              cart.map((item, idx) => (
-                <div
-                  key={`${item.product.id}-${item.unitType || 'single'}-${item.serialOrImeiNumber || idx}`}
-                  className="py-3 flex items-center justify-between gap-2.5 text-xs"
-                >
-                  <div className="flex-1 min-w-0">
-                    <div className="font-bold text-[#09090B] truncate">{item.product.name}</div>
-                    <div className="font-mono text-[10px] text-zinc-500 tabular-nums mt-0.5">
-                      {formatAmount(item.product.price)} × {item.quantity}
+              cart.map((item, idx) => {
+                const pricing = computeCartItemPricing(item, cartPriceTier);
+                const bulkCfg = getEffectiveBulkConfig(item.product);
+                const baseUnitLabel = getEffectiveBaseUnitLabel(item.product);
+                const isBulkActive = item.unitMode === 'bulk' && bulkCfg.hasBulk;
+                const allowDecimal = Boolean(item.product.allowDecimalQty) && !isBulkActive;
+
+                return (
+                  <div
+                    key={`${item.product.id}-${item.unitMode || 'base'}-${item.serialOrImeiNumber || idx}`}
+                    className="py-3 space-y-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex-1 min-w-0">
+                        <div className="font-bold text-[#09090B] truncate">{item.product.name}</div>
+                        <div className="font-mono text-[10px] text-zinc-500 tabular-nums mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span>
+                            {formatAmount(pricing.unitPrice)} / {pricing.unitDisplayLabel} × {item.quantity}
+                          </span>
+                          {cartPriceTier === 'wholesale' && item.product.wholesalePrice && (
+                            <span className="px-1.5 py-0.2 rounded bg-[#2563EB]/10 text-[#2563EB] font-bold text-[9px]">
+                              WHOLESALE
+                            </span>
+                          )}
+                        </div>
+                        {formatDeviceSerialLines(item, preferSerialLabel).map((serialLine, sIdx) => (
+                          <span
+                            key={sIdx}
+                            className="mt-1 mr-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#09090B] text-[#10B981] font-mono text-[9px] font-bold"
+                          >
+                            <Smartphone className="w-2.5 h-2.5" />
+                            <span>{serialLine}</span>
+                          </span>
+                        ))}
+                      </div>
+
+                      {/* Tactile - / + Stepper or Decimal Qty Field */}
+                      <div className="inline-flex items-center rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] p-0.5 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={`Decrease quantity of ${item.product.name}`}
+                          onClick={() => {
+                            const step = allowDecimal ? 0.5 : 1;
+                            if (item.quantity <= step) {
+                              handleRemoveItemRequest(item.product, item.quantity);
+                            } else {
+                              updateCartQuantity(item.product.id, -step);
+                            }
+                          }}
+                          className="w-6 h-6 rounded-md bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        {allowDecimal ? (
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0.1"
+                            data-testid={`pos-cart-decimal-qty-${item.product.sku}`}
+                            aria-label={`Decimal quantity for ${item.product.name}`}
+                            value={item.quantity}
+                            onChange={(e) => {
+                              const parsed = parseFloat(e.target.value);
+                              if (Number.isFinite(parsed) && parsed > 0) {
+                                setCartItemQuantity(item.product.id, parsed);
+                              }
+                            }}
+                            className="w-12 text-center font-mono font-bold text-[#09090B] bg-white border border-[#E4E4E7] rounded mx-0.5 py-0.5 text-[11px] tabular-nums focus:outline-none focus:border-[#2563EB]"
+                          />
+                        ) : (
+                          <span className="w-7 text-center font-mono font-bold text-[#09090B] tabular-nums">
+                            {item.quantity}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Increase quantity of ${item.product.name}`}
+                          onClick={() => updateCartQuantity(item.product.id, allowDecimal ? 0.5 : 1)}
+                          className="w-6 h-6 rounded-md bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+
+                      <div className="w-20 text-right font-mono font-bold text-[#09090B] tabular-nums shrink-0">
+                        {formatAmount(pricing.lineTotal)}
+                      </div>
                     </div>
-                    {formatDeviceSerialLines(item).map((serialLine, sIdx) => (
-                      <span
-                        key={sIdx}
-                        className="mt-1 mr-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#09090B] text-[#10B981] font-mono text-[9px] font-bold"
-                      >
-                        <Smartphone className="w-2.5 h-2.5" />
-                        <span>{serialLine}</span>
-                      </span>
-                    ))}
-                  </div>
 
-                  {/* Tactile - / + Stepper */}
-                  <div className="inline-flex items-center rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] p-0.5 shrink-0">
-                    <button
-                      type="button"
-                      aria-label={`Decrease quantity of ${item.product.name}`}
-                      onClick={() => {
-                        if (item.quantity === 1) {
-                          handleRemoveItemRequest(item.product, 1);
-                        } else {
-                          updateCartQuantity(item.product.id, -1);
-                        }
-                      }}
-                      className="w-6 h-6 rounded-md bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer"
-                    >
-                      <Minus className="w-3 h-3" />
-                    </button>
-                    <span className="w-7 text-center font-mono font-bold text-[#09090B] tabular-nums">
-                      {item.quantity}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`Increase quantity of ${item.product.name}`}
-                      onClick={() => updateCartQuantity(item.product.id, 1)}
-                      className="w-6 h-6 rounded-md bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
+                    {/* Fast 2-Way Pack / Unit Switching Pill inside Cart Row */}
+                    {bulkCfg.hasBulk && (
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <div
+                          data-testid={`pos-cart-unit-pill-${item.product.sku}`}
+                          className="inline-flex p-0.5 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10px]"
+                        >
+                          <button
+                            type="button"
+                            data-testid={`pos-cart-unit-base-${item.product.sku}`}
+                            onClick={() => setCartItemUnitMode(item.product.id, 'base')}
+                            className={`px-2 py-0.5 rounded font-bold transition cursor-pointer ${
+                              !isBulkActive
+                                ? 'bg-[#09090B] text-white'
+                                : 'text-zinc-600 hover:text-[#09090B]'
+                            }`}
+                          >
+                            {baseUnitLabel}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`pos-cart-unit-bulk-${item.product.sku}`}
+                            onClick={() => setCartItemUnitMode(item.product.id, 'bulk')}
+                            className={`px-2 py-0.5 rounded font-bold transition cursor-pointer ${
+                              isBulkActive
+                                ? 'bg-[#2563EB] text-white'
+                                : 'text-zinc-600 hover:text-[#09090B]'
+                            }`}
+                          >
+                            {bulkCfg.bulkUnitLabel} ({bulkCfg.unitsPerBulk})
+                          </button>
+                        </div>
+                        <span className="font-mono text-[10px] text-zinc-500">
+                          Deducts {pricing.baseUnitsDeducted}{' '}
+                          {pluralizeUnit(baseUnitLabel, pricing.baseUnitsDeducted)}
+                        </span>
+                      </div>
+                    )}
                   </div>
-
-                  <div className="w-20 text-right font-mono font-bold text-[#09090B] tabular-nums shrink-0">
-                    {formatAmount(item.product.price * item.quantity)}
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
 
           {/* Bottom Totals, Segmented Payment Switcher & Obsidian Complete Sale CTA */}
-          <div className="p-5 border-t border-[#E4E4E7] bg-white space-y-3.5 shrink-0">
+          <div className="p-5 border-t border-[#E4E4E7] bg-white space-y-3 shrink-0">
             {/* Crisp JetBrains Mono Totals */}
             <div className="space-y-1.5 font-mono text-[11px]">
               <div className="flex items-center justify-between text-zinc-500">
-                <span>SUBTOTAL</span>
-                <span className="font-semibold text-[#09090B] tabular-nums">
+                <span>{t('pos.subtotal')}</span>
+                <span
+                  dir="ltr"
+                  className="font-semibold text-[#09090B] tabular-nums inline-block [unicode-bidi:isolate]"
+                >
                   {formatAmount(cartSubtotal)}
                 </span>
               </div>
@@ -1618,10 +1967,13 @@ export const CashierModule: React.FC = () => {
                     className="rounded cursor-pointer"
                   />
                   <span>
-                    {countryProfile.tax.name.toUpperCase()} ({countryProfile.tax.ratePercent}%)
+                    {countryProfile.tax.name.toUpperCase()} (<span dir="ltr">{countryProfile.tax.ratePercent}%</span>)
                   </span>
                 </label>
-                <span className="font-semibold text-[#09090B] tabular-nums">
+                <span
+                  dir="ltr"
+                  className="font-semibold text-[#09090B] tabular-nums inline-block [unicode-bidi:isolate]"
+                >
                   {isVatApplied ? formatAmount(cartVat) : formatAmount(0)}
                 </span>
               </div>
@@ -1634,16 +1986,19 @@ export const CashierModule: React.FC = () => {
                   className="text-[#2563EB] hover:underline disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
                 >
                   <ShieldCheck className="w-3 h-3" />
-                  <span>5% DISCOUNT (PIN)</span>
+                  <span>{t('pos.discountPin')}</span>
                 </button>
-                <span className="text-[10px] text-zinc-400">SUPERVISOR</span>
+                <span className="text-[10px] text-zinc-400">{t('pos.supervisor')}</span>
               </div>
 
-              <div className="pt-2.5 border-t border-[#E4E4E7] flex items-baseline justify-between">
-                <span className="text-xs font-bold uppercase text-[#09090B]">TOTAL DUE</span>
+              <div className="pt-2 border-t border-[#E4E4E7] flex items-baseline justify-between">
+                <span className="text-xs font-bold uppercase text-[#09090B]">
+                  {t('pos.totalDue')}
+                </span>
                 <span
+                  dir="ltr"
                   data-testid="pos-cart-total"
-                  className="text-2xl font-extrabold text-[#09090B] tabular-nums tracking-tight"
+                  className="text-2xl font-extrabold text-[#09090B] tabular-nums tracking-tight inline-block [unicode-bidi:isolate]"
                 >
                   {formatAmount(cartTotal)}
                 </span>
@@ -1884,18 +2239,19 @@ export const CashierModule: React.FC = () => {
               )}
             </div>
 
-            {/* Segmented Payment Switcher: Cash | Bank Transfer | Card / POS | Split Pay */}
+            {/* Segmented Payment Switcher: Cash | Transfer | Card / POS | Split Pay | Part-Payment / Credit */}
             <div
               role="radiogroup"
               aria-label="Payment method"
-              className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[#F7F7F5] border border-[#E4E4E7]"
+              className="grid grid-cols-6 gap-1 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]"
             >
               {(
                 [
-                  { id: 'cash', label: 'Cash' },
-                  { id: 'bank_transfer', label: 'Transfer' },
-                  { id: 'moniepoint_pos', label: 'Card / POS' },
-                  { id: 'split', label: 'Split Pay' },
+                  { id: 'cash', label: 'Cash', span: 'col-span-2' },
+                  { id: 'bank_transfer', label: 'Transfer', span: 'col-span-2' },
+                  { id: 'moniepoint_pos', label: 'Card / POS', span: 'col-span-2' },
+                  { id: 'split', label: 'Split Pay', span: 'col-span-3' },
+                  { id: 'part_payment_credit', label: 'Part-Pay / Credit', span: 'col-span-3' },
                 ] as const
               ).map((method) => {
                 const active = segmentedPayment === method.id;
@@ -1904,9 +2260,13 @@ export const CashierModule: React.FC = () => {
                     key={method.id}
                     type="button"
                     role="radio"
+                    data-testid={`pos-payment-method-${method.id}`}
                     aria-checked={active}
-                    onClick={() => setSegmentedPayment(method.id)}
-                    className={`py-1.5 px-2 rounded-full text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    onClick={() => {
+                      setSegmentedPayment(method.id);
+                      setPartPaymentError(null);
+                    }}
+                    className={`${method.span} py-1.5 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
                       active
                         ? 'bg-[#2563EB] text-white shadow-2xs'
                         : 'text-zinc-600 hover:text-[#09090B]'
@@ -1918,17 +2278,203 @@ export const CashierModule: React.FC = () => {
               })}
             </div>
 
-            {/* Primary Obsidian CTA */}
-            <button
-              type="button"
-              data-testid="pos-complete-sale-btn"
-              disabled={cart.length === 0}
-              onClick={handleCompletePosSale}
-              className="w-full py-3.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer tactile-btn-shadow"
-            >
-              <CheckCircle className="w-4 h-4 text-[#10B981]" />
-              <span>Complete Sale &amp; Print Receipt →</span>
-            </button>
+            {/* Part-Payment / Credit Inline Panel */}
+            {segmentedPayment === 'part_payment_credit' && (
+              <div
+                data-testid="pos-part-payment-panel"
+                className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-bold uppercase text-[#09090B]">
+                    PART-PAYMENT / CREDIT CHECKOUT
+                  </span>
+                  <span className="font-mono text-[10px] font-bold text-[#2563EB]">
+                    Total Bill: {formatAmount(cartTotal)}
+                  </span>
+                </div>
+
+                {/* Inline Customer Name & Phone if Walk-In */}
+                {(activeReceiptCustomer.fullName === DEFAULT_WALK_IN_CUSTOMER_NAME ||
+                  !activeReceiptCustomer.phone) && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      data-testid="pos-part-payment-customer-name"
+                      placeholder="Customer Name *"
+                      value={
+                        activeReceiptCustomer.fullName === DEFAULT_WALK_IN_CUSTOMER_NAME
+                          ? ''
+                          : activeReceiptCustomer.fullName
+                      }
+                      onChange={(e) =>
+                        setActiveReceiptCustomer({
+                          ...activeReceiptCustomer,
+                          fullName: e.target.value || DEFAULT_WALK_IN_CUSTOMER_NAME,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-xs text-[#09090B]"
+                    />
+                    <input
+                      type="tel"
+                      data-testid="pos-part-payment-customer-phone"
+                      placeholder="Phone / WhatsApp *"
+                      value={activeReceiptCustomer.phone || ''}
+                      onChange={(e) =>
+                        setActiveReceiptCustomer({
+                          ...activeReceiptCustomer,
+                          phone: e.target.value,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white font-mono text-xs text-[#09090B]"
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-zinc-600 mb-0.5">
+                      Amount Paid Today
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={cartTotal}
+                      data-testid="pos-part-payment-amount-input"
+                      value={amountPaidTodayInput}
+                      onChange={(e) => {
+                        setAmountPaidTodayInput(e.target.value);
+                        setPartPaymentError(null);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white font-mono text-xs font-bold text-[#09090B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-zinc-600 mb-0.5">
+                      Deposit Method
+                    </label>
+                    <select
+                      data-testid="pos-part-payment-deposit-method"
+                      value={depositPaymentMethod}
+                      onChange={(e) =>
+                        setDepositPaymentMethod(
+                          e.target.value as 'cash' | 'bank_transfer' | 'moniepoint_pos'
+                        )
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-xs font-semibold text-[#09090B]"
+                    >
+                      <option value="cash">Cash</option>
+                      <option value="bank_transfer">Transfer</option>
+                      <option value="moniepoint_pos">Card / POS</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-zinc-600 mb-0.5">
+                      Balance Due Date
+                    </label>
+                    <input
+                      type="date"
+                      data-testid="pos-part-payment-due-date"
+                      value={balanceDueDateInput}
+                      onChange={(e) => setBalanceDueDateInput(e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[11px] text-[#09090B]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-1 border-t border-[#E4E4E7] font-mono text-[11px]">
+                  <span className="text-zinc-600">
+                    Existing Owed: <strong>{formatAmount(creditLimitEval.currentOwed)}</strong>
+                    {(creditLimitEval.creditLimit ?? 0) > 0
+                      ? ` / Limit: ${formatAmount(creditLimitEval.creditLimit ?? 0)}`
+                      : ''}
+                  </span>
+                  <span className="font-bold text-[#E11D48]">
+                    New Balance: {formatAmount(creditLimitEval.newBalanceFromSale)}
+                  </span>
+                </div>
+
+                {/* Credit Limit Guardrail Warning Banner */}
+                {creditLimitEval.isExceeded && (
+                  <div
+                    data-testid="pos-credit-limit-exceeded-banner"
+                    className="p-2.5 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-[#E11D48] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 font-bold text-[11px]">
+                      <span>{creditLimitEval.warningMessage}</span>
+                    </div>
+                    {!creditLimitEval.canProceedWithoutOverride && !creditManagerApproved && (
+                      <button
+                        type="button"
+                        data-testid="pos-credit-limit-override-btn"
+                        onClick={() =>
+                          requestSupervisorAuthorization({
+                            title: 'Owner / Manager Approval: Credit Limit Override',
+                            actionDescription: `${creditLimitEval.warningMessage} Total exposure: ${formatAmount(
+                              creditLimitEval.projectedTotalOwed
+                            )}.`,
+                            actionType: 'custom_discount',
+                            amount: creditLimitEval.newBalanceFromSale,
+                            onAuthorized: () => {
+                              setCreditManagerApproved(true);
+                              setPartPaymentError(null);
+                            },
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#E11D48] text-white text-[10.5px] font-bold cursor-pointer"
+                      >
+                        Request Owner / Manager Approval
+                      </button>
+                    )}
+                    {(creditLimitEval.canProceedWithoutOverride || creditManagerApproved) && (
+                      <div className="text-[10px] font-mono font-bold text-[#10B981]">
+                        ✓ Owner / Manager Credit Override Active
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {partPaymentError && (
+                  <div className="p-2 rounded-lg bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-[11px] font-semibold text-[#E11D48]">
+                    {partPaymentError}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Primary Obsidian Complete Sale CTA + Secondary Save as Quote (Proforma) CTA */}
+            <div className="space-y-2">
+              <button
+                type="button"
+                data-testid="pos-complete-sale-btn"
+                disabled={
+                  cart.length === 0 ||
+                  (segmentedPayment === 'part_payment_credit' &&
+                    creditLimitEval.isExceeded &&
+                    !creditLimitEval.canProceedWithoutOverride &&
+                    !creditManagerApproved)
+                }
+                onClick={handleCompletePosSale}
+                className="w-full py-3.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer tactile-btn-shadow"
+              >
+                <CheckCircle className="w-4 h-4 text-[#10B981]" />
+                <span>
+                  {segmentedPayment === 'part_payment_credit'
+                    ? `${t('pos.completeCreditSale')} ${isRtl ? '←' : '→'}`
+                    : `${t('pos.completeSale')} ${isRtl ? '←' : '→'}`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="pos-save-as-quote-btn"
+                disabled={cart.length === 0}
+                onClick={handleOpenSaveQuoteModal}
+                className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-[#F7F7F5] disabled:opacity-40 border border-[#E4E4E7] text-[#09090B] text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>{t('pos.saveAsQuote')}</span>
+              </button>
+            </div>
 
             <div className="flex items-center justify-between text-[11px] text-zinc-500">
               <button
@@ -1937,7 +2483,7 @@ export const CashierModule: React.FC = () => {
                 onClick={() => setActivePaymentMethod('cash')}
                 className="hover:text-[#09090B] disabled:opacity-40 cursor-pointer"
               >
-                Cash Change Calculator
+                {t('pos.cashChangeCalc')}
               </button>
               <button
                 type="button"
@@ -1945,7 +2491,7 @@ export const CashierModule: React.FC = () => {
                 onClick={() => setActivePaymentMethod('nibss_transfer')}
                 className="hover:text-[#2563EB] disabled:opacity-40 cursor-pointer"
               >
-                Verify Bank Alert →
+                {t('pos.verifyBankAlert')} {isRtl ? '←' : '→'}
               </button>
             </div>
 
@@ -1957,6 +2503,253 @@ export const CashierModule: React.FC = () => {
           </div>
         </aside>
       </div>
+
+      {/* Save Cart as Quote (Proforma Invoice) Mini-Modal */}
+      {isQuoteModalOpen && (
+        <div
+          data-testid="pos-save-quote-modal"
+          className="fixed inset-0 z-50 bg-[#09090B]/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E4E4E7]">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#2563EB]/[0.08] text-[#2563EB] border border-[#2563EB]/25">
+                  PROFORMA INVOICE / QUOTE
+                </span>
+                <h3 className="text-base font-bold text-[#09090B] mt-1">
+                  Save Cart as Formal Quote
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Locks pricing without deducting stock until converted to a sale.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQuoteModalOpen(false)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-[#09090B] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!savedQuoteResult ? (
+              <form onSubmit={handleSaveQuoteSubmit} className="space-y-3.5 text-xs">
+                {quoteError && (
+                  <div className="p-2.5 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-[#E11D48] font-semibold">
+                    {quoteError}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-semibold text-zinc-700 mb-1">
+                    Customer / Company Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    data-testid="quote-customer-name-input"
+                    value={quoteCustomerNameInput}
+                    onChange={(e) => {
+                      setQuoteCustomerNameInput(e.target.value);
+                      setQuoteError(null);
+                    }}
+                    placeholder="e.g. Lekki Gardens Estate Phase 4"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none text-xs font-semibold text-[#09090B]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-semibold text-zinc-700 mb-1">
+                      Phone / WhatsApp (Optional)
+                    </label>
+                    <input
+                      type="tel"
+                      data-testid="quote-customer-phone-input"
+                      value={quoteCustomerPhoneInput}
+                      onChange={(e) => setQuoteCustomerPhoneInput(e.target.value)}
+                      placeholder="e.g. 08031234567"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-xs text-[#09090B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-zinc-700 mb-1">
+                      Company / TIN (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="quote-customer-tin-input"
+                      value={quoteCustomerTinInput}
+                      onChange={(e) => setQuoteCustomerTinInput(e.target.value)}
+                      placeholder="TIN-20948102"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] text-xs text-[#09090B]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-zinc-700 mb-1">
+                    Valid For
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {([7, 14, 30] as const).map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        data-testid={`quote-valid-days-${days}`}
+                        onClick={() => setQuoteValidDays(days)}
+                        className={`py-2 px-3 rounded-xl font-mono text-xs font-bold border cursor-pointer transition ${
+                          quoteValidDays === days
+                            ? 'bg-[#09090B] text-white border-[#09090B]'
+                            : 'bg-[#F7F7F5] text-zinc-700 border-[#E4E4E7] hover:bg-white'
+                        }`}
+                      >
+                        {days} Days
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-zinc-700 mb-1">
+                    Delivery / Installation Notes (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    data-testid="quote-notes-input"
+                    value={quoteNotes}
+                    onChange={(e) => setQuoteNotes(e.target.value)}
+                    placeholder="e.g. Includes roof mounting rails, commissioning & 24-month inverter warranty."
+                    className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none text-xs text-[#09090B]"
+                  />
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex items-center justify-between font-mono text-xs">
+                  <span className="text-zinc-600">
+                    {cart.length} item(s) • {cartPriceTier.toUpperCase()} TIER
+                  </span>
+                  <strong className="text-sm text-[#09090B]">{formatAmount(cartTotal)}</strong>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E4E4E7]">
+                  <button
+                    type="button"
+                    onClick={() => setIsQuoteModalOpen(false)}
+                    className="px-4 py-2 rounded-xl border border-[#E4E4E7] text-zinc-600 font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="confirm-save-quote-btn"
+                    className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-bold cursor-pointer"
+                  >
+                    Save Quote (No Stock Deducted)
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="space-y-4 text-xs" data-testid="saved-quote-actions-panel">
+                <div className="p-3.5 rounded-xl bg-[#10B981]/[0.08] border border-[#10B981]/30 space-y-1">
+                  <div className="font-mono text-xs font-bold text-[#10B981]">
+                    ✓ QUOTE SAVED: {savedQuoteResult.quoteNo}
+                  </div>
+                  <div className="text-zinc-700">
+                    Customer: <strong>{savedQuoteResult.customerDetails.fullName}</strong> • Valid
+                    until <strong>{savedQuoteResult.validUntil}</strong>
+                  </div>
+                  <div className="font-mono font-bold text-sm text-[#09090B]">
+                    Total: {formatAmount(savedQuoteResult.total)}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="download-quote-pdf-btn"
+                    onClick={() => {
+                      downloadQuotePdf({
+                        storeName: currentTenant?.businessName || 'MbiteOS Retail & Distribution',
+                        branchName: activeBranch.name,
+                        branchAddress: activeBranch.address,
+                        branchPhone: activeBranch.phone,
+                        tinNumber: activeBusiness.taxRegistrationNumber,
+                        taxIdLabel: activeBusiness.taxIdLabel || activeGlobalCountry.taxIdLabel,
+                        taxLabel: savedQuoteResult.taxLabel || activeBusiness.taxLabel || activeGlobalCountry.taxLabel,
+                        taxMode: savedQuoteResult.taxMode || activeBusiness.taxMode,
+                        paperSize: activeBusiness.paperSize || activeGlobalCountry.paperSize,
+                        dateFormat: activeBusiness.dateFormat || activeGlobalCountry.dateFormat,
+                        currency: savedQuoteResult.currencyCode || activeCurrencyCode,
+                        receiptLanguage,
+                        uiLanguage,
+                        quote: savedQuoteResult,
+                        bankName:
+                          activeShiftSession?.assignedBankName ||
+                          registeredBankAccounts[0]?.bankName ||
+                          'Primary Bank Account',
+                        bankAccountNumber:
+                          activeShiftSession?.assignedBankAccountNumber ||
+                          registeredBankAccounts[0]?.accountNumber ||
+                          '',
+                        bankAccountName: currentTenant?.businessName || activeBusiness.name,
+                      });
+                    }}
+                    className="py-2.5 px-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#10B981]" />
+                    <span>Download Quote PDF ↓</span>
+                  </button>
+
+                  <a
+                    data-testid="send-quote-whatsapp-link"
+                    href={buildQuoteWhatsAppUrl(
+                      savedQuoteResult,
+                      currentTenant?.businessName || 'MbiteOS Retail & Distribution',
+                      {
+                        bankName:
+                          activeShiftSession?.assignedBankName ||
+                          registeredBankAccounts[0]?.bankName ||
+                          'Primary Bank Account',
+                        accountNumber:
+                          activeShiftSession?.assignedBankAccountNumber ||
+                          registeredBankAccounts[0]?.accountNumber ||
+                          '',
+                        accountName: currentTenant?.businessName || activeBusiness.name,
+                      }
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-2.5 px-3 rounded-xl bg-[#10B981] hover:bg-emerald-600 text-white font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Send Quote on WhatsApp</span>
+                  </a>
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-[#E4E4E7]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsQuoteModalOpen(false);
+                      navigateTo('/pos/sales-shifts', 'shifts_hub');
+                    }}
+                    className="text-[#2563EB] font-bold hover:underline cursor-pointer"
+                  >
+                    View in Sales &amp; Reports ➔ Quotes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsQuoteModalOpen(false)}
+                    className="px-4 py-1.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] font-semibold cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Mandatory 15-Digit IMEI / Serial Number Capture Modal */}
       {serialModalProduct && (
@@ -1972,7 +2765,9 @@ export const CashierModule: React.FC = () => {
                     ANTI-SWAP SERIAL GUARDRAIL
                   </span>
                   <h3 className="text-sm font-bold text-[#09090B] mt-1">
-                    Mandatory IMEI / Serial Capture
+                    {preferSerialLabel
+                      ? 'Mandatory Serial Number Capture'
+                      : 'Mandatory IMEI / Serial Capture'}
                   </h3>
                 </div>
               </div>
@@ -1989,6 +2784,9 @@ export const CashierModule: React.FC = () => {
               <div className="font-bold text-[#09090B]">{serialModalProduct.name}</div>
               <div className="font-mono text-[11px] text-zinc-500">
                 SKU: {serialModalProduct.sku} · {formatAmount(serialModalProduct.price)}
+                {serialModalProduct.warrantyMonths
+                  ? ` · Warranty: ${serialModalProduct.warrantyMonths} Months`
+                  : ''}
               </div>
             </div>
 
@@ -2012,8 +2810,12 @@ export const CashierModule: React.FC = () => {
                         .filter((u) => u.status === 'available')
                         .map((unit) => {
                           const label = [
-                            unit.imei ? `IMEI: ${unit.imei}` : null,
-                            unit.serialNumber ? `S/N: ${unit.serialNumber}` : null,
+                            unit.imei
+                              ? `${preferSerialLabel ? 'Serial Number' : 'IMEI'}: ${unit.imei}`
+                              : null,
+                            unit.serialNumber
+                              ? `${preferSerialLabel ? 'Serial Number' : 'S/N'}: ${unit.serialNumber}`
+                              : null,
                           ]
                             .filter(Boolean)
                             .join(' | ');
@@ -2051,7 +2853,9 @@ export const CashierModule: React.FC = () => {
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                   <label className="font-semibold text-zinc-700">
-                    IMEI / Serial Number (Scan or Type) *
+                    {preferSerialLabel
+                      ? 'Serial Number (Scan or Type) *'
+                      : 'IMEI / Serial Number (Scan or Type) *'}
                   </label>
                   <div className="flex items-center gap-2">
                     <button
@@ -2083,14 +2887,16 @@ export const CashierModule: React.FC = () => {
                     setSerialInput(e.target.value);
                     setSerialError(null);
                   }}
-                  placeholder="e.g. 358920104829104"
+                  placeholder={preferSerialLabel ? 'e.g. FLC-5K-2026-88101' : 'e.g. 358920104829104'}
                   className="w-full px-3 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-sm font-bold text-[#09090B] tracking-wider"
                 />
               </div>
 
               <div>
                 <label className="block font-semibold text-zinc-700 mb-1">
-                  Device Serial Number / S/N (Optional)
+                  {preferSerialLabel
+                    ? 'Secondary Serial / Batch Tag (Optional)'
+                    : 'Device Serial Number / S/N (Optional)'}
                 </label>
                 <input
                   type="text"
@@ -2115,7 +2921,7 @@ export const CashierModule: React.FC = () => {
                   className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold cursor-pointer inline-flex items-center gap-1.5"
                 >
                   <CheckCircle className="w-3.5 h-3.5 text-[#10B981]" />
-                  <span>Bind IMEI &amp; Add</span>
+                  <span>{preferSerialLabel ? 'Bind Serial Number & Add' : 'Bind IMEI & Add'}</span>
                 </button>
               </div>
             </form>
@@ -2190,7 +2996,7 @@ export const CashierModule: React.FC = () => {
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#E4E4E7] space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-lg font-bold text-[#09090B]">Start Shift</h3>
+                <h3 className="text-lg font-bold text-[#09090B]">{t('pos.startShift')}</h3>
                 <p className="text-xs text-zinc-500 mt-1">
                   {currentUser?.name || 'Blessing Okon'} · {activeBranch.name}
                 </p>
@@ -2233,7 +3039,7 @@ export const CashierModule: React.FC = () => {
                         : 'border-[#E4E4E7] bg-[#F7F7F5] text-zinc-700 hover:bg-zinc-200/70'
                     }`}
                   >
-                    ₦{Number(preset).toLocaleString()}
+                    {formatAmount(Number(preset))}
                   </button>
                 ))}
               </div>
@@ -2425,7 +3231,7 @@ export const CashierModule: React.FC = () => {
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-bold cursor-pointer tactile-btn-shadow"
               >
-                <span>End Shift &amp; Count Cash</span>
+                <span>{t('pos.endShiftCountCash')}</span>
               </button>
             </div>
           </div>
@@ -2450,7 +3256,7 @@ export const CashierModule: React.FC = () => {
             <div className="p-6 border-b border-[#E4E4E7] flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-lg font-bold text-[#09090B]">
-                  {closedZReportResult ? 'Shift Ended' : 'End Shift & Count Cash'}
+                  {closedZReportResult ? t('pos.shiftEnded') : t('pos.endShiftCountCash')}
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
                   {closedZReportResult
@@ -2483,7 +3289,7 @@ export const CashierModule: React.FC = () => {
                     htmlFor="blind-cash-count-input"
                     className="block text-xs font-semibold text-zinc-600 mb-1.5"
                   >
-                    Cash Counted in Drawer (₦)
+                    Cash Counted in Drawer ({currencySymbol})
                   </label>
                   <input
                     id="blind-cash-count-input"
@@ -2571,7 +3377,7 @@ export const CashierModule: React.FC = () => {
                     }}
                     className="px-5 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-bold cursor-pointer tactile-btn-shadow"
                   >
-                    Check &amp; End Shift
+                    {t('pos.checkAndEndShift')}
                   </button>
                 </div>
               </div>
@@ -2713,7 +3519,7 @@ export const CashierModule: React.FC = () => {
                 <h3 className="text-base font-bold text-[#09090B]">Your Shift Is Still Open</h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
                   Count your cash (Starting Cash:{' '}
-                  <strong>₦{activeShiftSession?.startingFloat.toLocaleString()}</strong>) before
+                  <strong>{formatAmount(activeShiftSession?.startingFloat || 0)}</strong>) before
                   signing out.
                 </p>
               </div>

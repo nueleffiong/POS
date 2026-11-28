@@ -5,7 +5,6 @@ import {
   generateLoyaltyWhatsAppOffer,
 } from '../../utils/aiCopilotLogic';
 import { CustomerRetentionProfile } from '../../types/paysync';
-import { formatNaira } from '../../utils/reconciliation';
 import {
   HeartHandshake,
   MessageSquare,
@@ -22,7 +21,7 @@ import {
 } from 'lucide-react';
 
 export const CustomerRetentionTab: React.FC = () => {
-  const { customerRetentionProfiles, sendCustomerRetentionOffer, currentTenant } = usePaySync();
+  const { customerRetentionProfiles, sendCustomerRetentionOffer, currentTenant, formatAmount } = usePaySync();
 
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'At Risk of Churn' | 'Due Soon' | 'Active Regular'
@@ -107,15 +106,15 @@ export const CustomerRetentionTab: React.FC = () => {
           </div>
 
           <div className="bg-white/5 border border-white/10 rounded-xl p-3.5">
-            <div className="flex items-center justify-between text-xs text-amber-200">
+            <div className="flex items-center justify-between text-xs text-blue-200">
               <span>Due for Refill Soon</span>
-              <Calendar className="w-4 h-4 text-amber-400" />
+              <Calendar className="w-4 h-4 text-blue-400" />
             </div>
             <div className="text-xl font-black font-mono tabular-nums text-white mt-1">
               {retentionSummary.dueSoonCount}{' '}
               <span className="text-xs font-normal text-slate-300">shoppers</span>
             </div>
-            <div className="text-[10px] text-amber-300 mt-0.5">
+            <div className="text-[10px] text-blue-300 mt-0.5">
               Within 48 hrs of next restock visit
             </div>
           </div>
@@ -140,7 +139,7 @@ export const CustomerRetentionTab: React.FC = () => {
               <Gift className="w-4 h-4 text-indigo-400" />
             </div>
             <div className="text-xl font-black font-mono tabular-nums text-emerald-300 mt-1">
-              {formatNaira(retentionSummary.potentialRecoveredRevenue)}
+              {formatAmount(retentionSummary.potentialRecoveredRevenue)}
             </div>
             <div className="text-[10px] text-slate-300 mt-0.5">
               Avg per-visit spend of at-risk shoppers
@@ -194,7 +193,7 @@ export const CustomerRetentionTab: React.FC = () => {
                 profile.status === 'At Risk of Churn'
                   ? 'border-rose-300 ring-1 ring-rose-100'
                   : profile.status === 'Due Soon'
-                  ? 'border-amber-200'
+                  ? 'border-blue-200'
                   : 'border-slate-200'
               }`}
             >
@@ -219,7 +218,7 @@ export const CustomerRetentionTab: React.FC = () => {
                       profile.status === 'At Risk of Churn'
                         ? 'bg-rose-100 text-rose-800 border border-rose-300'
                         : profile.status === 'Due Soon'
-                        ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                        ? 'bg-blue-50 text-blue-800 border border-blue-200'
                         : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                     }`}
                   >
@@ -250,7 +249,7 @@ export const CustomerRetentionTab: React.FC = () => {
                   <div>
                     <div className="text-[10px] text-slate-500">Lifetime Spend ({profile.visitsCount}x)</div>
                     <div className="font-bold text-emerald-700 font-mono tabular-nums">
-                      {formatNaira(profile.lifetimeSpend)}
+                      {formatAmount(profile.lifetimeSpend)}
                     </div>
                   </div>
                 </div>

@@ -1,8 +1,12 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  LOYALTY_POINT_NAIRA_VALUE,
   calculateLoyaltyPointsEarned,
   calculateLoyaltyPointsRedemption,
+  deduplicateCampaignsByName,
+  computeTotalCustomerSpend,
+  buildGiftCardWhatsAppShareUrl,
   generateGiftCardCode,
   evaluateGiftCardRedemption,
   evaluateCampaignBudgetHealth,
@@ -35,18 +39,71 @@ describe('PaySyncOS Rewards, Gift Cards & AI Autopilot Logic', () => {
     assert.equal(boostedResult.appliedCampaignId, 'camp-1');
   });
 
-  test('calculates loyalty points redemption capped at 50% of cart subtotal', () => {
-    // 500 points available (worth ₦5,000), cart is ₦20,000 (max 50% = ₦10,000)
+  test('calculates loyalty points redemption at 1 pt = ₦1 (1% cashback) capped at 50% of cart subtotal', () => {
+    assert.equal(LOYALTY_POINT_NAIRA_VALUE, 1);
+    // 500 points available (worth ₦500), cart is ₦20,000 (max 50% = ₦10,000)
     const res1 = calculateLoyaltyPointsRedemption(500, 400, 20000);
     assert.equal(res1.validPointsToRedeem, 400);
-    assert.equal(res1.discountNaira, 4000);
+    assert.equal(res1.discountNaira, 400);
     assert.equal(res1.remainingPoints, 100);
 
-    // Requesting 1,500 points (₦15,000) on a ₦20,000 cart -> capped at 1,000 points (₦10,000)
-    const res2 = calculateLoyaltyPointsRedemption(2000, 1500, 20000);
-    assert.equal(res2.validPointsToRedeem, 1000);
+    // Requesting 15,000 points (₦15,000) on a ₦20,000 cart -> capped at 10,000 points (₦10,000)
+    const res2 = calculateLoyaltyPointsRedemption(20000, 15000, 20000);
+    assert.equal(res2.validPointsToRedeem, 10000);
     assert.equal(res2.discountNaira, 10000);
-    assert.equal(res2.remainingPoints, 1000);
+    assert.equal(res2.remainingPoints, 10000);
+  });
+
+  test('deduplicates campaigns by normalized title and computes total customer spend', () => {
+    const dupes: LoyaltyCampaign[] = [
+      {
+        id: 'c1',
+        orgId: 'org-1',
+        campaignName: 'Near-Expiry Batch 15% Clearance Flash Sale',
+        campaignType: 'discount_tier',
+        budgetAllocated: 200000,
+        budgetSpent: 10000,
+        rewardValue: 15,
+        status: 'active',
+      },
+      {
+        id: 'c2',
+        orgId: 'org-1',
+        campaignName: '  near-expiry batch 15% clearance flash sale  ',
+        campaignType: 'discount_tier',
+        budgetAllocated: 200000,
+        budgetSpent: 0,
+        rewardValue: 15,
+        status: 'active',
+      },
+      {
+        id: 'c3',
+        orgId: 'org-1',
+        campaignName: 'Weekend 2x Points',
+        campaignType: 'points_multiplier',
+        budgetAllocated: 250000,
+        budgetSpent: 50000,
+        rewardValue: 2,
+        status: 'active',
+      },
+    ];
+    const unique = deduplicateCampaignsByName(dupes);
+    assert.equal(unique.length, 2);
+    assert.equal(unique[0].id, 'c1');
+    assert.equal(unique[1].id, 'c3');
+
+    const totalSpend = computeTotalCustomerSpend([
+      { id: '1', orgId: 'o', fullName: 'A', phoneNumber: '0801', loyaltyPointsBalance: 100, totalSpend: 120000 },
+      { id: '2', orgId: 'o', fullName: 'B', phoneNumber: '0802', loyaltyPointsBalance: 50, totalSpend: 80000 },
+    ]);
+    assert.equal(totalSpend, 200000);
+
+    const waUrl = buildGiftCardWhatsAppShareUrl(
+      { id: 'g1', orgId: 'o', code: 'GIFT-EKO-25K', initialValue: 25000, currentBalance: 25000, isRedeemed: false },
+      'Eko Mega Supermarket'
+    );
+    assert.ok(waUrl.startsWith('https://wa.me/?text='));
+    assert.ok(decodeURIComponent(waUrl).includes('GIFT-EKO-25K'));
   });
 
   test('generates valid gift card codes and evaluates gift card redemption', () => {

@@ -16,7 +16,7 @@ import {
   validateGatewaySettings,
   validateNewTerminalBinding,
 } from '../utils/paymentRailsLogic';
-import { formatNaira, generateSessionId, generateRRN } from '../utils/reconciliation';
+import { generateSessionId, generateRRN } from '../utils/reconciliation';
 import {
   Building2,
   Cpu,
@@ -99,7 +99,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
   );
   const [gatewayFormError, setGatewayFormError] = useState<string | null>(null);
 
-  // Section B: Terminal Binding & 3-Step ₦10 Test Push state
+  // Section B: Terminal Binding & 3-Step Test Push state
   const [addTerminalModalOpen, setAddTerminalModalOpen] = useState(false);
   const [newTermProvider, setNewTermProvider] = useState<'Moniepoint' | 'OPay' | 'Squad GTCO'>(
     'Moniepoint'
@@ -180,7 +180,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
     }, 650);
   };
 
-  // --- Handlers for Section B: 3-Step ₦10 Test Push ---
+  // --- Handlers for Section B: 3-Step Test Push ---
   const triggerModalTenNairaTestPush = () => {
     if (!newTermSn.trim()) {
       setModalError('Please enter a Terminal Serial Number (SN) first.');
@@ -408,7 +408,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
               className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer"
             >
               <Zap className="w-4 h-4 fill-emerald-200 text-emerald-100" />
-              <span>Simulate ₦18,500 Moniepoint Webhook</span>
+              <span>Simulate {formatAmount(18500)} Settlement Webhook</span>
             </button>
             <button
               type="button"
@@ -776,11 +776,11 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                     SECTION A
                   </span>
                   <h2 className="text-base font-black text-slate-900">
-                    Instant Bank Transfer & Gateway Settings (Monnify / Moniepoint / OPay)
+                    Instant Bank Transfer & Gateway Settings
                   </h2>
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Link your corporate settlement accounts to enable instant NUBAN generation and automated NIBSS transfer verification.
+                  Link your corporate settlement accounts to enable instant virtual accounts and automated bank transfer verification.
                 </p>
               </div>
             </div>
@@ -842,7 +842,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 >
                   <option value="moniepoint_monnify">
-                    Moniepoint / Monnify (NIBSS Instant Virtual Accounts & ECR)
+                    Moniepoint / Monnify (Instant Virtual Accounts & ECR)
                   </option>
                   <option value="opay_business">
                     OPay Business (OPay Merchant Aggregator & Smart POS)
@@ -1144,14 +1144,14 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                 <div className="text-xs">
                   <div className="font-bold text-white">
                     {rowPushState.step === 1 &&
-                      `1. Locking ₦10 on terminal SN (${
+                      `1. Locking ${formatAmount(10)} on terminal SN (${
                         terminals.find((t) => t.id === rowPushState.terminalId)
                           ?.serialNumber
                       })...`}
                     {rowPushState.step === 2 &&
                       '2. Awaiting simulated card tap...'}
                     {rowPushState.step === 3 &&
-                      '3. Push verified successfully — ₦10 test push confirmed on physical terminal!'}
+                      `3. Push verified successfully — ${formatAmount(10)} test push confirmed on physical terminal!`}
                   </div>
                   <div className="flex items-center gap-2 mt-1 text-[11px] font-mono">
                     <span
@@ -1161,7 +1161,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                           : 'text-slate-500'
                       }
                     >
-                      1. Locking ₦10 on terminal SN...
+                      1. Locking {formatAmount(10)} on terminal SN...
                     </span>
                     <span className="text-slate-600">→</span>
                     <span
@@ -1289,10 +1289,10 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                             <Radio className="w-3.5 h-3.5" />
                             <span>
                               {isTestingThis
-                                ? 'Pushing ₦10...'
+                                ? `Pushing ${formatAmount(10)}...`
                                 : isVerifiedThis
-                                ? '✓ ₦10 Push Verified'
-                                : 'Send ₦10 Test Push'}
+                                ? `✓ ${formatAmount(10)} Push Verified`
+                                : `Send ${formatAmount(10)} Test Push`}
                             </span>
                           </button>
 
@@ -1348,7 +1348,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                 className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
               >
                 <Zap className="w-3.5 h-3.5" />
-                <span>Test Monnify 200 OK (₦18,500)</span>
+                <span>Test Monnify 200 OK ({formatAmount(18500)})</span>
               </button>
               <button
                 type="button"
@@ -1361,10 +1361,10 @@ export const PaymentRailsHardwareHub: React.FC = () => {
               <button
                 type="button"
                 onClick={handleSimulateSquadWebhook}
-                className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
               >
                 <Zap className="w-3.5 h-3.5" />
-                <span>Test Squad GTCO 200 OK (₦32,500)</span>
+                <span>Test Squad GTCO 200 OK ({formatAmount(32500)})</span>
               </button>
               <button
                 type="button"
@@ -1449,10 +1449,10 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                     </td>
                     <td className="py-3 px-3 text-right font-mono tabular-nums">
                       <div className="font-black text-slate-900">
-                        {formatNaira(evt.amount)}
+                        {formatAmount(evt.amount)}
                       </div>
                       <div className="text-[10px] text-slate-500">
-                        Fee: {formatNaira(evt.fee)} • Net: {formatNaira(evt.net_amount)}
+                        Fee: {formatAmount(evt.fee)} • Net: {formatAmount(evt.net_amount)}
                       </div>
                     </td>
                     <td className="py-3 px-3 font-mono text-[10px]">
@@ -1504,7 +1504,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
       )}
 
       {/* ===================================================================== */}
-      {/* ADD NEW TERMINAL MODAL WITH 3-STEP ₦10 TEST PUSH                      */}
+      {/* ADD NEW TERMINAL MODAL WITH 3-STEP TEST PUSH                      */}
       {/* ===================================================================== */}
       {addTerminalModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
@@ -1599,7 +1599,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                 />
               </div>
 
-              {/* Interactive Test Button: Send ₦10 Test Push to Terminal */}
+              {/* Interactive Test Button: Send Test Push to Terminal */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-800">
@@ -1616,7 +1616,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                   className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Radio className="w-4 h-4" />
-                  <span>Send ₦10 Test Push to Terminal</span>
+                  <span>Send {formatAmount(10)} Test Push to Terminal</span>
                 </button>
 
                 {/* Live 3-Step Progress Loader */}
@@ -1632,7 +1632,7 @@ export const PaymentRailsHardwareHub: React.FC = () => {
                       ) : (
                         <Check className="w-3.5 h-3.5 text-emerald-400" />
                       )}
-                      <span>1. Locking ₦10 on terminal SN ({newTermSn})...</span>
+                      <span>1. Locking {formatAmount(10)} on terminal SN ({newTermSn})...</span>
                     </div>
 
                     {modalPushStep >= 2 && (

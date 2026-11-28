@@ -5,14 +5,22 @@ export type BusinessVerticalType =
   | 'phones_and_gadgets'
   | 'homeware'
   | 'qsr_eatery'
-  | 'general_retail';
+  | 'general_retail'
+  | 'solar_energy'
+  | 'wholesale_fmcg'
+  | 'liquor_drinks'
+  | 'hardware_building';
 
 export type AnalyticsVerticalId =
   | 'general_retail'
   | 'phones_gadgets'
   | 'pharmacy'
   | 'fashion_beauty'
-  | 'supermarket_grocery';
+  | 'supermarket_grocery'
+  | 'solar_energy'
+  | 'wholesale_fmcg'
+  | 'liquor_drinks'
+  | 'hardware_building';
 
 export type AppRoute =
   | '/'
@@ -120,13 +128,17 @@ export type AppRoute =
   | '/app/agent/dashboard'
   | '/app/agent/leads'
   | '/app/agent/earnings'
-  | '/app/dashboard/admin/agents';
+  | '/app/dashboard/admin/agents'
+  | '/finance/reconciliation'
+  | '/workspace/branches'
+  | '/inventory/suppliers';
 
 export type ActiveModule =
   | 'landing'
   | 'onboarding'
   | 'cashier'
   | 'inventory'
+  | 'suppliers_restock'
   | 'bookkeeping'
   | 'owner'
   | 'branches_hub'
@@ -137,6 +149,7 @@ export type ActiveModule =
   | 'ai_sentinel'
   | 'ledger_stream'
   | 'bank_accounts'
+  | 'bank_reconciliation'
   | 'terminals_hub'
   | 'hardware_hub'
   | 'storefront_settings'
@@ -149,6 +162,47 @@ export type ActiveModule =
   | 'admin_agents'
   | 'admin'
   | 'superadmin';
+
+export interface BusinessTaxComponent {
+  id: string;
+  name: string;
+  ratePercent: number;
+}
+
+export type UiLanguageCode = 'en' | 'fr' | 'ar' | 'es' | 'pt';
+export type ReceiptLanguageCode =
+  | 'match_ui'
+  | 'en'
+  | 'fr'
+  | 'ar'
+  | 'en_ar_bilingual'
+  | 'es'
+  | 'pt';
+
+export interface BusinessEntity {
+  id: string;
+  name: string;
+  domain: string;
+  businessType: BusinessVerticalType;
+  categories: string[];
+  brands: string[];
+  defaultBranchId: string;
+  // Per-business Global Locale, ISO 4217 Currency & Flexible Tax settings
+  countryCode: string; // ISO 3166-1 alpha-2 (e.g., 'US', 'GB', 'NG', 'AE', 'KE', 'IN', 'JP')
+  currencyCode: string; // ISO 4217 (e.g., 'USD', 'GBP', 'NGN', 'AED', 'KWD', 'JPY')
+  dateFormat: 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';
+  paperSize: 'A4' | 'LETTER';
+  taxLabel: string; // e.g., 'VAT', 'GST', 'Sales Tax', 'TVA'
+  taxIdLabel: string; // e.g., 'EIN', 'VAT No.', 'TRN', 'TIN', 'GSTIN', 'ABN', 'KRA PIN'
+  taxRegistrationNumber?: string;
+  taxRatePercent: number;
+  taxMode: 'inclusive' | 'exclusive';
+  taxComponents?: BusinessTaxComponent[];
+  localPaymentLabels?: string[];
+  // Per-business Localization & Receipt Language settings
+  uiLanguage?: UiLanguageCode;
+  receiptLanguage?: ReceiptLanguageCode;
+}
 
 export interface RegisteredBankAccount {
   id: string;
@@ -164,13 +218,21 @@ export interface RegisteredBankAccount {
 
 export interface CustomerProfile {
   id: string;
-  orgId: string;
+  orgId?: string;
   fullName: string;
+  name?: string;
   phoneNumber: string;
+  phone?: string;
   email?: string;
   address?: string;
   companyOrTin?: string;
   loyaltyPointsBalance: number;
+  loyaltyPoints?: number;
+  visitCount?: number;
+  lastVisit?: string;
+  tier?: 'Bronze' | 'Silver' | 'Gold' | 'VIP';
+  priceTier?: 'retail' | 'wholesale';
+  creditLimit?: number;
   totalSpend: number;
   createdAt?: string | number;
 }
@@ -316,6 +378,7 @@ export type BranchId = 'ikeja' | 'alaba' | 'uyo' | 'all' | string;
 
 export interface Branch {
   id: string;
+  businessId?: string;
   name: string;
   code: string;
   type: 'supermarket' | 'wholesale_depot' | 'retail_branch' | string;
@@ -515,6 +578,7 @@ export interface InventoryMovement {
 
 export interface Product {
   id: string;
+  businessId?: string;
   sku: string;
   barcode: string;
   name: string;
@@ -534,7 +598,17 @@ export interface Product {
     uyo: number;
   };
   reorderLevel: number;
+  reorderPoint?: number;
   unit: string;
+  // Wholesale, Trade & Distribution Pack fields
+  baseUnitLabel?: string; // default 'Unit' — e.g. 'Bottle', 'Piece', 'Bag', 'Meter', 'Kg', 'Panel'
+  allowDecimalQty?: boolean; // enables fractional checkout like 2.5 m or 0.5 kg
+  bulkUnitLabel?: string; // e.g. 'Crate', 'Carton', 'Roll', 'Bundle', 'Pallet'
+  unitsPerBulk?: number; // e.g. 12 bottles/crate, 40 packs/carton, 100 meters/roll
+  wholesalePrice?: number; // per base unit wholesale price
+  bulkPrice?: number; // price for a full Crate/Carton/Roll
+  warrantyMonths?: number; // e.g. 12, 24, 60 months for inverters, lithium batteries, solar panels, tools
+  warrantyPeriodMonths?: number;
   cartonRatio?: number;
   wholesaleCartonPrice?: number;
   batchNumber?: string;
@@ -557,6 +631,10 @@ export interface CartItem {
   product: Product;
   quantity: number;
   unitType?: 'single' | 'carton';
+  unitMode?: 'base' | 'bulk';
+  priceTier?: 'retail' | 'wholesale';
+  effectiveUnitPrice?: number;
+  baseUnitsDeducted?: number;
   serialOrImeiNumber?: string;
   selectedDeviceUnits?: {
     unitId?: string;
@@ -565,8 +643,52 @@ export interface CartItem {
   }[];
 }
 
-export type CountryCode = 'NG' | 'KE' | 'GH' | 'ZA' | 'UK' | 'EU' | 'GLOBAL';
-export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'ZAR' | 'USD' | 'EUR' | 'GBP';
+export interface QuoteLineItem {
+  productId: string;
+  productName: string;
+  sku: string;
+  unitMode: 'base' | 'bulk';
+  unitLabel: string;
+  unitsPerBulk?: number;
+  qty: number;
+  quantity?: number;
+  baseUnitsCount: number;
+  priceTier: 'retail' | 'wholesale';
+  unitPrice: number;
+  lineTotal: number;
+  warrantyMonths?: number;
+  serials?: string[];
+  serialOrImeiNumbers?: string[];
+  product?: Product;
+}
+
+export interface QuoteDocument {
+  id: string;
+  quoteNo: string; // e.g. 'QT-2026-041'
+  customerDetails: ReceiptCustomerDetails;
+  items: QuoteLineItem[];
+  priceTier: 'retail' | 'wholesale';
+  subtotal: number;
+  taxTotal: number;
+  total: number;
+  totalAmount?: number;
+  validUntil: string; // ISO date string YYYY-MM-DD
+  notes?: string;
+  status: 'open' | 'converted' | 'expired';
+  createdAt: string;
+  createdBy: string;
+  convertedOrderId?: string;
+  convertedReceiptNumber?: string;
+  // Historical currency & tax lock
+  currencyCode?: string;
+  taxMode?: 'inclusive' | 'exclusive';
+  taxLabel?: string;
+  taxRatePercent?: number;
+  taxComponents?: Array<{ name: string; ratePercent: number; amount: number }>;
+}
+
+export type CountryCode = 'NG' | 'KE' | 'GH' | 'ZA' | 'UK' | 'EU' | 'GLOBAL' | (string & {});
+export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | (string & {});
 
 export type PaymentMethod =
   | 'moniepoint_pos'
@@ -583,7 +705,8 @@ export type PaymentMethod =
   | 'ghipss_instant'
   | 'stripe_card'
   | 'wire_ach'
-  | 'cash';
+  | 'cash'
+  | 'part_payment_credit';
 
 export interface SplitLeg {
   id: string;
@@ -644,9 +767,13 @@ export interface Order {
   syncTokenShort?: string;
   auditFlag?: 'normal' | 'unmatched_transfer' | 'cash_override' | 'delayed_reversal';
   currency?: CurrencyCode;
+  currencyCode?: string; // Historical locked ISO 4217 currency
   countryCode?: CountryCode | string;
   paymentAdapterId?: string;
   taxRatePercent?: number;
+  taxMode?: 'inclusive' | 'exclusive'; // Historical locked tax mode
+  taxLabel?: string;
+  taxComponents?: Array<{ name: string; ratePercent: number; amount: number }>;
   orderType?: 'retail' | 'dine_in' | 'takeaway';
   foreignTenderCurrency?: string;
   foreignTenderAmount?: number;
@@ -663,6 +790,16 @@ export interface Order {
   voidedAt?: number;
   discountTotal?: number;
   isDiasporaGift?: boolean;
+  // Wholesale, Trade & Distribution Pack fields
+  priceTier?: 'retail' | 'wholesale';
+  isCreditOrPartPayment?: boolean;
+  amountPaidToday?: number;
+  balanceDue?: number;
+  balanceDueDate?: string;
+  depositPaymentMethod?: PaymentMethod;
+  convertedFromQuoteId?: string;
+  convertedFromQuoteNo?: string;
+  debtRecordId?: string;
 }
 
 export type POSReceipt = Order;
@@ -707,27 +844,38 @@ export interface IncomingTransfer {
 
 export interface Supplier {
   id: string;
+  businessId?: string;
   name: string;
   contactPerson: string;
   phone: string;
   email: string;
   category: string;
   outstandingBalance: number;
+  overdueBalance?: number;
+  totalSupplied?: number;
   leadTimeDays?: number;
+  notes?: string;
 }
 
 export interface PurchaseOrderGRN {
   id: string;
+  businessId?: string;
   grnNumber: string;
   supplierId: string;
   supplierName: string;
+  branchId?: string;
+  branchName?: string;
   invoiceRef?: string;
   invoiceNumber?: string;
   date?: number;
   dateReceived?: number;
+  dueDate?: string;
+  paymentMethod?: 'cash' | 'transfer' | 'credit';
   totalCost: number;
   amountPaid: number;
   paymentStatus: 'paid' | 'partial' | 'unpaid';
+  currencyCode?: string; // Historical locked ISO 4217 currency
+  taxMode?: 'inclusive' | 'exclusive';
   receivedBy?: string;
   notes?: string;
   items: {
@@ -738,8 +886,14 @@ export interface PurchaseOrderGRN {
     sellingPrice?: number;
     isNewSku?: boolean;
     quantityReceived: number;
+    unitMode?: 'base' | 'bulk';
+    unitLabel?: string;
+    packsReceived?: number;
+    unitsPerBulk?: number;
     costPerUnit: number;
     totalCost?: number;
+    batchNumber?: string;
+    expiryDate?: string;
     imeiSerials?: string[];
   }[];
 }
@@ -794,7 +948,9 @@ export interface OperatingExpense {
   inputVatAmount?: number;
   description: string;
   amount: number;
-  accountPaidFrom: 'Moniepoint MFB' | 'OPay Merchant' | 'Cash Drawer' | 'General Safe';
+  currencyCode?: string; // Historical locked ISO 4217 currency
+  taxMode?: 'inclusive' | 'exclusive';
+  accountPaidFrom: 'Primary Bank Account' | 'Card Settlement Account' | 'Cash Drawer' | 'General Safe' | 'Moniepoint MFB' | 'OPay Merchant' | string;
   date: number;
   recordedBy: string;
   beneficiary?: string;
@@ -983,4 +1139,194 @@ export interface MerchantRegionalSettings {
   taxRegistrationNumber?: string; // FIRS TIN / KRA PIN / GRA TIN / IRS EIN
   adapters: Record<string, PaymentAdapterSettings>;
 }
+
+// ============================================================================
+// AGENT 4: BANK & SALES RECONCILIATION AGENT (DETERMINISTIC LEDGER ENGINE)
+// ============================================================================
+
+export type BankSource =
+  | 'Moniepoint'
+  | 'OPay'
+  | 'GTBank'
+  | 'Zenith'
+  | 'Access'
+  | 'Paystack'
+  | 'Monnify'
+  | 'Other';
+
+export type ReconciliationMatchStatus =
+  | 'matched'
+  | 'fee_variance'
+  | 'split_matched'
+  | 'unrecorded_credit'
+  | 'unlogged_debit'
+  | 'excluded';
+
+export type ReconciliationMatchTier =
+  | 'tier_1_exact'
+  | 'tier_2_psp_batch'
+  | 'tier_3_split_or_debtor'
+  | 'tier_4_expense'
+  | 'unmatched';
+
+export interface BankStatementSuggestedAction {
+  type: 'apply_debtor' | 'log_missed_sale' | 'post_fee' | 'post_expense' | 'exclude';
+  targetId?: string;
+  label: string;
+  vendorName?: string;
+  category?: string;
+  customCategory?: string;
+  hasVatInvoice?: boolean;
+  aiClassified?: boolean;
+}
+
+export interface BankStatementLine {
+  id: string;
+  runId: string;
+  date: string; // YYYY-MM-DD
+  valueDate: string; // YYYY-MM-DD
+  narration: string;
+  reference: string;
+  debit: number;
+  credit: number;
+  runningBalance: number | null;
+  bankSource: BankSource;
+  balanceContinuityValid: boolean;
+  expectedRunningBalance?: number | null;
+  matchStatus: ReconciliationMatchStatus;
+  matchTier?: ReconciliationMatchTier;
+  matchConfidence: number; // 0-100
+  matchedOrderIds: string[];
+  matchedExpenseId?: string;
+  matchedDebtorId?: string;
+  feeVarianceAmount?: number;
+  grossBatchAmount?: number;
+  suggestedAction?: BankStatementSuggestedAction;
+  resolved?: boolean;
+  resolvedActionNote?: string;
+  resolvedAt?: number;
+  resolvedBy?: string;
+  resolvedTargetId?: string;
+}
+
+export interface MissingBankCreditFlag {
+  id: string;
+  orderId: string;
+  receiptNumber: string;
+  createdAt: number;
+  amount: number;
+  paymentMethod: string;
+  cashierName: string;
+  customerName?: string;
+  reference?: string;
+  channel: 'mbite_pos' | 'mbite_storefront';
+  status: 'open' | 'escalated_fake_alert' | 'manually_verified';
+  resolutionNote?: string;
+  resolvedBy?: string;
+  resolvedAt?: number;
+}
+
+export interface ReconciliationRunSummary {
+  totalLines: number;
+  matchedCount: number;
+  feeVarianceCount: number;
+  splitMatchedCount: number;
+  unrecordedCreditsCount: number;
+  unloggedDebitsCount: number;
+  excludedCount: number;
+  missingCreditsCount: number;
+  openMissingCreditsCount: number;
+  totalBankCredits: number;
+  totalBankDebits: number;
+  totalMissingCreditsAmount: number;
+  totalUnrecordedCreditsAmount: number;
+  totalUnloggedDebitsAmount: number;
+  totalFeeVariancesAmount: number;
+  matchRatePercent: number;
+  unresolvedExceptionsCount: number;
+}
+
+export interface ReconciliationRun {
+  id: string;
+  bankName: string;
+  bankSource: BankSource;
+  accountMasked: string;
+  fileName: string;
+  sourceFormat: 'csv' | 'xlsx' | 'pdf' | 'image' | 'sample';
+  periodStart: string;
+  periodEnd: string;
+  openingBalance: number;
+  closingBalance: number;
+  computedClosingBalance: number;
+  balanceIntegrityPassed: boolean;
+  driftAmount: number;
+  lines: BankStatementLine[];
+  missingPosReceipts: MissingBankCreditFlag[];
+  status: 'draft' | 'needs_review' | 'signed_off';
+  createdAt: number;
+  signedOffBy?: string;
+  signedOffAt?: number;
+  summary: ReconciliationRunSummary;
+}
+
+export type ExpiryNotificationSeverity = 'expired' | 'critical' | 'warning' | 'upcoming';
+
+export interface ExpiryNotification {
+  id: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  category: string;
+  batchNumber: string;
+  expiryDate: string;
+  daysRemaining: number;
+  severity: ExpiryNotificationSeverity;
+  stockQty: number;
+  costAtRisk: number;
+  retailAtRisk: number;
+  recommendedAction: string;
+  title: string;
+  message: string;
+  acknowledged: boolean;
+  detectedAt: number;
+}
+
+export interface ExpiringSoonReportRow {
+  productId: string;
+  sku: string;
+  productName: string;
+  category: string;
+  batchNumber: string;
+  expiryDate: string;
+  daysRemaining: number;
+  severity: ExpiryNotificationSeverity;
+  stockQty: number;
+  costAtRisk: number;
+  retailAtRisk: number;
+  recommendedAction: string;
+}
+
+export interface DailyExpiringSoonReportSummary {
+  totalFlaggedSkus: number;
+  expiredCount: number;
+  criticalCount: number;
+  warningCount: number;
+  upcomingCount: number;
+  totalAtRiskUnits: number;
+  totalCostAtRisk: number;
+  totalRetailAtRisk: number;
+}
+
+export interface DailyExpiringSoonReport {
+  id: string;
+  reportDate: string;
+  generatedAt: number;
+  thresholdDays: number;
+  branchId: string;
+  branchLabel: string;
+  summary: DailyExpiringSoonReportSummary;
+  items: ExpiringSoonReportRow[];
+}
+
+
 

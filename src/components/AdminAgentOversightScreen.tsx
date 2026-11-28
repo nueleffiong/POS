@@ -6,7 +6,7 @@ import {
   REVENUE_TYPE_LABELS,
   computeAgentPortalMetrics,
 } from '../utils/salesAgentLogic';
-import { formatNaira } from '../utils/reconciliation';
+import { getCurrencySymbol } from '../utils/formatMoney';
 import {
   ShieldCheck,
   Users,
@@ -26,7 +26,10 @@ export const AdminAgentOversightScreen: React.FC = () => {
     approveBatchAgentPayouts,
     navigateTo,
     setActiveAgentId,
+    formatAmount,
+    activeCurrencyCode,
   } = usePaySync();
+  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
   const [isProcessingBatch, setIsProcessingBatch] = useState(false);
   const [selectedCommissionIds, setSelectedCommissionIds] = useState<string[]>([]);
@@ -77,7 +80,7 @@ export const AdminAgentOversightScreen: React.FC = () => {
             Sales Agent Network & Weekly Commission Payouts
           </h1>
           <p className="text-xs text-slate-500">
-            Review field agent tiers, aggregate store conversions this month, and clear verified Naira commissions.
+            Review field agent tiers, aggregate store conversions this month, and clear verified partner commissions.
           </p>
         </div>
 
@@ -119,7 +122,7 @@ export const AdminAgentOversightScreen: React.FC = () => {
               Batch Payout Disbursed: {batchSuccessCount} agent commission record(s) marked as PAID OUT for bank transfer batch processing.
             </span>
           </div>
-          <span className="font-mono text-[11px] uppercase">NIBSS Batch Cleared</span>
+          <span className="font-mono text-[11px] uppercase">Bank Batch Cleared</span>
         </div>
       )}
 
@@ -146,9 +149,9 @@ export const AdminAgentOversightScreen: React.FC = () => {
         </div>
 
         <div className="bg-white rounded-xl border border-[#E2E8F0] p-5">
-          <div className="text-xs font-semibold text-slate-500">Pending / Ready Payout Batch (₦)</div>
-          <div className="mt-2 text-2xl font-mono font-black text-amber-700 tabular-nums">
-            {formatNaira(globalMetrics.pendingCommissionsNaira)}
+          <div className="text-xs font-semibold text-slate-500">Pending / Ready Payout Batch ({currencySymbol})</div>
+          <div className="mt-2 text-2xl font-mono font-black text-[#2563EB] tabular-nums">
+            {formatAmount(globalMetrics.pendingCommissionsNaira)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 font-mono">
             {payableCommissions.length} unpaid commission entries
@@ -156,9 +159,9 @@ export const AdminAgentOversightScreen: React.FC = () => {
         </div>
 
         <div className="bg-white rounded-xl border border-[#E2E8F0] p-5">
-          <div className="text-xs font-semibold text-slate-500">Total Commissions Paid Out (₦)</div>
+          <div className="text-xs font-semibold text-slate-500">Total Commissions Paid Out ({currencySymbol})</div>
           <div className="mt-2 text-2xl font-mono font-black text-emerald-700 tabular-nums">
-            {formatNaira(globalMetrics.paidOutNaira)}
+            {formatAmount(globalMetrics.paidOutNaira)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 font-mono">
             Settled via Friday bank batch
@@ -188,8 +191,8 @@ export const AdminAgentOversightScreen: React.FC = () => {
                 <th className="py-3 px-4">Partner Tier</th>
                 <th className="py-3 px-4">Friday Payout Bank</th>
                 <th className="py-3 px-4 text-right">Converted Stores</th>
-                <th className="py-3 px-4 text-right">Pending (₦)</th>
-                <th className="py-3 px-4 text-right">Paid Out (₦)</th>
+                <th className="py-3 px-4 text-right">Pending ({currencySymbol})</th>
+                <th className="py-3 px-4 text-right">Paid Out ({currencySymbol})</th>
                 <th className="py-3 px-4 text-right">Action</th>
               </tr>
             </thead>
@@ -226,11 +229,11 @@ export const AdminAgentOversightScreen: React.FC = () => {
                     <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
                       {metrics.convertedStoresCount}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-amber-700 tabular-nums">
-                      {formatNaira(metrics.pendingCommissionsNaira)}
+                    <td className="py-3 px-4 text-right font-mono font-bold text-[#2563EB] tabular-nums">
+                      {formatAmount(metrics.pendingCommissionsNaira)}
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700 tabular-nums">
-                      {formatNaira(metrics.paidOutNaira)}
+                      {formatAmount(metrics.paidOutNaira)}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <button
@@ -284,7 +287,7 @@ export const AdminAgentOversightScreen: React.FC = () => {
                 <th className="py-3 px-4">Referred Store</th>
                 <th className="py-3 px-4">Plan / Revenue Type</th>
                 <th className="py-3 px-4 text-right">Gross Paid</th>
-                <th className="py-3 px-4 text-right">Commission (₦)</th>
+                <th className="py-3 px-4 text-right">Commission ({currencySymbol})</th>
                 <th className="py-3 px-4">Payout Status</th>
               </tr>
             </thead>
@@ -335,10 +338,10 @@ export const AdminAgentOversightScreen: React.FC = () => {
                       </div>
                     </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                      {formatNaira(comm.grossAmount)}
+                      {formatAmount(comm.grossAmount)}
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-black text-slate-900 tabular-nums">
-                      {formatNaira(comm.commissionEarned)}
+                      {formatAmount(comm.commissionEarned)}
                     </td>
                     <td className="py-3 px-4">
                       <span

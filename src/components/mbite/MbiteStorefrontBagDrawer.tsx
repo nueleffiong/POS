@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Clock,
   Copy,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  Sparkles,
   Upload,
   Wallet,
   X,
@@ -25,7 +27,10 @@ import {
   StandaloneMbiteDeliveryZone,
   StandaloneMbitePaymentMethod,
   StandaloneMbiteVendor,
+  StorefrontLoyaltyTransaction,
+  computeStorefrontExpiringLoyaltyPoints,
   convertMbiteAmount,
+  getRecentStorefrontLoyaltyHistory,
 } from '../../utils/standaloneMbiteLogic';
 import { PlatformEscrowAccountsConfig } from '../../utils/escrow';
 import { formatCurrency } from '../../utils/currency';
@@ -38,6 +43,7 @@ import {
   type MbitePinRoutingRule,
   type MbiteSettlementCurrency,
 } from '../../utils/mbiteVirtualEscrowLogic';
+import { useMbiteCore } from '../../context/MbiteCoreContext';
 
 export interface MbiteCheckoutBreakdown {
   subtotal: number;
@@ -48,6 +54,10 @@ export interface MbiteCheckoutBreakdown {
   escrowFee: number;
   finalTotal: number;
   appliedCoupon?: { code: string } | null;
+  loyaltyPointsAvailable?: number;
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountAmount?: number;
+  loyaltyPointsEarnedPreview?: number;
 }
 
 interface MbiteStorefrontBagDrawerProps {
@@ -103,6 +113,12 @@ interface MbiteStorefrontBagDrawerProps {
   }) => Promise<void> | void;
   webhookSimulating?: boolean;
   webhookSimError?: string | null;
+  availableLoyaltyPoints?: number;
+  redeemLoyaltyPoints?: boolean;
+  onToggleRedeemLoyaltyPoints?: (checked: boolean) => void;
+  expiringPointsWithin30Days?: number;
+  loyaltyPointsDaysUntilExpiry?: number;
+  loyaltyHistory?: StorefrontLoyaltyTransaction[];
 }
 
 export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> = ({
@@ -154,7 +170,55 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
   onSimulateInstantBankWebhook,
   webhookSimulating = false,
   webhookSimError = null,
+  availableLoyaltyPoints,
+  redeemLoyaltyPoints,
+  onToggleRedeemLoyaltyPoints,
+  expiringPointsWithin30Days,
+  loyaltyPointsDaysUntilExpiry,
+  loyaltyHistory,
 }) => {
+  const mbiteCore = useMbiteCore();
+  const resolvedAvailablePoints =
+    typeof availableLoyaltyPoints === 'number'
+      ? availableLoyaltyPoints
+      : mbiteCore.getBuyerLoyaltyPoints(buyerPhone);
+  const resolvedRedeemPoints =
+    typeof redeemLoyaltyPoints === 'boolean'
+      ? redeemLoyaltyPoints
+      : mbiteCore.redeemStorefrontPoints;
+  const handleToggleRedeemPoints = (checked: boolean) => {
+    if (onToggleRedeemLoyaltyPoints) {
+      onToggleRedeemLoyaltyPoints(checked);
+    } else {
+      mbiteCore.setRedeemStorefrontPoints(checked);
+    }
+  };
+
+  const recentLoyaltyTransactions = useMemo(
+    () =>
+      getRecentStorefrontLoyaltyHistory(
+        loyaltyHistory && loyaltyHistory.length > 0
+          ? loyaltyHistory
+          : mbiteCore.storefrontLoyaltyHistory,
+        5
+      ),
+    [loyaltyHistory, mbiteCore.storefrontLoyaltyHistory]
+  );
+  const [showLoyaltyHistory, setShowLoyaltyHistory] = useState(false);
+
+  const loyaltyExpiryStatus = useMemo(
+    () =>
+      computeStorefrontExpiringLoyaltyPoints({
+        availablePoints: resolvedAvailablePoints,
+        expiringPoints: expiringPointsWithin30Days,
+        daysUntilExpiry: loyaltyPointsDaysUntilExpiry,
+      }),
+    [resolvedAvailablePoints, expiringPointsWithin30Days, loyaltyPointsDaysUntilExpiry]
+  );
+  const [isExpiryTooltipPinned, setIsExpiryTooltipPinned] = useState(false);
+  const [isExpiryTooltipHovered, setIsExpiryTooltipHovered] = useState(false);
+  const showExpiryTooltip = isExpiryTooltipPinned || isExpiryTooltipHovered;
+
   const [copiedAccountKey, setCopiedAccountKey] = useState<string | null>(null);
   const [vaProvider, setVaProvider] = useState<'Moniepoint' | 'VFD'>('Moniepoint');
   const [countdownSeconds, setCountdownSeconds] = useState<number>(29 * 60 + 59);
@@ -287,31 +351,222 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
     >
       <aside className="relative w-full max-w-md sm:max-w-[520px] h-full bg-white border-l border-[#E4E4E7] shadow-2xl flex flex-col">
         {/* Drawer Header */}
-        <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between gap-4 bg-white shrink-0">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <ShoppingBag className="w-4 h-4 text-[#09090B] shrink-0" />
-              <h2 className="text-base font-bold tracking-tight text-[#09090B] truncate">
-                Your Bag &amp; Escrow Checkout
-              </h2>
-              <span className="font-mono text-xs text-zinc-500 tabular-nums">
-                ({cartCount} {cartCount === 1 ? 'item' : 'items'})
-              </span>
+        <div className="px-6 py-4 border-b border-[#E4E4E7] bg-white shrink-0 space-y-3">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <ShoppingBag className="w-4 h-4 text-[#09090B] shrink-0" />
+                <h2 className="text-base font-bold tracking-tight text-[#09090B] truncate">
+                  Your Bag &amp; Escrow Checkout
+                </h2>
+                <span className="font-mono text-xs text-zinc-500 tabular-nums">
+                  ({cartCount} {cartCount === 1 ? 'item' : 'items'})
+                </span>
+              </div>
+              <p className="font-mono text-[11px] text-zinc-500 mt-0.5 truncate">
+                {highlightedSku
+                  ? `Express DM Item · ${highlightedSku}`
+                  : `${vendor.storeName} · ${formatCurrency(cartTotal, activeCurrency)}`}
+              </p>
             </div>
-            <p className="font-mono text-[11px] text-zinc-500 mt-0.5 truncate">
-              {highlightedSku
-                ? `Express DM Item · ${highlightedSku}`
-                : `${vendor.storeName} · ${formatCurrency(cartTotal, activeCurrency)}`}
-            </p>
+            <button
+              type="button"
+              aria-label="Close bag drawer"
+              onClick={onClose}
+              className="w-9 h-9 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            aria-label="Close bag drawer"
-            onClick={onClose}
-            className="w-9 h-9 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+
+          {/* Customer Total Loyalty Points Balance Strip (Tactile Spatial OS Monospace) */}
+          <div
+            data-testid="drawer-header-loyalty-balance"
+            className="group p-4 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-white hover:border-zinc-300 hover:shadow-[0_2px_8px_rgba(9,9,11,0.04)] transition-all duration-150 space-y-3"
           >
-            <X className="w-4 h-4" />
-          </button>
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-[#09090B] text-white flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-[1.03]">
+                  <Sparkles className="w-4 h-4 text-[#10B981]" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                      LOYALTY POINTS BALANCE
+                    </span>
+                    <span aria-hidden="true" className="font-mono text-[10px] text-zinc-400">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="view-loyalty-activity-btn"
+                      aria-expanded={showLoyaltyHistory}
+                      onClick={() => setShowLoyaltyHistory((prev) => !prev)}
+                      className="font-mono text-[10px] font-bold text-[#2563EB] hover:text-blue-700 hover:underline cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      {showLoyaltyHistory ? 'Hide Activity' : 'View Activity'}
+                    </button>
+                  </div>
+                  <span className="font-mono text-[11px] text-zinc-600 tabular-nums truncate block">
+                    Worth{' '}
+                    {formatCurrency(
+                      convertMbiteAmount({
+                        amountInBase: resolvedAvailablePoints,
+                        fromCurrency: 'NGN',
+                        toCurrency: activeCurrency,
+                      }),
+                      activeCurrency
+                    )}{' '}
+                    instant discount
+                  </span>
+                </div>
+              </div>
+              <div className="text-right shrink-0 space-y-0.5">
+                <span
+                  data-testid="drawer-top-loyalty-points-value"
+                  className="font-mono text-sm font-extrabold text-[#09090B] tabular-nums tracking-tight block"
+                >
+                  {resolvedAvailablePoints.toLocaleString()} PTS
+                </span>
+                <span className="font-mono text-[10px] font-semibold text-[#10B981] tabular-nums block">
+                  {resolvedRedeemPoints && (checkoutBreakdown.loyaltyPointsRedeemed ?? 0) > 0
+                    ? `−${(checkoutBreakdown.loyaltyPointsRedeemed ?? 0).toLocaleString()} PTS APPLIED`
+                    : `1 PT = ${formatCurrency(
+                        convertMbiteAmount({
+                          amountInBase: 1,
+                          fromCurrency: 'NGN',
+                          toCurrency: activeCurrency,
+                        }),
+                        activeCurrency
+                      )}`}
+                </span>
+              </div>
+            </div>
+
+            {loyaltyExpiryStatus.hasExpiringSoon && (
+              <div className="relative pt-2.5 border-t border-[#E4E4E7] flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  data-testid="loyalty-expiry-warning-badge"
+                  title={`${loyaltyExpiryStatus.expiringPoints.toLocaleString()} pts expire in ${loyaltyExpiryStatus.daysUntilExpiry} days (${loyaltyExpiryStatus.expiryDateLabel}) — toggle points discount below to redeem immediately.`}
+                  onClick={() => setIsExpiryTooltipPinned((prev) => !prev)}
+                  onMouseEnter={() => setIsExpiryTooltipHovered(true)}
+                  onMouseLeave={() => setIsExpiryTooltipHovered(false)}
+                  className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold text-[#E11D48] cursor-pointer text-left"
+                >
+                  <AlertTriangle className="w-3 h-3 text-[#E11D48] shrink-0" />
+                  <span>
+                    {loyaltyExpiryStatus.expiringPoints.toLocaleString()} PTS EXPIRING IN{' '}
+                    {loyaltyExpiryStatus.daysUntilExpiry} DAYS ({loyaltyExpiryStatus.expiryDateLabel.toUpperCase()})
+                  </span>
+                </button>
+                {!resolvedRedeemPoints && (
+                  <button
+                    type="button"
+                    data-testid="loyalty-expiry-redeem-now-btn"
+                    onClick={() => handleToggleRedeemPoints(true)}
+                    className="px-2 py-0.5 rounded bg-[#09090B] hover:bg-zinc-800 text-white font-mono text-[10px] font-bold cursor-pointer shrink-0 transition-colors"
+                  >
+                    REDEEM NOW
+                  </button>
+                )}
+                {showExpiryTooltip && (
+                  <div
+                    role="tooltip"
+                    data-testid="loyalty-expiry-tooltip"
+                    className="absolute left-0 top-full mt-1.5 z-30 w-full p-2.5 rounded-lg bg-[#09090B] text-white font-mono text-[10px] leading-relaxed shadow-lg border border-zinc-800"
+                  >
+                    {loyaltyExpiryStatus.expiringPoints.toLocaleString()} pts (worth{' '}
+                    {formatCurrency(
+                      convertMbiteAmount({
+                        amountInBase: loyaltyExpiryStatus.expiringPoints,
+                        fromCurrency: 'NGN',
+                        toCurrency: activeCurrency,
+                      }),
+                      activeCurrency
+                    )}
+                    ) expire within 30 days on {loyaltyExpiryStatus.expiryDateLabel}. Apply your points
+                    on this order so they don&apos;t expire unused.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Loyalty History View (Last 5 Earned / Redeemed Transactions in Monospace List Layout) */}
+            {showLoyaltyHistory && (
+              <div
+                data-testid="loyalty-history-view"
+                aria-label="Loyalty History"
+                className="pt-2.5 border-t border-[#E4E4E7] space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#09090B]">
+                    Loyalty History · Last {recentLoyaltyTransactions.length} Transactions
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="close-loyalty-history-btn"
+                    onClick={() => setShowLoyaltyHistory(false)}
+                    className="font-mono text-[10px] font-semibold text-zinc-500 hover:text-[#09090B] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    Close
+                  </button>
+                </div>
+                <ul
+                  data-testid="loyalty-history-list"
+                  className="rounded-lg border border-[#E4E4E7] bg-white divide-y divide-[#E4E4E7] overflow-hidden"
+                >
+                  {recentLoyaltyTransactions.map((tx) => {
+                    const isEarned = tx.type === 'earned';
+                    return (
+                      <li
+                        key={tx.id}
+                        data-testid="loyalty-history-item"
+                        data-tx-type={tx.type}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-3 font-mono text-[11px] tabular-nums hover:bg-[#F7F7F5]/80 transition-colors duration-150"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-[10px]">
+                            <span className="font-bold text-[#09090B]">#{tx.orderRef}</span>
+                            <span aria-hidden="true" className="text-zinc-400">
+                              ·
+                            </span>
+                            <span
+                              className={`font-bold uppercase ${
+                                isEarned ? 'text-[#10B981]' : 'text-[#E11D48]'
+                              }`}
+                            >
+                              {isEarned ? 'EARNED' : 'REDEEMED'}
+                            </span>
+                            <span aria-hidden="true" className="text-zinc-400">
+                              ·
+                            </span>
+                            <span className="text-zinc-500">{tx.dateLabel}</span>
+                          </div>
+                          <div className="text-[10px] text-zinc-600 truncate mt-0.5">
+                            {tx.description}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div
+                            className={`text-xs font-extrabold ${
+                              isEarned ? 'text-[#10B981]' : 'text-[#E11D48]'
+                            }`}
+                          >
+                            {isEarned ? '+' : '−'}
+                            {tx.points.toLocaleString()} PTS
+                          </div>
+                          <div className="text-[10px] text-zinc-500">
+                            BAL: {tx.balanceAfter.toLocaleString()} PTS
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Scrollable Drawer Body */}
@@ -521,6 +776,116 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
               {promoFeedback.text}
             </div>
           )}
+
+          {/* 2b. Buyer Loyalty Points Discount Toggle */}
+          <div
+            data-testid="storefront-loyalty-card"
+            className={`group p-4 rounded-xl border transition-all duration-150 ${
+              resolvedRedeemPoints && resolvedAvailablePoints > 0
+                ? 'border-[#10B981] bg-[#10B981]/[0.06] hover:bg-[#10B981]/[0.09] hover:shadow-[0_2px_8px_rgba(16,185,129,0.08)]'
+                : 'border-[#E4E4E7] bg-[#F7F7F5] hover:bg-white hover:border-zinc-300 hover:shadow-[0_2px_8px_rgba(9,9,11,0.04)]'
+            }`}
+          >
+            <label className="flex items-start justify-between gap-3.5 cursor-pointer">
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 transition-transform duration-150 group-hover:scale-[1.03] ${
+                    resolvedRedeemPoints && resolvedAvailablePoints > 0
+                      ? 'bg-[#10B981] text-white'
+                      : 'bg-[#09090B] text-white'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold tracking-tight text-[#09090B]">
+                      Spend Loyalty Points as Discount
+                    </span>
+                    <span
+                      data-testid="storefront-loyalty-balance"
+                      className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-white border border-[#E4E4E7] group-hover:border-zinc-300 text-[#09090B] tabular-nums transition-colors"
+                    >
+                      {resolvedAvailablePoints.toLocaleString()} pts available
+                    </span>
+                    {loyaltyExpiryStatus.hasExpiringSoon && (
+                      <span
+                        data-testid="storefront-loyalty-card-expiry-label"
+                        title={`${loyaltyExpiryStatus.expiringPoints.toLocaleString()} pts expire in ${loyaltyExpiryStatus.daysUntilExpiry} days (${loyaltyExpiryStatus.expiryDateLabel}) — redeem now for an instant discount.`}
+                        className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#E11D48]/10 border border-[#E11D48]/30 text-[#E11D48] inline-flex items-center gap-1 tabular-nums"
+                      >
+                        <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                        <span>
+                          {loyaltyExpiryStatus.expiringPoints.toLocaleString()} pts expire in{' '}
+                          {loyaltyExpiryStatus.daysUntilExpiry}d
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-zinc-600 leading-relaxed">
+                    {resolvedAvailablePoints > 0 ? (
+                      <>
+                        Worth{' '}
+                        <span className="font-mono font-bold text-[#10B981] tabular-nums">
+                          {formatCurrency(
+                            convertMbiteAmount({
+                              amountInBase: resolvedAvailablePoints,
+                              fromCurrency: 'NGN',
+                              toCurrency: activeCurrency,
+                            }),
+                            activeCurrency
+                          )}
+                        </span>{' '}
+                        off your bag (up to 50% of subtotal).
+                      </>
+                    ) : (
+                      `Complete this order to earn 1 point per ${formatCurrency(
+                        convertMbiteAmount({
+                          amountInBase: 100,
+                          fromCurrency: 'NGN',
+                          toCurrency: activeCurrency,
+                        }),
+                        activeCurrency
+                      )} spent.`
+                    )}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {resolvedRedeemPoints &&
+                      (checkoutBreakdown.loyaltyDiscountAmount ?? 0) > 0 && (
+                        <span
+                          data-testid="storefront-loyalty-active-saving"
+                          className="font-mono text-[10px] font-bold text-[#10B981] tabular-nums"
+                        >
+                          ✓ Applying −
+                          {formatCurrency(
+                            checkoutBreakdown.loyaltyDiscountAmount ?? 0,
+                            activeCurrency
+                          )}{' '}
+                          ({(checkoutBreakdown.loyaltyPointsRedeemed ?? 0).toLocaleString()} pts)
+                        </span>
+                      )}
+                    {(checkoutBreakdown.loyaltyPointsEarnedPreview ?? 0) > 0 && (
+                      <span
+                        data-testid="storefront-loyalty-earn-preview"
+                        className="font-mono text-[10px] font-semibold text-[#2563EB] tabular-nums"
+                      >
+                        +{(checkoutBreakdown.loyaltyPointsEarnedPreview ?? 0).toLocaleString()} pts
+                        earned on completion
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="storefront-loyalty-toggle"
+                disabled={resolvedAvailablePoints <= 0 || cart.length === 0}
+                checked={Boolean(resolvedRedeemPoints && resolvedAvailablePoints > 0)}
+                onChange={(e) => handleToggleRedeemPoints(e.target.checked)}
+                className="mt-1 w-4 h-4 accent-[#10B981] cursor-pointer shrink-0 disabled:opacity-40"
+              />
+            </label>
+          </div>
 
           {/* 3. Diaspora Gifting Toggle (Cobalt-accented) */}
           <div
@@ -747,7 +1112,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                 <>
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[10px] uppercase text-zinc-500">
-                      NIBSS AUTO-RECONCILE RAIL
+                      INSTANT AUTO-RECONCILE RAIL
                     </span>
                     <div className="inline-flex rounded-lg bg-white border border-[#E4E4E7] p-0.5">
                       {(['Moniepoint', 'VFD'] as const).map((prov) => (
@@ -856,7 +1221,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
               <div className="flex items-center gap-2 text-[11px] text-zinc-600">
                 <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
                 <span>
-                  No receipt screenshot needed — payment auto-verifies via NIBSS webhook &amp;
+                  No receipt screenshot needed — payment auto-verifies via instant bank webhook &amp;
                   instantly issues your 4-digit delivery PIN.
                 </span>
               </div>
@@ -880,7 +1245,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                 >
                   <span>
                     {webhookSimulating
-                      ? 'Verifying HMAC-SHA512 NIBSS Webhook...'
+                      ? 'Verifying HMAC-SHA512 Payment Webhook...'
                       : '⚡ Simulate Instant Bank Webhook (Auto-Verify)'}
                   </span>
                 </button>
@@ -901,6 +1266,20 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                 <span>Discount ({checkoutBreakdown.appliedCoupon?.code})</span>
                 <span className="font-mono tabular-nums">
                   −{formatCurrency(checkoutBreakdown.discountAmount, activeCurrency)}
+                </span>
+              </div>
+            )}
+            {(checkoutBreakdown.loyaltyDiscountAmount ?? 0) > 0 && (
+              <div
+                data-testid="checkout-loyalty-discount"
+                className="flex items-center justify-between text-[#10B981] font-semibold"
+              >
+                <span>
+                  Loyalty Points Discount (
+                  {(checkoutBreakdown.loyaltyPointsRedeemed ?? 0).toLocaleString()} pts)
+                </span>
+                <span className="font-mono tabular-nums">
+                  −{formatCurrency(checkoutBreakdown.loyaltyDiscountAmount ?? 0, activeCurrency)}
                 </span>
               </div>
             )}
@@ -928,6 +1307,17 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                 {formatCurrency(checkoutBreakdown.finalTotal, activeCurrency)}
               </span>
             </div>
+            {(checkoutBreakdown.loyaltyPointsEarnedPreview ?? 0) > 0 && (
+              <div
+                data-testid="checkout-loyalty-earned-row"
+                className="flex items-center justify-between pt-1.5 text-[11px] font-semibold text-[#10B981]"
+              >
+                <span>Loyalty Reward on Completion</span>
+                <span className="font-mono tabular-nums">
+                  +{(checkoutBreakdown.loyaltyPointsEarnedPreview ?? 0).toLocaleString()} pts
+                </span>
+              </div>
+            )}
           </div>
 
           {/* 7. Standard Buyer Shipping Details (shown when not in Gift mode) */}

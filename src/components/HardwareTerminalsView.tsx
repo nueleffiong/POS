@@ -147,17 +147,17 @@ export const HardwareTerminalsView: React.FC<HardwareTerminalsViewProps> = ({
           <h2 className="text-base font-bold text-slate-900">Developer Webhook & Secret Signature</h2>
         </div>
         <p className="text-xs text-slate-500">
-          Incoming payloads from Moniepoint MFB, OPay switch, and NIBSS Instant Payments are cryptographically signed using HMAC SHA-256 signatures to reject forged bank transfer alerts.
+          Incoming payloads from card processors and instant bank transfer gateways are cryptographically signed using HMAC SHA-256 signatures to reject forged transfer alerts.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 text-xs">
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <span className="font-bold text-slate-700">Live Webhook Listener Endpoint:</span>
             <div className="p-2.5 bg-white font-mono rounded border border-slate-300 text-slate-800 break-all text-[11px]">
-              https://api.settleflow.ng/v1/webhooks/nibss-gateway
+              https://api.mbiteos.com/v1/webhooks/settlement-gateway
             </div>
             <span className="text-[10px] text-slate-400">
-              Registered in Moniepoint & OPay Developer Merchant Portals
+              Registered in your connected payment provider merchant portal
             </span>
           </div>
 

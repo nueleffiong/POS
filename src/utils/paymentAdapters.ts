@@ -4,13 +4,14 @@
  */
 
 import { formatCurrency as formatDynamicCurrency } from './currency';
+import { getCountryByIso2 } from '../data/globalLocaleRegistry';
 
-export type CountryCode = 'NG' | 'KE' | 'GH' | 'ZA' | 'UK' | 'EU' | 'GLOBAL';
-export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'ZAR' | 'USD' | 'EUR' | 'GBP';
+export type CountryCode = 'NG' | 'KE' | 'GH' | 'ZA' | 'UK' | 'EU' | 'GLOBAL' | (string & {});
+export type CurrencyCode = 'NGN' | 'KES' | 'GHS' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | (string & {});
 
 export interface RegionalTaxConfig {
-  name: string; // e.g. "FIRS VAT", "KRA VAT", "GRA VAT", "SARS VAT", "HMRC VAT", "EU VAT", "Sales Tax"
-  ratePercent: number; // e.g. 7.5, 16.0, 15.0, 15.0, 20.0, 19.0, 8.25
+  name: string; // e.g. "VAT", "GST", "Sales Tax"
+  ratePercent: number; // e.g. 7.5, 16.0, 15.0, 20.0, 19.0, 8.25
   regulator: string;
   isInclusive: boolean;
 }
@@ -29,7 +30,7 @@ export interface CountryProfile {
   defaultAdapters: string[];
 }
 
-export const COUNTRY_PROFILES: Record<CountryCode, CountryProfile> = {
+export const COUNTRY_PROFILES: Record<string, CountryProfile> = {
   NG: {
     code: 'NG',
     iso3Code: 'NGA',
@@ -41,9 +42,9 @@ export const COUNTRY_PROFILES: Record<CountryCode, CountryProfile> = {
     phonePlaceholder: '08012345678',
     locale: 'en-NG',
     tax: {
-      name: 'FIRS VAT',
+      name: 'NRS VAT',
       ratePercent: 7.5,
-      regulator: 'Federal Inland Revenue Service (Nigeria)',
+      regulator: 'Nigeria Revenue Service (NRS)',
       isInclusive: false,
     },
     defaultAdapters: [
@@ -181,18 +182,56 @@ export function formatCurrency(
  * Calculates cart totals with dynamic regional VAT
  */
 export function calculateRegionalCartTotals(
-  items: Array<{ product: { price?: number; sellingPrice?: number }; quantity: number }>,
+  items: Array<{
+    product: {
+      price?: number;
+      sellingPrice?: number;
+      wholesalePrice?: number;
+      bulkPrice?: number;
+      wholesaleCartonPrice?: number;
+      unitsPerBulk?: number;
+      cartonRatio?: number;
+    };
+    quantity: number;
+    unitType?: 'single' | 'carton';
+    unitMode?: 'base' | 'bulk';
+    effectiveUnitPrice?: number;
+  }>,
   taxConfig: RegionalTaxConfig,
-  applyVat: boolean = true
+  applyVat: boolean = true,
+  priceTier: 'retail' | 'wholesale' = 'retail'
 ) {
   const subtotal = items.reduce((sum, item) => {
-    const unitPrice =
+    if (typeof item.effectiveUnitPrice === 'number' && item.effectiveUnitPrice > 0) {
+      return sum + Math.round(item.effectiveUnitPrice * item.quantity * 100) / 100;
+    }
+    const baseRetail =
       typeof item.product.price === 'number'
         ? item.product.price
         : typeof item.product.sellingPrice === 'number'
         ? item.product.sellingPrice
         : 0;
-    return sum + unitPrice * item.quantity;
+    const baseWholesale =
+      typeof item.product.wholesalePrice === 'number' && item.product.wholesalePrice > 0
+        ? item.product.wholesalePrice
+        : baseRetail;
+    const unitsPerBulk = Number(item.product.unitsPerBulk ?? item.product.cartonRatio ?? 0);
+    const hasBulk = Number.isFinite(unitsPerBulk) && unitsPerBulk > 1;
+    const isBulk = hasBulk && (item.unitMode === 'bulk' || item.unitType === 'carton');
+
+    let unitPrice = baseRetail;
+    if (isBulk) {
+      unitPrice =
+        typeof item.product.bulkPrice === 'number' && item.product.bulkPrice > 0
+          ? item.product.bulkPrice
+          : typeof item.product.wholesaleCartonPrice === 'number' && item.product.wholesaleCartonPrice > 0
+          ? item.product.wholesaleCartonPrice
+          : Math.round(baseWholesale * unitsPerBulk);
+    } else if (priceTier === 'wholesale') {
+      unitPrice = baseWholesale;
+    }
+
+    return sum + Math.round(unitPrice * item.quantity * 100) / 100;
   }, 0);
 
   const vatAmount = applyVat ? Math.round((subtotal * (taxConfig.ratePercent / 100)) * 100) / 100 : 0;
@@ -738,7 +777,14 @@ export const ALL_PAYMENT_ADAPTERS: PaymentAdapter[] = [
  */
 export function getAdaptersForCountry(countryCode: CountryCode): PaymentAdapter[] {
   const profile = COUNTRY_PROFILES[countryCode];
-  if (!profile) return [UNIVERSAL_CASH_ADAPTER];
+  if (!profile) {
+    const globalCountry = getCountryByIso2(countryCode);
+    const resolvedCurrency = globalCountry?.defaultCurrency || 'USD';
+    return [...GLOBAL_ADAPTERS, UNIVERSAL_CASH_ADAPTER].map((adapter) => ({
+      ...adapter,
+      currency: resolvedCurrency,
+    }));
+  }
 
   const isGlobalRailCountry =
     countryCode === 'GLOBAL' || countryCode === 'ZA' || countryCode === 'UK' || countryCode === 'EU';

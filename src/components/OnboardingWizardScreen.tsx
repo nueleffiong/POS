@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
 import { BusinessVerticalType, SubscriptionTier } from '../types/paysync';
 import { BUSINESS_VERTICAL_CONFIGS } from '../utils/multiVerticalLogic';
-import { formatNaira } from '../utils/reconciliation';
 import {
   ShoppingCart,
   Pill,
@@ -41,6 +40,7 @@ export const OnboardingWizardScreen: React.FC = () => {
     updateSubscriptionState,
     navigateTo,
     capturedReferralCode,
+    formatAmount,
   } = usePaySync();
 
   const [step, setStep] = useState<WizardStep>(1);
@@ -217,8 +217,8 @@ export const OnboardingWizardScreen: React.FC = () => {
         {/* Top Brand & Step Progress Header */}
         <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center font-mono font-bold text-lg">
-              ₦
+            <div className="w-9 h-9 rounded-lg bg-[#09090B] text-white flex items-center justify-center font-mono font-bold text-lg">
+              M
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -485,7 +485,7 @@ export const OnboardingWizardScreen: React.FC = () => {
                 {
                   id: 'trial_14d' as PackageOption,
                   title: '14-Day Free Trial (Full Pro Access)',
-                  priceLabel: '₦0 for 14 Days',
+                  priceLabel: `${formatAmount(0)} for 14 Days`,
                   badge: 'Recommended Start',
                   limits: 'Up to 5 Branches • All Multi-Vertical Guardrails Unlocked',
                   desc: 'Test FEFO expiry lockouts, 15-digit IMEI capture, CSV import, and thermal receipt printing free for 14 days.',
@@ -493,7 +493,7 @@ export const OnboardingWizardScreen: React.FC = () => {
                 {
                   id: 'Starter' as PackageOption,
                   title: 'Lite Plan',
-                  priceLabel: '₦6,500 / month',
+                  priceLabel: `${formatAmount(6500)} / month`,
                   badge: 'Single Store',
                   limits: '1 Branch • 2 Cashier Logins • Up to 300 SKUs',
                   desc: 'Essential POS till checkout, shift bank account binding, and barcode receipt printing for single-counter shops.',
@@ -501,7 +501,7 @@ export const OnboardingWizardScreen: React.FC = () => {
                 {
                   id: 'Growth' as PackageOption,
                   title: 'Pro Plan',
-                  priceLabel: '₦15,000 / month',
+                  priceLabel: `${formatAmount(15000)} / month`,
                   badge: 'Most Popular',
                   limits: 'Up to 5 Branches • Multi-Vertical Guardrails + AI Sentinel',
                   desc: 'Full multi-branch switching, expiry/IMEI/BOM guardrails, AI Autopilot Sentinel, and automated P&L.',
@@ -509,7 +509,7 @@ export const OnboardingWizardScreen: React.FC = () => {
                 {
                   id: 'Enterprise' as PackageOption,
                   title: 'Enterprise Plan',
-                  priceLabel: '₦45,000 / month',
+                  priceLabel: `${formatAmount(45000)} / month`,
                   badge: 'Multi-Branch Chain',
                   limits: 'Unlimited Branches, Cashiers & SKUs + Dedicated SLA',
                   desc: 'Built for regional supermarket chains, pharmacy networks, and multi-outlet hospitality groups.',

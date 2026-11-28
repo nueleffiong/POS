@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Order, TerminalDevice } from '../types/pos';
-import { formatNaira } from '../utils/reconciliation';
+import { formatMoney } from '../utils/formatMoney';
 import {
   TrendingUp,
   CreditCard,
@@ -89,24 +89,26 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
     }, 1200);
   };
 
-  // Generate formatted WhatsApp Shift Summary (Pro-Tip #3)
-  const whatsAppSummaryText = `*EKO MEGA SUPERMARKET - END OF SHIFT REPORT*
-📅 Date: ${new Date().toLocaleDateString('en-NG', { dateStyle: 'full' })}
-⏰ Time: ${new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })}
+  const fmt = (amount: number) => formatMoney(amount, 'USD');
+
+  // Generate formatted WhatsApp Shift Summary
+  const whatsAppSummaryText = `*STORE END OF SHIFT REPORT*
+📅 Date: ${new Date().toLocaleDateString('en-US', { dateStyle: 'full' })}
+⏰ Time: ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
 👤 Cashier: Blessing Okon (Shift 1)
-🏢 Branch: Victoria Island Flagship
+🏢 Branch: Main Flagship
 
 ━━━━━━━━━━━━━━━━━━━━━
 *FINANCIAL RECONCILIATION*
-💰 Gross Sales: ${formatNaira(grossSales)}
-💳 Moniepoint POS Net: ${formatNaira(moniepointTotal)}
-📱 OPay POS Net: ${formatNaira(opayTotal)}
-⚡ Direct Bank Transfers: ${formatNaira(transferTotal)}
-💵 Cash in Drawer: ${formatNaira(cashInDrawer)}
+💰 Gross Sales: ${fmt(grossSales)}
+💳 Primary Card POS Net: ${fmt(moniepointTotal)}
+📱 Secondary POS Net: ${fmt(opayTotal)}
+⚡ Direct Bank Transfers: ${fmt(transferTotal)}
+💵 Cash in Drawer: ${fmt(cashInDrawer)}
 ━━━━━━━━━━━━━━━━━━━━━
 *DEDUCTIONS & SETTLEMENT*
-🔻 Terminal & Switch Fees: -${formatNaira(totalPosFees)}
-🏦 *ACTUAL NET BANK SETTLEMENT*: *${formatNaira(netBankSettlement)}*
+🔻 Terminal & Switch Fees: -${fmt(totalPosFees)}
+🏦 *ACTUAL NET BANK SETTLEMENT*: *${fmt(netBankSettlement)}*
 ━━━━━━━━━━━━━━━━━━━━━
 ⚠️ Discrepancy / Fake Alert Anomalies: 0
 🔒 Cryptographic Webhook State: 100% Verified
@@ -195,7 +197,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             <TrendingUp className="w-4 h-4 text-blue-600" />
           </div>
           <div className="text-2xl font-black text-slate-900 tabular-nums mt-2">
-            {formatNaira(grossSales)}
+            {fmt(grossSales)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
             Total of {orders.length} ring-up transactions
@@ -205,14 +207,14 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
         {/* Card 2: POS Fees */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-            <span>POS Fees + Stamp Duty</span>
+            <span>Processor &amp; Settlement Fees</span>
             <CreditCard className="w-4 h-4 text-rose-600" />
           </div>
           <div className="text-2xl font-black text-rose-600 tabular-nums mt-2">
-            -{formatNaira(totalPosFees)}
+            -{fmt(totalPosFees)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            Moniepoint/OPay 0.5% + NIP ₦50 duty
+            Card terminal &amp; transfer processing fees
           </div>
         </div>
 
@@ -223,7 +225,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             <Building2 className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-2xl font-black text-emerald-700 tabular-nums mt-2">
-            {formatNaira(netBankSettlement)}
+            {fmt(netBankSettlement)}
           </div>
           <div className="text-[11px] text-emerald-600 mt-1 font-medium">
             Verified in Store Bank Accounts
@@ -237,7 +239,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             <Banknote className="w-4 h-4 text-slate-700" />
           </div>
           <div className="text-2xl font-black text-slate-900 tabular-nums mt-2">
-            {formatNaira(cashInDrawer)}
+            {fmt(cashInDrawer)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
             Cash tender count at end-of-shift
@@ -256,22 +258,22 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               <div
                 style={{ width: `${(moniepointTotal / grossSales) * 100}%` }}
                 className="bg-[#0357EE] h-full"
-                title={`Moniepoint POS: ${formatNaira(moniepointTotal)}`}
+                title={`Card POS: ${fmt(moniepointTotal)}`}
               />
               <div
                 style={{ width: `${(opayTotal / grossSales) * 100}%` }}
                 className="bg-[#00B875] h-full"
-                title={`OPay POS: ${formatNaira(opayTotal)}`}
+                title={`Smart POS: ${fmt(opayTotal)}`}
               />
               <div
                 style={{ width: `${(transferTotal / grossSales) * 100}%` }}
                 className="bg-indigo-600 h-full"
-                title={`Bank Transfers: ${formatNaira(transferTotal)}`}
+                title={`Bank Transfers: ${fmt(transferTotal)}`}
               />
               <div
                 style={{ width: `${(cashTotal / grossSales) * 100}%` }}
                 className="bg-slate-700 h-full"
-                title={`Cash Tender: ${formatNaira(cashTotal)}`}
+                title={`Cash Tender: ${fmt(cashTotal)}`}
               />
             </>
           ) : (
@@ -284,26 +286,26 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
           <div className="p-3 rounded-xl bg-blue-50 border border-blue-200">
             <div className="flex items-center gap-1.5 text-blue-900 font-bold text-[11px]">
               <span className="w-2 h-2 rounded-full bg-[#0357EE]" />
-              <span>Moniepoint POS</span>
+              <span>Card POS Terminal</span>
             </div>
             <div className="text-base font-extrabold text-blue-950 tabular-nums mt-1">
-              {formatNaira(moniepointTotal)}
+              {fmt(moniepointTotal)}
             </div>
             <div className="text-[10px] text-blue-700 mt-0.5">
-              Fee: -{formatNaira(orders.filter((o) => o.paymentMethod === 'moniepoint_pos').reduce((s, o) => s + o.posFee, 0))}
+              Fee: -{fmt(orders.filter((o) => o.paymentMethod === 'moniepoint_pos').reduce((s, o) => s + o.posFee, 0))}
             </div>
           </div>
 
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
             <div className="flex items-center gap-1.5 text-emerald-900 font-bold text-[11px]">
               <span className="w-2 h-2 rounded-full bg-[#00B875]" />
-              <span>OPay Smart POS</span>
+              <span>Smart POS Terminal</span>
             </div>
             <div className="text-base font-extrabold text-emerald-950 tabular-nums mt-1">
-              {formatNaira(opayTotal)}
+              {fmt(opayTotal)}
             </div>
             <div className="text-[10px] text-emerald-700 mt-0.5">
-              Fee: -{formatNaira(orders.filter((o) => o.paymentMethod === 'opay_pos').reduce((s, o) => s + o.posFee, 0))}
+              Fee: -{fmt(orders.filter((o) => o.paymentMethod === 'opay_pos').reduce((s, o) => s + o.posFee, 0))}
             </div>
           </div>
 
@@ -313,10 +315,10 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               <span>Instant Bank Transfers</span>
             </div>
             <div className="text-base font-extrabold text-indigo-950 tabular-nums mt-1">
-              {formatNaira(transferTotal)}
+              {fmt(transferTotal)}
             </div>
             <div className="text-[10px] text-indigo-700 mt-0.5">
-              Stamp Duty: -{formatNaira(orders.filter((o) => o.paymentMethod === 'bank_transfer').reduce((s, o) => s + o.posFee, 0))}
+              Fee: -{fmt(orders.filter((o) => o.paymentMethod === 'bank_transfer').reduce((s, o) => s + o.posFee, 0))}
             </div>
           </div>
 
@@ -326,7 +328,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               <span>Physical Cash Tender</span>
             </div>
             <div className="text-base font-extrabold text-slate-900 tabular-nums mt-1">
-              {formatNaira(cashTotal)}
+              {fmt(cashTotal)}
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">Zero Processor Fees</div>
           </div>
@@ -339,7 +341,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
           <div>
             <h3 className="font-bold text-sm text-slate-900">Cashier Shift & Discrepancy Audit Log</h3>
             <p className="text-xs text-slate-500">
-              Transactions verified against Moniepoint / OPay webhook payloads. Click any row to inspect verified receipt.
+              Transactions verified against payment processor webhook payloads. Click any row to inspect verified receipt.
             </p>
           </div>
 
@@ -412,7 +414,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                       })}
                     </td>
                     <td className="py-3 px-3 text-right font-extrabold text-slate-900 tabular-nums">
-                      {formatNaira(ord.totalAmount)}
+                      {fmt(ord.totalAmount)}
                     </td>
                     <td className="py-3 px-3 capitalize">
                       <span className="font-semibold text-slate-700">
@@ -420,18 +422,18 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                       </span>
                     </td>
                     <td className="py-3 px-3 text-right text-rose-600 font-mono tabular-nums">
-                      {ord.posFee > 0 ? `-${formatNaira(ord.posFee)}` : '₦0'}
+                      {ord.posFee > 0 ? `-${fmt(ord.posFee)}` : fmt(0)}
                     </td>
                     <td className="py-3 px-3 text-right font-bold text-emerald-700 tabular-nums">
-                      {formatNaira(ord.netSettlement)}
+                      {fmt(ord.netSettlement)}
                     </td>
                     <td className="py-3 px-3 font-mono text-[11px] text-slate-500 max-w-[150px] truncate">
                       {ord.webhookReference || ord.sessionId || 'MANUAL_CASH'}
                     </td>
                     <td className="py-3 px-3 text-center">
                       {isAnomaly ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                          <AlertTriangle className="w-3 h-3 text-amber-600" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                          <AlertTriangle className="w-3 h-3 text-rose-600" />
                           <span>{ord.auditFlag === 'cash_override' ? 'Cash Tender' : 'Anomaly'}</span>
                         </span>
                       ) : (
@@ -581,7 +583,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Pro-Tip #1: Send ₦10 Test Push to Terminal Connection Check */}
+              {/* Hardware Test Push to Terminal Connection Check */}
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-800">Hardware Connection Test:</span>
@@ -595,20 +597,20 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                         : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                     }`}
                   >
-                    <span>{testPushStatus === 'testing' ? 'Pushing ₦10...' : 'Send ₦10 Test Push'}</span>
+                    <span>{testPushStatus === 'testing' ? 'Pushing Test...' : 'Send Test Push'}</span>
                   </button>
                 </div>
 
                 {testPushStatus === 'testing' && (
                   <div className="text-[11px] text-blue-700 flex items-center gap-1.5 animate-pulse">
-                    <span>Transmitting ₦10 handshake to {newTermSN} screen...</span>
+                    <span>Transmitting test handshake to {newTermSN} screen...</span>
                   </div>
                 )}
 
                 {testPushStatus === 'success' && (
                   <div className="p-2 rounded bg-emerald-100 text-emerald-800 text-[11px] font-semibold flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>✓ Terminal responded! ₦10 prompt displayed & cloud handshake verified.</span>
+                    <span>✓ Terminal responded! Test prompt displayed & cloud handshake verified.</span>
                   </div>
                 )}
               </div>

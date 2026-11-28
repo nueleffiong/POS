@@ -51,7 +51,7 @@ export const SignupView: React.FC = () => {
       return;
     }
     if (!termsAgreed) {
-      setError('Please accept the MbiteOS service and NIBSS data switch terms');
+      setError('Please accept the MbiteOS service and payment settlement terms');
       return;
     }
 

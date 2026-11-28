@@ -222,11 +222,11 @@ export const PaySyncTopBar: React.FC = () => {
               onClick={() => setActiveModule('landing')}
               className="flex items-center gap-1.5 sm:gap-2 cursor-pointer hover:opacity-90 transition shrink-0"
             >
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center font-extrabold text-white text-sm sm:text-base shadow-md shrink-0">
-                ₦
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#09090B] flex items-center justify-center font-extrabold text-white text-sm sm:text-base shadow-md shrink-0">
+                M
               </div>
               <div className="flex items-center gap-1">
-                <span className="font-extrabold tracking-tight text-sm sm:text-base text-white">PaySync</span>
+                <span className="font-extrabold tracking-tight text-sm sm:text-base text-white">Mbite</span>
                 <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-400 px-1 py-0.2 rounded border border-blue-500/30">
                   OS
                 </span>
@@ -438,7 +438,7 @@ export const PaySyncTopBar: React.FC = () => {
 
           {/* Right: Plan Tier Switcher, Shift Float, Network Resilience, Profile & Mobile Controls */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 justify-end">
-            {/* Quick Plan Tier Toggle (Lite ₦6.5k vs Pro ₦15k) */}
+            {/* Quick Plan Tier Toggle */}
             <button
               type="button"
               onClick={() => {
@@ -459,9 +459,9 @@ export const PaySyncTopBar: React.FC = () => {
                   ? 'bg-emerald-950/90 hover:bg-emerald-900 border-emerald-500/50 text-emerald-300'
                   : 'bg-blue-950/90 hover:bg-blue-900 border-blue-500/50 text-blue-300'
               }`}
-              title="Click to switch between Lite Plan (₦6,500/mo — 1 Outlet, 300 SKUs) and Pro Plan (₦15,000/mo)"
+              title={`Click to switch between Starter (${formatAmount(6500)}/mo) and Pro (${formatAmount(15000)}/mo)`}
             >
-              <span>{isLiteTier ? 'Plan: Lite ₦6.5k' : 'Plan: Pro ₦15k'}</span>
+              <span>{isLiteTier ? `Plan: Lite ${formatAmount(6500)}` : `Plan: Pro ${formatAmount(15000)}`}</span>
             </button>
 
             {/* POS Active Queue (Parked Orders) Indicator */}
