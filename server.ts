@@ -61,12 +61,16 @@ async function startServer() {
     cors: { origin: '*' },
   });
 
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // Bind live Vault PIN_PEPPER resolver into the 4-digit delivery PIN engine
   mbiteEscrowEngine.setPinPepperResolver(
     () => mbitePspVault.resolveServerSecret('PIN_PEPPER').value
   );
+
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ ok: true, status: 'healthy' });
+  });
 
   app.use(
     express.json({
@@ -1387,13 +1391,28 @@ async function startServer() {
     }
   });
 
-  // Vite middleware for development
+  // Vite middleware for development (initialized asynchronously so port 3000 binds immediately)
+  let viteInstance: Awaited<ReturnType<typeof createViteServer>> | null = null;
   if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
+    const viteReady = createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
+      },
       appType: 'spa',
+    }).then((vite) => {
+      viteInstance = vite;
+      return vite;
     });
-    app.use(vite.middlewares);
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = viteInstance || (await viteReady);
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
   } else {
     const distPath = path.join(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -1403,8 +1422,20 @@ async function startServer() {
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`PaySyncOS Full-Stack Server & Socket.io running on http://localhost:${PORT}`);
+    console.log(`MbiteOS Full-Stack Server & Socket.io running on http://0.0.0.0:${PORT}`);
   });
+
+  const shutdown = () => {
+    if (viteInstance) {
+      viteInstance.close().catch(() => {});
+    }
+    server.close(() => process.exit(0));
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Failed to start MbiteOS server:', err);
+  process.exit(1);
+});

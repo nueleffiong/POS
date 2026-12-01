@@ -14,6 +14,17 @@ export type {
   DailyExpiringSoonReport,
   UiLanguageCode,
   ReceiptLanguageCode,
+  ReturnRecord,
+  ReturnLineItem,
+  ManagerOverrideLog,
+  ManagerOverrideActionType,
+  PurchaseOrder,
+  PurchaseOrderLineItem,
+  StripeTerminalBranchConfig,
+  StripeTerminalDeviceType,
+  StripeTerminalPairedReader,
+  CardPaymentMeta,
+  AgeVerificationAudit,
 } from '../types/paysync';
 
 

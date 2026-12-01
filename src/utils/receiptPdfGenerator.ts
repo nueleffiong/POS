@@ -1,6 +1,12 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { BusinessVerticalType, Order, QuoteDocument } from '../types/paysync';
+import {
+  BusinessVerticalType,
+  Order,
+  PurchaseOrder,
+  QuoteDocument,
+  ReturnRecord,
+} from '../types/paysync';
 import {
   DateFormatStyle,
   PaperSizeFormat,
@@ -13,6 +19,7 @@ import {
   buildReceiptDocumentLabels,
 } from '../i18n/translations';
 import { formatMoney, formatPdfMoney } from './formatMoney';
+import { formatCardPaymentStamp } from '../services/stripeTerminalAdapter';
 import {
   formatDeviceSerialLines,
   formatPrescriptionReceiptLines,
@@ -574,21 +581,52 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
     doc.text(`Due Date: ${order.balanceDueDate || 'On Demand'}`, totalsBoxX + 3, ty);
   }
 
-  // Shift Settlement Bank details on the left of totals
+  // Shift Settlement Bank details + Card Terminal / Age Check Audit stamps on the left of totals
+  let leftAuditY = y + 6;
   if (ctx.bankName || order.assignedBankName) {
     const bankLabel = ctx.bankName || order.assignedBankName || 'Primary Settlement Bank';
     const accLabel = ctx.bankAccountNumber || order.assignedBankAccountNumber || 'On File';
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(71, 85, 105);
-    doc.text('SETTLEMENT ACCOUNT RECONCILIATION:', leftMargin, y + 6);
+    doc.text('SETTLEMENT ACCOUNT RECONCILIATION:', leftMargin, leftAuditY);
+    leftAuditY += 4.2;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
-    doc.text(`Bank: ${bankLabel}`, leftMargin, y + 10.5);
-    doc.text(`Account No: ${accLabel} (Audited Shift Account)`, leftMargin, y + 15);
+    doc.text(`Bank: ${bankLabel} | Acc: ${accLabel}`, leftMargin, leftAuditY);
+    leftAuditY += 4.5;
   }
 
-  y += totalsBoxHeight + 6;
+  const cardStamp = formatCardPaymentStamp(order.cardPaymentMeta);
+  if (cardStamp) {
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(9, 9, 11);
+    doc.text(cardStamp.replace(/••••/g, '****').replace(/•/g, '|'), leftMargin, leftAuditY);
+    leftAuditY += 4.2;
+  }
+
+  if (order.storeCreditApplied && order.storeCreditApplied > 0) {
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(37, 99, 235);
+    doc.text(`Store Credit Applied: -${fmt(order.storeCreditApplied)}`, leftMargin, leftAuditY);
+    leftAuditY += 4.2;
+  }
+
+  if (order.ageVerified) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(16, 185, 129);
+    doc.text(
+      `ID VERIFIED (${order.ageVerified.minAge}+) | Checked by ${order.ageVerified.verifiedBy}`,
+      leftMargin,
+      leftAuditY
+    );
+    leftAuditY += 4.2;
+  }
+
+  y = Math.max(y + totalsBoxHeight + 6, leftAuditY + 3);
 
   // 5B. Optional Pharmacy Prescription & Dosage (Rx) Block
   if (order.prescription) {
@@ -1305,4 +1343,339 @@ export function dispatchSecurePdfEmailReceipt(
     filename,
   };
 }
+
+// ============================================================================
+// CREDIT NOTE / RETURN RECEIPT PDF GENERATOR (A4 / LETTER)
+// ============================================================================
+
+export interface CreditNotePdfContext {
+  storeName: string;
+  branchName?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  paperSize?: PaperSizeFormat;
+  dateFormat?: DateFormatStyle;
+  returnRecord: ReturnRecord;
+}
+
+export function generateCreditNotePdf(ctx: CreditNotePdfContext): jsPDF {
+  const { returnRecord } = ctx;
+  const pdfFormat = ctx.paperSize === 'LETTER' ? 'letter' : 'a4';
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: pdfFormat });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const leftMargin = 14;
+  const rightMargin = 14;
+  const contentWidth = pageWidth - leftMargin - rightMargin;
+  const currency = returnRecord.currencyCode || 'USD';
+  const fmt = (val: number) => formatAsciiPdfCurrency(val, currency);
+
+  let y = 16;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(9, 9, 11);
+  doc.text(ctx.storeName.toUpperCase(), leftMargin, y);
+
+  doc.setFontSize(11);
+  doc.setTextColor(225, 29, 72);
+  doc.text('CREDIT NOTE / RETURN RECEIPT', pageWidth - rightMargin, y, { align: 'right' });
+
+  y += 6;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(82, 82, 91);
+  doc.text(
+    [ctx.branchName, ctx.branchAddress, ctx.branchPhone].filter(Boolean).join('  |  '),
+    leftMargin,
+    y
+  );
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(9, 9, 11);
+  doc.text(`Ref: ${returnRecord.returnNo}`, pageWidth - rightMargin, y, { align: 'right' });
+
+  y += 5;
+  doc.setDrawColor(228, 228, 231);
+  doc.line(leftMargin, y, pageWidth - rightMargin, y);
+  y += 6;
+
+  // Metadata Box
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(leftMargin, y, contentWidth, 24, 1.5, 1.5, 'FD');
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(63, 63, 70);
+  doc.text(`Original Receipt: ${returnRecord.originalReceiptNumber || returnRecord.originalReceiptId}`, leftMargin + 3, y + 6);
+  doc.text(`Customer: ${returnRecord.customerName || 'Walk-in Customer'}`, leftMargin + 3, y + 11.5);
+  doc.text(`Reason: ${returnRecord.reason}`, leftMargin + 3, y + 17);
+
+  const methodText =
+    returnRecord.refundMethod === 'store_credit'
+      ? 'Store Credit Issued'
+      : returnRecord.refundMethod === 'cash'
+      ? 'Cash Refund'
+      : returnRecord.stripeRefundId
+      ? `Original Card (${returnRecord.stripeRefundId})`
+      : 'Original Payment Method';
+
+  doc.text(
+    `Date: ${formatDateByFormat(returnRecord.createdAt, ctx.dateFormat || 'DD/MM/YYYY')}`,
+    pageWidth - rightMargin - 3,
+    y + 6,
+    { align: 'right' }
+  );
+  doc.text(`Refund Method: ${methodText}`, pageWidth - rightMargin - 3, y + 11.5, { align: 'right' });
+  doc.text(
+    `Processed By: ${returnRecord.processedBy}${
+      returnRecord.approvedByManager ? ` | Approved: ${returnRecord.approvedByManager}` : ''
+    }`,
+    pageWidth - rightMargin - 3,
+    y + 17,
+    { align: 'right' }
+  );
+
+  y += 30;
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: leftMargin, right: rightMargin },
+    head: [['Returned Item', 'SKU', 'Condition', 'Qty', 'Unit Price', 'Refund']],
+    body: returnRecord.items.map((item) => [
+      item.serialNumbers?.length
+        ? `${item.productName}\nSerial/IMEI: ${item.serialNumbers.join(', ')}`
+        : item.productName,
+      item.sku,
+      item.condition === 'sellable' ? 'Good (Restocked)' : 'Damaged / Hold',
+      String(item.qtyReturned),
+      fmt(item.unitPrice),
+      fmt(item.lineRefundTotal),
+    ]),
+    theme: 'plain',
+    headStyles: {
+      fillColor: [9, 9, 11],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 8,
+      cellPadding: 2.5,
+    },
+    bodyStyles: {
+      fontSize: 8,
+      cellPadding: 2,
+      textColor: [9, 9, 11],
+      lineColor: [228, 228, 231],
+      lineWidth: 0.1,
+    },
+    columnStyles: {
+      0: { cellWidth: 62 },
+      1: { cellWidth: 26, font: 'courier' },
+      2: { cellWidth: 30 },
+      3: { cellWidth: 14, halign: 'center' },
+      4: { cellWidth: 24, halign: 'right', font: 'courier' },
+      5: { cellWidth: 26, halign: 'right', font: 'courier', fontStyle: 'bold' },
+    },
+  });
+
+  const finalY = (doc as any).lastAutoTable ? (doc as any).lastAutoTable.finalY + 8 : y + 36;
+  const boxW = 80;
+  const boxX = pageWidth - rightMargin - boxW;
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(boxX, finalY, boxW, 14, 1.5, 1.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(9, 9, 11);
+  doc.text('TOTAL REFUNDED:', boxX + 3, finalY + 9);
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(225, 29, 72);
+  doc.text(fmt(returnRecord.refundTotal), boxX + boxW - 3, finalY + 9, { align: 'right' });
+
+  return doc;
+}
+
+export function downloadCreditNotePdf(ctx: CreditNotePdfContext): string {
+  const doc = generateCreditNotePdf(ctx);
+  const filename = `MbiteOS-CreditNote-${ctx.returnRecord.returnNo}.pdf`;
+  doc.save(filename);
+  return filename;
+}
+
+// ============================================================================
+// PURCHASE ORDER PDF GENERATOR (A4 / LETTER)
+// ============================================================================
+
+export interface PurchaseOrderPdfContext {
+  storeName: string;
+  branchName?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  localCurrencyCode: string;
+  paperSize?: PaperSizeFormat;
+  dateFormat?: DateFormatStyle;
+  purchaseOrder: PurchaseOrder;
+}
+
+export function generatePurchaseOrderPdf(ctx: PurchaseOrderPdfContext): jsPDF {
+  const { purchaseOrder: po } = ctx;
+  const pdfFormat = ctx.paperSize === 'LETTER' ? 'letter' : 'a4';
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: pdfFormat });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const leftMargin = 14;
+  const rightMargin = 14;
+  const contentWidth = pageWidth - leftMargin - rightMargin;
+  const supFmt = (val: number) => formatAsciiPdfCurrency(val, po.supplierCurrency || ctx.localCurrencyCode);
+  const localFmt = (val: number) => formatAsciiPdfCurrency(val, ctx.localCurrencyCode);
+
+  let y = 16;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(9, 9, 11);
+  doc.text(ctx.storeName.toUpperCase(), leftMargin, y);
+
+  doc.setFontSize(12);
+  doc.setTextColor(37, 99, 235);
+  doc.text('PURCHASE ORDER', pageWidth - rightMargin, y, { align: 'right' });
+
+  y += 6;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(82, 82, 91);
+  doc.text(
+    [ctx.branchName, ctx.branchAddress, ctx.branchPhone].filter(Boolean).join('  |  '),
+    leftMargin,
+    y
+  );
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(9, 9, 11);
+  doc.text(`${po.poNumber}  |  ${po.status.toUpperCase()}`, pageWidth - rightMargin, y, {
+    align: 'right',
+  });
+
+  y += 5;
+  doc.setDrawColor(228, 228, 231);
+  doc.line(leftMargin, y, pageWidth - rightMargin, y);
+  y += 6;
+
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(leftMargin, y, contentWidth, 24, 1.5, 1.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(9, 9, 11);
+  doc.text(`Supplier: ${po.supplierName}`, leftMargin + 3, y + 6.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(63, 63, 70);
+  doc.text(`Destination Branch: ${ctx.branchName || po.branchId}`, leftMargin + 3, y + 12.5);
+  doc.text(`Expected Delivery: ${po.expectedDate}`, leftMargin + 3, y + 18.5);
+
+  doc.text(
+    `Issued: ${formatDateByFormat(po.createdAt, ctx.dateFormat || 'DD/MM/YYYY')}`,
+    pageWidth - rightMargin - 3,
+    y + 6.5,
+    { align: 'right' }
+  );
+  doc.text(`Supplier Currency: ${po.supplierCurrency}`, pageWidth - rightMargin - 3, y + 12.5, {
+    align: 'right',
+  });
+  doc.text(
+    `Exchange Rate: 1 ${po.supplierCurrency} = ${po.exchangeRateToLocal} ${ctx.localCurrencyCode}`,
+    pageWidth - rightMargin - 3,
+    y + 18.5,
+    { align: 'right' }
+  );
+
+  y += 30;
+
+  let grandTotalSupplier = 0;
+  autoTable(doc, {
+    startY: y,
+    margin: { left: leftMargin, right: rightMargin },
+    head: [['Item Description', 'SKU', 'Unit', 'Ordered', 'Unit Cost', 'Line Total']],
+    body: po.items.map((item) => {
+      const lineTotal = item.orderedQty * item.unitCostSupplier;
+      grandTotalSupplier += lineTotal;
+      return [
+        item.productName,
+        item.sku,
+        item.unitLabel || (item.unitMode === 'bulk' ? 'Bulk Pack' : 'Unit'),
+        String(item.orderedQty),
+        supFmt(item.unitCostSupplier),
+        supFmt(lineTotal),
+      ];
+    }),
+    theme: 'plain',
+    headStyles: {
+      fillColor: [9, 9, 11],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 8,
+      cellPadding: 2.5,
+    },
+    bodyStyles: {
+      fontSize: 8,
+      cellPadding: 2,
+      textColor: [9, 9, 11],
+      lineColor: [228, 228, 231],
+      lineWidth: 0.1,
+    },
+    columnStyles: {
+      0: { cellWidth: 66 },
+      1: { cellWidth: 28, font: 'courier' },
+      2: { cellWidth: 22 },
+      3: { cellWidth: 16, halign: 'center' },
+      4: { cellWidth: 25, halign: 'right', font: 'courier' },
+      5: { cellWidth: 25, halign: 'right', font: 'courier', fontStyle: 'bold' },
+    },
+  });
+
+  const finalY = (doc as any).lastAutoTable ? (doc as any).lastAutoTable.finalY + 8 : y + 36;
+  const boxW = 92;
+  const boxX = pageWidth - rightMargin - boxW;
+  const showConverted = po.supplierCurrency !== ctx.localCurrencyCode;
+  doc.setFillColor(247, 247, 245);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(boxX, finalY, boxW, showConverted ? 20 : 13, 1.5, 1.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(9, 9, 11);
+  doc.text(`ORDER TOTAL (${po.supplierCurrency}):`, boxX + 3, finalY + 8);
+  doc.setFont('courier', 'bold');
+  doc.setTextColor(37, 99, 235);
+  doc.text(supFmt(grandTotalSupplier), boxX + boxW - 3, finalY + 8, { align: 'right' });
+
+  if (showConverted) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(82, 82, 91);
+    doc.text(`Est. Local Value (${ctx.localCurrencyCode}):`, boxX + 3, finalY + 15);
+    doc.setFont('courier', 'bold');
+    doc.setTextColor(9, 9, 11);
+    doc.text(
+      localFmt(grandTotalSupplier * (po.exchangeRateToLocal || 1)),
+      boxX + boxW - 3,
+      finalY + 15,
+      { align: 'right' }
+    );
+  }
+
+  if (po.notes) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(82, 82, 91);
+    doc.text(`Notes: ${po.notes}`, leftMargin, finalY + 6, { maxWidth: contentWidth - boxW - 6 });
+  }
+
+  return doc;
+}
+
+export function downloadPurchaseOrderPdf(ctx: PurchaseOrderPdfContext): string {
+  const doc = generatePurchaseOrderPdf(ctx);
+  const filename = `MbiteOS-PO-${ctx.purchaseOrder.poNumber}.pdf`;
+  doc.save(filename);
+  return filename;
+}
+
 

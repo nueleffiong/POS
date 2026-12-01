@@ -55,6 +55,8 @@ import {
   resolveOrderCustomerDetails,
 } from '../utils/receiptCustomerLogic';
 import { DailyExpiringSoonReportView } from './DailyExpiringSoonReportView';
+import { ReturnItemsModal } from './ReturnItemsModal';
+import { formatCardPaymentStamp } from '../services/stripeTerminalAdapter';
 import { getCurrencySymbol } from '../utils/formatMoney';
 
 type HubTab = 'overview' | 'staff_shifts' | 'receipts' | 'quotes' | 'expiring_soon';
@@ -192,6 +194,7 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
   const [paymentFilter, setPaymentFilter] = useState<SimplePaymentFilter>('all');
   const [rxOnlyFilter, setRxOnlyFilter] = useState<boolean>(false);
   const [viewingReceiptId, setViewingReceiptId] = useState<string | null>(null);
+  const [returningReceipt, setReturningReceipt] = useState<Order | null>(null);
   const [whatsAppCopiedMsg, setWhatsAppCopiedMsg] = useState<string | null>(null);
   const [showRefundBox, setShowRefundBox] = useState<boolean>(false);
   const [refundReason, setRefundReason] = useState<string>('');
@@ -1204,6 +1207,30 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                             {formatShiftTimeRange(shift.openedAt, shift.closedAt)} ·{' '}
                             {shift.registerName}
                           </div>
+                          {(shift.assignedBankLabel || shift.assignedPosTerminalLabel) && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              {shift.assignedBankLabel && (
+                                <span
+                                  dir="ltr"
+                                  className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10.5px] font-medium text-zinc-700"
+                                >
+                                  Bank: {shift.assignedBankLabel}
+                                  {shift.assignedBankAccountNumber
+                                    ? ` ···${shift.assignedBankAccountNumber.slice(-4)}`
+                                    : ''}
+                                </span>
+                              )}
+                              {shift.assignedPosTerminalLabel && (
+                                <span
+                                  dir="ltr"
+                                  className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#2563EB]/10 border border-[#2563EB]/20 font-mono text-[10.5px] font-medium text-[#2563EB]"
+                                >
+                                  POS: {shift.assignedPosTerminalLabel}
+                                  {shift.assignedPosTerminalCode ? ` (${shift.assignedPosTerminalCode})` : ''}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {/* Cash Check Status */}
@@ -1987,11 +2014,36 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                     <span>{formatAmount(viewingReceipt.vatAmount)}</span>
                   </div>
                 )}
+                {viewingReceipt.storeCreditApplied && viewingReceipt.storeCreditApplied > 0 && (
+                  <div className="flex justify-between text-[#2563EB] font-semibold">
+                    <span className="font-sans">Store Credit Applied</span>
+                    <span>-{formatAmount(viewingReceipt.storeCreditApplied)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between pt-2 border-t border-[#E4E4E7] text-sm font-bold text-[#09090B]">
                   <span className="font-sans">Total Paid</span>
                   <span>{formatAmount(viewingReceipt.totalAmount)}</span>
                 </div>
               </div>
+
+              {/* Card Reader & Age Verification Stamps */}
+              {(viewingReceipt.cardPaymentMeta || viewingReceipt.ageVerified) && (
+                <div className="space-y-2">
+                  {viewingReceipt.cardPaymentMeta && (
+                    <div className="px-3.5 py-2 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-xs font-mono font-bold text-[#09090B]">
+                      {formatCardPaymentStamp(viewingReceipt.cardPaymentMeta)}
+                    </div>
+                  )}
+                  {viewingReceipt.ageVerified && (
+                    <div className="px-3.5 py-2 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-xs font-semibold text-[#059669] flex items-center justify-between">
+                      <span>ID Verified ({viewingReceipt.ageVerified.minAge}+)</span>
+                      <span className="font-mono text-[11px]">
+                        Checked by {viewingReceipt.ageVerified.verifiedBy}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Void/Refund Reason if Already Cancelled */}
               {viewingReceipt.voidReason && (
@@ -2141,6 +2193,18 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                   <span>Send on WhatsApp</span>
                 </button>
 
+                {getOrderDisplayStatus(viewingReceipt) === 'completed' && (
+                  <button
+                    type="button"
+                    data-testid="receipt-return-items-btn"
+                    onClick={() => setReturningReceipt(viewingReceipt)}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2563EB]/[0.08] hover:bg-[#2563EB]/15 border border-[#2563EB]/30 text-[#2563EB] font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Return / Refund Items</span>
+                  </button>
+                )}
+
                 {canRefundSales && getOrderDisplayStatus(viewingReceipt) === 'completed' && (
                   <button
                     type="button"
@@ -2148,13 +2212,21 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                     className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#E11D48]/[0.08] hover:bg-[#E11D48]/15 border border-[#E11D48]/25 text-[#E11D48] font-semibold cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Refund / Cancel Sale</span>
+                    <span>Void Full Sale</span>
                   </button>
                 )}
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Partial Return / Damaged Quarantine / Store Credit Modal */}
+      {returningReceipt && (
+        <ReturnItemsModal
+          order={returningReceipt}
+          onClose={() => setReturningReceipt(null)}
+        />
       )}
       {/* Clean WhatsApp Summary Modal */}
       {whatsAppSummaryOpen && (

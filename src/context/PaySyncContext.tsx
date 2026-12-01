@@ -58,7 +58,31 @@ import {
   QuoteLineItem,
   ExpiryNotification,
   DailyExpiringSoonReport,
+  ReturnRecord,
+  ReturnLineItem,
+  ManagerOverrideLog,
+  ManagerOverrideActionType,
+  PurchaseOrder,
+  PurchaseOrderLineItem,
+  StripeTerminalBranchConfig,
+  StripeTerminalDeviceType,
+  CardPaymentMeta,
+  AgeVerificationAudit,
+  BankAccount,
+  POSTerminal,
+  POSTerminalProvider,
+  POSReceiptReconciliationMeta,
 } from '../types/paysync';
+import {
+  buildReceiptReconciliationMeta,
+  resolveCashierDefaultSettlement,
+} from '../utils/bankTerminalReconciliationLogic';
+import {
+  anonymizeCustomerProfile,
+  computePurchaseOrderStatus,
+  validateManagerOverridePin as validateManagerPinHelper,
+} from '../utils/globalCommercialLogic';
+import { stripeTerminalAdapter } from '../services/stripeTerminalAdapter';
 import {
   buildAutomatedExpiryNotifications,
   generateDailyExpiringSoonReport,
@@ -104,6 +128,14 @@ import {
   parseDeviceUnitsFromText,
   resolveExpenseCategoryLabel,
 } from '../utils/mbiteUpgradesLogic';
+import {
+  type OnboardingDraftState,
+  buildProductsFromImportedRows,
+  buildProductsFromQuickAdd,
+  convertUsdToLocalRetailPrice,
+  generateIndustrySampleCatalog,
+  getOnboardingBusinessTypeConfig,
+} from '../utils/onboardingLogic';
 import {
   buildSeedShiftsAndOrders,
   closeShiftWithBlindCount,
@@ -186,6 +218,10 @@ import {
   INITIAL_CUSTOMER_RETENTION,
   INITIAL_GATEWAY_SETTINGS,
   INITIAL_WEBHOOK_EVENTS,
+  INITIAL_SUPPLIER_PURCHASE_ORDERS,
+  INITIAL_TERMINAL_CONFIGS_BY_BRANCH,
+  INITIAL_RETURNS,
+  INITIAL_OVERRIDE_LOGS,
 } from '../data/paysyncMockData';
 import {
   DEFAULT_BUSINESS_ID,
@@ -584,10 +620,16 @@ interface PaySyncContextType {
     companyOrTin?: string;
     priceTier?: 'retail' | 'wholesale';
     creditLimit?: number;
+    marketingConsent?: boolean;
   }) => Promise<CustomerProfile>;
   updateCustomerTradeProfile: (
     customerId: string,
-    updates: { priceTier?: 'retail' | 'wholesale'; creditLimit?: number }
+    updates: {
+      priceTier?: 'retail' | 'wholesale';
+      creditLimit?: number;
+      marketingConsent?: boolean;
+      storeCreditBalance?: number;
+    }
   ) => void;
   loyaltyCampaigns: LoyaltyCampaign[];
   createLoyaltyCampaign: (params: {
@@ -636,12 +678,17 @@ interface PaySyncContextType {
   confirmInstantPosPayment: (params: {
     paymentMethod: PaymentMethod;
     redeemLoyaltyPoints?: boolean;
+    applyStoreCredit?: boolean;
+    manualDiscountAmount?: number;
     giftCardCode?: string;
     customCustomerPhone?: string;
     isCreditOrPartPayment?: boolean;
     amountPaidToday?: number;
     balanceDueDate?: string;
     depositPaymentMethod?: PaymentMethod;
+    cardPaymentMeta?: CardPaymentMeta;
+    ageVerified?: AgeVerificationAudit;
+    reconciliationMeta?: POSReceiptReconciliationMeta;
   }) => Promise<Order | null>;
 
   // Storefront Buyer Loyalty Points Tracking & Redemption
@@ -849,7 +896,15 @@ interface PaySyncContextType {
   setStoreProfileVertical: (v: AnalyticsVerticalId) => void;
   cashierShifts: CashierShift[];
   activeCashierShift: CashierShift | null;
-  openCashierShift: (openingFloat: number, registerName?: string) => CashierShift;
+  openCashierShift: (
+    openingFloat: number,
+    registerName?: string,
+    settlement?: { bankAccountId?: string; posTerminalId?: string | null }
+  ) => CashierShift;
+  updateActiveShiftSettlement: (settlement: {
+    bankAccountId?: string;
+    posTerminalId?: string | null;
+  }) => void;
   closeCashierShiftBlind: (
     declaredCashCount: number,
     closingNotes?: string
@@ -950,6 +1005,93 @@ interface PaySyncContextType {
   updatePaymentAdapterSettings: (adapterId: string, updates: Partial<PaymentAdapterSettings>) => void;
   testAdapterConnection: (adapterId: string) => Promise<{ success: boolean; message: string }>;
   formatAmount: (amount: number, currencyOverride?: string) => string;
+
+  // Global Commercial & Stripe Terminal Pack
+  returns: ReturnRecord[];
+  processReturn: (params: {
+    originalOrder: Order;
+    items: ReturnLineItem[];
+    refundTotal: number;
+    refundMethod: 'original_payment' | 'cash' | 'store_credit';
+    reason: string;
+    approvedByManager?: string;
+    customerId?: string;
+  }) => Promise<{ ok: boolean; record?: ReturnRecord; error?: string }>;
+  writeOffDamagedStock: (productId: string, qty: number, notes?: string) => void;
+  overrideLogs: ManagerOverrideLog[];
+  verifyManagerOverridePin: (pin: string) => {
+    isValid: boolean;
+    approver?: StaffMember;
+    error?: string;
+  };
+  logManagerOverride: (
+    entry: Omit<ManagerOverrideLog, 'id' | 'businessId' | 'branchId' | 'createdAt'> & {
+      branchId?: string;
+    }
+  ) => ManagerOverrideLog;
+  supplierPurchaseOrders: PurchaseOrder[];
+  createPurchaseOrder: (
+    po: Omit<PurchaseOrder, 'id' | 'poNumber' | 'businessId' | 'createdAt'>
+  ) => PurchaseOrder;
+  updatePurchaseOrderStatus: (poId: string, status: PurchaseOrder['status']) => void;
+  terminalConfigsByBranch: Record<string, StripeTerminalBranchConfig>;
+  activeBranchTerminalConfig: StripeTerminalBranchConfig;
+  updateBranchTerminalConfig: (
+    branchId: string,
+    updates: Partial<StripeTerminalBranchConfig>
+  ) => void;
+  pairBranchTerminalReader: (
+    branchId: string,
+    deviceType: StripeTerminalDeviceType
+  ) => Promise<{ ok: boolean; error?: string }>;
+  disconnectBranchTerminalReader: (branchId: string) => void;
+  updateCustomerMarketingConsent: (customerId: string, consent: boolean) => void;
+  anonymizeCustomer: (customerId: string) => { ok: boolean; error?: string };
+  applyCustomerStoreCredit: (customerId: string, amount: number) => number;
+
+  // Global 4-Step Business Onboarding & Post-Onboarding Checklist
+  onboardingPrefill: {
+    businessName?: string;
+    branchAddress?: string;
+    businessPhone?: string;
+    ownerName?: string;
+    isFirstTimeSignup?: boolean;
+  } | null;
+  startBusinessOnboarding: (options?: {
+    isFirstTimeSignup?: boolean;
+    prefill?: {
+      businessName?: string;
+      branchAddress?: string;
+      businessPhone?: string;
+      ownerName?: string;
+    };
+  }) => void;
+  createBusinessFromOnboarding: (draft: OnboardingDraftState) => {
+    businessId: string;
+    branchId: string;
+  };
+  clearBusinessSampleData: (businessId?: string) => void;
+  dismissSampleDataBanner: (businessId?: string) => void;
+  dismissOnboardingChecklist: (businessId?: string) => void;
+
+  // Business Bank Accounts, Physical POS Terminals & Receipt Preferences (Scoped Per Business)
+  bankAccounts: BankAccount[];
+  posTerminals: POSTerminal[];
+  addBankAccount: (input: Omit<BankAccount, 'id' | 'businessId'>) => BankAccount;
+  updateBankAccount: (id: string, updates: Partial<Omit<BankAccount, 'id' | 'businessId'>>) => void;
+  setDefaultTransferBankAccount: (id: string) => void;
+  toggleBankAccountActive: (id: string) => void;
+  deleteBankAccount: (id: string) => void;
+  addPosTerminal: (input: Omit<POSTerminal, 'id' | 'businessId'>) => POSTerminal;
+  updatePosTerminal: (id: string, updates: Partial<Omit<POSTerminal, 'id' | 'businessId'>>) => void;
+  togglePosTerminalActive: (id: string) => void;
+  deletePosTerminal: (id: string) => void;
+  updateBusinessReceiptPreferences: (updates: {
+    logoDataUrl?: string;
+    receiptFooterNote?: string;
+    promptCustomerDetailsOnPos?: boolean;
+    showLogoOnReceipt?: boolean;
+  }) => void;
 }
 
 const PaySyncContext = createContext<PaySyncContextType | undefined>(undefined);
@@ -1601,6 +1743,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Multi-Business Isolation State
   const [businesses, setBusinesses] = useState<BusinessEntity[]>(INITIAL_BUSINESSES);
   const [activeBusinessId, setActiveBusinessIdState] = useState<string>(DEFAULT_BUSINESS_ID);
+  const [onboardingPrefill, setOnboardingPrefill] = useState<{
+    businessName?: string;
+    branchAddress?: string;
+    businessPhone?: string;
+    ownerName?: string;
+    isFirstTimeSignup?: boolean;
+  } | null>(null);
   const activeBusiness = useMemo(
     () => businesses.find((b) => b.id === activeBusinessId) || businesses[0],
     [businesses, activeBusinessId]
@@ -1625,6 +1774,163 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [allPurchaseOrders, activeBusinessId]
   );
 
+  // Business Bank Accounts & Physical POS Machines (Strictly Scoped Per Active Business)
+  const INITIAL_BANK_ACCOUNTS: BankAccount[] = [
+    {
+      id: 'ba-ikeja-mp',
+      businessId: DEFAULT_BUSINESS_ID,
+      branchId: 'ikeja',
+      label: 'Main Counter Moniepoint',
+      bankName: 'Moniepoint MFB',
+      accountNumber: '8093829104',
+      accountName: 'EkoMega Retail Ltd',
+      currencyCode: 'NGN',
+      isDefaultForTransfers: true,
+      active: true,
+    },
+    {
+      id: 'ba-ikeja-opay',
+      businessId: DEFAULT_BUSINESS_ID,
+      branchId: 'ikeja',
+      label: 'OPay Till #2',
+      bankName: 'OPay Business',
+      accountNumber: '6100442219',
+      accountName: 'EkoMega Retail Ltd',
+      currencyCode: 'NGN',
+      isDefaultForTransfers: false,
+      active: true,
+    },
+    {
+      id: 'ba-alaba-gtb',
+      businessId: DEFAULT_BUSINESS_ID,
+      branchId: 'alaba',
+      label: 'Alaba Wholesale GTBank',
+      bankName: 'Guaranty Trust Bank',
+      accountNumber: '0142891033',
+      accountName: 'EkoMega Wholesale Depot',
+      currencyCode: 'NGN',
+      isDefaultForTransfers: true,
+      active: true,
+    },
+    {
+      id: 'ba-luxe-moniepoint',
+      businessId: 'biz-luxe-gadgets',
+      branchId: 'br-luxe-vi',
+      label: 'VI Showroom Settlement',
+      bankName: 'Moniepoint MFB',
+      accountNumber: '9045118820',
+      accountName: 'Luxe Gadgets VI Ltd',
+      currencyCode: 'NGN',
+      isDefaultForTransfers: true,
+      active: true,
+    },
+  ];
+
+  const INITIAL_POS_TERMINALS: POSTerminal[] = [
+    {
+      id: 'term-ikeja-mp1',
+      businessId: DEFAULT_BUSINESS_ID,
+      branchId: 'ikeja',
+      label: 'Moniepoint POS #1',
+      provider: 'Moniepoint',
+      terminalId: '2044MP01',
+      settlementBankAccountId: 'ba-ikeja-mp',
+      defaultCashierId: 'stf-1',
+      active: true,
+    },
+    {
+      id: 'term-ikeja-op2',
+      businessId: DEFAULT_BUSINESS_ID,
+      branchId: 'ikeja',
+      label: 'OPay POS #2',
+      provider: 'OPay',
+      terminalId: '2044OP02',
+      settlementBankAccountId: 'ba-ikeja-opay',
+      defaultCashierId: 'stf-3',
+      active: true,
+    },
+    {
+      id: 'term-alaba-mp1',
+      businessId: DEFAULT_BUSINESS_ID,
+      branchId: 'alaba',
+      label: 'Alaba Wholesale POS #1',
+      provider: 'Moniepoint',
+      terminalId: '2055MP04',
+      settlementBankAccountId: 'ba-alaba-gtb',
+      active: true,
+    },
+    {
+      id: 'term-luxe-mp1',
+      businessId: 'biz-luxe-gadgets',
+      branchId: 'br-luxe-vi',
+      label: 'Showroom Card Terminal',
+      provider: 'Moniepoint',
+      terminalId: '2099LX01',
+      settlementBankAccountId: 'ba-luxe-moniepoint',
+      active: true,
+    },
+  ];
+
+  const [allBankAccounts, setAllBankAccounts] = useState<BankAccount[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_bank_accounts_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return INITIAL_BANK_ACCOUNTS;
+  });
+
+  const [allPosTerminals, setAllPosTerminals] = useState<POSTerminal[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_pos_terminals_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return INITIAL_POS_TERMINALS;
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_bank_accounts_v1', JSON.stringify(allBankAccounts));
+      } catch {
+        // ignore
+      }
+    }
+  }, [allBankAccounts]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_pos_terminals_v1', JSON.stringify(allPosTerminals));
+      } catch {
+        // ignore
+      }
+    }
+  }, [allPosTerminals]);
+
+  const bankAccounts = useMemo(
+    () => scopeByBusinessId(allBankAccounts, activeBusinessId),
+    [allBankAccounts, activeBusinessId]
+  );
+
+  const posTerminals = useMemo(
+    () => scopeByBusinessId(allPosTerminals, activeBusinessId),
+    [allPosTerminals, activeBusinessId]
+  );
+
   // Active POS Cart & Wholesale/Retail Price Tier
   const [cart, setCart] = useState<CartItem[]>([
     { product: INITIAL_PRODUCTS[0], quantity: 1, unitType: 'single', unitMode: 'base' }, // Indomie carton ₦14,500
@@ -1632,7 +1938,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ]);
   const [cartPriceTier, setCartPriceTier] = useState<'retail' | 'wholesale'>('retail');
   const [activeConvertedQuoteId, setActiveConvertedQuoteId] = useState<string | null>(null);
-  const [quotes, setQuotes] = useState<QuoteDocument[]>(() => {
+  const [allQuotes, setQuotes] = useState<QuoteDocument[]>(() => {
     if (typeof window !== 'undefined') {
       try {
         const saved = localStorage.getItem('mbiteos_quotes_v1');
@@ -1650,19 +1956,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem('mbiteos_quotes_v1', JSON.stringify(quotes));
+        localStorage.setItem('mbiteos_quotes_v1', JSON.stringify(allQuotes));
       } catch {
         // ignore
       }
     }
-  }, [quotes]);
+  }, [allQuotes]);
+
+  const quotes = useMemo(
+    () => scopeByBusinessId(allQuotes, activeBusinessId),
+    [allQuotes, activeBusinessId]
+  );
 
   const [isVatApplied, setIsVatApplied] = useState<boolean>(true);
   const [activeOrderType, setActiveOrderType] = useState<'retail' | 'dine_in' | 'takeaway'>('retail');
   const [firebaseIdToken, setFirebaseIdToken] = useState<string | null>(null);
 
-  // Sales Orders & Transfers (persisted to localStorage with seed fallback)
-  const [orders, setOrders] = useState<Order[]>(() => {
+  // Sales Orders & Transfers (persisted to localStorage with seed fallback, scoped per business)
+  const [allOrders, setOrders] = useState<Order[]>(() => {
     if (typeof window !== 'undefined') {
       try {
         const saved = localStorage.getItem('mbiteos_orders_v2');
@@ -1782,12 +2093,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem('mbiteos_orders_v2', JSON.stringify(orders));
+        localStorage.setItem('mbiteos_orders_v2', JSON.stringify(allOrders));
       } catch {
         // ignore quota errors
       }
     }
-  }, [orders]);
+  }, [allOrders]);
+
+  const orders = useMemo(
+    () => scopeByBusinessId(allOrders, activeBusinessId),
+    [allOrders, activeBusinessId]
+  );
 
   const [rawCashierShifts, setRawCashierShifts] = useState<CashierShift[]>(() => {
     if (typeof window !== 'undefined') {
@@ -1815,8 +2131,40 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [rawCashierShifts]);
 
   const cashierShifts: CashierShift[] = React.useMemo(
-    () => rawCashierShifts.map((s) => recomputeShiftMetrics(s, orders)),
-    [rawCashierShifts, orders]
+    () =>
+      rawCashierShifts.map((s) => {
+        const computed = recomputeShiftMetrics(s, orders);
+        if (computed.assignedBankAccountId !== undefined || computed.assignedPosTerminalId !== undefined) {
+          return computed;
+        }
+        const shiftBranchId = computed.branchId || 'ikeja';
+        const resolved = resolveCashierDefaultSettlement({
+          staffMember: null,
+          branchId: shiftBranchId,
+          bankAccounts,
+          posTerminals,
+        });
+        const matchedTerminal =
+          posTerminals.find(
+            (t) =>
+              t.active &&
+              t.defaultCashierId &&
+              t.defaultCashierId === computed.cashierId
+          ) ||
+          resolved.posTerminal ||
+          posTerminals.find((t) => t.branchId === shiftBranchId && t.active) ||
+          null;
+        return {
+          ...computed,
+          assignedBankAccountId: resolved.bankAccount?.id,
+          assignedBankLabel: resolved.bankAccount?.label || resolved.bankAccount?.bankName,
+          assignedBankAccountNumber: resolved.bankAccount?.accountNumber,
+          assignedPosTerminalId: matchedTerminal?.id,
+          assignedPosTerminalLabel: matchedTerminal?.label,
+          assignedPosTerminalCode: matchedTerminal?.terminalId,
+        };
+      }),
+    [rawCashierShifts, orders, bankAccounts, posTerminals]
   );
 
   const activeCashierShift: CashierShift | null = React.useMemo(() => {
@@ -2438,7 +2786,26 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [products, activeBranchId]);
 
   // Staff & RBAC
-  const [staffMembers, setStaffMembers] = useState<StaffMember[]>(INITIAL_STAFF);
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>(() => {
+    try {
+      const saved = localStorage.getItem('mbiteos_staff_members_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Fallback to seeded staff directory
+    }
+    return INITIAL_STAFF;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('mbiteos_staff_members_v1', JSON.stringify(staffMembers));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [staffMembers]);
 
   const addStaffMember = (staff: Omit<StaffMember, 'id' | 'lastActive'>) => {
     const newStaff: StaffMember = {
@@ -2458,8 +2825,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const deleteStaffMember = (id: string) => {
+    if (currentUser?.role === 'cashier') {
+      setSyncToast('Only the business owner or manager can remove staff members.');
+      setTimeout(() => setSyncToast(null), 3000);
+      return;
+    }
+    const target = staffMembers.find((s) => s.id === id);
+    if (!target) return;
+    if (target.role === 'owner') {
+      setSyncToast('Business owner account cannot be deleted.');
+      setTimeout(() => setSyncToast(null), 3000);
+      return;
+    }
     setStaffMembers((prev) => prev.filter((s) => s.id !== id));
-    setSyncToast('Staff member removed.');
+    setSyncToast(`Removed ${target.name} from staff directory.`);
     setTimeout(() => setSyncToast(null), 3000);
   };
 
@@ -2747,10 +3126,32 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   };
 
-  const openCashierShift = (openingFloat: number, registerName?: string): CashierShift => {
+  const openCashierShift = (
+    openingFloat: number,
+    registerName?: string,
+    settlement?: { bankAccountId?: string; posTerminalId?: string | null }
+  ): CashierShift => {
     const cleanFloat = Math.max(0, Number(openingFloat) || 0);
     const cashierId = currentUser?.id || 'stf-1';
     const cashierName = currentUser?.name || 'Blessing Okon';
+    const staffRecord = staffMembers.find((s) => s.id === cashierId);
+    const resolvedDefaults = resolveCashierDefaultSettlement({
+      staffMember: staffRecord,
+      branchId: activeBranchId,
+      bankAccounts,
+      posTerminals,
+    });
+    const boundBankAccount =
+      (settlement?.bankAccountId
+        ? bankAccounts.find((b) => b.id === settlement.bankAccountId)
+        : undefined) || resolvedDefaults.bankAccount;
+    const boundPosTerminal =
+      settlement && 'posTerminalId' in settlement
+        ? settlement.posTerminalId
+          ? posTerminals.find((t) => t.id === settlement.posTerminalId)
+          : undefined
+        : resolvedDefaults.posTerminal;
+
     const nextSeq = rawCashierShifts.length + 11;
     const shiftCode = `SHF-${new Date().getFullYear()}-${String(nextSeq).padStart(3, '0')}`;
     const regName = registerName?.trim() || `${activeBranch.name} · Till #01`;
@@ -2773,6 +3174,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       taxCollected: 0,
       transactionCount: 0,
       unitsSoldCount: 0,
+      assignedBankAccountId: boundBankAccount?.id,
+      assignedBankLabel: boundBankAccount?.label || boundBankAccount?.bankName,
+      assignedBankAccountNumber: boundBankAccount?.accountNumber,
+      assignedPosTerminalId: boundPosTerminal?.id,
+      assignedPosTerminalLabel: boundPosTerminal?.label,
+      assignedPosTerminalCode: boundPosTerminal?.terminalId,
     };
     setRawCashierShifts((prev) => [newShift, ...prev]);
     setActiveShiftSession({
@@ -2782,9 +3189,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       branchId: activeBranchId,
       branchName: activeBranch.name,
       counterName: regName,
-      assignedBankName: registeredBankAccounts[0]?.bankName || 'Moniepoint MFB',
-      assignedBankAccountNumber: registeredBankAccounts[0]?.accountNumber || '8093829104',
-      terminalIdentifier: regName,
+      assignedBankName: boundBankAccount?.bankName || registeredBankAccounts[0]?.bankName || 'Moniepoint MFB',
+      assignedBankAccountNumber: boundBankAccount?.accountNumber || registeredBankAccounts[0]?.accountNumber || '8093829104',
+      terminalIdentifier: boundPosTerminal?.label || regName,
       clockInTime: newShift.openedAt,
       startingFloat: cleanFloat,
       totalCashSales: 0,
@@ -2793,8 +3200,53 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       expectedCash: cleanFloat,
       status: 'active',
     });
-    setSyncToast(`Shift ${shiftCode} opened for ${cashierName} · Opening Float ₦${cleanFloat.toLocaleString()}`);
+    setSyncToast(`Shift ${shiftCode} opened for ${cashierName} · Opening Float ${formatAmount(cleanFloat)}`);
     return newShift;
+  };
+
+  const updateActiveShiftSettlement = (settlement: {
+    bankAccountId?: string;
+    posTerminalId?: string | null;
+  }) => {
+    const openTarget = activeCashierShift;
+    if (!openTarget) return;
+    const nextBankAccount =
+      settlement.bankAccountId !== undefined
+        ? bankAccounts.find((b) => b.id === settlement.bankAccountId)
+        : bankAccounts.find((b) => b.id === openTarget.assignedBankAccountId);
+    const nextPosTerminal =
+      settlement.posTerminalId !== undefined
+        ? settlement.posTerminalId
+          ? posTerminals.find((t) => t.id === settlement.posTerminalId)
+          : undefined
+        : posTerminals.find((t) => t.id === openTarget.assignedPosTerminalId);
+
+    setRawCashierShifts((prev) =>
+      prev.map((s) =>
+        s.id === openTarget.id
+          ? {
+              ...s,
+              assignedBankAccountId: nextBankAccount?.id || '',
+              assignedBankLabel: nextBankAccount?.label || nextBankAccount?.bankName,
+              assignedBankAccountNumber: nextBankAccount?.accountNumber,
+              assignedPosTerminalId: nextPosTerminal ? nextPosTerminal.id : '',
+              assignedPosTerminalLabel: nextPosTerminal?.label || '',
+              assignedPosTerminalCode: nextPosTerminal?.terminalId || '',
+            }
+          : s
+      )
+    );
+    setActiveShiftSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            assignedBankName: nextBankAccount?.bankName || prev.assignedBankName,
+            assignedBankAccountNumber: nextBankAccount?.accountNumber || prev.assignedBankAccountNumber,
+            terminalIdentifier: nextPosTerminal?.label || 'Cash & Transfer Only',
+          }
+        : prev
+    );
+    setSyncToast('Updated active shift bank account and POS terminal assignment.');
   };
 
   const closeCashierShiftBlind = (declaredCashCount: number, closingNotes?: string) => {
@@ -4004,6 +4456,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       shiftId: newOrder.shiftId || shiftIdForTx,
       cashierId: newOrder.cashierId || activeCashierShift?.cashierId || currentUser?.id || 'stf-1',
       cashierName: newOrder.cashierName || activeCashierShift?.cashierName || currentUser?.name || 'Blessing Okon',
+      businessId: newOrder.businessId || activeBusinessId,
+      branchId: newOrder.branchId || activeBranch?.id || activeBranchId,
       channel: newOrder.channel || 'mbite_pos',
       refundStatus: newOrder.refundStatus || 'completed',
       orderType: newOrder.orderType || activeOrderType,
@@ -4027,6 +4481,29 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       customerId: resolvedCustomerDetails.customerId || newOrder.customerId,
       customerName: resolvedCustomerDetails.fullName,
       customerPhone: resolvedCustomerDetails.phone || newOrder.customerPhone,
+      reconciliationMeta:
+        newOrder.reconciliationMeta ||
+        (() => {
+          const boundAccount =
+            (activeCashierShift?.assignedBankAccountId
+              ? bankAccounts.find((a) => a.id === activeCashierShift.assignedBankAccountId)
+              : undefined) ||
+            bankAccounts.find((a) => a.branchId === activeBranchId && a.isDefaultForTransfers && a.active) ||
+            bankAccounts.find((a) => a.active) ||
+            null;
+          const boundTerminal =
+            (activeCashierShift?.assignedPosTerminalId
+              ? posTerminals.find((t) => t.id === activeCashierShift.assignedPosTerminalId)
+              : undefined) ||
+            posTerminals.find((t) => t.branchId === activeBranchId && t.active) ||
+            null;
+          return buildReceiptReconciliationMeta({
+            paymentMethod: newOrder.paymentMethod,
+            bankAccount: boundAccount,
+            posTerminal: boundTerminal,
+            transferRef: newOrder.webhookReference || newOrder.rrn,
+          });
+        })(),
       ...(isOffline
         ? {
             isOffline: true,
@@ -4234,6 +4711,23 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       speakAlert(`Offline sale stored in Local Vault. Sync Token ${finalizedOrder.syncTokenShort}`);
     } else {
       setOrders((prev) => [finalizedOrder, ...prev]);
+    }
+
+    // 5B. DEDUCT APPLIED STORE CREDIT FROM CUSTOMER BALANCE (IF USED)
+    if (finalizedOrder.storeCreditApplied && finalizedOrder.storeCreditApplied > 0 && finalizedOrder.customerId) {
+      const creditUsed = finalizedOrder.storeCreditApplied;
+      const targetCustomerId = finalizedOrder.customerId;
+      setCustomers((prev) =>
+        prev.map((c) => {
+          if (c.id !== targetCustomerId) return c;
+          const nextBal = Math.max(0, Number(((c.storeCreditBalance || 0) - creditUsed).toFixed(2)));
+          const updated = { ...c, storeCreditBalance: nextBal };
+          if (selectedPosCustomer?.id === targetCustomerId) {
+            setSelectedPosCustomerState(updated);
+          }
+          return updated;
+        })
+      );
     }
 
     // 6. UPDATE ACTIVE SHIFT DRAWER SALES TOTALS (MODULE 15: RBAC & SHIFT MANAGEMENT)
@@ -5222,7 +5716,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             (i.sku && i.sku.trim().toUpperCase() === prod.sku.trim().toUpperCase())
         );
         if (itemRestocked) {
-          const newCost = itemRestocked.costPerUnit || prod.costPrice;
+          const newCost =
+            itemRestocked.trueLandedUnitCost && itemRestocked.trueLandedUnitCost > 0
+              ? itemRestocked.trueLandedUnitCost
+              : itemRestocked.costPerUnit || prod.costPrice;
           const appendedUnits: DeviceSerialUnit[] =
             itemRestocked.imeiSerials && itemRestocked.imeiSerials.length > 0
               ? parseDeviceUnitsFromText(itemRestocked.imeiSerials.join(', '), prod.sku)
@@ -5287,6 +5784,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ? item.sellingPrice
               : Math.round((item.costPerUnit || 1000) * 1.25);
 
+          const resolvedNewUnitCost =
+            item.trueLandedUnitCost && item.trueLandedUnitCost > 0
+              ? item.trueLandedUnitCost
+              : item.costPerUnit;
           brandNewProducts.push({
             id: `prod-grn-${Date.now()}-${idx + 1}`,
             businessId: activeBusinessId,
@@ -5294,7 +5795,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             barcode: `204${Date.now().toString().slice(-10)}`,
             name: item.productName.trim(),
             category: (item.category as any) || activeBusiness.categories[0] || 'General Retail',
-            costPrice: item.costPerUnit,
+            costPrice: resolvedNewUnitCost,
             sellingPrice: retailPrice,
             price: retailPrice,
             stock: item.quantityReceived,
@@ -5384,6 +5885,59 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
               }
             : s
         )
+      );
+    }
+
+    // 5B. Record extra landed costs (Freight / Customs / Clearing) into Bookkeeping & Expenses
+    if (grnData.landedCosts) {
+      const extraLandedTotal =
+        (Number(grnData.landedCosts.freight) || 0) +
+        (Number(grnData.landedCosts.customsDuty) || 0) +
+        (Number(grnData.landedCosts.clearingOther) || 0);
+      if (extraLandedTotal > 0) {
+        recordExpense({
+          category: 'Logistics',
+          description: `${grnNumber} Landed Cost — Freight: ${formatAmount(
+            grnData.landedCosts.freight || 0
+          )}, Customs: ${formatAmount(grnData.landedCosts.customsDuty || 0)}, Clearing: ${formatAmount(
+            grnData.landedCosts.clearingOther || 0
+          )}`,
+          amount: extraLandedTotal,
+          accountPaidFrom: paymentAccount,
+          recordedBy: currentUser?.name || 'Store Owner',
+          beneficiary: `${cleanSupplierName} (Freight & Clearing)`,
+          receiptNumber: `${grnNumber}-LC`,
+        });
+      }
+    }
+
+    // 5C. If linked to a Purchase Order (poId), update PO received quantities & status
+    if (grnData.poId) {
+      setSupplierPurchaseOrdersAll((prev) =>
+        prev.map((po) => {
+          if (po.id !== grnData.poId) return po;
+          const updatedItems = po.items.map((poItem) => {
+            const matchedLine = grnData.items.find(
+              (line) =>
+                (line.productId && line.productId === poItem.productId) ||
+                (line.sku && line.sku.trim().toUpperCase() === poItem.sku.trim().toUpperCase())
+            );
+            if (!matchedLine) return poItem;
+            const deltaQty =
+              poItem.unitMode === 'bulk' && matchedLine.packsReceived
+                ? matchedLine.packsReceived
+                : matchedLine.quantityReceived;
+            return {
+              ...poItem,
+              receivedQty: Math.min(poItem.orderedQty, poItem.receivedQty + deltaQty),
+            };
+          });
+          return {
+            ...po,
+            items: updatedItems,
+            status: computePurchaseOrderStatus(updatedItems),
+          };
+        })
       );
     }
 
@@ -6140,8 +6694,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     companyOrTin?: string;
     priceTier?: 'retail' | 'wholesale';
     creditLimit?: number;
+    marketingConsent?: boolean;
   }): Promise<CustomerProfile> => {
     const cleanPhone = params.phoneNumber.trim();
+    const consentTimestamp = new Date().toISOString();
     const existingLocal = cleanPhone
       ? customers.find((c) => c.phoneNumber === cleanPhone)
       : undefined;
@@ -6155,6 +6711,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         priceTier: params.priceTier || existingLocal.priceTier || 'retail',
         creditLimit:
           typeof params.creditLimit === 'number' ? params.creditLimit : existingLocal.creditLimit,
+        ...(typeof params.marketingConsent === 'boolean'
+          ? { marketingConsent: params.marketingConsent, consentUpdatedAt: consentTimestamp }
+          : {}),
       };
       setCustomers((prev) => prev.map((c) => (c.id === enriched.id ? enriched : c)));
       setSelectedPosCustomer(enriched);
@@ -6186,6 +6745,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           companyOrTin: params.companyOrTin?.trim() || undefined,
           priceTier: params.priceTier || 'retail',
           creditLimit: params.creditLimit,
+          storeCreditBalance: 0,
+          marketingConsent: Boolean(params.marketingConsent),
+          consentUpdatedAt: consentTimestamp,
           loyaltyPointsBalance: Number(raw.loyalty_points_balance ?? 100),
           totalSpend: Number(raw.total_spend ?? 0),
           createdAt: Date.now(),
@@ -6209,6 +6771,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       companyOrTin: params.companyOrTin?.trim() || undefined,
       priceTier: params.priceTier || 'retail',
       creditLimit: params.creditLimit,
+      storeCreditBalance: 0,
+      marketingConsent: Boolean(params.marketingConsent),
+      consentUpdatedAt: consentTimestamp,
       loyaltyPointsBalance: 100,
       totalSpend: 0,
       createdAt: Date.now(),
@@ -6221,7 +6786,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateCustomerTradeProfile = (
     customerId: string,
-    updates: { priceTier?: 'retail' | 'wholesale'; creditLimit?: number }
+    updates: {
+      priceTier?: 'retail' | 'wholesale';
+      creditLimit?: number;
+      marketingConsent?: boolean;
+      storeCreditBalance?: number;
+    }
   ) => {
     setCustomers((prev) =>
       prev.map((c) => {
@@ -6230,6 +6800,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...c,
           ...(updates.priceTier ? { priceTier: updates.priceTier } : {}),
           ...(updates.creditLimit !== undefined ? { creditLimit: updates.creditLimit } : {}),
+          ...(updates.marketingConsent !== undefined
+            ? {
+                marketingConsent: updates.marketingConsent,
+                consentUpdatedAt: new Date().toISOString(),
+              }
+            : {}),
+          ...(updates.storeCreditBalance !== undefined
+            ? { storeCreditBalance: Math.max(0, updates.storeCreditBalance) }
+            : {}),
         };
         if (selectedPosCustomer?.id === customerId) {
           setSelectedPosCustomerState(patched);
@@ -6240,7 +6819,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return patched;
       })
     );
-    setSyncToast('Customer trade profile & credit limit updated.');
+    setSyncToast('Customer profile updated.');
   };
 
   const updateReceiptCustomerDetails = (
@@ -6693,12 +7272,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const confirmInstantPosPayment = async (params: {
     paymentMethod: PaymentMethod;
     redeemLoyaltyPoints?: boolean;
+    applyStoreCredit?: boolean;
+    manualDiscountAmount?: number;
     giftCardCode?: string;
     customCustomerPhone?: string;
     isCreditOrPartPayment?: boolean;
     amountPaidToday?: number;
     balanceDueDate?: string;
     depositPaymentMethod?: PaymentMethod;
+    cardPaymentMeta?: CardPaymentMeta;
+    ageVerified?: AgeVerificationAudit;
+    reconciliationMeta?: POSReceiptReconciliationMeta;
   }): Promise<Order | null> => {
     if (cart.length === 0) return null;
 
@@ -6726,6 +7310,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       loyaltyDiscountNaira = redemption.discountNaira;
     }
 
+    const manualDiscount = Math.max(0, Math.min(grossAmount - loyaltyDiscountNaira, Number(params.manualDiscountAmount || 0)));
+
     // 2. Evaluate Gift Card Redemption if code provided
     let giftCardDeductionNaira = 0;
     let appliedGiftCardCode: string | undefined;
@@ -6733,7 +7319,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const evalResult = evaluateGiftCardRedemption(
         params.giftCardCode.trim(),
         giftCards,
-        Math.max(0, grossAmount - loyaltyDiscountNaira)
+        Math.max(0, grossAmount - loyaltyDiscountNaira - manualDiscount)
       );
       if (evalResult.valid && evalResult.redeemAmount > 0 && evalResult.giftCard) {
         const targetCard = evalResult.giftCard;
@@ -6763,7 +7349,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
-    const finalPayableAmount = Math.max(0, grossAmount - loyaltyDiscountNaira - giftCardDeductionNaira);
+    // 2B. Evaluate Store Credit Balance Deduction if toggled
+    const payableBeforeStoreCredit = Math.max(
+      0,
+      grossAmount - loyaltyDiscountNaira - manualDiscount - giftCardDeductionNaira
+    );
+    const availableStoreCredit = activeCustomer?.storeCreditBalance || 0;
+    const storeCreditApplied =
+      params.applyStoreCredit && availableStoreCredit > 0
+        ? Math.min(availableStoreCredit, payableBeforeStoreCredit)
+        : 0;
+
+    const finalPayableAmount = Math.max(0, payableBeforeStoreCredit - storeCreditApplied);
     const isCreditMode = Boolean(params.isCreditOrPartPayment || params.paymentMethod === 'part_payment_credit');
     const amountPaidToday = isCreditMode
       ? Math.min(finalPayableAmount, Math.max(0, Number(params.amountPaidToday ?? 0)))
@@ -6799,7 +7396,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         totalSpend: activeCustomer.totalSpend + finalPayableAmount,
       };
       setCustomers((prev) => prev.map((c) => (c.id === activeCustomer.id ? updatedCustomer : c)));
-      setSelectedPosCustomer(updatedCustomer);
+      setSelectedPosCustomer({
+        ...updatedCustomer,
+        storeCreditBalance: Math.max(
+          0,
+          Number(((activeCustomer.storeCreditBalance || 0) - storeCreditApplied).toFixed(2))
+        ),
+      });
 
       const activeCamp = loyaltyCampaigns.find((c) => c.status === 'active');
       if (activeCamp && loyaltyDiscountNaira > 0) {
@@ -6898,17 +7501,36 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       convertedFromQuoteNo: convertedQuoteObj?.quoteNo,
       createdAt: Date.now(),
       cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon',
-      terminalId: terminalLabel,
-      terminalIdentifier: terminalLabel,
-      shiftBankAccountLabel: shiftAccountLabel,
-      assignedBankName: shiftBank?.bankName || 'Moniepoint MFB',
-      assignedBankAccountNumber: shiftBank?.accountNumber || '8093829104',
-      webhookReference: `POS_CONFIRMED_${Date.now().toString().slice(-6)}`,
+      terminalId: params.reconciliationMeta?.posTerminalCode || terminalLabel,
+      terminalIdentifier: params.reconciliationMeta?.posTerminalLabel || terminalLabel,
+      shiftBankAccountLabel: params.reconciliationMeta?.bankName && params.reconciliationMeta?.accountNumber
+        ? `${params.reconciliationMeta.bankName} • ${params.reconciliationMeta.accountNumber}`
+        : shiftAccountLabel,
+      assignedBankName: params.reconciliationMeta?.bankName || shiftBank?.bankName || 'Moniepoint MFB',
+      assignedBankAccountNumber: params.reconciliationMeta?.accountNumber || shiftBank?.accountNumber || '8093829104',
+      webhookReference:
+        params.reconciliationMeta?.transferRef || `POS_CONFIRMED_${Date.now().toString().slice(-6)}`,
       sessionId: generateSessionId(),
       rrn: generateRRN(),
       senderName: resolvedReceiptCustomer.fullName,
-      senderBank: shiftBank?.bankName || 'Moniepoint MFB',
+      senderBank: params.reconciliationMeta?.bankName || shiftBank?.bankName || 'Moniepoint MFB',
       posFee: fee,
+      reconciliationMeta:
+        params.reconciliationMeta ||
+        buildReceiptReconciliationMeta({
+          paymentMethod: isCreditMode ? depositMethod : params.paymentMethod,
+          bankAccount:
+            (activeCashierShift?.assignedBankAccountId
+              ? bankAccounts.find((a) => a.id === activeCashierShift.assignedBankAccountId)
+              : undefined) ||
+            bankAccounts.find((a) => a.branchId === activeBranchId && a.isDefaultForTransfers && a.active) ||
+            bankAccounts.find((a) => a.active),
+          posTerminal:
+            (activeCashierShift?.assignedPosTerminalId
+              ? posTerminals.find((t) => t.id === activeCashierShift.assignedPosTerminalId)
+              : undefined) ||
+            posTerminals.find((t) => t.branchId === activeBranchId && t.active),
+        }),
       netSettlement: calculateNetSettlement(amountPaidToday, fee),
       cogsAmount: cogs,
       grossProfit: finalPayableAmount - cogs,
@@ -6920,10 +7542,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       customerDetails: resolvedReceiptCustomer,
       loyaltyPointsEarned: pointsEarned,
       loyaltyPointsRedeemed: pointsRedeemed,
-      loyaltyDiscountAmount: loyaltyDiscountNaira,
+      loyaltyDiscountAmount: loyaltyDiscountNaira + manualDiscount,
       customerLoyaltyBalanceAfter: newPointsBalance,
       giftCardCodeRedeemed: appliedGiftCardCode,
       giftCardAmountDeducted: giftCardDeductionNaira,
+      storeCreditApplied: storeCreditApplied > 0 ? storeCreditApplied : undefined,
+      cardPaymentMeta: params.cardPaymentMeta,
+      ageVerified: params.ageVerified,
       multichannelAlertsSent: ['sms', 'email', 'whatsapp'],
     };
 
@@ -7509,8 +8134,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       autoRenew: true,
     });
     setSubscriptionGuardBanner(null);
+    setOnboardingPrefill({
+      businessName: merchantData.storeName,
+      branchAddress: merchantData.branchLocation,
+      businessPhone: merchantData.phone,
+      ownerName: merchantData.fullName,
+      isFirstTimeSignup: true,
+    });
     navigateTo('/onboarding', 'onboarding');
-    speakAlert(`14-Day Free Trial activated! Welcome to PaySyncOS, ${merchantData.fullName}`);
+    speakAlert(`Welcome to MbiteOS, ${merchantData.fullName}. Let's set up your business.`);
   };
 
   const logout = () => {
@@ -8165,6 +8797,830 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setOpenOwnerExpiryReportRequested(false);
   };
 
+  // ============================================================================
+  // GLOBAL COMMERCIAL & STRIPE TERMINAL PACK STATE & HANDLERS
+  // ============================================================================
+  const [returnsAll, setReturnsAll] = useState<ReturnRecord[]>(INITIAL_RETURNS);
+  const [overrideLogsAll, setOverrideLogsAll] = useState<ManagerOverrideLog[]>(INITIAL_OVERRIDE_LOGS);
+  const [supplierPurchaseOrdersAll, setSupplierPurchaseOrdersAll] = useState<PurchaseOrder[]>(
+    INITIAL_SUPPLIER_PURCHASE_ORDERS
+  );
+  const [terminalConfigsByBranch, setTerminalConfigsByBranch] = useState<
+    Record<string, StripeTerminalBranchConfig>
+  >(INITIAL_TERMINAL_CONFIGS_BY_BRANCH);
+
+  const returns = useMemo(
+    () => returnsAll.filter((r) => (r.businessId || DEFAULT_BUSINESS_ID) === activeBusinessId),
+    [returnsAll, activeBusinessId]
+  );
+
+  const overrideLogs = useMemo(
+    () => overrideLogsAll.filter((l) => (l.businessId || DEFAULT_BUSINESS_ID) === activeBusinessId),
+    [overrideLogsAll, activeBusinessId]
+  );
+
+  const supplierPurchaseOrders = useMemo(
+    () =>
+      supplierPurchaseOrdersAll.filter(
+        (po) => (po.businessId || DEFAULT_BUSINESS_ID) === activeBusinessId
+      ),
+    [supplierPurchaseOrdersAll, activeBusinessId]
+  );
+
+  const resolvedTerminalBranchId =
+    activeBranchId !== 'all' ? activeBranchId : activeBranch?.id || branches[0]?.id || 'ikeja';
+
+  const activeBranchTerminalConfig: StripeTerminalBranchConfig = useMemo(() => {
+    return (
+      terminalConfigsByBranch[resolvedTerminalBranchId] || {
+        enabled: false,
+        mode: 'sandbox_simulator',
+      }
+    );
+  }, [terminalConfigsByBranch, resolvedTerminalBranchId]);
+
+  const updateBranchTerminalConfig = (
+    branchId: string,
+    updates: Partial<StripeTerminalBranchConfig>
+  ) => {
+    // SECURITY: Never accept or persist raw secret keys in frontend state.
+    const sanitizedUpdates: Partial<StripeTerminalBranchConfig> = { ...updates };
+    if (
+      sanitizedUpdates.backendEndpointUrl &&
+      /^sk_(live|test)_/i.test(sanitizedUpdates.backendEndpointUrl.trim())
+    ) {
+      setSyncToast('Security blocked: never enter a Stripe secret key in the browser.');
+      return;
+    }
+    setTerminalConfigsByBranch((prev) => {
+      const existing: StripeTerminalBranchConfig = prev[branchId] || {
+        enabled: false,
+        mode: 'sandbox_simulator',
+      };
+      return {
+        ...prev,
+        [branchId]: {
+          ...existing,
+          ...sanitizedUpdates,
+        },
+      };
+    });
+  };
+
+  const pairBranchTerminalReader = async (
+    branchId: string,
+    deviceType: StripeTerminalDeviceType
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const cfg = terminalConfigsByBranch[branchId] || {
+      enabled: true,
+      mode: 'sandbox_simulator' as const,
+    };
+    try {
+      const pairedReader = await stripeTerminalAdapter.discoverAndPairReader({
+        deviceType,
+        mode: cfg.mode,
+        backendEndpointUrl: cfg.backendEndpointUrl,
+        stripeLocationId: cfg.stripeLocationId,
+      });
+      setTerminalConfigsByBranch((prev) => ({
+        ...prev,
+        [branchId]: {
+          ...(prev[branchId] || { enabled: true, mode: 'sandbox_simulator' }),
+          enabled: true,
+          pairedReader,
+        },
+      }));
+      setSyncToast(`Card reader connected: ${pairedReader.label}`);
+      return { ok: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to pair card reader.';
+      return { ok: false, error: message };
+    }
+  };
+
+  const disconnectBranchTerminalReader = (branchId: string) => {
+    setTerminalConfigsByBranch((prev) => {
+      const existing = prev[branchId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [branchId]: {
+          ...existing,
+          pairedReader: undefined,
+        },
+      };
+    });
+    setSyncToast('Card reader disconnected.');
+  };
+
+  const verifyManagerOverridePin = (pin: string) => {
+    return validateManagerPinHelper({
+      pin,
+      staffMembers,
+      activeBusinessId,
+    });
+  };
+
+  const logManagerOverride = (
+    entry: Omit<ManagerOverrideLog, 'id' | 'businessId' | 'branchId' | 'createdAt'> & {
+      branchId?: string;
+    }
+  ): ManagerOverrideLog => {
+    const record: ManagerOverrideLog = {
+      id: `ovr-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      businessId: activeBusinessId,
+      branchId: entry.branchId || resolvedTerminalBranchId,
+      actionType: entry.actionType,
+      requestedBy: entry.requestedBy,
+      approvedBy: entry.approvedBy,
+      details: entry.details,
+      createdAt: new Date().toISOString(),
+    };
+    setOverrideLogsAll((prev) => [record, ...prev]);
+    return record;
+  };
+
+  const processReturn = async (params: {
+    originalOrder: Order;
+    items: ReturnLineItem[];
+    refundTotal: number;
+    refundMethod: 'original_payment' | 'cash' | 'store_credit';
+    reason: string;
+    approvedByManager?: string;
+    customerId?: string;
+  }): Promise<{ ok: boolean; record?: ReturnRecord; error?: string }> => {
+    if (!params.items.length || params.refundTotal <= 0) {
+      return { ok: false, error: 'Select at least one item to return.' };
+    }
+
+    const resolvedCustomerId =
+      params.customerId ||
+      params.originalOrder.customerId ||
+      params.originalOrder.customerDetails?.customerId;
+
+    if (params.refundMethod === 'store_credit' && !resolvedCustomerId) {
+      return {
+        ok: false,
+        error: 'Select a customer profile before issuing Store Credit.',
+      };
+    }
+
+    let stripeRefundId: string | undefined;
+    if (
+      params.refundMethod === 'original_payment' &&
+      params.originalOrder.cardPaymentMeta?.paymentIntentId
+    ) {
+      const refundRes = await stripeTerminalAdapter.refundPaymentIntent({
+        paymentIntentId: params.originalOrder.cardPaymentMeta.paymentIntentId,
+        amount: params.refundTotal,
+        currencyCode: params.originalOrder.currencyCode || activeCurrencyCode,
+        cardBrand: params.originalOrder.cardPaymentMeta.cardBrand,
+        last4: params.originalOrder.cardPaymentMeta.last4,
+        config: activeBranchTerminalConfig,
+      });
+      if (!refundRes.ok) {
+        return { ok: false, error: refundRes.message || 'Card refund failed.' };
+      }
+      stripeRefundId = refundRes.stripeRefundId;
+    }
+
+    const returnNo = `RET-${new Date().getFullYear()}-${String(returnsAll.length + 19).padStart(
+      3,
+      '0'
+    )}`;
+    const branchIdForReturn = resolvedTerminalBranchId;
+
+    // 1. Restock sellable items or quarantine damaged items
+    setProducts((prev) =>
+      prev.map((prod) => {
+        if ((prod.businessId || DEFAULT_BUSINESS_ID) !== activeBusinessId) return prod;
+        const matchedItems = params.items.filter(
+          (ri) =>
+            (ri.productId && ri.productId === prod.id) ||
+            ri.sku.trim().toUpperCase() === prod.sku.trim().toUpperCase()
+        );
+        if (matchedItems.length === 0) return prod;
+
+        let sellableAdd = 0;
+        let damagedAdd = 0;
+        const returnedSerials = new Set<string>();
+        matchedItems.forEach((ri) => {
+          if (ri.condition === 'sellable') sellableAdd += ri.qtyReturned;
+          else damagedAdd += ri.qtyReturned;
+          (ri.serialNumbers || []).forEach((s) => returnedSerials.add(s));
+        });
+
+        const existingBranchStock: Record<string, number> & {
+          ikeja: number;
+          alaba: number;
+          uyo: number;
+        } = {
+          ikeja: 0,
+          alaba: 0,
+          uyo: 0,
+          ...(prod.branchStock || {}),
+        };
+
+        const updatedDeviceUnits =
+          returnedSerials.size > 0 && prod.deviceUnits
+            ? prod.deviceUnits.map((u) => {
+                const key = u.imei || u.serialNumber || '';
+                if (returnedSerials.has(key) && sellableAdd > 0) {
+                  return { ...u, status: 'available' as const, soldReceiptId: undefined };
+                }
+                return u;
+              })
+            : prod.deviceUnits;
+
+        return {
+          ...prod,
+          stock: prod.stock + sellableAdd,
+          branchStock:
+            sellableAdd > 0
+              ? {
+                  ...existingBranchStock,
+                  [branchIdForReturn]: (existingBranchStock[branchIdForReturn] ?? 0) + sellableAdd,
+                }
+              : prod.branchStock,
+          damagedStockQty: (prod.damagedStockQty || 0) + damagedAdd,
+          deviceUnits: updatedDeviceUnits,
+        };
+      })
+    );
+
+    // 2. Issue Store Credit if selected
+    if (params.refundMethod === 'store_credit' && resolvedCustomerId) {
+      setCustomers((prev) =>
+        prev.map((c) => {
+          if (c.id !== resolvedCustomerId) return c;
+          const nextBal = Number(((c.storeCreditBalance || 0) + params.refundTotal).toFixed(2));
+          const updated = { ...c, storeCreditBalance: nextBal };
+          if (selectedPosCustomer?.id === resolvedCustomerId) {
+            setSelectedPosCustomerState(updated);
+          }
+          return updated;
+        })
+      );
+    }
+
+    // 3. Log Cash Refund or Card Refund in Ledger
+    const ledgerEntry: LedgerEntry = {
+      id: `ledg-ret-${Date.now()}`,
+      date: Date.now(),
+      refId: returnNo,
+      description: `Customer Return (${params.originalOrder.receiptNumber}) — ${
+        params.refundMethod === 'store_credit'
+          ? 'Issued Store Credit'
+          : params.refundMethod === 'cash'
+          ? 'Cash Refund'
+          : stripeRefundId
+          ? `Card Refund (${stripeRefundId})`
+          : 'Original Payment Refund'
+      }`,
+      account: params.refundMethod === 'cash' ? 'Cash Drawer' : 'Moniepoint MFB',
+      type: 'audit_adjustment',
+      debit: params.refundMethod === 'store_credit' ? 0 : params.refundTotal,
+      credit: 0,
+      netBalance: 1250000,
+    };
+    setLedgerEntries((prev) => [ledgerEntry, ...prev]);
+
+    // 4. Mark order refundStatus if full amount refunded
+    if (params.refundTotal >= params.originalOrder.totalAmount - 0.01) {
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === params.originalOrder.id
+            ? { ...o, refundStatus: 'refunded' as const }
+            : o
+        )
+      );
+    }
+
+    const record: ReturnRecord = {
+      id: `ret-${Date.now()}`,
+      businessId: activeBusinessId,
+      returnNo,
+      originalReceiptId: params.originalOrder.id,
+      originalReceiptNumber: params.originalOrder.receiptNumber,
+      branchId: branchIdForReturn,
+      customerId: resolvedCustomerId,
+      customerName:
+        params.originalOrder.customerDetails?.fullName ||
+        params.originalOrder.customerName ||
+        'Walk-in Customer',
+      items: params.items,
+      refundTotal: params.refundTotal,
+      refundMethod: params.refundMethod,
+      stripeRefundId,
+      reason: params.reason.trim() || 'Customer return',
+      processedBy: currentUser?.name || 'Store Staff',
+      approvedByManager: params.approvedByManager,
+      createdAt: new Date().toISOString(),
+      currencyCode: params.originalOrder.currencyCode || activeCurrencyCode,
+    };
+
+    setReturnsAll((prev) => [record, ...prev]);
+    setSyncToast(
+      `Return ${returnNo} completed (${formatAmount(
+        params.refundTotal,
+        record.currencyCode
+      )} via ${
+        params.refundMethod === 'store_credit'
+          ? 'Store Credit'
+          : params.refundMethod === 'cash'
+          ? 'Cash Refund'
+          : 'Original Payment'
+      }).`
+    );
+    return { ok: true, record };
+  };
+
+  const writeOffDamagedStock = (productId: string, qty: number, notes?: string) => {
+    const cleanQty = Math.max(1, Math.floor(qty));
+    const target = products.find((p) => p.id === productId);
+    if (!target) return;
+    const deducted = Math.min(target.damagedStockQty || 0, cleanQty);
+    if (deducted <= 0) return;
+
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === productId
+          ? { ...p, damagedStockQty: Math.max(0, (p.damagedStockQty || 0) - deducted) }
+          : p
+      )
+    );
+    const costImpact = deducted * target.costPrice;
+    const adj: StockAdjustment = {
+      id: `adj-dmg-${Date.now()}`,
+      productId: target.id,
+      productName: target.name,
+      quantityAdjusted: -deducted,
+      reason: 'Damaged Goods',
+      costImpact,
+      timestamp: Date.now(),
+      loggedBy: currentUser?.name || 'Store Owner',
+      adjustedBy: currentUser?.name || 'Store Owner',
+      notes: notes || `Quarantined damaged stock written off (${deducted} units)`,
+    };
+    setStockAdjustments((prev) => [adj, ...prev]);
+    setSyncToast(`Written off ${deducted} damaged unit(s) of ${target.name}.`);
+  };
+
+  const createPurchaseOrder = (
+    poData: Omit<PurchaseOrder, 'id' | 'poNumber' | 'businessId' | 'createdAt'>
+  ): PurchaseOrder => {
+    const nextNum = supplierPurchaseOrdersAll.length + 13;
+    const poNumber = `PO-${new Date().getFullYear()}-${String(nextNum).padStart(3, '0')}`;
+    const created: PurchaseOrder = {
+      ...poData,
+      id: `po-${Date.now()}`,
+      poNumber,
+      businessId: activeBusinessId,
+      createdAt: new Date().toISOString(),
+    };
+    setSupplierPurchaseOrdersAll((prev) => [created, ...prev]);
+    setSyncToast(`Purchase Order ${poNumber} saved (${created.status === 'draft' ? 'Draft' : 'Sent'}).`);
+    return created;
+  };
+
+  const updatePurchaseOrderStatus = (poId: string, status: PurchaseOrder['status']) => {
+    setSupplierPurchaseOrdersAll((prev) =>
+      prev.map((po) => (po.id === poId ? { ...po, status } : po))
+    );
+  };
+
+  const updateCustomerMarketingConsent = (customerId: string, consent: boolean) => {
+    setCustomers((prev) =>
+      prev.map((c) => {
+        if (c.id !== customerId) return c;
+        const updated: CustomerProfile = {
+          ...c,
+          marketingConsent: consent,
+          consentUpdatedAt: new Date().toISOString(),
+        };
+        if (selectedPosCustomer?.id === customerId) {
+          setSelectedPosCustomerState(updated);
+        }
+        return updated;
+      })
+    );
+    setSyncToast(
+      consent
+        ? 'Customer opted in to SMS / WhatsApp / Email promotions.'
+        : 'Customer set to Receipts Only (opted out of marketing).'
+    );
+  };
+
+  const anonymizeCustomer = (customerId: string): { ok: boolean; error?: string } => {
+    if (
+      currentUser?.role !== 'owner' &&
+      currentUser?.role !== 'paysyncos_internal_admin'
+    ) {
+      return {
+        ok: false,
+        error: 'Only the Store Owner can erase or anonymize customer personal data.',
+      };
+    }
+    const target = customers.find((c) => c.id === customerId);
+    if (!target) {
+      return { ok: false, error: 'Customer not found.' };
+    }
+    const anonymized = anonymizeCustomerProfile(target);
+    setCustomers((prev) => prev.map((c) => (c.id === customerId ? anonymized : c)));
+    if (selectedPosCustomer?.id === customerId) {
+      setSelectedPosCustomerState(null);
+    }
+    setSyncToast('Customer personal data anonymized. Historical tax & sales receipts preserved.');
+    return { ok: true };
+  };
+
+  const applyCustomerStoreCredit = (customerId: string, amount: number): number => {
+    const cust = customers.find((c) => c.id === customerId);
+    if (!cust) return 0;
+    const usable = Math.min(Math.max(0, amount), Math.max(0, cust.storeCreditBalance || 0));
+    return Number(usable.toFixed(2));
+  };
+
+  const startBusinessOnboarding = (options?: {
+    isFirstTimeSignup?: boolean;
+    prefill?: {
+      businessName?: string;
+      branchAddress?: string;
+      businessPhone?: string;
+      ownerName?: string;
+    };
+  }) => {
+    setOnboardingPrefill({
+      ...(options?.prefill || {}),
+      isFirstTimeSignup: Boolean(options?.isFirstTimeSignup),
+    });
+    navigateTo('/onboarding', 'onboarding');
+  };
+
+  const createBusinessFromOnboarding = (
+    draft: OnboardingDraftState
+  ): { businessId: string; branchId: string } => {
+    const nowTs = Date.now();
+    const country = getCountryByIso2(draft.countryCode);
+    const currency = getCurrencyByCode(draft.currencyCode || country.defaultCurrency);
+    const verticalCfg = getOnboardingBusinessTypeConfig(draft.businessType);
+
+    const slug =
+      draft.businessName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 20) || 'store';
+    const branchSlug =
+      draft.branchName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 14) || 'main';
+
+    const newBusinessId = `biz-${slug}-${String(nowTs).slice(-5)}`;
+    const newBranchId = `br-${branchSlug}-${String(nowTs).slice(-5)}`;
+    const domain = `${slug.replace(/-/g, '') || 'store'}.com`;
+    const isSample = draft.inventoryStartPath === 'sample_data';
+
+    let seededProducts: Product[] = [];
+    let seededSuppliers: Supplier[] = [];
+    let categories: string[] = [...verticalCfg.categories];
+    let brands: string[] = [...verticalCfg.brands];
+
+    if (isSample) {
+      const sample = generateIndustrySampleCatalog({
+        businessType: draft.businessType,
+        businessId: newBusinessId,
+        branchId: newBranchId,
+        currencyCode: currency.code,
+        countryIso2: country.iso2,
+      });
+      seededProducts = sample.products;
+      seededSuppliers = sample.suppliers;
+      categories = [...sample.categories];
+      brands = [...sample.brands];
+    } else if (draft.inventoryStartPath === 'quick_add') {
+      seededProducts = buildProductsFromQuickAdd({
+        drafts: draft.quickProducts,
+        businessType: draft.businessType,
+        businessId: newBusinessId,
+        branchId: newBranchId,
+        countryIso2: country.iso2,
+      });
+    } else if (draft.inventoryStartPath === 'import_csv') {
+      seededProducts = buildProductsFromImportedRows({
+        rows: draft.importedProducts,
+        businessType: draft.businessType,
+        businessId: newBusinessId,
+        branchId: newBranchId,
+        countryIso2: country.iso2,
+      });
+      const importedCategories = Array.from(
+        new Set(seededProducts.map((p) => p.category).filter(Boolean))
+      );
+      if (importedCategories.length > 0) {
+        categories = Array.from(new Set([...importedCategories, ...categories]));
+      }
+    }
+
+    const cleanPhone = draft.businessPhone.trim().startsWith('+')
+      ? draft.businessPhone.trim()
+      : `${country.dialCode} ${draft.businessPhone.trim()}`;
+
+    const newBusiness: BusinessEntity = {
+      id: newBusinessId,
+      name: draft.businessName.trim(),
+      domain,
+      businessType: draft.businessType,
+      categories,
+      brands,
+      defaultBranchId: newBranchId,
+      countryCode: country.iso2,
+      currencyCode: currency.code,
+      dateFormat: country.dateFormat,
+      paperSize: country.paperSize,
+      taxEnabled: draft.taxEnabled,
+      taxLabel: draft.taxEnabled ? draft.taxLabel.trim() || country.taxLabel : country.taxLabel,
+      taxIdLabel: country.taxIdLabel,
+      taxRegistrationNumber: draft.taxRegistrationNumber.trim() || undefined,
+      taxRatePercent: draft.taxEnabled ? Number(draft.taxRatePercent) || 0 : 0,
+      taxMode: draft.taxMode,
+      localPaymentLabels: country.localPaymentLabels,
+      uiLanguage: draft.uiLanguage,
+      receiptLanguage:
+        country.iso2 === 'AE' || country.iso2 === 'SA' ? 'en_ar_bilingual' : 'match_ui',
+      logoDataUrl: draft.logoDataUrl || undefined,
+      hasSampleData: isSample,
+      sampleDataBannerDismissed: false,
+      onboardingChecklistDismissed: false,
+      onboardingCompletedAt: new Date().toISOString(),
+    };
+
+    const branchCodePrefix =
+      draft.branchName
+        .trim()
+        .replace(/[^A-Za-z]/g, '')
+        .slice(0, 3)
+        .toUpperCase() || 'HQ';
+
+    const newBranch: Branch = {
+      id: newBranchId,
+      businessId: newBusinessId,
+      name: draft.branchName.trim(),
+      code: `${branchCodePrefix}-01`,
+      type: draft.businessType,
+      address: draft.branchAddress.trim(),
+      phone: cleanPhone,
+      managerName: currentUser?.name || onboardingPrefill?.ownerName || 'Store Owner',
+      managerPhone: cleanPhone,
+      managerEmail: buildBusinessDomainEmail(
+        currentUser?.name || onboardingPrefill?.ownerName || 'owner',
+        domain
+      ),
+      isActive: true,
+      activeCashiers: 1,
+      terminalsCount: 1,
+      dailyTarget: convertUsdToLocalRetailPrice(2500, currency.code),
+      accentColor: '#2563EB',
+    };
+
+    setBusinesses((prev) => [...prev, newBusiness]);
+    setBranches((prev) => [...prev, newBranch]);
+    if (seededProducts.length > 0) {
+      setProducts((prev) => [...seededProducts, ...prev]);
+    }
+    if (seededSuppliers.length > 0) {
+      setSuppliers((prev) => [...seededSuppliers, ...prev]);
+    }
+
+    setCart([]);
+    setIsVatApplied(Boolean(draft.taxEnabled));
+    setActiveBusinessIdState(newBusinessId);
+    setActiveBranchIdState(newBranchId);
+    setCurrentTenant((prev) => ({
+      ...prev,
+      businessName: newBusiness.name,
+      location: newBranch.address,
+      ownerPhone: cleanPhone,
+    }));
+
+    if (currentUser) {
+      setCurrentUser({
+        ...currentUser,
+        storeName: newBusiness.name,
+        branchId: newBranchId,
+        branchName: newBranch.name,
+      });
+    } else {
+      setCurrentUser({
+        id: `stf-owner-${nowTs}`,
+        name: onboardingPrefill?.ownerName || 'Store Owner',
+        role: 'owner',
+        email: buildBusinessDomainEmail('owner', domain),
+        phone: cleanPhone,
+        storeName: newBusiness.name,
+        branchId: newBranchId,
+        branchName: newBranch.name,
+      });
+    }
+
+    setIsAuthenticated(true);
+    setOnboardingPrefill(null);
+    navigateTo('/app/dashboard', 'owner');
+    setSyncToast(
+      `${newBusiness.name} is ready (${currency.code}) — ${seededProducts.length} ${
+        seededProducts.length === 1 ? 'item' : 'items'
+      } loaded.`
+    );
+    setTimeout(() => setSyncToast(null), 4500);
+
+    return { businessId: newBusinessId, branchId: newBranchId };
+  };
+
+  const clearBusinessSampleData = (businessId?: string) => {
+    const targetId = businessId || activeBusinessId;
+    setProducts((prev) =>
+      prev.filter((p) => !(p.businessId === targetId && p.isSampleData))
+    );
+    setSuppliers((prev) =>
+      prev.filter((s) => !(s.businessId === targetId && s.isSampleData))
+    );
+    setBusinesses((prev) =>
+      prev.map((b) =>
+        b.id === targetId
+          ? { ...b, hasSampleData: false, sampleDataBannerDismissed: true }
+          : b
+      )
+    );
+    if (targetId === activeBusinessId) {
+      setCart([]);
+    }
+    setSyncToast('Sample products cleared. Your catalog is ready for your real inventory.');
+    setTimeout(() => setSyncToast(null), 4000);
+  };
+
+  const dismissSampleDataBanner = (businessId?: string) => {
+    const targetId = businessId || activeBusinessId;
+    setBusinesses((prev) =>
+      prev.map((b) =>
+        b.id === targetId ? { ...b, sampleDataBannerDismissed: true } : b
+      )
+    );
+  };
+
+  const dismissOnboardingChecklist = (businessId?: string) => {
+    const targetId = businessId || activeBusinessId;
+    setBusinesses((prev) =>
+      prev.map((b) =>
+        b.id === targetId ? { ...b, onboardingChecklistDismissed: true } : b
+      )
+    );
+  };
+
+  // Bank Accounts & Physical POS Terminals CRUD (Strictly Scoped Per Business)
+  const addBankAccount = (input: Omit<BankAccount, 'id' | 'businessId'>): BankAccount => {
+    const created: BankAccount = {
+      ...input,
+      id: `ba-${Date.now()}`,
+      businessId: activeBusinessId,
+    };
+    setAllBankAccounts((prev) => {
+      const normalized = created.isDefaultForTransfers
+        ? prev.map((a) =>
+            a.businessId === activeBusinessId && a.branchId === created.branchId
+              ? { ...a, isDefaultForTransfers: false }
+              : a
+          )
+        : prev;
+      return [...normalized, created];
+    });
+    setSyncToast(`Bank account "${created.label}" added.`);
+    setTimeout(() => setSyncToast(null), 3500);
+    return created;
+  };
+
+  const updateBankAccount = (
+    id: string,
+    updates: Partial<Omit<BankAccount, 'id' | 'businessId'>>
+  ) => {
+    setAllBankAccounts((prev) => {
+      const target = prev.find((a) => a.id === id);
+      const nextBranch = updates.branchId || target?.branchId;
+      return prev.map((a) => {
+        if (a.id === id) {
+          return { ...a, ...updates };
+        }
+        if (
+          updates.isDefaultForTransfers &&
+          a.businessId === activeBusinessId &&
+          a.branchId === nextBranch
+        ) {
+          return { ...a, isDefaultForTransfers: false };
+        }
+        return a;
+      });
+    });
+    setSyncToast('Bank account updated.');
+    setTimeout(() => setSyncToast(null), 3000);
+  };
+
+  const setDefaultTransferBankAccount = (id: string) => {
+    setAllBankAccounts((prev) => {
+      const target = prev.find((a) => a.id === id);
+      if (!target) return prev;
+      return prev.map((a) =>
+        a.businessId === target.businessId && a.branchId === target.branchId
+          ? { ...a, isDefaultForTransfers: a.id === id, active: a.id === id ? true : a.active }
+          : a
+      );
+    });
+    setSyncToast('Default transfer bank account updated.');
+    setTimeout(() => setSyncToast(null), 3000);
+  };
+
+  const toggleBankAccountActive = (id: string) => {
+    setAllBankAccounts((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, active: !a.active } : a))
+    );
+  };
+
+  const deleteBankAccount = (id: string) => {
+    setAllBankAccounts((prev) => prev.filter((a) => a.id !== id));
+    setSyncToast('Bank account removed.');
+    setTimeout(() => setSyncToast(null), 3000);
+  };
+
+  const addPosTerminal = (input: Omit<POSTerminal, 'id' | 'businessId'>): POSTerminal => {
+    const created: POSTerminal = {
+      ...input,
+      id: `term-${Date.now()}`,
+      businessId: activeBusinessId,
+    };
+    setAllPosTerminals((prev) => [...prev, created]);
+    if (created.defaultCashierId) {
+      setStaffMembers((prev) =>
+        prev.map((s) =>
+          s.id === created.defaultCashierId ? { ...s, defaultPosTerminalId: created.id } : s
+        )
+      );
+    }
+    setSyncToast(`POS machine "${created.label}" added.`);
+    setTimeout(() => setSyncToast(null), 3500);
+    return created;
+  };
+
+  const updatePosTerminal = (
+    id: string,
+    updates: Partial<Omit<POSTerminal, 'id' | 'businessId'>>
+  ) => {
+    setAllPosTerminals((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, ...updates } : t))
+    );
+    if (updates.defaultCashierId !== undefined) {
+      setStaffMembers((prev) =>
+        prev.map((s) => {
+          if (updates.defaultCashierId && s.id === updates.defaultCashierId) {
+            return { ...s, defaultPosTerminalId: id };
+          }
+          if (s.defaultPosTerminalId === id && s.id !== updates.defaultCashierId) {
+            return { ...s, defaultPosTerminalId: undefined };
+          }
+          return s;
+        })
+      );
+    }
+    setSyncToast('POS machine updated.');
+    setTimeout(() => setSyncToast(null), 3000);
+  };
+
+  const togglePosTerminalActive = (id: string) => {
+    setAllPosTerminals((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, active: !t.active } : t))
+    );
+  };
+
+  const deletePosTerminal = (id: string) => {
+    setAllPosTerminals((prev) => prev.filter((t) => t.id !== id));
+    setSyncToast('POS machine removed.');
+    setTimeout(() => setSyncToast(null), 3000);
+  };
+
+  const updateBusinessReceiptPreferences = (updates: {
+    logoDataUrl?: string;
+    receiptFooterNote?: string;
+    promptCustomerDetailsOnPos?: boolean;
+    showLogoOnReceipt?: boolean;
+  }) => {
+    setBusinesses((prev) =>
+      prev.map((b) => (b.id === activeBusinessId ? { ...b, ...updates } : b))
+    );
+    setSyncToast('Receipt branding & preferences saved.');
+    setTimeout(() => setSyncToast(null), 3000);
+  };
+
   return (
     <PaySyncContext.Provider
       value={{
@@ -8403,6 +9859,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         cashierShifts,
         activeCashierShift,
         openCashierShift,
+        updateActiveShiftSettlement,
         closeCashierShiftBlind,
         voidOrRefundOrder,
         marginThreshold,
@@ -8461,6 +9918,41 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         openOwnerExpiryReportRequested,
         openOwnerExpiryReport,
         clearOwnerExpiryReportRequest,
+        returns,
+        processReturn,
+        writeOffDamagedStock,
+        overrideLogs,
+        verifyManagerOverridePin,
+        logManagerOverride,
+        supplierPurchaseOrders,
+        createPurchaseOrder,
+        updatePurchaseOrderStatus,
+        terminalConfigsByBranch,
+        activeBranchTerminalConfig,
+        updateBranchTerminalConfig,
+        pairBranchTerminalReader,
+        disconnectBranchTerminalReader,
+        updateCustomerMarketingConsent,
+        anonymizeCustomer,
+        applyCustomerStoreCredit,
+        onboardingPrefill,
+        startBusinessOnboarding,
+        createBusinessFromOnboarding,
+        clearBusinessSampleData,
+        dismissSampleDataBanner,
+        dismissOnboardingChecklist,
+        bankAccounts,
+        posTerminals,
+        addBankAccount,
+        updateBankAccount,
+        setDefaultTransferBankAccount,
+        toggleBankAccountActive,
+        deleteBankAccount,
+        addPosTerminal,
+        updatePosTerminal,
+        togglePosTerminalActive,
+        deletePosTerminal,
+        updateBusinessReceiptPreferences,
       }}
     >
       {children}

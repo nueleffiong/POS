@@ -2,8 +2,11 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
 import { useI18n } from '../context/I18nContext';
 import {
+  AgeVerificationAudit,
   BusinessVerticalType,
+  CardPaymentMeta,
   CashierShift,
+  ManagerOverrideActionType,
   PaymentMethod,
   Product,
   QuoteDocument,
@@ -80,6 +83,9 @@ import {
   User,
   Pencil,
   ExternalLink,
+  Building2,
+  CreditCard,
+  ChevronDown,
 } from 'lucide-react';
 import { calculateShiftDiscrepancy } from '../utils/rbacLogic';
 import { useUniversalScanner, playHardwareScannerBeep } from '../services/barcodeScannerEngine';
@@ -92,6 +98,18 @@ import {
   ForeignTenderCurrencyCode,
   calculateForeignTenderConversion,
 } from '../utils/currency';
+import { getCartAgeRestriction } from '../utils/globalCommercialLogic';
+import {
+  shouldShowQsrOrderTypes,
+  shouldShowPharmacyRx,
+  deduplicatePosCategories,
+  resolveCashierDefaultSettlement,
+  buildReceiptReconciliationMeta,
+  formatShiftSettlementPill,
+} from '../utils/bankTerminalReconciliationLogic';
+import { StripeTerminalCheckoutModal } from './StripeTerminalCheckoutModal';
+import { AgeVerificationModal } from './AgeVerificationModal';
+import { ManagerOverrideModal } from './ManagerOverrideModal';
 
 export const CashierModule: React.FC = () => {
   const {
@@ -172,6 +190,11 @@ export const CashierModule: React.FC = () => {
     activeBusiness,
     activeGlobalCountry,
     activeCurrencyCode,
+    activeBranchTerminalConfig,
+    bankAccounts,
+    posTerminals,
+    staffMembers,
+    updateActiveShiftSettlement,
   } = usePaySync();
 
   const { t, isRtl, uiLanguage, receiptLanguage } = useI18n();
@@ -184,6 +207,86 @@ export const CashierModule: React.FC = () => {
   const [isParkOrderModalOpen, setIsParkOrderModalOpen] = useState(false);
   const [selectedForeignTender, setSelectedForeignTender] = useState<ForeignTenderCurrencyCode | 'LOCAL'>('LOCAL');
   const [customFxRateInput, setCustomFxRateInput] = useState<string>('');
+
+  // Active Shift Settlement Switcher & Compact Hardware Popover State
+  const [isSettlementPopoverOpen, setIsSettlementPopoverOpen] = useState(false);
+  const [isHardwarePopoverOpen, setIsHardwarePopoverOpen] = useState(false);
+
+  // Branch Bank Accounts & Physical POS Machines
+  const branchActiveBankAccounts = useMemo(
+    () => bankAccounts.filter((b) => b.active && (b.branchId === activeBranchId || bankAccounts.length <= 1)),
+    [bankAccounts, activeBranchId]
+  );
+  const branchActivePosTerminals = useMemo(
+    () => posTerminals.filter((t) => t.active && (t.branchId === activeBranchId || posTerminals.length <= 1)),
+    [posTerminals, activeBranchId]
+  );
+
+  const currentCashierStaffRecord = useMemo(
+    () => staffMembers.find((s) => s.id === currentUser?.id) || staffMembers.find((s) => s.email === currentUser?.email),
+    [staffMembers, currentUser?.id, currentUser?.email]
+  );
+
+  const resolvedDefaultSettlement = useMemo(
+    () =>
+      resolveCashierDefaultSettlement({
+        staffMember: currentCashierStaffRecord,
+        branchId: activeBranchId,
+        bankAccounts,
+        posTerminals,
+      }),
+    [currentCashierStaffRecord, activeBranchId, bankAccounts, posTerminals]
+  );
+
+  // Start Shift Modal Pre-filled Bank Account & POS Machine State
+  const [startShiftBankAccountId, setStartShiftBankAccountId] = useState<string>('');
+  const [startShiftPosTerminalId, setStartShiftPosTerminalId] = useState<string>('');
+
+  // Per-Sale Transfer Bank Override & Optional Sender/Ref Note
+  const [overrideTransferBankAccountId, setOverrideTransferBankAccountId] = useState<string>('');
+  const [showTransferBankPicker, setShowTransferBankPicker] = useState<boolean>(false);
+  const [transferRefNote, setTransferRefNote] = useState<string>('');
+
+  const activeShiftBankAccount = useMemo(
+    () =>
+      (activeCashierShift?.assignedBankAccountId
+        ? bankAccounts.find((b) => b.id === activeCashierShift.assignedBankAccountId)
+        : undefined) || resolvedDefaultSettlement.bankAccount,
+    [activeCashierShift?.assignedBankAccountId, bankAccounts, resolvedDefaultSettlement.bankAccount]
+  );
+
+  const activeShiftPosTerminal = useMemo(() => {
+    if (activeCashierShift && activeCashierShift.assignedPosTerminalId !== undefined) {
+      return activeCashierShift.assignedPosTerminalId
+        ? posTerminals.find((t) => t.id === activeCashierShift.assignedPosTerminalId)
+        : undefined;
+    }
+    return resolvedDefaultSettlement.posTerminal || posTerminals.find((t) => t.branchId === activeBranchId && t.active);
+  }, [activeCashierShift, posTerminals, resolvedDefaultSettlement.posTerminal, activeBranchId]);
+
+  const effectiveTransferBankAccount = useMemo(
+    () =>
+      (overrideTransferBankAccountId
+        ? bankAccounts.find((b) => b.id === overrideTransferBankAccountId)
+        : undefined) || activeShiftBankAccount,
+    [overrideTransferBankAccountId, bankAccounts, activeShiftBankAccount]
+  );
+
+  const settlementPillLabel = useMemo(
+    () =>
+      formatShiftSettlementPill({
+        shift: activeCashierShift,
+        fallbackAccount: activeShiftBankAccount,
+        fallbackTerminal: activeShiftPosTerminal,
+      }),
+    [activeCashierShift, activeShiftBankAccount, activeShiftPosTerminal]
+  );
+
+  const openStartShiftModalWithDefaults = () => {
+    setStartShiftBankAccountId(resolvedDefaultSettlement.bankAccount?.id || '');
+    setStartShiftPosTerminalId(resolvedDefaultSettlement.posTerminal?.id || '');
+    setIsShiftInitModalOpen(true);
+  };
 
   // Snapshot active branch catalog & shift state into IndexedDB upon shift start and every 5 minutes
   useEffect(() => {
@@ -241,6 +344,7 @@ export const CashierModule: React.FC = () => {
   const [isCustomerPanelOpen, setIsCustomerPanelOpen] = useState<boolean>(false);
   const [customerCrmQuery, setCustomerCrmQuery] = useState<string>('');
   const [saveCustomerToCrm, setSaveCustomerToCrm] = useState<boolean>(true);
+  const [customerMarketingConsent, setCustomerMarketingConsent] = useState<boolean>(false);
   const [customerDraft, setCustomerDraft] = useState<{
     customerId?: string;
     fullName: string;
@@ -257,6 +361,52 @@ export const CashierModule: React.FC = () => {
     address: '',
     receiptNote: '',
   });
+
+  // Global Commercial Pack States: Store Credit, Manual Discount %, Age Check, Manager PIN & Stripe Terminal
+  const [applyStoreCredit, setApplyStoreCredit] = useState<boolean>(false);
+  const [manualDiscountPercent, setManualDiscountPercent] = useState<number>(0);
+  const [ageVerifiedAudit, setAgeVerifiedAudit] = useState<AgeVerificationAudit | null>(null);
+  const [isAgeModalOpen, setIsAgeModalOpen] = useState<boolean>(false);
+  const [isStripeModalOpen, setIsStripeModalOpen] = useState<boolean>(false);
+  const [managerPinPrompt, setManagerPinPrompt] = useState<{
+    open: boolean;
+    actionType: ManagerOverrideActionType;
+    actionTitle: string;
+    actionDetails: string;
+    onApproved: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    setApplyStoreCredit(false);
+  }, [selectedPosCustomer?.id]);
+
+  useEffect(() => {
+    if (cart.length === 0) {
+      setAgeVerifiedAudit(null);
+      setManualDiscountPercent(0);
+    }
+  }, [cart.length]);
+
+  const isTerminalReaderConnected =
+    activeBranchTerminalConfig?.pairedReader?.status === 'connected';
+  const cartAgeRestriction = useMemo(
+    () => getCartAgeRestriction(cart, activeGlobalCountry?.iso2),
+    [cart, activeGlobalCountry?.iso2]
+  );
+  const manualDiscountAmount = useMemo(
+    () => Math.round(((cartSubtotal * manualDiscountPercent) / 100) * 100) / 100,
+    [cartSubtotal, manualDiscountPercent]
+  );
+  const availableStoreCredit = selectedPosCustomer?.storeCreditBalance || 0;
+  const storeCreditDeductionPreview = useMemo(() => {
+    if (!applyStoreCredit || availableStoreCredit <= 0) return 0;
+    const afterDiscount = Math.max(0, cartTotal - manualDiscountAmount);
+    return Math.min(availableStoreCredit, afterDiscount);
+  }, [applyStoreCredit, availableStoreCredit, cartTotal, manualDiscountAmount]);
+  const effectiveTotalDue = Math.max(
+    0,
+    Math.round((cartTotal - manualDiscountAmount - storeCreditDeductionPreview) * 100) / 100
+  );
 
   const openCustomerDetailsPanel = () => {
     const current = normalizeReceiptCustomerDetails(activeReceiptCustomer);
@@ -302,6 +452,7 @@ export const CashierModule: React.FC = () => {
         email: normalized.email,
         address: normalized.address,
         companyOrTin: normalized.companyOrTin,
+        marketingConsent: customerMarketingConsent,
       });
       linkedCustomerId = saved.id;
     }
@@ -310,6 +461,7 @@ export const CashierModule: React.FC = () => {
       ...normalized,
       customerId: linkedCustomerId,
     });
+    setCustomerMarketingConsent(false);
     setIsCustomerPanelOpen(false);
   };
 
@@ -484,59 +636,84 @@ export const CashierModule: React.FC = () => {
     setSerialError(null);
   };
 
-  // Supervisor Security Override Handlers
+  // Manager 4-Digit PIN Override Handlers
   const handleClearCartRequest = () => {
     if (cart.length === 0) return;
-    requestSupervisorAuthorization({
-      title: 'Supervisor Approval Required: Void Active Cart',
-      actionDescription: `Cashier requested basket void for ${cart.length} item(s) totaling ${formatAmount(cartTotal)}.`,
-      actionType: 'cart_void',
-      amount: cartTotal,
-      onAuthorized: () => {
-        clearCart();
-      },
-    });
+    if (currentUser?.role === 'cashier') {
+      setManagerPinPrompt({
+        open: true,
+        actionType: 'void_sale',
+        actionTitle: 'Manager Approval: Void Active Cart',
+        actionDetails: `Void ${cart.length} item(s) totaling ${formatAmount(effectiveTotalDue)}.`,
+        onApproved: () => {
+          clearCart();
+          setManualDiscountPercent(0);
+          setApplyStoreCredit(false);
+          setAgeVerifiedAudit(null);
+        },
+      });
+      return;
+    }
+    clearCart();
+    setManualDiscountPercent(0);
+    setApplyStoreCredit(false);
+    setAgeVerifiedAudit(null);
   };
 
   const handleRemoveItemRequest = (itemProduct: Product, qty: number) => {
-    requestSupervisorAuthorization({
-      title: `Supervisor Approval Required: Delete ${itemProduct.name}`,
-      actionDescription: `Cashier requested removal of ${qty} unit(s) of ${itemProduct.name}.`,
-      actionType: 'item_deletion',
-      amount: itemProduct.price * qty,
-      onAuthorized: () => {
-        removeFromCart(itemProduct.id);
-      },
-    });
+    if (currentUser?.role === 'cashier') {
+      setManagerPinPrompt({
+        open: true,
+        actionType: 'void_sale',
+        actionTitle: `Manager Approval: Remove ${itemProduct.name}`,
+        actionDetails: `Remove ${qty} unit(s) of ${itemProduct.name} (${formatAmount(itemProduct.price * qty)}).`,
+        onApproved: () => {
+          removeFromCart(itemProduct.id);
+        },
+      });
+      return;
+    }
+    removeFromCart(itemProduct.id);
+  };
+
+  const handleApplyManualDiscountPercent = (pct: number) => {
+    if (cart.length === 0) return;
+    if (pct === manualDiscountPercent) {
+      setManualDiscountPercent(0);
+      return;
+    }
+    if (pct > 10 && currentUser?.role === 'cashier') {
+      const estAmt = Math.round(((cartSubtotal * pct) / 100) * 100) / 100;
+      setManagerPinPrompt({
+        open: true,
+        actionType: 'discount_override',
+        actionTitle: `Manager Approval: ${pct}% Cart Discount`,
+        actionDetails: `Discounts above 10% require a 4-digit Manager PIN (${formatAmount(estAmt)} off ${formatAmount(cartSubtotal)}).`,
+        onApproved: () => {
+          setManualDiscountPercent(pct);
+        },
+      });
+      return;
+    }
+    setManualDiscountPercent(pct);
   };
 
   const handleCustomDiscountRequest = () => {
     if (cart.length === 0) return;
-    const discountAmount = Math.round(cartSubtotal * 0.05); // 5% discount
-    requestSupervisorAuthorization({
-      title: 'Supervisor Approval: 5% Wholesale Courtesy Discount',
-      actionDescription: `Authorize 5% discount on bill totaling ${formatAmount(cartTotal)} (Discount: ${formatAmount(discountAmount)}).`,
-      actionType: 'custom_discount',
-      amount: discountAmount,
-      onAuthorized: () => {
-        // Logged and verified
-      },
-    });
+    handleApplyManualDiscountPercent(manualDiscountPercent >= 15 ? 0 : 15);
   };
 
-  // Dynamic Categories based on selected Vertical Filter
-  const activeVerticalCats =
+  // Dynamic Deduplicated Categories based on selected Vertical Filter
+  const categories =
     posVerticalFilter === 'all'
-      ? Array.from(
-          new Set([
-            ...BUSINESS_VERTICAL_CONFIGS[businessVertical].defaultCategories,
-            ...customCategories,
-            ...products.map((p) => p.category),
-          ])
+      ? deduplicatePosCategories(
+          [...BUSINESS_VERTICAL_CONFIGS[businessVertical].defaultCategories, ...customCategories],
+          products.map((p) => p.category)
         )
-      : BUSINESS_VERTICAL_CONFIGS[posVerticalFilter].defaultCategories;
-
-  const categories = ['All', ...activeVerticalCats];
+      : deduplicatePosCategories(
+          BUSINESS_VERTICAL_CONFIGS[posVerticalFilter].defaultCategories,
+          []
+        );
 
   const filteredProducts = products.filter((p) => {
     const matchesSearch =
@@ -720,18 +897,16 @@ export const CashierModule: React.FC = () => {
     setSavedQuoteResult(createdQuote);
   };
 
-  const handleCompletePosSale = async () => {
-    if (cart.length === 0) return;
-    if (!activeCashierShift) {
-      setIsShiftInitModalOpen(true);
-      return;
-    }
-    if (segmentedPayment === 'split') {
-      setActivePaymentMethod('split');
-      return;
-    }
+  const finalizePosCheckoutNow = async (opts?: {
+    cardPaymentMeta?: CardPaymentMeta;
+    ageVerifiedOverride?: AgeVerificationAudit | null;
+    overrideMethod?: PaymentMethod;
+  }) => {
+    const resolvedAgeAudit = opts?.ageVerifiedOverride ?? ageVerifiedAudit ?? undefined;
+    const chosenMethod: PaymentMethod =
+      opts?.overrideMethod || (segmentedPayment === 'split' ? 'cash' : segmentedPayment);
 
-    if (segmentedPayment === 'part_payment_credit') {
+    if (chosenMethod === 'part_payment_credit') {
       const custName =
         activeReceiptCustomer.fullName === DEFAULT_WALK_IN_CUSTOMER_NAME
           ? ''
@@ -743,7 +918,7 @@ export const CashierModule: React.FC = () => {
         );
         return;
       }
-      const paidToday = Math.max(0, Math.min(cartTotal, Number(amountPaidTodayInput) || 0));
+      const paidToday = Math.max(0, Math.min(effectiveTotalDue, Number(amountPaidTodayInput) || 0));
       if (
         creditLimitEval.isExceeded &&
         !creditLimitEval.canProceedWithoutOverride &&
@@ -756,168 +931,331 @@ export const CashierModule: React.FC = () => {
         return;
       }
       setPartPaymentError(null);
+      const creditReconMeta = buildReceiptReconciliationMeta({
+        paymentMethod: depositPaymentMethod,
+        bankAccount: effectiveTransferBankAccount,
+        posTerminal: activeShiftPosTerminal,
+        transferRef: transferRefNote,
+      });
       const completedOrder = await confirmInstantPosPayment({
         paymentMethod: 'part_payment_credit',
         redeemLoyaltyPoints,
+        applyStoreCredit,
+        manualDiscountAmount,
         giftCardCode: giftCardCodeInput,
         isCreditOrPartPayment: true,
         amountPaidToday: paidToday,
         depositPaymentMethod,
         balanceDueDate: balanceDueDateInput,
+        ageVerified: resolvedAgeAudit,
+        reconciliationMeta: creditReconMeta,
       });
       if (completedOrder && printerConfig.autoPrintOnConfirm) {
         await printOrderReceipt(completedOrder, {
-          storeName: currentTenant?.businessName || 'MBITEOS RETAIL & HOSPITALITY',
+          storeName: currentTenant?.businessName || activeBusiness?.name || 'MBITEOS STORE',
           branchName: activeBranch.name,
           branchAddress: activeBranch.address,
           triggerBrowserPrintFallback: false,
         });
       }
       setRedeemLoyaltyPoints(false);
+      setApplyStoreCredit(false);
+      setManualDiscountPercent(0);
+      setAgeVerifiedAudit(null);
       setGiftCardCodeInput('');
       setAmountPaidTodayInput('0');
       setCreditManagerApproved(false);
+      setTransferRefNote('');
+      setOverrideTransferBankAccountId('');
+      setShowTransferBankPicker(false);
       return;
     }
 
+    const saleReconMeta = buildReceiptReconciliationMeta({
+      paymentMethod: chosenMethod,
+      bankAccount: effectiveTransferBankAccount,
+      posTerminal: activeShiftPosTerminal,
+      transferRef: transferRefNote,
+    });
     const completedOrder = await confirmInstantPosPayment({
-      paymentMethod: segmentedPayment,
+      paymentMethod: chosenMethod,
       redeemLoyaltyPoints,
+      applyStoreCredit,
+      manualDiscountAmount,
       giftCardCode: giftCardCodeInput,
+      cardPaymentMeta: opts?.cardPaymentMeta,
+      ageVerified: resolvedAgeAudit,
+      reconciliationMeta: saleReconMeta,
     });
     if (completedOrder && printerConfig.autoPrintOnConfirm) {
       await printOrderReceipt(completedOrder, {
-        storeName: 'MBITEOS RETAIL & HOSPITALITY',
+        storeName: currentTenant?.businessName || activeBusiness?.name || 'MBITEOS STORE',
         branchName: activeBranch.name,
         branchAddress: activeBranch.address,
         triggerBrowserPrintFallback: false,
       });
     }
     setRedeemLoyaltyPoints(false);
+    setApplyStoreCredit(false);
+    setManualDiscountPercent(0);
+    setAgeVerifiedAudit(null);
     setGiftCardCodeInput('');
+    setTransferRefNote('');
+    setOverrideTransferBankAccountId('');
+    setShowTransferBankPicker(false);
+  };
+
+  const handleCompletePosSale = async (ageVerifiedOverride?: AgeVerificationAudit) => {
+    if (cart.length === 0) return;
+    if (!activeCashierShift) {
+      openStartShiftModalWithDefaults();
+      return;
+    }
+
+    // 1. Age-Restricted Item Gate (Liquor / Tobacco / etc.)
+    if (cartAgeRestriction.requiresCheck && !ageVerifiedAudit && !ageVerifiedOverride) {
+      setIsAgeModalOpen(true);
+      return;
+    }
+
+    // 2. Split Payment Drawer
+    if (segmentedPayment === 'split') {
+      setActivePaymentMethod('split');
+      return;
+    }
+
+    // 3. Stripe Terminal / Tap-to-Pay Modal when Card / POS selected & reader connected
+    if (
+      segmentedPayment === 'moniepoint_pos' &&
+      isTerminalReaderConnected &&
+      effectiveTotalDue > 0
+    ) {
+      setIsStripeModalOpen(true);
+      return;
+    }
+
+    await finalizePosCheckoutNow({
+      ageVerifiedOverride: ageVerifiedOverride ?? ageVerifiedAudit,
+    });
   };
 
   return (
     <div className="w-full min-h-[calc(100vh-56px)] flex flex-col bg-[#F7F7F5] text-[#09090B]">
-      {/* Compact Tactile Hardware & Active Shift Telemetry Ribbon */}
-      <div className="bg-white border-b border-[#E4E4E7] px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+      {/* Clean Single-Row POS Register Toolbar (h-12, sticky below 56px top bar) */}
+      <div
+        data-testid="pos-single-row-toolbar"
+        className="sticky top-[56px] z-30 bg-white border-b border-[#E4E4E7] px-4 sm:px-6 h-12 flex items-center justify-between gap-3 shrink-0"
+      >
+        {/* Left: Shift Status + Clickable Active Settlement Pill (Bank Account & POS Terminal) */}
+        <div className="flex items-center gap-2 min-w-0">
           {activeCashierShift ? (
             <div
               data-testid="active-shift-pill"
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#10B981]/[0.08] border border-[#10B981]/30"
+              className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#10B981]/[0.08] border border-[#10B981]/30 shrink-0"
             >
               <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
-              <span className="text-xs font-semibold text-[#09090B] tabular-nums">
-                {t('pos.onShift')}: {activeCashierShift.cashierName} •{' '}
+              <span className="text-xs font-semibold text-[#09090B] tabular-nums whitespace-nowrap">
+                {t('pos.onShift')}: {activeCashierShift.cashierName} ·{' '}
                 <strong dir="ltr" className="font-mono inline-block [unicode-bidi:isolate]">
                   {formatAmount(activeCashierShift.grossSales)}
-                </strong>{' '}
-                <span>{t('pos.sold')}</span>
+                </strong>
               </span>
             </div>
           ) : (
             <button
               type="button"
-              onClick={() => setIsShiftInitModalOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-[#E11D48] text-xs font-semibold cursor-pointer"
+              onClick={openStartShiftModalWithDefaults}
+              className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-[#E11D48] text-xs font-semibold cursor-pointer shrink-0"
             >
               <span className="w-2 h-2 rounded-full bg-[#E11D48]" />
               <span>{t('pos.notOnShiftStart')}</span>
             </button>
           )}
 
-          <span className="hidden xl:inline-flex items-center gap-1.5 font-mono text-[10px] text-zinc-500 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7]">
-            <span>VAULT:</span>
-            <strong dir="ltr" className="text-[#09090B] inline-block [unicode-bidi:isolate]">
-              {activeShiftSession?.assignedBankName || registeredBankAccounts[0]?.bankName || 'Primary Bank Account'} ·{' '}
-              {activeShiftSession?.assignedBankAccountNumber ||
-                registeredBankAccounts[0]?.accountNumber ||
-                '8093829104'}
-            </strong>
-          </span>
+          {/* Clickable Active Shift Settlement Pill (Inspect or Switch Bank Account / POS Machine) */}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="pos-settlement-pill-btn"
+              onClick={() => {
+                setIsSettlementPopoverOpen((v) => !v);
+                setIsHardwarePopoverOpen(false);
+              }}
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-xs font-medium text-[#09090B] transition cursor-pointer max-w-[320px]"
+              title="Inspect or switch shift Bank Account and POS Machine"
+            >
+              <Building2 className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+              <span dir="ltr" className="font-mono text-[11px] font-semibold truncate">
+                {settlementPillLabel}
+              </span>
+              <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 font-mono text-[10px] font-bold uppercase hover:text-[#09090B] transition cursor-pointer"
-          >
-            <Barcode className="w-3 h-3 text-[#10B981]" />
-            <span>{t('pos.scannerReady')}</span>
-          </button>
+            {isSettlementPopoverOpen && (
+              <div
+                data-testid="pos-settlement-popover"
+                className="absolute start-0 top-full mt-2 w-80 bg-white rounded-2xl border border-[#E4E4E7] shadow-xl p-4 space-y-3 z-50"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-[#09090B]">Active Shift Payment Setup</div>
+                  <button
+                    type="button"
+                    aria-label="Close settlement popover"
+                    onClick={() => setIsSettlementPopoverOpen(false)}
+                    className="p-1 text-zinc-400 hover:text-[#09090B] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
-          <button
-            type="button"
-            onClick={() => navigateTo('/app/dashboard/settings/hardware', 'hardware_hub')}
-            className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600 hover:text-[#09090B] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
-          >
-            <Printer className="w-3 h-3 text-[#2563EB]" />
-            <span dir="ltr">{printerConfig.paperWidth} THERMAL</span>
-          </button>
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                      Transfer Bank Account
+                    </label>
+                    <select
+                      aria-label="Switch shift transfer bank account"
+                      value={activeShiftBankAccount?.id || ''}
+                      onChange={(e) => {
+                        updateActiveShiftSettlement({ bankAccountId: e.target.value });
+                        setOverrideTransferBankAccountId('');
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-xs font-medium text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                    >
+                      {branchActiveBankAccounts.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.label} — {b.bankName} ({b.accountNumber})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-          {universalLastScan && (
-            <span className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10px] text-zinc-600">
-              LAST: <strong dir="ltr" className="text-[#09090B]">{universalLastScan.code}</strong>
-            </span>
-          )}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                      Physical POS Machine
+                    </label>
+                    <select
+                      aria-label="Switch shift physical POS machine"
+                      value={activeShiftPosTerminal?.id || ''}
+                      onChange={(e) => updateActiveShiftSettlement({ posTerminalId: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-xs font-medium text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                    >
+                      <option value="">None / Cash &amp; Transfer Only</option>
+                      {branchActivePosTerminals.map((term) => (
+                        <option key={term.id} value={term.id}>
+                          {term.label} (ID: {term.terminalId})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-[#E4E4E7] flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettlementPopoverOpen(false);
+                      navigateTo('/app/dashboard/settings/hardware', 'hardware_hub');
+                    }}
+                    className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                  >
+                    Manage Bank Accounts &amp; POS Machines →
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Held Carts Queue Button */}
-          <button
-            type="button"
-            onClick={() => setIsQueueDrawerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2563EB]/[0.08] hover:bg-[#2563EB]/15 border border-[#2563EB]/25 text-[#2563EB] font-mono text-[10px] font-bold uppercase transition cursor-pointer"
-          >
-            <Clock className="w-3 h-3" />
-            <span>
-              {t('pos.held')} (<span dir="ltr">{parkedOrders.length}</span>)
-            </span>
-          </button>
+        {/* Right: Compact Hardware ▾ Popover + Check Shift + End Shift */}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Compact Hardware Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="pos-hardware-popover-btn"
+              onClick={() => {
+                setIsHardwarePopoverOpen((v) => !v);
+                setIsSettlementPopoverOpen(false);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-xs font-semibold text-[#09090B] transition cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Hardware</span>
+              <ChevronDown className="w-3 h-3 text-zinc-400" />
+            </button>
 
-          {/* Local Offline Vault Button */}
-          <button
-            type="button"
-            onClick={() => setIsOutboxDrawerOpen(true)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-mono text-[10px] font-bold uppercase transition cursor-pointer ${
-              isOffline || vaultHealth.pendingOutboxCount > 0
-                ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/30 text-[#E11D48]'
-                : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
-            }`}
-          >
-            <Wifi className="w-3 h-3" />
-            <span>
-              {vaultHealth.pendingOutboxCount > 0
-                ? `OUTBOX (${vaultHealth.pendingOutboxCount})`
-                : isOffline
-                ? t('pos.localVault')
-                : t('pos.synced')}
-            </span>
-          </button>
+            {isHardwarePopoverOpen && (
+              <div
+                data-testid="pos-hardware-popover"
+                className="absolute end-0 top-full mt-2 w-64 bg-white rounded-2xl border border-[#E4E4E7] shadow-xl p-2 space-y-1 z-50"
+              >
+                <div className="px-3 py-2 rounded-xl bg-[#F7F7F5] flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-2 font-medium text-[#09090B]">
+                    <Barcode className="w-3.5 h-3.5 text-[#10B981]" />
+                    <span>Barcode Scanner</span>
+                  </span>
+                  <span className="text-[10px] font-mono font-bold text-[#10B981]">READY</span>
+                </div>
 
-          {/* Kick Cash Drawer */}
-          <button
-            type="button"
-            onClick={async () => {
-              const res = await kickCashDrawer();
-              setBarcodeFeedback(`✓ ${res.message}`);
-              setTimeout(() => setBarcodeFeedback(null), 3500);
-            }}
-            className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 font-mono text-[10px] font-bold uppercase transition cursor-pointer"
-            title="Send RJ11 Cash Drawer Kick Pulse"
-          >
-            <Zap className="w-3 h-3 text-[#2563EB]" />
-            <span>{t('pos.kickDrawer')}</span>
-          </button>
+                <div className="px-3 py-2 rounded-xl bg-[#F7F7F5] flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-2 font-medium text-[#09090B]">
+                    <Printer className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span dir="ltr">{printerConfig.paperWidth} Thermal Printer</span>
+                  </span>
+                  <span className="text-[10px] font-mono font-bold text-zinc-500">ONLINE</span>
+                </div>
 
-          {/* Simple Shift Controls: Check Shift & End Shift */}
+                {isTerminalReaderConnected && (
+                  <div
+                    data-testid="pos-tap-to-pay-ready-pill"
+                    className="px-3 py-2 rounded-xl bg-[#10B981]/10 flex items-center justify-between text-xs"
+                  >
+                    <span className="inline-flex items-center gap-2 font-semibold text-[#059669]">
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Tap-to-Pay Reader</span>
+                    </span>
+                    <span className="text-[10px] font-mono font-bold text-[#059669]">READY</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setIsHardwarePopoverOpen(false);
+                    const res = await kickCashDrawer();
+                    setBarcodeFeedback(`✓ ${res.message}`);
+                    setTimeout(() => setBarcodeFeedback(null), 3500);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl hover:bg-[#F7F7F5] text-left text-xs font-semibold text-[#09090B] flex items-center gap-2 transition cursor-pointer"
+                >
+                  <Zap className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>{t('pos.kickDrawer')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsHardwarePopoverOpen(false);
+                    navigateTo('/app/dashboard/settings/hardware', 'hardware_hub');
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border-t border-[#E4E4E7] hover:bg-[#F7F7F5] text-left text-xs font-semibold text-[#2563EB] flex items-center justify-between transition cursor-pointer"
+                >
+                  <span>Hardware &amp; Receipts Setup</span>
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Shift Controls: Check Shift & End Shift */}
           {activeCashierShift ? (
             <>
               <button
                 type="button"
                 data-testid="pos-check-shift-btn"
                 onClick={() => setIsXReportModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] text-xs font-semibold transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] text-xs font-semibold transition cursor-pointer whitespace-nowrap"
               >
                 <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>{t('pos.checkShift')}</span>
@@ -932,7 +1270,7 @@ export const CashierModule: React.FC = () => {
                   setClosedZReportResult(null);
                   setIsCloseShiftModalOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow whitespace-nowrap"
               >
                 <Coins className="w-3.5 h-3.5 text-[#10B981]" />
                 <span>{t('pos.endShift')}</span>
@@ -942,8 +1280,8 @@ export const CashierModule: React.FC = () => {
             <button
               type="button"
               data-testid="pos-start-shift-btn"
-              onClick={() => setIsShiftInitModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
+              onClick={openStartShiftModalWithDefaults}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow whitespace-nowrap"
             >
               <Lock className="w-3.5 h-3.5 text-[#10B981]" />
               <span>{t('pos.startShift')}</span>
@@ -1002,7 +1340,7 @@ export const CashierModule: React.FC = () => {
           }`}
         >
           {/* Sticky Barcode Scanner & Instant Search Pill + Category Pills */}
-          <div className="sticky top-[68px] z-20 bg-[#F7F7F5]/95 backdrop-blur-md pb-2 space-y-3">
+          <div className="sticky top-[104px] z-20 bg-[#F7F7F5]/95 backdrop-blur-md pt-1 pb-2 space-y-2.5">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               {/* Combined Instant Search Input */}
               <div className="relative flex-1">
@@ -1063,27 +1401,33 @@ export const CashierModule: React.FC = () => {
               </div>
             )}
 
-            {/* Horizontal Category Pills + Compact Vertical Filter */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-              {categories.map((cat) => {
-                const isActive = selectedCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition cursor-pointer ${
-                      isActive
-                        ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
-                        : 'bg-white text-zinc-600 border-[#E4E4E7] hover:text-[#09090B] hover:border-zinc-300'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-
-              <span className="h-4 w-px bg-[#E4E4E7] mx-1 shrink-0" />
+            {/* Clean Scrollable Deduplicated Category Strip with Right-Edge Fade */}
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="relative flex-1 min-w-0">
+                <div
+                  data-testid="pos-category-strip"
+                  className="flex items-center gap-1.5 overflow-x-auto pb-1 pe-8 scrollbar-none"
+                >
+                  {categories.map((cat) => {
+                    const isActive = selectedCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition cursor-pointer ${
+                          isActive
+                            ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
+                            : 'bg-white text-zinc-600 border-[#E4E4E7] hover:text-[#09090B] hover:border-zinc-300'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="pointer-events-none absolute inset-y-0 end-0 w-8 bg-gradient-to-l from-[#F7F7F5] to-transparent" />
+              </div>
 
               <select
                 aria-label="Filter by retail vertical"
@@ -1094,12 +1438,12 @@ export const CashierModule: React.FC = () => {
                   if (val !== 'all') setBusinessVertical(val);
                   setSelectedCategory('All');
                 }}
-                className="px-3 py-1.5 rounded-full bg-white border border-[#E4E4E7] text-[11px] font-mono font-semibold text-zinc-700 focus:outline-none cursor-pointer shrink-0"
+                className="px-3 py-1.5 rounded-full bg-white border border-[#E4E4E7] text-[11px] font-semibold text-zinc-700 focus:outline-none cursor-pointer shrink-0"
               >
-                <option value="all">ALL VERTICALS</option>
+                <option value="all">All Store Types</option>
                 {(Object.keys(BUSINESS_VERTICAL_CONFIGS) as BusinessVerticalType[]).map((vKey) => (
                   <option key={vKey} value={vKey}>
-                    {BUSINESS_VERTICAL_CONFIGS[vKey].label.toUpperCase()}
+                    {BUSINESS_VERTICAL_CONFIGS[vKey].label}
                   </option>
                 ))}
               </select>
@@ -1240,12 +1584,12 @@ export const CashierModule: React.FC = () => {
         <aside
           aria-label="POS Checkout Pane"
           data-testid="pos-checkout-pane"
-          className={`bg-white lg:border-s border-[#E4E4E7] flex flex-col lg:sticky lg:top-[56px] lg:h-[calc(100vh-56px)] lg:overflow-y-auto min-w-0 ${
+          className={`bg-white lg:border-s border-[#E4E4E7] flex flex-col lg:sticky lg:top-[104px] lg:h-[calc(100vh-104px)] lg:overflow-hidden min-h-0 min-w-0 ${
             mobilePosPane === 'catalog' ? 'hidden lg:flex' : 'flex'
           }`}
         >
           {/* Checkout Pane Header + 1-Click Retail vs. Wholesale Price Switcher */}
-          <div className="px-5 py-3 border-b border-[#E4E4E7] space-y-2 shrink-0">
+          <div className="px-4 py-2 border-b border-[#E4E4E7] space-y-1.5 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <h2 className="text-sm font-bold tracking-tight text-[#09090B]">
@@ -1325,35 +1669,42 @@ export const CashierModule: React.FC = () => {
             )}
           </div>
 
-          {/* Order Mode + Universal Customer Details for Receipt + Loyalty/FX */}
-          <div className="px-5 py-2.5 border-b border-[#E4E4E7] bg-[#F7F7F5]/60 space-y-2 shrink-0">
+          {/* Order Mode (QSR only) + Universal Customer Details for Receipt + Points / Voucher */}
+          <div className="px-4 py-2 border-b border-[#E4E4E7] bg-[#F7F7F5]/60 space-y-2 shrink-0">
             <div className="flex items-center justify-between gap-2">
-              {/* Order Type Segmented Control */}
-              <div className="inline-flex p-0.5 rounded-lg bg-white border border-[#E4E4E7]">
-                {(
-                  [
-                    { id: 'retail', label: 'Retail' },
-                    { id: 'dine_in', label: 'Dine-In' },
-                    { id: 'takeaway', label: 'Takeaway' },
-                  ] as const
-                ).map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => setActiveOrderType(mode.id)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
-                      activeOrderType === mode.id
-                        ? 'bg-[#09090B] text-white'
-                        : 'text-zinc-600 hover:text-[#09090B]'
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
+              {shouldShowQsrOrderTypes(businessVertical) ? (
+                <div
+                  data-testid="pos-qsr-order-type-switcher"
+                  className="inline-flex p-0.5 rounded-lg bg-white border border-[#E4E4E7]"
+                >
+                  {(
+                    [
+                      { id: 'retail', label: 'Retail' },
+                      { id: 'dine_in', label: 'Dine-In' },
+                      { id: 'takeaway', label: 'Takeaway' },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setActiveOrderType(mode.id)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                        activeOrderType === mode.id
+                          ? 'bg-[#09090B] text-white'
+                          : 'text-zinc-600 hover:text-[#09090B]'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span className="text-[11px] font-semibold text-zinc-500">Customer &amp; Extras</span>
+              )}
 
               <button
                 type="button"
+                data-testid="pos-points-voucher-btn"
                 onClick={() => setShowCrmAndFxExtras((v) => !v)}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
                   redeemLoyaltyPoints || giftCardCodeInput || selectedForeignTender !== 'LOCAL' || showCrmAndFxExtras
@@ -1361,7 +1712,7 @@ export const CashierModule: React.FC = () => {
                     : 'bg-white border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
                 }`}
               >
-                Loyalty / FX
+                Points / Voucher
               </button>
             </div>
 
@@ -1607,18 +1958,30 @@ export const CashierModule: React.FC = () => {
                         />
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={saveCustomerToCrm}
-                            onChange={(e) => setSaveCustomerToCrm(e.target.checked)}
-                            className="rounded border-zinc-300 cursor-pointer"
-                          />
-                          <span>Save to CRM</span>
-                        </label>
+                      <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={saveCustomerToCrm}
+                              onChange={(e) => setSaveCustomerToCrm(e.target.checked)}
+                              className="rounded border-zinc-300 cursor-pointer"
+                            />
+                            <span>Save to CRM</span>
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              data-testid="pos-customer-marketing-consent"
+                              checked={customerMarketingConsent}
+                              onChange={(e) => setCustomerMarketingConsent(e.target.checked)}
+                              className="rounded border-zinc-300 cursor-pointer"
+                            />
+                            <span>Marketing Permission (SMS / WhatsApp / Email)</span>
+                          </label>
+                        </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
                             onClick={() => setIsCustomerPanelOpen(false)}
@@ -1798,12 +2161,12 @@ export const CashierModule: React.FC = () => {
           {/* Itemized Cart List */}
           <div
             data-testid="pos-cart-items"
-            className="flex-1 min-h-[120px] overflow-y-auto px-5 py-3 divide-y divide-[#E4E4E7]"
+            className="flex-1 min-h-[72px] overflow-y-auto px-4 py-2 divide-y divide-[#E4E4E7]"
           >
             {cart.length === 0 ? (
-              <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center space-y-2">
-                <div className="w-11 h-11 rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-400 flex items-center justify-center">
-                  <ShoppingCart className="w-5 h-5" />
+              <div className="h-full min-h-[84px] flex flex-col items-center justify-center text-center space-y-1 py-2">
+                <div className="w-9 h-9 rounded-2xl bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-400 flex items-center justify-center">
+                  <ShoppingCart className="w-4 h-4" />
                 </div>
                 <p className="text-xs font-bold text-[#09090B]">Register cart is empty</p>
                 <p className="text-[11px] text-zinc-500 max-w-[220px]">
@@ -1944,8 +2307,43 @@ export const CashierModule: React.FC = () => {
             )}
           </div>
 
-          {/* Bottom Totals, Segmented Payment Switcher & Obsidian Complete Sale CTA */}
-          <div className="p-5 border-t border-[#E4E4E7] bg-white space-y-3 shrink-0">
+          {/* Bottom Totals, Store Credit Banner, Segmented Payment Switcher & Obsidian Complete Sale CTA */}
+          <div className="px-4 py-3 border-t border-[#E4E4E7] bg-white space-y-2 shrink-0">
+            {/* Instant Store Credit Banner (Cobalt) */}
+            {selectedPosCustomer && availableStoreCredit > 0 && (
+              <div
+                data-testid="pos-store-credit-banner"
+                className="px-3 py-2 rounded-xl bg-[#2563EB]/[0.08] border border-[#2563EB]/30 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-[#2563EB]">
+                    Store Credit:{' '}
+                    <span dir="ltr" className="font-mono">
+                      {formatAmount(availableStoreCredit)}
+                    </span>
+                  </div>
+                  {applyStoreCredit && storeCreditDeductionPreview > 0 && (
+                    <div className="text-[10px] font-mono text-[#2563EB]">
+                      Deducting -{formatAmount(storeCreditDeductionPreview)} at checkout
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="pos-apply-store-credit-btn"
+                  disabled={cart.length === 0}
+                  onClick={() => setApplyStoreCredit((v) => !v)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer shrink-0 ${
+                    applyStoreCredit
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-white border border-[#2563EB]/40 text-[#2563EB] hover:bg-[#2563EB]/10'
+                  }`}
+                >
+                  {applyStoreCredit ? 'Applied ✓' : 'Apply Store Credit'}
+                </button>
+              </div>
+            )}
+
             {/* Crisp JetBrains Mono Totals */}
             <div className="space-y-1.5 font-mono text-[11px]">
               <div className="flex items-center justify-between text-zinc-500">
@@ -1978,18 +2376,45 @@ export const CashierModule: React.FC = () => {
                 </span>
               </div>
 
-              <div className="flex items-center justify-between text-zinc-500">
-                <button
-                  type="button"
-                  disabled={cart.length === 0}
-                  onClick={handleCustomDiscountRequest}
-                  className="text-[#2563EB] hover:underline disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
-                >
-                  <ShieldCheck className="w-3 h-3" />
-                  <span>{t('pos.discountPin')}</span>
-                </button>
-                <span className="text-[10px] text-zinc-400">{t('pos.supervisor')}</span>
+              {/* Manual Cart Discount Selector (>10% triggers 4-Digit Manager Override PIN for Cashiers) */}
+              <div className="flex items-center justify-between gap-2 text-zinc-500">
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-600">
+                  <ShieldCheck className="w-3 h-3 text-[#2563EB]" />
+                  <span>Discount:</span>
+                </span>
+                <div className="flex items-center gap-1">
+                  {[5, 10, 15].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      disabled={cart.length === 0}
+                      data-testid={`pos-discount-${pct}-btn`}
+                      onClick={() => handleApplyManualDiscountPercent(pct)}
+                      className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border transition cursor-pointer disabled:opacity-40 ${
+                        manualDiscountPercent === pct
+                          ? 'bg-[#09090B] text-white border-[#09090B]'
+                          : 'bg-[#F7F7F5] text-zinc-600 border-[#E4E4E7] hover:text-[#09090B]'
+                      }`}
+                    >
+                      {pct}%{pct > 10 ? ' PIN' : ''}
+                    </button>
+                  ))}
+                  {manualDiscountAmount > 0 && (
+                    <span className="font-mono text-[11px] font-bold text-[#10B981] ml-1">
+                      -{formatAmount(manualDiscountAmount)}
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {storeCreditDeductionPreview > 0 && (
+                <div className="flex items-center justify-between text-[#2563EB] font-semibold">
+                  <span>STORE CREDIT</span>
+                  <span dir="ltr" className="tabular-nums">
+                    -{formatAmount(storeCreditDeductionPreview)}
+                  </span>
+                </div>
+              )}
 
               <div className="pt-2 border-t border-[#E4E4E7] flex items-baseline justify-between">
                 <span className="text-xs font-bold uppercase text-[#09090B]">
@@ -2000,12 +2425,13 @@ export const CashierModule: React.FC = () => {
                   data-testid="pos-cart-total"
                   className="text-2xl font-extrabold text-[#09090B] tabular-nums tracking-tight inline-block [unicode-bidi:isolate]"
                 >
-                  {formatAmount(cartTotal)}
+                  {formatAmount(effectiveTotalDue)}
                 </span>
               </div>
             </div>
 
-            {/* Pharmacy Mode: Collapsible Attendant Prescription (Rx) Entry */}
+            {/* Pharmacy Mode ONLY: Collapsible Attendant Prescription (Rx) Entry */}
+            {shouldShowPharmacyRx(businessVertical) && (
             <div className="rounded-xl border border-[#E4E4E7] bg-[#F7F7F5]/70 overflow-hidden">
               <div className="px-3 py-2 flex items-center justify-between gap-2">
                 {activePrescription ? (
@@ -2238,6 +2664,7 @@ export const CashierModule: React.FC = () => {
                 </form>
               )}
             </div>
+            )}
 
             {/* Segmented Payment Switcher: Cash | Transfer | Card / POS | Split Pay | Part-Payment / Credit */}
             <div
@@ -2249,7 +2676,11 @@ export const CashierModule: React.FC = () => {
                 [
                   { id: 'cash', label: 'Cash', span: 'col-span-2' },
                   { id: 'bank_transfer', label: 'Transfer', span: 'col-span-2' },
-                  { id: 'moniepoint_pos', label: 'Card / POS', span: 'col-span-2' },
+                  {
+                    id: 'moniepoint_pos',
+                    label: isTerminalReaderConnected ? 'Tap / Card' : 'Card / POS',
+                    span: 'col-span-2',
+                  },
                   { id: 'split', label: 'Split Pay', span: 'col-span-3' },
                   { id: 'part_payment_credit', label: 'Part-Pay / Credit', span: 'col-span-3' },
                 ] as const
@@ -2407,14 +2838,14 @@ export const CashierModule: React.FC = () => {
                         type="button"
                         data-testid="pos-credit-limit-override-btn"
                         onClick={() =>
-                          requestSupervisorAuthorization({
-                            title: 'Owner / Manager Approval: Credit Limit Override',
-                            actionDescription: `${creditLimitEval.warningMessage} Total exposure: ${formatAmount(
+                          setManagerPinPrompt({
+                            open: true,
+                            actionType: 'credit_limit_override',
+                            actionTitle: 'Manager Approval: Credit Limit Override',
+                            actionDetails: `${creditLimitEval.warningMessage} Total exposure: ${formatAmount(
                               creditLimitEval.projectedTotalOwed
                             )}.`,
-                            actionType: 'custom_discount',
-                            amount: creditLimitEval.newBalanceFromSale,
-                            onAuthorized: () => {
+                            onApproved: () => {
                               setCreditManagerApproved(true);
                               setPartPaymentError(null);
                             },
@@ -2422,7 +2853,7 @@ export const CashierModule: React.FC = () => {
                         }
                         className="px-2.5 py-1 rounded-lg bg-[#E11D48] text-white text-[10.5px] font-bold cursor-pointer"
                       >
-                        Request Owner / Manager Approval
+                        Enter 4-Digit Manager PIN
                       </button>
                     )}
                     {(creditLimitEval.canProceedWithoutOverride || creditManagerApproved) && (
@@ -2441,8 +2872,94 @@ export const CashierModule: React.FC = () => {
               </div>
             )}
 
+            {/* Checkout Payment Confirmation Strip (Transfer Bank Account or Physical POS Terminal) */}
+            {segmentedPayment === 'bank_transfer' && (
+              <div
+                data-testid="pos-transfer-confirmation-strip"
+                className="px-3 py-2 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="min-w-0 truncate text-[#09090B]">
+                    <span className="font-semibold text-zinc-500">Pay To: </span>
+                    {effectiveTransferBankAccount ? (
+                      <span dir="ltr" className="font-mono font-semibold text-[#09090B]">
+                        {effectiveTransferBankAccount.bankName} · {effectiveTransferBankAccount.accountNumber}{' '}
+                        <span className="font-sans font-normal text-zinc-600">
+                          ({effectiveTransferBankAccount.accountName})
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-zinc-500">No bank account configured</span>
+                    )}
+                  </div>
+                  {branchActiveBankAccounts.length > 1 && (
+                    <button
+                      type="button"
+                      data-testid="pos-change-transfer-bank-btn"
+                      onClick={() => setShowTransferBankPicker((v) => !v)}
+                      className="text-[11px] font-semibold text-[#2563EB] hover:underline shrink-0 cursor-pointer"
+                    >
+                      {showTransferBankPicker ? 'Done' : 'Change'}
+                    </button>
+                  )}
+                </div>
+
+                {showTransferBankPicker && branchActiveBankAccounts.length > 1 && (
+                  <select
+                    aria-label="Choose transfer bank account for this sale"
+                    value={effectiveTransferBankAccount?.id || ''}
+                    onChange={(e) => {
+                      setOverrideTransferBankAccountId(e.target.value);
+                      setShowTransferBankPicker(false);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-[11px] font-medium text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                  >
+                    {branchActiveBankAccounts.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.label} — {b.bankName} ({b.accountNumber})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <input
+                  type="text"
+                  data-testid="pos-transfer-ref-input"
+                  value={transferRefNote}
+                  onChange={(e) => setTransferRefNote(e.target.value)}
+                  placeholder="Optional Sender / Ref Note (e.g. Chidi GTBank)"
+                  className="w-full px-2.5 py-1 rounded-lg border border-[#E4E4E7] bg-white text-[11px] text-[#09090B] placeholder:text-zinc-400 focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+            )}
+
+            {segmentedPayment === 'moniepoint_pos' && (
+              <div
+                data-testid="pos-card-terminal-confirmation-strip"
+                className="px-3 py-2 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex items-center justify-between gap-2 text-[11px]"
+              >
+                <div className="min-w-0 truncate text-[#09090B]">
+                  <span className="font-semibold text-zinc-500">Terminal: </span>
+                  {activeShiftPosTerminal ? (
+                    <span dir="ltr" className="font-mono font-semibold text-[#09090B]">
+                      {activeShiftPosTerminal.label} (ID: {activeShiftPosTerminal.terminalId})
+                    </span>
+                  ) : (
+                    <span className="text-zinc-500">No physical POS machine assigned</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsSettlementPopoverOpen(true)}
+                  className="text-[11px] font-semibold text-[#2563EB] hover:underline shrink-0 cursor-pointer"
+                >
+                  Change
+                </button>
+              </div>
+            )}
+
             {/* Primary Obsidian Complete Sale CTA + Secondary Save as Quote (Proforma) CTA */}
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <button
                 type="button"
                 data-testid="pos-complete-sale-btn"
@@ -2453,13 +2970,15 @@ export const CashierModule: React.FC = () => {
                     !creditLimitEval.canProceedWithoutOverride &&
                     !creditManagerApproved)
                 }
-                onClick={handleCompletePosSale}
-                className="w-full py-3.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer tactile-btn-shadow"
+                onClick={() => handleCompletePosSale()}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer tactile-btn-shadow"
               >
                 <CheckCircle className="w-4 h-4 text-[#10B981]" />
                 <span>
                   {segmentedPayment === 'part_payment_credit'
                     ? `${t('pos.completeCreditSale')} ${isRtl ? '←' : '→'}`
+                    : segmentedPayment === 'moniepoint_pos' && isTerminalReaderConnected && effectiveTotalDue > 0
+                    ? `Charge Card / Tap-to-Pay ${isRtl ? '←' : '→'}`
                     : `${t('pos.completeSale')} ${isRtl ? '←' : '→'}`}
                 </span>
               </button>
@@ -2469,7 +2988,7 @@ export const CashierModule: React.FC = () => {
                 data-testid="pos-save-as-quote-btn"
                 disabled={cart.length === 0}
                 onClick={handleOpenSaveQuoteModal}
-                className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-[#F7F7F5] disabled:opacity-40 border border-[#E4E4E7] text-[#09090B] text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+                className="w-full py-1.5 px-4 rounded-xl bg-white hover:bg-[#F7F7F5] disabled:opacity-40 border border-[#E4E4E7] text-[#09090B] text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>{t('pos.saveAsQuote')}</span>
@@ -3045,6 +3564,57 @@ export const CashierModule: React.FC = () => {
               </div>
             </div>
 
+            <div className="space-y-3 pt-2 border-t border-[#E4E4E7]">
+              <div>
+                <label
+                  htmlFor="start-shift-bank-select"
+                  className="block text-xs font-semibold text-zinc-700 mb-1"
+                >
+                  Transfer Bank Account for This Shift
+                </label>
+                <select
+                  id="start-shift-bank-select"
+                  data-testid="start-shift-bank-select"
+                  value={startShiftBankAccountId || resolvedDefaultSettlement.bankAccount?.id || ''}
+                  onChange={(e) => setStartShiftBankAccountId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-white text-xs font-medium text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                >
+                  {branchActiveBankAccounts.length === 0 ? (
+                    <option value="">Default Store Bank Account</option>
+                  ) : (
+                    branchActiveBankAccounts.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.label} — {b.bankName} ({b.accountNumber})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="start-shift-pos-select"
+                  className="block text-xs font-semibold text-zinc-700 mb-1"
+                >
+                  Physical POS Machine for This Shift
+                </label>
+                <select
+                  id="start-shift-pos-select"
+                  data-testid="start-shift-pos-select"
+                  value={startShiftPosTerminalId}
+                  onChange={(e) => setStartShiftPosTerminalId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] bg-white text-xs font-medium text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                >
+                  <option value="">None / Cash &amp; Transfer Only</option>
+                  {branchActivePosTerminals.map((term) => (
+                    <option key={term.id} value={term.id}>
+                      {term.label} ({term.provider} · ID: {term.terminalId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E4E4E7]">
               <button
                 type="button"
@@ -3055,13 +3625,21 @@ export const CashierModule: React.FC = () => {
               </button>
               <button
                 type="button"
+                data-testid="confirm-start-shift-btn"
                 onClick={() => {
                   const floatAmount = Math.max(0, Number(shiftFloatInput) || 0);
-                  openCashierShift(floatAmount, 'Checkout Counter #01');
+                  const chosenBankId =
+                    startShiftBankAccountId || resolvedDefaultSettlement.bankAccount?.id;
+                  const chosenPosId = startShiftPosTerminalId || undefined;
+                  openCashierShift(floatAmount, 'Checkout Counter #01', {
+                    bankAccountId: chosenBankId,
+                    posTerminalId: chosenPosId,
+                  });
                   startCashierShift({
                     startingFloat: floatAmount,
                     counterName: 'Checkout Counter #01',
                     cashierName: currentUser?.name || 'Blessing Okon',
+                    assignedBankAccountId: chosenBankId,
                   });
                   setIsShiftInitModalOpen(false);
                 }}
@@ -3563,6 +4141,62 @@ export const CashierModule: React.FC = () => {
         giftCardCode={giftCardCodeInput}
       />
       <ParkedOrdersDrawer />
+
+      {/* Age-Restricted Item Verification Pop-Up */}
+      <AgeVerificationModal
+        open={isAgeModalOpen}
+        minAgeRequired={cartAgeRestriction.minAgeRequired}
+        restrictedProducts={cartAgeRestriction.restrictedProducts}
+        onConfirmAge={() => {
+          const audit: AgeVerificationAudit = {
+            minAge: cartAgeRestriction.minAgeRequired,
+            verifiedBy: activeShiftSession?.cashierName || currentUser?.name || 'Cashier',
+            verifiedAt: new Date().toISOString(),
+          };
+          setAgeVerifiedAudit(audit);
+          setIsAgeModalOpen(false);
+          handleCompletePosSale(audit);
+        }}
+        onRemoveRestrictedItems={() => {
+          cartAgeRestriction.restrictedProducts.forEach((p) => removeFromCart(p.id));
+          setIsAgeModalOpen(false);
+        }}
+        onCancel={() => setIsAgeModalOpen(false)}
+      />
+
+      {/* Stripe Terminal / Tap-to-Pay Checkout Modal */}
+      <StripeTerminalCheckoutModal
+        open={isStripeModalOpen}
+        amount={effectiveTotalDue}
+        currencyCode={activeCurrencyCode}
+        config={activeBranchTerminalConfig}
+        description={`${activeBusiness?.name || 'MbiteOS'} POS Sale (${cart.length} item${cart.length === 1 ? '' : 's'})`}
+        onApproved={(cardMeta) => {
+          setIsStripeModalOpen(false);
+          finalizePosCheckoutNow({
+            cardPaymentMeta: cardMeta,
+            overrideMethod: 'stripe_card',
+            ageVerifiedOverride: ageVerifiedAudit,
+          });
+        }}
+        onCancel={() => setIsStripeModalOpen(false)}
+      />
+
+      {/* 4-Digit Manager Override PIN Modal */}
+      {managerPinPrompt && (
+        <ManagerOverrideModal
+          open={managerPinPrompt.open}
+          actionType={managerPinPrompt.actionType}
+          actionTitle={managerPinPrompt.actionTitle}
+          actionDetails={managerPinPrompt.actionDetails}
+          onApproved={() => {
+            const cb = managerPinPrompt.onApproved;
+            setManagerPinPrompt(null);
+            cb();
+          }}
+          onCancel={() => setManagerPinPrompt(null)}
+        />
+      )}
     </div>
   );
 };

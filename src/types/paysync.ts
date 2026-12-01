@@ -202,6 +202,70 @@ export interface BusinessEntity {
   // Per-business Localization & Receipt Language settings
   uiLanguage?: UiLanguageCode;
   receiptLanguage?: ReceiptLanguageCode;
+  // Onboarding branding, tax toggle & post-onboarding checklist state
+  logoDataUrl?: string;
+  taxEnabled?: boolean;
+  hasSampleData?: boolean;
+  sampleDataBannerDismissed?: boolean;
+  onboardingChecklistDismissed?: boolean;
+  onboardingCompletedAt?: string;
+  // Receipt Branding & Preferences
+  receiptFooterNote?: string;
+  promptCustomerDetailsOnPos?: boolean;
+  showLogoOnReceipt?: boolean;
+  // Per-business Loyalty Points Configuration
+  loyaltyConfig?: BusinessLoyaltyConfig;
+}
+
+export interface BusinessLoyaltyConfig {
+  enabled: boolean;
+  spendUnitForOnePoint: number; // e.g. 100
+  pointRedemptionValue: number; // e.g. 1
+  minPointsToRedeem: number; // e.g. 50
+  maxCartRedemptionPercent: number; // default 50
+}
+
+export interface BankAccount {
+  id: string;
+  businessId: string;
+  branchId: string;
+  label: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  currencyCode: string;
+  isDefaultForTransfers: boolean;
+  active: boolean;
+}
+
+export type POSTerminalProvider =
+  | 'Moniepoint'
+  | 'OPay'
+  | 'PalmPay'
+  | 'Traditional Bank POS'
+  | 'Stripe Terminal'
+  | 'Other';
+
+export interface POSTerminal {
+  id: string;
+  businessId: string;
+  branchId: string;
+  label: string;
+  provider: POSTerminalProvider;
+  terminalId: string;
+  settlementBankAccountId: string;
+  defaultCashierId?: string;
+  active: boolean;
+}
+
+export interface POSReceiptReconciliationMeta {
+  bankAccountId?: string;
+  bankName?: string;
+  accountNumber?: string;
+  posTerminalId?: string;
+  posTerminalLabel?: string;
+  posTerminalCode?: string;
+  transferRef?: string;
 }
 
 export interface RegisteredBankAccount {
@@ -218,6 +282,7 @@ export interface RegisteredBankAccount {
 
 export interface CustomerProfile {
   id: string;
+  businessId?: string;
   orgId?: string;
   fullName: string;
   name?: string;
@@ -233,6 +298,11 @@ export interface CustomerProfile {
   tier?: 'Bronze' | 'Silver' | 'Gold' | 'VIP';
   priceTier?: 'retail' | 'wholesale';
   creditLimit?: number;
+  storeCreditBalance?: number;
+  marketingConsent?: boolean;
+  consentUpdatedAt?: string;
+  isAnonymized?: boolean;
+  anonymizedAt?: string;
   totalSpend: number;
   createdAt?: string | number;
 }
@@ -247,30 +317,87 @@ export interface ReceiptCustomerDetails {
   receiptNote?: string;
 }
 
-export type LoyaltyCampaignType = 'points_multiplier' | 'discount_tier' | 'gift_card';
-export type LoyaltyCampaignStatus = 'active' | 'paused' | 'exhausted';
+export type LoyaltyCampaignType =
+  | 'points_multiplier'
+  | 'discount_tier'
+  | 'gift_card'
+  | 'percentage'
+  | 'fixed_amount'
+  | 'bogo_buy_x_get_y'
+  | 'min_spend_discount';
+
+export type CampaignPromoType =
+  | 'percentage'
+  | 'fixed_amount'
+  | 'bogo_buy_x_get_y'
+  | 'min_spend_discount';
+
+export type LoyaltyCampaignStatus = 'active' | 'scheduled' | 'paused' | 'exhausted';
 
 export interface LoyaltyCampaign {
   id: string;
+  businessId?: string;
   orgId: string;
   campaignName: string;
+  name?: string;
+  code?: string;
+  autoApply?: boolean;
   campaignType: LoyaltyCampaignType;
+  type?: CampaignPromoType;
+  discountValue?: number;
+  buyQty?: number;
+  getFreeQty?: number;
+  minSpendAmount?: number;
+  targetScope?: 'entire_cart' | 'category' | 'specific_skus';
+  targetIds?: string[];
+  eligibleTier?: 'all' | 'vip' | 'wholesale';
   budgetAllocated: number;
+  budgetLimit?: number;
   budgetSpent: number;
+  budgetUtilized?: number;
+  maxRedemptions?: number;
+  redemptionCount?: number;
+  allowStacking?: boolean;
+  startsAt?: string | number;
+  endsAt?: string | number;
   rewardValue: number;
   status: LoyaltyCampaignStatus;
   createdAt?: string | number;
 }
 
+export type GiftCardStatus = 'active' | 'redeemed' | 'frozen' | 'expired';
+
+export interface GiftCardTransaction {
+  id: string;
+  type: 'issued' | 'top_up' | 'redeemed' | 'refund_restored' | 'frozen';
+  amount: number;
+  balanceAfter: number;
+  receiptId?: string;
+  cashierName: string;
+  timestamp: string;
+  note?: string;
+}
+
 export interface GiftCard {
   id: string;
+  businessId?: string;
   orgId: string;
   code: string;
+  type?: 'gift_card' | 'promo_voucher';
   initialValue: number;
+  initialBalance?: number;
   currentBalance: number;
+  availableBalance?: number;
+  currencyCode?: string;
+  recipientName?: string;
+  recipientPhone?: string;
+  status?: GiftCardStatus;
   isRedeemed: boolean;
+  soldViaReceiptId?: string;
+  issuedAt?: string;
   expiresAt?: string | number;
   createdAt?: string | number;
+  transactions?: GiftCardTransaction[];
 }
 
 export type AIInsightSeverity = 'info' | 'warning' | 'action_required';
@@ -416,17 +543,21 @@ export interface StaffRoleDefinition {
 
 export interface StaffMember {
   id: string;
+  businessId?: string;
   name: string;
   role: StaffRole;
   branchId: string;
   phone: string;
   email: string;
   pin: string; // 4-digit PIN for supervisor overrides or checkout
+  overridePin?: string; // 4-digit Manager Override PIN (Store Owner / Manager)
   status: 'active' | 'suspended';
   lastActive: string;
   shiftSchedule?: string;
   salesCountToday?: number;
   activeShiftId?: string | null;
+  defaultBankAccountId?: string;
+  defaultPosTerminalId?: string;
 }
 
 export interface StockTransfer {
@@ -506,6 +637,13 @@ export interface CashierShift {
   zReportNumber?: number;
   closedBy?: string;
   closingNotes?: string;
+  // Bound Bank Account & Physical POS Machine for this shift
+  assignedBankAccountId?: string;
+  assignedBankLabel?: string;
+  assignedBankAccountNumber?: string;
+  assignedPosTerminalId?: string;
+  assignedPosTerminalLabel?: string;
+  assignedPosTerminalCode?: string;
 }
 
 export interface ShiftReport {
@@ -625,6 +763,11 @@ export interface Product {
   variantMeta?: string;
   imageUrl?: string;
   image_url?: string;
+  // Global Commercial: Damaged Stock Quarantine & Age-Restricted ID Check
+  damagedStockQty?: number;
+  ageRestricted?: boolean;
+  minAgeRequired?: number;
+  isSampleData?: boolean;
 }
 
 export interface CartItem {
@@ -641,6 +784,16 @@ export interface CartItem {
     imei?: string;
     serialNumber?: string;
   }[];
+  // Non-inventory Gift Card Sale / Top-Up line item metadata
+  isGiftCardSale?: boolean;
+  giftCardSaleMeta?: {
+    mode: 'new' | 'top_up';
+    code: string;
+    type?: 'gift_card' | 'promo_voucher';
+    recipientName?: string;
+    recipientPhone?: string;
+    expiresAt?: string;
+  };
 }
 
 export interface QuoteLineItem {
@@ -664,6 +817,7 @@ export interface QuoteLineItem {
 
 export interface QuoteDocument {
   id: string;
+  businessId?: string;
   quoteNo: string; // e.g. 'QT-2026-041'
   customerDetails: ReceiptCustomerDetails;
   items: QuoteLineItem[];
@@ -706,6 +860,7 @@ export type PaymentMethod =
   | 'stripe_card'
   | 'wire_ach'
   | 'cash'
+  | 'gift_card'
   | 'part_payment_credit';
 
 export interface SplitLeg {
@@ -721,6 +876,8 @@ export interface SplitLeg {
 
 export interface Order {
   id: string;
+  businessId?: string;
+  branchId?: string;
   receiptNumber: string;
   items: CartItem[];
   subtotal: number;
@@ -800,6 +957,26 @@ export interface Order {
   convertedFromQuoteId?: string;
   convertedFromQuoteNo?: string;
   debtRecordId?: string;
+  // Global Commercial & Stripe Terminal fields
+  storeCreditApplied?: number;
+  reconciliationMeta?: POSReceiptReconciliationMeta;
+  cardPaymentMeta?: CardPaymentMeta;
+  ageVerified?: AgeVerificationAudit;
+  // Campaigns, Promo Codes & Gift Card Lifecycle fields
+  promoCampaignId?: string;
+  promoCampaignName?: string;
+  promoCodeUsed?: string;
+  promoDiscountAmount?: number;
+  manualDiscountAmount?: number;
+  giftCardRemainingBalanceAfter?: number;
+  giftCardLiabilitySold?: number;
+  soldGiftCardCodes?: Array<{
+    code: string;
+    amount: number;
+    mode: 'new' | 'top_up';
+    recipientName?: string;
+    recipientPhone?: string;
+  }>;
 }
 
 export type POSReceipt = Order;
@@ -855,6 +1032,7 @@ export interface Supplier {
   totalSupplied?: number;
   leadTimeDays?: number;
   notes?: string;
+  isSampleData?: boolean;
 }
 
 export interface PurchaseOrderGRN {
@@ -878,6 +1056,14 @@ export interface PurchaseOrderGRN {
   taxMode?: 'inclusive' | 'exclusive';
   receivedBy?: string;
   notes?: string;
+  poId?: string;
+  poNumber?: string;
+  landedCosts?: {
+    freight: number;
+    customsDuty: number;
+    clearingOther: number;
+    allocationMethod: 'by_value' | 'by_qty';
+  };
   items: {
     productId: string;
     sku?: string;
@@ -891,6 +1077,7 @@ export interface PurchaseOrderGRN {
     packsReceived?: number;
     unitsPerBulk?: number;
     costPerUnit: number;
+    trueLandedUnitCost?: number;
     totalCost?: number;
     batchNumber?: string;
     expiryDate?: string;
@@ -1327,6 +1514,125 @@ export interface DailyExpiringSoonReport {
   summary: DailyExpiringSoonReportSummary;
   items: ExpiringSoonReportRow[];
 }
+
+// ============================================================================
+// GLOBAL COMMERCIAL & STRIPE TERMINAL PACK TYPES
+// ============================================================================
+
+export type StripeTerminalDeviceType =
+  | 'tap_to_pay_phone'
+  | 'stripe_s700'
+  | 'bbpos_wisepos_e'
+  | 'stripe_m2';
+
+export interface StripeTerminalPairedReader {
+  id: string;
+  label: string;
+  deviceType: StripeTerminalDeviceType;
+  status: 'connected' | 'disconnected';
+  batteryLevel?: number;
+}
+
+export interface StripeTerminalBranchConfig {
+  enabled: boolean;
+  mode: 'sandbox_simulator' | 'live_backend';
+  backendEndpointUrl?: string;
+  stripeLocationId?: string;
+  pairedReader?: StripeTerminalPairedReader;
+}
+
+export interface CardPaymentMeta {
+  provider: 'stripe_terminal';
+  paymentIntentId: string;
+  cardBrand: string;
+  last4: string;
+  entryMethod: 'contactless_tap' | 'chip' | 'apple_pay' | 'google_pay';
+  readerLabel: string;
+  authCode: string;
+}
+
+export interface AgeVerificationAudit {
+  minAge: number;
+  verifiedBy: string;
+  verifiedAt: string;
+}
+
+export interface ReturnLineItem {
+  productId?: string;
+  sku: string;
+  productName: string;
+  qtyReturned: number;
+  unitPrice: number;
+  lineRefundTotal: number;
+  condition: 'sellable' | 'damaged_quarantine';
+  serialNumbers?: string[];
+}
+
+export interface ReturnRecord {
+  id: string;
+  businessId: string;
+  returnNo: string; // e.g. RET-2026-019
+  originalReceiptId: string;
+  originalReceiptNumber?: string;
+  branchId: string;
+  customerId?: string;
+  customerName?: string;
+  items: ReturnLineItem[];
+  refundTotal: number;
+  refundMethod: 'original_payment' | 'cash' | 'store_credit';
+  stripeRefundId?: string;
+  reason: string;
+  processedBy: string;
+  approvedByManager?: string;
+  createdAt: string;
+  currencyCode: string;
+}
+
+export type ManagerOverrideActionType =
+  | 'discount_override'
+  | 'credit_limit_override'
+  | 'return_refund'
+  | 'void_sale';
+
+export interface ManagerOverrideLog {
+  id: string;
+  businessId: string;
+  branchId: string;
+  actionType: ManagerOverrideActionType;
+  requestedBy: string;
+  approvedBy: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface PurchaseOrderLineItem {
+  productId: string;
+  sku: string;
+  productName: string;
+  unitMode: 'base' | 'bulk';
+  unitLabel?: string;
+  unitsPerBulk?: number;
+  orderedQty: number;
+  receivedQty: number;
+  unitCostSupplier: number;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  poNumber: string; // e.g. PO-2026-012
+  businessId: string;
+  branchId: string;
+  supplierId: string;
+  supplierName: string;
+  supplierCurrency: string;
+  exchangeRateToLocal: number;
+  expectedDate: string;
+  status: 'draft' | 'sent' | 'partial' | 'received' | 'cancelled';
+  items: PurchaseOrderLineItem[];
+  notes?: string;
+  createdAt: string;
+}
+
 
 
 

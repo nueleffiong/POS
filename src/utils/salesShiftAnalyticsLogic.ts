@@ -1965,9 +1965,16 @@ export function exportShiftZReportPdf(params: {
     40,
     80
   );
+  const bankLine = shift.assignedBankLabel
+    ? `${shift.assignedBankLabel}${shift.assignedBankAccountNumber ? ` (${shift.assignedBankAccountNumber})` : ''}`
+    : 'Default Store Bank Account';
+  const posLine = shift.assignedPosTerminalLabel
+    ? `${shift.assignedPosTerminalLabel}${shift.assignedPosTerminalCode ? ` [ID: ${shift.assignedPosTerminalCode}]` : ''}`
+    : 'Cash & Transfer Only';
+  doc.text(`BANK ACCOUNT: ${bankLine}   |   POS MACHINE: ${posLine}`, 40, 94);
 
   autoTable(doc, {
-    startY: 96,
+    startY: 108,
     head: [['Financial Metric', 'Amount']],
     body: [
       ['Opening Cash Float', fmt(shift.openingFloat)],

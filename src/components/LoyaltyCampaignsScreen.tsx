@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
+  Download,
   Gift,
   MessageCircle,
   Pause,
@@ -12,6 +13,7 @@ import {
   Play,
   Plus,
   Search,
+  Shield,
   Trash2,
   UserPlus,
   Users,
@@ -43,6 +45,11 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
     customers,
     registerOrLookupCustomer,
     updateCustomerTradeProfile,
+    updateCustomerMarketingConsent,
+    anonymizeCustomer,
+    currentUser,
+    orders,
+    activeBusiness,
     currentTenant,
     formatAmount,
     activeCurrencyCode,
@@ -82,6 +89,8 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
   const [custPriceTier, setCustPriceTier] = useState<'retail' | 'wholesale'>('retail');
   const [custCreditLimit, setCustCreditLimit] = useState<string>('');
   const [custCompanyOrTin, setCustCompanyOrTin] = useState<string>('');
+  const [custMarketingConsent, setCustMarketingConsent] = useState<boolean>(false);
+  const [confirmAnonymizeCustomerId, setConfirmAnonymizeCustomerId] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -116,7 +125,79 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
   const avgCustomerSpend = customers.length > 0 ? Math.round(totalCustomerSpend / customers.length) : 0;
 
   const inspectedCustomer = customers.find((c) => c.id === inspectedCustomerId) || null;
-  const storeName = currentTenant?.businessName || 'MbiteOS Store';
+  const storeName = currentTenant?.businessName || activeBusiness?.name || 'MbiteOS Store';
+  const optedInCustomersCount = useMemo(
+    () => customers.filter((c) => Boolean(c.marketingConsent) && !c.isAnonymized).length,
+    [customers]
+  );
+  const isStoreOwner =
+    currentUser?.role === 'owner' || currentUser?.role === 'paysyncos_internal_admin';
+
+  const handleExportCustomerJson = (customer: typeof customers[number]) => {
+    const customerOrders = orders.filter(
+      (o) =>
+        o.customerId === customer.id ||
+        (customer.phoneNumber &&
+          !customer.isAnonymized &&
+          (o.customerPhone === customer.phoneNumber ||
+            o.customerDetails?.phone === customer.phoneNumber))
+    );
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      business: activeBusiness?.name || storeName,
+      customerProfile: {
+        id: customer.id,
+        fullName: customer.fullName,
+        phoneNumber: customer.phoneNumber,
+        email: customer.email || null,
+        address: customer.address || null,
+        companyOrTin: customer.companyOrTin || null,
+        priceTier: customer.priceTier || 'retail',
+        loyaltyPointsBalance: customer.loyaltyPointsBalance,
+        storeCreditBalance: customer.storeCreditBalance || 0,
+        totalSpend: customer.totalSpend,
+        marketingConsent: Boolean(customer.marketingConsent),
+        consentUpdatedAt: customer.consentUpdatedAt || null,
+        isAnonymized: Boolean(customer.isAnonymized),
+      },
+      receiptsHistory: customerOrders.map((o) => ({
+        receiptNumber: o.receiptNumber,
+        date: new Date(o.createdAt).toISOString(),
+        totalAmount: o.totalAmount,
+        paymentMethod: o.paymentMethod,
+        status: o.status,
+        items: o.items.map((it) => ({
+          name: it.product.name,
+          sku: it.product.sku,
+          quantity: it.quantity,
+          unitPrice: it.effectiveUnitPrice ?? it.product.price,
+        })),
+      })),
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `customer-data-${customer.id}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast(`Exported personal data archive for ${customer.fullName}.`);
+  };
+
+  const handleConfirmAnonymize = (customerId: string) => {
+    const res = anonymizeCustomer(customerId);
+    setConfirmAnonymizeCustomerId(null);
+    if (res.ok) {
+      showToast('Personal details erased. Financial receipt totals remain intact for tax records.');
+    } else if (res.error) {
+      showToast(res.error);
+    }
+  };
 
   const openCreateCampaignDrawer = () => {
     setEditingCampaignId(null);
@@ -188,6 +269,7 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
       companyOrTin: custCompanyOrTin.trim() || undefined,
       priceTier: custPriceTier,
       creditLimit: custCreditLimit.trim() ? Math.max(0, Number(custCreditLimit) || 0) : undefined,
+      marketingConsent: custMarketingConsent,
     });
     showToast(`Added ${custName.trim()} to Customer Directory.`);
     setCustName('');
@@ -196,6 +278,7 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
     setCustCompanyOrTin('');
     setCustPriceTier('retail');
     setCustCreditLimit('');
+    setCustMarketingConsent(false);
     setAddCustomerDrawerOpen(false);
     setActiveTab('customers');
   };
@@ -435,37 +518,48 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                   <tr className="bg-[#F7F7F5]/50 text-zinc-500 uppercase font-mono font-bold text-[10px] tracking-wider border-b border-[#E4E4E7]">
                     <th className="py-3 px-5">Customer</th>
                     <th className="py-3 px-4">Phone &amp; Email</th>
-                    <th className="py-3 px-4">Price Tier &amp; Credit Limit</th>
-                    <th className="py-3 px-4 text-right">Points Balance</th>
-                    <th className="py-3 px-4 text-right">Discount Value</th>
+                    <th className="py-3 px-4">Tier &amp; Marketing</th>
+                    <th className="py-3 px-4 text-right">Points &amp; Store Credit</th>
                     <th className="py-3 px-5 text-right">Lifetime Spend</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E4E4E7]">
                   {filteredCustomers.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-xs text-zinc-500">
+                      <td colSpan={5} className="py-10 text-center text-xs text-zinc-500">
                         No customers match &ldquo;{customerSearch}&rdquo;.
                       </td>
                     </tr>
                   ) : (
                     filteredCustomers.map((c) => {
-                      const discountValue = c.loyaltyPointsBalance * LOYALTY_POINT_NAIRA_VALUE;
                       const isWholesale = c.priceTier === 'wholesale';
+                      const storeCredit = c.storeCreditBalance || 0;
+                      const isOptedIn = Boolean(c.marketingConsent) && !c.isAnonymized;
                       return (
                         <tr
                           key={c.id}
-                          onClick={() => setInspectedCustomerId(c.id)}
+                          data-testid={`crm-customer-row-${c.id}`}
+                          onClick={() => {
+                            setConfirmAnonymizeCustomerId(null);
+                            setInspectedCustomerId(c.id);
+                          }}
                           className="hover:bg-[#F7F7F5]/70 transition-colors cursor-pointer"
                         >
                           <td className="py-3.5 px-5">
-                            <div className="font-bold text-[#09090B]">{c.fullName}</div>
+                            <div className="font-bold text-[#09090B] flex items-center gap-1.5">
+                              <span>{c.fullName}</span>
+                              {c.isAnonymized && (
+                                <span className="font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-500 border border-[#E4E4E7]">
+                                  Anonymized
+                                </span>
+                              )}
+                            </div>
                             {c.companyOrTin && (
                               <div className="text-[11px] text-zinc-500 mt-0.5">{c.companyOrTin}</div>
                             )}
                           </td>
                           <td className="py-3.5 px-4 font-mono text-[11px] text-zinc-600">
-                            <div>{c.phoneNumber}</div>
+                            <div>{c.phoneNumber || '—'}</div>
                             {c.email && <div className="text-zinc-400">{c.email}</div>}
                           </td>
                           <td className="py-3.5 px-4">
@@ -479,18 +573,32 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                               >
                                 {isWholesale ? 'WHOLESALE' : 'RETAIL'}
                               </span>
+                              <span
+                                data-testid={`crm-consent-badge-${c.id}`}
+                                className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded border ${
+                                  isOptedIn
+                                    ? 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/25'
+                                    : 'bg-[#F7F7F5] text-zinc-500 border-[#E4E4E7]'
+                                }`}
+                              >
+                                {isOptedIn ? 'Opted In' : 'Receipts Only'}
+                              </span>
                               {c.creditLimit && c.creditLimit > 0 ? (
-                                <span className="font-mono text-[10px] text-zinc-600">
+                                <span className="font-mono text-[10px] text-zinc-500">
                                   Limit: {formatAmount(c.creditLimit)}
                                 </span>
                               ) : null}
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-right font-mono font-bold text-[#10B981] tabular-nums">
-                            {c.loyaltyPointsBalance.toLocaleString()} pts
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono font-semibold text-[#2563EB] tabular-nums">
-                            {formatAmount(discountValue)}
+                          <td className="py-3.5 px-4 text-right font-mono tabular-nums">
+                            <div className="font-bold text-[#10B981]">
+                              {c.loyaltyPointsBalance.toLocaleString()} pts
+                            </div>
+                            {storeCredit > 0 && (
+                              <div className="text-[11px] font-bold text-[#2563EB] mt-0.5">
+                                Credit: {formatAmount(storeCredit)}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3.5 px-5 text-right font-mono font-bold text-[#09090B] tabular-nums">
                             {formatAmount(c.totalSpend)}
@@ -518,9 +626,21 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                   Active point multipliers, instant rebates, and promotional budgets applied automatically at checkout
                 </p>
               </div>
-              <span className="font-mono text-[11px] font-semibold text-zinc-500">
-                {uniqueCampaigns.length} campaign{uniqueCampaigns.length === 1 ? '' : 's'}
-              </span>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span
+                  data-testid="crm-opted-in-audience-pill"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#10B981]/10 border border-[#10B981]/25 text-[#10B981] text-[11px] font-semibold"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    Messages target {optedInCustomersCount} opted-in customer
+                    {optedInCustomersCount === 1 ? '' : 's'} only
+                  </span>
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-zinc-500">
+                  {uniqueCampaigns.length} campaign{uniqueCampaigns.length === 1 ? '' : 's'}
+                </span>
+              </div>
             </div>
 
             {uniqueCampaigns.length === 0 ? (
@@ -1112,6 +1232,24 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                 </div>
               </div>
 
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="crm-add-marketing-consent-checkbox"
+                  checked={custMarketingConsent}
+                  onChange={(e) => setCustMarketingConsent(e.target.checked)}
+                  className="mt-0.5 rounded border-zinc-300 cursor-pointer"
+                />
+                <div>
+                  <div className="font-semibold text-[#09090B]">
+                    Marketing Permission (SMS / WhatsApp / Email)
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    Customer agreed to receive promotions and loyalty offers. Unchecked customers receive receipts only.
+                  </div>
+                </div>
+              </label>
+
               <div className="pt-4 border-t border-[#E4E4E7] flex justify-end gap-2">
                 <button
                   type="button"
@@ -1172,10 +1310,27 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                     {inspectedCustomer.loyaltyPointsBalance.toLocaleString()} pts
                   </div>
                 </div>
+                <div className="p-3.5 rounded-xl bg-[#2563EB]/[0.06] border border-[#2563EB]/25">
+                  <div className="font-mono text-[10px] uppercase text-[#2563EB] font-bold">
+                    STORE CREDIT
+                  </div>
+                  <div
+                    data-testid="crm-drawer-store-credit"
+                    className="font-mono text-lg font-extrabold text-[#2563EB] mt-1 tabular-nums"
+                  >
+                    {formatAmount(inspectedCustomer.storeCreditBalance || 0)}
+                  </div>
+                </div>
                 <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
                   <div className="font-mono text-[10px] uppercase text-zinc-500">LIFETIME SPEND</div>
-                  <div className="font-mono text-lg font-extrabold text-[#09090B] mt-1 tabular-nums">
+                  <div className="font-mono text-base font-extrabold text-[#09090B] mt-1 tabular-nums">
                     {formatAmount(inspectedCustomer.totalSpend)}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
+                  <div className="font-mono text-[10px] uppercase text-zinc-500">POINTS VALUE</div>
+                  <div className="font-mono text-base font-extrabold text-[#09090B] mt-1 tabular-nums">
+                    {formatAmount(inspectedCustomer.loyaltyPointsBalance * LOYALTY_POINT_NAIRA_VALUE)}
                   </div>
                 </div>
               </div>
@@ -1183,7 +1338,9 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
               <div className="p-4 rounded-xl border border-[#E4E4E7] space-y-2.5 font-mono">
                 <div className="flex justify-between">
                   <span className="text-zinc-500">PHONE</span>
-                  <span className="font-semibold text-[#09090B]">{inspectedCustomer.phoneNumber}</span>
+                  <span className="font-semibold text-[#09090B]">
+                    {inspectedCustomer.phoneNumber || '—'}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-zinc-500">EMAIL</span>
@@ -1191,13 +1348,51 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                     {inspectedCustomer.email || 'Not provided'}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-500">REDEEMABLE VALUE</span>
-                  <span className="font-semibold text-[#2563EB]">
-                    {formatAmount(inspectedCustomer.loyaltyPointsBalance * LOYALTY_POINT_NAIRA_VALUE)}
+                <div className="flex justify-between items-center pt-1 border-t border-[#E4E4E7]">
+                  <span className="text-zinc-500">MARKETING</span>
+                  <span
+                    className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded border ${
+                      inspectedCustomer.marketingConsent && !inspectedCustomer.isAnonymized
+                        ? 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/25'
+                        : 'bg-[#F7F7F5] text-zinc-500 border-[#E4E4E7]'
+                    }`}
+                  >
+                    {inspectedCustomer.marketingConsent && !inspectedCustomer.isAnonymized
+                      ? 'Opted In'
+                      : 'Receipts Only'}
                   </span>
                 </div>
               </div>
+
+              {/* Marketing Consent Toggle */}
+              {!inspectedCustomer.isAnonymized && (
+                <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-white border border-[#E4E4E7] cursor-pointer hover:bg-[#F7F7F5]/60 transition-colors">
+                  <input
+                    type="checkbox"
+                    data-testid="crm-drawer-marketing-consent-toggle"
+                    checked={Boolean(inspectedCustomer.marketingConsent)}
+                    onChange={(e) => {
+                      updateCustomerMarketingConsent(inspectedCustomer.id, e.target.checked);
+                      showToast(
+                        e.target.checked
+                          ? `${inspectedCustomer.fullName} opted in to marketing offers.`
+                          : `${inspectedCustomer.fullName} set to Receipts Only.`
+                      );
+                    }}
+                    className="mt-0.5 rounded border-zinc-300 cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-semibold text-[#09090B]">
+                      Marketing Permission (SMS / WhatsApp / Email)
+                    </div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">
+                      {inspectedCustomer.consentUpdatedAt
+                        ? `Updated ${new Date(inspectedCustomer.consentUpdatedAt).toLocaleDateString()}`
+                        : 'Controls whether this customer receives promotional messages.'}
+                    </div>
+                  </div>
+                </label>
+              )}
 
               {/* Trade Profile: Price Tier & Credit Limit */}
               <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-3">
@@ -1260,6 +1455,73 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {/* Store Owner-Only Privacy & Data Controls (GDPR) */}
+              {isStoreOwner && (
+                <div
+                  data-testid="crm-privacy-data-section"
+                  className="p-4 rounded-xl bg-white border border-[#E4E4E7] space-y-3"
+                >
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-3.5 h-3.5 text-[#09090B]" />
+                    <span className="font-mono text-[10px] font-bold uppercase text-[#09090B]">
+                      Privacy &amp; Data (Store Owner)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 leading-relaxed">
+                    Export this customer&apos;s stored profile and receipts or erase personal details while preserving tax &amp; revenue totals.
+                  </p>
+
+                  <div className="flex flex-col gap-2">
+                    <button
+                      type="button"
+                      data-testid="crm-export-customer-json-btn"
+                      onClick={() => handleExportCustomerJson(inspectedCustomer)}
+                      className="w-full py-2 px-3 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#2563EB]" />
+                      <span>Export Customer Data (JSON)</span>
+                    </button>
+
+                    {!inspectedCustomer.isAnonymized && (
+                      confirmAnonymizeCustomerId === inspectedCustomer.id ? (
+                        <div className="p-3 rounded-xl bg-[#E11D48]/[0.06] border border-[#E11D48]/30 space-y-2">
+                          <div className="text-[11px] font-semibold text-[#E11D48]">
+                            Replace name, phone, email, and address with &ldquo;Anonymous Customer&rdquo;? Receipt totals stay intact for tax records.
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmAnonymizeCustomerId(null)}
+                              className="flex-1 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-zinc-700 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="crm-confirm-anonymize-btn"
+                              onClick={() => handleConfirmAnonymize(inspectedCustomer.id)}
+                              className="flex-1 py-1.5 rounded-lg bg-[#E11D48] hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Confirm Anonymize
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid="crm-erase-anonymize-btn"
+                          onClick={() => setConfirmAnonymizeCustomerId(inspectedCustomer.id)}
+                          className="w-full py-2 px-3 rounded-xl border border-[#E11D48]/30 bg-[#E11D48]/[0.05] hover:bg-[#E11D48]/[0.1] text-[#E11D48] font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Erase / Anonymize Personal Data</span>
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"

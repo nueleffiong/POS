@@ -12,6 +12,7 @@ import {
   computeTamperProofHash,
 } from '../utils/receiptPdfGenerator';
 import { formatDeviceSerialLines } from '../utils/mbiteUpgradesLogic';
+import { formatCardPaymentStamp } from '../services/stripeTerminalAdapter';
 import {
   computeCartItemPricing,
   computeWarrantyExpiryDateLabel,
@@ -922,6 +923,13 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                 </div>
               )}
 
+              {order.storeCreditApplied && order.storeCreditApplied > 0 && (
+                <div className="flex justify-between text-[#2563EB] font-bold">
+                  <span>Store Credit Applied:</span>
+                  <span dir="ltr" className="font-mono">-{formatAmt(order.storeCreditApplied)}</span>
+                </div>
+              )}
+
               <div className="flex justify-between gap-2 text-sm font-black text-slate-900 pt-1 border-t border-slate-200">
                 <span>{isPartOrCredit ? `${receiptLabels.totalBill}:` : `${receiptLabels.totalPaid}:`}</span>
                 <span dir="ltr" className="font-mono">{formatAmt(order.totalAmount)}</span>
@@ -995,6 +1003,23 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                   {order.paymentMethod.replace(/_/g, ' ')}
                 </span>
               </div>
+              {order.cardPaymentMeta && (
+                <div
+                  data-testid="thermal-card-stamp"
+                  className="mt-1 px-2 py-1 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-[10px] font-mono font-bold text-[#09090B]"
+                >
+                  {formatCardPaymentStamp(order.cardPaymentMeta)}
+                </div>
+              )}
+              {order.ageVerified && (
+                <div
+                  data-testid="thermal-age-verified"
+                  className="mt-1 px-2 py-1 rounded bg-[#10B981]/10 border border-[#10B981]/30 text-[10px] font-bold text-[#059669] flex items-center justify-between"
+                >
+                  <span>ID Verified ({order.ageVerified.minAge}+)</span>
+                  <span className="font-mono">{order.ageVerified.verifiedBy}</span>
+                </div>
+              )}
               {order.rrn && (
                 <div className="flex justify-between text-[10px] text-slate-600">
                   <span>Terminal Ref / RRN:</span>

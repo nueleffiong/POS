@@ -7,6 +7,7 @@ import {
 } from '../data/globalLocaleRegistry';
 import { validateNewTerminalBinding } from '../utils/paymentRailsLogic';
 import { speakAlert } from '../utils/speech';
+import { StripeTerminalSetupCard } from './StripeTerminalSetupCard';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -313,6 +314,9 @@ export const RegionalPaymentSetupScreen: React.FC = () => {
           </span>
         </div>
       </div>
+
+      {/* Card Readers & Tap-to-Pay (Stripe Terminal) Mirror */}
+      <StripeTerminalSetupCard compact />
 
       {/* Header Strip */}
       <div className="bg-white rounded-xl border border-zinc-200 p-5 sm:p-6 flex flex-wrap items-start justify-between gap-4">

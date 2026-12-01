@@ -16,6 +16,8 @@ import {
   Sliders,
   Radio,
   FileCode2,
+  Building2,
+  Receipt,
 } from 'lucide-react';
 import {
   useUniversalScanner,
@@ -32,10 +34,18 @@ import {
   BLUETOOTH_PRINTER_SERVICE_UUIDS,
 } from '../services/thermalPrinterEngine';
 import { CameraBarcodeScannerModal } from './CameraBarcodeScannerModal';
+import { StripeTerminalSetupCard } from './StripeTerminalSetupCard';
+import {
+  BankAccountsAndTerminalsSection,
+  ReceiptBrandingPreferencesPanel,
+} from './BankAccountsAndTerminalsPanel';
 import { usePaySync } from '../context/PaySyncContext';
+
+type HardwareHubTab = 'banks_terminals' | 'printers_readers' | 'receipt_branding';
 
 export const HardwarePeripheralsHubScreen: React.FC = () => {
   const { navigateTo, products } = usePaySync();
+  const [activeTab, setActiveTab] = useState<HardwareHubTab>('banks_terminals');
   const {
     config: scannerConfig,
     lastScan,
@@ -118,21 +128,13 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Top Header */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded bg-[#0F172A] text-emerald-400 font-mono text-[10px] font-bold uppercase tracking-wider">
-              UNIVERSAL HARDWARE ABSTRACTION LAYER (HAL v2.4)
-            </span>
-            <span className="px-2.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-bold">
-              USB HID • WebUSB • WebBluetooth BLE • WebSerial • Camera 1D/2D
-            </span>
-          </div>
-          <h1 className="text-xl font-extrabold text-slate-900">
-            Hardware &amp; Peripherals Setup &amp; Diagnostics Hub
+          <h1 className="text-xl font-bold text-[#09090B] tracking-tight">
+            Hardware, Bank Accounts &amp; Receipts
           </h1>
-          <p className="text-xs text-slate-500">
-            Configure 1D/2D barcode laser guns, Bluetooth SPP scanners, 80mm/58mm ESC/POS thermal receipt printers, and RJ11 cash drawer pulse triggers.
+          <p className="text-xs text-zinc-500">
+            Manage transfer bank accounts, physical bank POS machines, receipt printers, barcode scanners, and receipt branding.
           </p>
         </div>
 
@@ -140,41 +142,112 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/app/pos', 'cashier')}
-            className="px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
           >
-            <ShoppingCart className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Open POS Till</span>
+            <ShoppingCart className="w-3.5 h-3.5 text-[#10B981]" />
+            <span>Open POS Register</span>
           </button>
           <button
             type="button"
             onClick={() => navigateTo('/app/dashboard/inventory', 'inventory')}
-            className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-800 border border-[#E2E8F0] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
           >
-            <Barcode className="w-3.5 h-3.5 text-blue-600" />
-            <span>Inventory Catalog</span>
+            <Barcode className="w-3.5 h-3.5 text-[#2563EB]" />
+            <span>Products &amp; Stock</span>
           </button>
         </div>
       </div>
 
+      {/* 3 Clean Tactile Spatial OS Tabs */}
+      <div
+        role="tablist"
+        aria-label="Hardware and Receipts Sections"
+        className="flex flex-wrap items-center gap-1.5 p-1 bg-white rounded-xl border border-[#E4E4E7] w-fit"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'banks_terminals'}
+          data-testid="hardware-tab-banks-terminals"
+          onClick={() => setActiveTab('banks_terminals')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer ${
+            activeTab === 'banks_terminals'
+              ? 'bg-[#09090B] text-white'
+              : 'text-zinc-600 hover:text-[#09090B] hover:bg-[#F7F7F5]'
+          }`}
+        >
+          <Building2 className="w-3.5 h-3.5" />
+          <span>Bank Accounts &amp; POS Terminals</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'printers_readers'}
+          data-testid="hardware-tab-printers-readers"
+          onClick={() => setActiveTab('printers_readers')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer ${
+            activeTab === 'printers_readers'
+              ? 'bg-[#09090B] text-white'
+              : 'text-zinc-600 hover:text-[#09090B] hover:bg-[#F7F7F5]'
+          }`}
+        >
+          <Printer className="w-3.5 h-3.5" />
+          <span>Receipt Printers &amp; Tap-to-Pay</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'receipt_branding'}
+          data-testid="hardware-tab-receipt-branding"
+          onClick={() => setActiveTab('receipt_branding')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer ${
+            activeTab === 'receipt_branding'
+              ? 'bg-[#09090B] text-white'
+              : 'text-zinc-600 hover:text-[#09090B] hover:bg-[#F7F7F5]'
+          }`}
+        >
+          <Receipt className="w-3.5 h-3.5" />
+          <span>Receipt Branding &amp; Preferences</span>
+        </button>
+      </div>
+
       {/* Action Confirmation Banner */}
       {hardwareActionBanner && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-bold flex items-center justify-between gap-3">
+        <div className="p-3.5 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-[#09090B] text-xs font-semibold flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span className="font-mono">{hardwareActionBanner}</span>
+            <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+            <span>{hardwareActionBanner}</span>
           </div>
           <button
             type="button"
             onClick={() => setHardwareActionBanner(null)}
-            className="text-emerald-700 hover:text-emerald-950 font-mono text-xs px-2 cursor-pointer"
+            className="text-zinc-500 hover:text-[#09090B] text-xs px-2 cursor-pointer"
           >
             ✕
           </button>
         </div>
       )}
 
-      {/* Main Two-Column Hardware Grid: Barcode Scanner Diagnostics Card & Thermal Printer Setup Card */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* TAB 1: BANK ACCOUNTS & POS TERMINALS (DEFAULT) */}
+      {activeTab === 'banks_terminals' && (
+        <BankAccountsAndTerminalsSection onBanner={showBanner} />
+      )}
+
+      {/* TAB 3: RECEIPT BRANDING & PREFERENCES */}
+      {activeTab === 'receipt_branding' && (
+        <ReceiptBrandingPreferencesPanel onBanner={showBanner} />
+      )}
+
+      {/* TAB 2: RECEIPT PRINTERS, BARCODE SCANNERS & TAP-TO-PAY */}
+      {activeTab === 'printers_readers' && (
+        <div className="space-y-6">
+          {/* Card Readers & Tap-to-Pay (Stripe Terminal) */}
+          <StripeTerminalSetupCard />
+
+          {/* Main Two-Column Hardware Grid: Barcode Scanner Diagnostics Card & Thermal Printer Setup Card */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT COLUMN (6 cols): BARCODE SCANNER DIAGNOSTICS CARD */}
         <div className="lg:col-span-6 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
           <div className="px-5 py-4 bg-[#0A0F1D] text-white flex items-center justify-between border-b border-slate-800">
@@ -376,8 +449,8 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
                 <span
                   className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
                     lastScan?.isHardwareSpeedConfirmed
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      ? 'bg-[#10B981]/20 text-emerald-300 border border-[#10B981]/40'
+                      : 'bg-[#2563EB]/20 text-blue-300 border border-[#2563EB]/40'
                   }`}
                 >
                   {lastScan?.isHardwareSpeedConfirmed
@@ -451,7 +524,7 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
                         'GS1 DataMatrix'
                       )
                     }
-                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-mono text-[11px] font-bold cursor-pointer"
+                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-zinc-200 border border-slate-700 font-mono text-[11px] font-bold cursor-pointer"
                   >
                     2D DataMatrix
                   </button>
@@ -498,7 +571,7 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
                         className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
                           ms <= scannerConfig.thresholdMs
                             ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
-                            : 'bg-amber-950 text-amber-300 border border-amber-700'
+                            : 'bg-blue-950 text-blue-300 border border-blue-700'
                         }`}
                       >
                         {ms}ms
@@ -745,9 +818,9 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
                     setDiagnosticHexStream(res.hexCommand);
                     showBanner(res.message);
                   }}
-                  className="py-2.5 px-3.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+                  className="py-2.5 px-3.5 rounded-xl bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7] text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
                 >
-                  <Zap className="w-4 h-4 text-amber-600" />
+                  <Zap className="w-4 h-4 text-[#2563EB]" />
                   <span>Test Cash Drawer Kick</span>
                 </button>
 
@@ -815,6 +888,8 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
           </div>
         </div>
       </div>
+      </div>
+      )}
 
       {/* Camera Scanner Modal for Diagnostics */}
       <CameraBarcodeScannerModal

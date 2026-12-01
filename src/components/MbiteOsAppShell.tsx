@@ -35,6 +35,7 @@ import {
   Menu,
   Package,
   PauseCircle,
+  Plus,
   Printer,
   Radar,
   Scale,
@@ -49,6 +50,7 @@ import {
   X,
 } from 'lucide-react';
 import { getBusinessTypeLabel } from '../utils/businessIsolationLogic';
+import { SampleDataBanner } from './GettingStartedCard';
 
 interface MbiteOsAppShellProps {
   children: React.ReactNode;
@@ -121,6 +123,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     addToCart,
     formatAmount,
     cashierAnomalies,
+    startBusinessOnboarding,
   } = usePaySync();
   const { t, isRtl } = useI18n();
 
@@ -169,11 +172,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
   const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
   const isLiteTier = subscription.tier === 'Starter';
 
-  const pendingSyncCount =
-    offlineQueue.length +
-    offlineSyncQueue.filter(
-      (item) => item.status === 'pending_sync' || item.status === 'conflict_flagged'
-    ).length;
+  const pendingSyncCount = offlineQueue.length;
 
   const unresolvedAlertsCount = useMemo(
     () => cashierAnomalies.filter((a) => a.status !== 'resolved').length,
@@ -385,6 +384,20 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                       </button>
                     );
                   })}
+                </div>
+                <div className="px-2 pb-1.5 pt-1 border-t border-[#E4E4E7]/70">
+                  <button
+                    type="button"
+                    data-testid="create-new-business-btn"
+                    onClick={() => {
+                      setBranchMenuOpen(false);
+                      startBusinessOnboarding({ isFirstTimeSignup: false });
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold text-[#09090B] hover:bg-[#F7F7F5] flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                    <span>Create New Business</span>
+                  </button>
                 </div>
               </div>
 
@@ -740,18 +753,20 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
 
           {/* Right: ⌘K Quick Search, Offline Queue Telemetry, Language, Currency, Open Register CTA */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              data-testid="cmd-k-trigger"
-              onClick={() => setQuickSearchOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/60 border border-[#E4E4E7] text-xs text-zinc-600 hover:text-[#09090B] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-              <span className="hidden xl:inline">{t('shell.quickSearch')}</span>
-              <kbd dir="ltr" className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-[#E4E4E7] text-zinc-500">
-                ⌘K
-              </kbd>
-            </button>
+            {activeModule !== 'cashier' && (
+              <button
+                type="button"
+                data-testid="cmd-k-trigger"
+                onClick={() => setQuickSearchOpen(true)}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/60 border border-[#E4E4E7] text-xs text-zinc-600 hover:text-[#09090B] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <span className="hidden xl:inline">{t('shell.quickSearch')}</span>
+                <kbd dir="ltr" className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-[#E4E4E7] text-zinc-500">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
 
             {/* Offline Sync Status Indicator */}
             <button
@@ -843,21 +858,28 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               </button>
             )}
 
-            {/* Primary Obsidian CTA: Open Register ↗ */}
-            <button
-              type="button"
-              data-testid="topbar-open-register-btn"
-              onClick={() => navigateTo('/app/pos', 'cashier')}
-              className="px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors tactile-btn-shadow whitespace-nowrap shrink-0"
-            >
-              <span>{t('shell.openRegister')}</span>
-              <ArrowUpRight className={`w-3.5 h-3.5 ${isRtl ? '-scale-x-100' : ''}`} />
-            </button>
+            {/* Primary Obsidian CTA: Open Register ↗ (hidden when already on POS Register) */}
+            {activeModule !== 'cashier' && (
+              <button
+                type="button"
+                data-testid="topbar-open-register-btn"
+                onClick={() => navigateTo('/app/pos', 'cashier')}
+                className="px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors tactile-btn-shadow whitespace-nowrap shrink-0"
+              >
+                <span>{t('shell.openRegister')}</span>
+                <ArrowUpRight className={`w-3.5 h-3.5 ${isRtl ? '-scale-x-100' : ''}`} />
+              </button>
+            )}
           </div>
         </header>
 
         {/* Main Active Content Surface */}
-        <main className="flex-1 w-full min-w-0 pb-24 overflow-x-hidden">
+        <main className={`flex-1 w-full min-w-0 overflow-x-clip ${activeModule === 'cashier' ? 'pb-0' : 'pb-24'}`}>
+          {activeBusiness?.hasSampleData && !activeBusiness.sampleDataBannerDismissed && (
+            <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+              <SampleDataBanner />
+            </div>
+          )}
           {children}
         </main>
       </div>

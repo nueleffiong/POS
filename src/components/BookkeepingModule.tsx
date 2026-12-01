@@ -17,11 +17,14 @@ import {
   Bot,
   Sparkles,
   UserPlus,
+  ChevronDown,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { DebtRecoveryCopilotModal } from './copilot/DebtRecoveryCopilotModal';
 import { AddManualDebtorDrawer } from './copilot/AddManualDebtorDrawer';
 import { getDebtAgingBuckets } from '../utils/aiCopilotLogic';
 import { computeRecoverableInputVat, resolveExpenseCategoryLabel } from '../utils/mbiteUpgradesLogic';
+import { generateQuickBooksCsv, generateXeroCsv } from '../utils/globalCommercialLogic';
 
 export const BookkeepingModule: React.FC = () => {
   const {
@@ -52,6 +55,7 @@ export const BookkeepingModule: React.FC = () => {
 
   // Active Tab (4 clean single-row tabs only)
   const [activeTab, setActiveTab] = useState<'pnl' | 'ledger' | 'expenses' | 'debtors'>('pnl');
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
   // Ledger Filters
   const [accountFilter, setAccountFilter] = useState<string>('All');
@@ -229,6 +233,51 @@ export const BookkeepingModule: React.FC = () => {
     document.body.removeChild(link);
   };
 
+  const triggerCsvDownload = (csvBody: string, filename: string, notice: string) => {
+    const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setExportMenuOpen(false);
+    setVatExportNotice(notice);
+    setTimeout(() => setVatExportNotice(null), 4500);
+  };
+
+  const handleExportXeroCsv = () => {
+    const csv = generateXeroCsv({
+      orders,
+      expenses,
+      business: {
+        name: activeBusiness.name,
+        taxLabel: activeBusiness.taxLabel,
+        taxRatePercent: activeBusiness.taxRatePercent,
+      },
+    });
+    triggerCsvDownload(
+      csv,
+      `MbiteOS_Xero_Export_${activeBusiness.name.replace(/\s+/g, '_')}_${new Date()
+        .toISOString()
+        .slice(0, 10)}.csv`,
+      'Xero Accounting CSV downloaded (ContactName, InvoiceNumber, AccountCode, TaxType).'
+    );
+  };
+
+  const handleExportQuickBooksCsv = () => {
+    const csv = generateQuickBooksCsv({ orders, expenses });
+    triggerCsvDownload(
+      csv,
+      `MbiteOS_QuickBooks_Export_${activeBusiness.name.replace(/\s+/g, '_')}_${new Date()
+        .toISOString()
+        .slice(0, 10)}.csv`,
+      'QuickBooks Online CSV downloaded (Date, Transaction Type, Account, Amount).'
+    );
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Top Header */}
@@ -254,16 +303,71 @@ export const BookkeepingModule: React.FC = () => {
             <span>{t('bookkeeping.recordExpense')}</span>
           </button>
 
-          {/* Secondary White Export Tax Pack Button */}
-          <button
-            type="button"
-            data-testid="bookkeeping-export-tax-btn"
-            onClick={handleExportVAT}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer"
-          >
-            <span>{t('bookkeeping.exportTaxPack')}</span>
-            <Download className="w-3.5 h-3.5 text-zinc-500" />
-          </button>
+          {/* Secondary White Export Tax Pack & Accountant Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="bookkeeping-export-tax-btn"
+              onClick={() => setExportMenuOpen((prev) => !prev)}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              <span>{t('bookkeeping.exportTaxPack')}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
+            </button>
+
+            {exportMenuOpen && (
+              <div
+                data-testid="bookkeeping-export-dropdown"
+                className="absolute end-0 mt-1.5 w-64 bg-white border border-[#E4E4E7] rounded-xl shadow-lg py-1.5 z-40"
+              >
+                <button
+                  type="button"
+                  data-testid="export-tax-schedule-opt"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleExportVAT();
+                  }}
+                  className="w-full px-3.5 py-2.5 text-start hover:bg-[#F7F7F5] flex items-center gap-2.5 text-xs font-semibold text-[#09090B] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                  <div>
+                    <div>Tax &amp; P&amp;L Schedule (PDF / CSV)</div>
+                    <div className="text-[10.5px] font-normal text-zinc-500">
+                      {taxAuthorityShort} filing summary &amp; profit sheet
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-xero-csv-opt"
+                  onClick={handleExportXeroCsv}
+                  className="w-full px-3.5 py-2.5 text-start hover:bg-[#F7F7F5] flex items-center gap-2.5 text-xs font-semibold text-[#09090B] cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                  <div>
+                    <div>Export for Xero (.csv)</div>
+                    <div className="text-[10.5px] font-normal text-zinc-500">
+                      Invoices, expenses &amp; account codes
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-quickbooks-csv-opt"
+                  onClick={handleExportQuickBooksCsv}
+                  className="w-full px-3.5 py-2.5 text-start hover:bg-[#F7F7F5] flex items-center gap-2.5 text-xs font-semibold text-[#09090B] cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                  <div>
+                    <div>Export for QuickBooks (.csv)</div>
+                    <div className="text-[10.5px] font-normal text-zinc-500">
+                      Sales receipts, invoices &amp; expenses
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

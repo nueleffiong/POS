@@ -5,6 +5,7 @@ import {
   AIAutopilotInsight,
   ShiftSession,
 } from '../types/paysync';
+import { formatMoney } from './formatMoney';
 
 /**
  * Calculates loyalty points earned on a checkout transaction.
@@ -94,16 +95,26 @@ export function computeTotalCustomerSpend(customers: CustomerProfile[]): number 
 /**
  * Builds a pre-filled WhatsApp share link for a gift card voucher.
  */
-export function buildGiftCardWhatsAppShareUrl(card: GiftCard, storeName: string): string {
-  const balanceText = `₦${Number(card.currentBalance || 0).toLocaleString()}`;
-  const message = `🎁 *${storeName} Gift Card*\nVoucher Code: *${card.code}*\nAvailable Balance: *${balanceText}*\nPresent this code at checkout to redeem your voucher.`;
+export function buildGiftCardWhatsAppShareUrl(
+  card: GiftCard,
+  storeName: string,
+  currencyCode?: string
+): string {
+  const code = currencyCode || card.currencyCode || 'NGN';
+  const bal = Number(card.availableBalance ?? card.currentBalance ?? 0);
+  const balanceText = formatMoney(bal, code);
+  const recipientLine = card.recipientName ? `\nRecipient: ${card.recipientName}` : '';
+  const expiryLine = card.expiresAt
+    ? `\nValid Until: ${typeof card.expiresAt === 'number' ? new Date(card.expiresAt).toLocaleDateString() : card.expiresAt}`
+    : '';
+  const message = `🎁 *${storeName} Gift Card*\nVoucher Code: *${card.code}*\nAvailable Balance: *${balanceText}*${recipientLine}${expiryLine}\nPresent this code at checkout to redeem your voucher.`;
   return `https://wa.me/?text=${encodeURIComponent(message)}`;
 }
 
 /**
- * Generates a unique branded PaySyncOS Gift Card code (e.g., GIFT-EKO-8492)
+ * Generates a unique branded MbiteOS Gift Card code (e.g., MBT-GC-8492)
  */
-export function generateGiftCardCode(prefix = 'GIFT-EKO'): string {
+export function generateGiftCardCode(prefix = 'MBT-GC'): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let suffix = '';
   for (let i = 0; i < 4; i++) {
@@ -279,16 +290,21 @@ export function buildMultichannelReceiptNotification(params: {
   pointsEarned: number;
   newPointsBalance: number;
   terminalLabel: string;
+  currencyCode?: string;
+  pointValue?: number;
 }): {
   smsText: string;
   whatsappText: string;
   emailSubject: string;
   channels: ('sms' | 'email' | 'whatsapp')[];
 } {
-  const formattedAmt = `₦${params.amountPaid.toLocaleString()}`;
+  const curr = params.currencyCode || 'NGN';
+  const ptVal = params.pointValue ?? LOYALTY_POINT_NAIRA_VALUE;
+  const formattedAmt = formatMoney(params.amountPaid, curr);
+  const formattedPointsWorth = formatMoney(params.newPointsBalance * ptVal, curr);
   return {
     smsText: `${params.storeName}: Payment of ${formattedAmt} confirmed (${params.receiptNumber}). You earned +${params.pointsEarned} pts! Total Balance: ${params.newPointsBalance} pts.`,
-    whatsappText: `✅ *${params.storeName} Digital Receipt*\nHi ${params.customerName}, your payment of *${formattedAmt}* via ${params.terminalLabel} is confirmed.\n• Receipt: ${params.receiptNumber}\n• Points Earned: +${params.pointsEarned} pts\n• New Loyalty Balance: *${params.newPointsBalance.toLocaleString()} pts* (worth ₦${(params.newPointsBalance * LOYALTY_POINT_NAIRA_VALUE).toLocaleString()})`,
+    whatsappText: `✅ *${params.storeName} Digital Receipt*\nHi ${params.customerName}, your payment of *${formattedAmt}* via ${params.terminalLabel} is confirmed.\n• Receipt: ${params.receiptNumber}\n• Points Earned: +${params.pointsEarned} pts\n• New Loyalty Balance: *${params.newPointsBalance.toLocaleString()} pts* (worth ${formattedPointsWorth})`,
     emailSubject: `Your ${params.storeName} Receipt (${params.receiptNumber}) & Updated Loyalty Points`,
     channels: ['sms', 'whatsapp', 'email'],
   };

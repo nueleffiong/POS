@@ -74,6 +74,7 @@ import {
   filterInventoryProducts,
   InventoryStatusFilter,
 } from '../utils/inventorySummaryLogic';
+import { getDefaultMinAgeForCountry } from '../utils/globalCommercialLogic';
 
 export const InventoryModule: React.FC = () => {
   const {
@@ -106,9 +107,12 @@ export const InventoryModule: React.FC = () => {
     expiryThresholdDays,
     formatAmount,
     activeCurrencyCode,
+    activeGlobalCountry,
+    writeOffDamagedStock,
   } = useMbiteCore();
 
   const currencySymbol = getCurrencySymbol(activeCurrencyCode);
+  const defaultMinAge = getDefaultMinAgeForCountry(activeGlobalCountry.iso2);
   const isLiteTier = subscription.tier === 'Starter';
   const isStoreOwner = !currentUser || currentUser.role === 'owner';
   const skuCapacity = evaluateSkuCapacityGuard(subscription.tier, products.length, 1);
@@ -117,6 +121,7 @@ export const InventoryModule: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [stockStatusFilter, setStockStatusFilter] = useState<InventoryStatusFilter>('all');
+  const [damagedOnlyFilter, setDamagedOnlyFilter] = useState(false);
   const [transferError, setTransferError] = useState<string | null>(null);
   const searchBarRef = useRef<HTMLInputElement | null>(null);
 
@@ -184,6 +189,8 @@ export const InventoryModule: React.FC = () => {
     imageUrl: '',
     requiresSerialTracking: false,
     deviceUnitsText: '',
+    ageRestricted: false,
+    minAgeRequired: defaultMinAge as number | string,
   });
 
   // GRN Form State
@@ -227,19 +234,34 @@ export const InventoryModule: React.FC = () => {
     [products, activeBranchId, expiryThresholdDays]
   );
 
-  // Filtered Products (supports name, SKU, barcode, brand, variant, batch, and IMEI/Serial)
-  const filteredProducts = useMemo(
-    () =>
-      filterInventoryProducts({
-        products,
-        searchQuery,
-        selectedCategory,
-        stockStatusFilter,
-        activeBranchId,
-        expiryThresholdDays,
-      }),
-    [products, searchQuery, selectedCategory, stockStatusFilter, activeBranchId, expiryThresholdDays]
+  const damagedItemsCount = useMemo(
+    () => products.filter((p) => (p.damagedStockQty || 0) > 0).length,
+    [products]
   );
+
+  // Filtered Products (supports name, SKU, barcode, brand, variant, batch, IMEI/Serial, and Damaged/Hold)
+  const filteredProducts = useMemo(() => {
+    const base = filterInventoryProducts({
+      products,
+      searchQuery,
+      selectedCategory,
+      stockStatusFilter,
+      activeBranchId,
+      expiryThresholdDays,
+    });
+    if (damagedOnlyFilter) {
+      return base.filter((p) => (p.damagedStockQty || 0) > 0);
+    }
+    return base;
+  }, [
+    products,
+    searchQuery,
+    selectedCategory,
+    stockStatusFilter,
+    damagedOnlyFilter,
+    activeBranchId,
+    expiryThresholdDays,
+  ]);
 
   // Close header dropdowns on outside click
   useEffect(() => {
@@ -344,6 +366,8 @@ export const InventoryModule: React.FC = () => {
       imageUrl: '',
       requiresSerialTracking: false,
       deviceUnitsText: '',
+      ageRestricted: false,
+      minAgeRequired: defaultMinAge,
     });
     setProductModalOpen(true);
   };
@@ -541,6 +565,8 @@ export const InventoryModule: React.FC = () => {
       imageUrl: prod.imageUrl || prod.image_url || '',
       requiresSerialTracking: Boolean(prod.requiresSerialTracking),
       deviceUnitsText: existingSerialsText,
+      ageRestricted: Boolean(prod.ageRestricted),
+      minAgeRequired: prod.minAgeRequired ?? defaultMinAge,
     });
     setProductModalOpen(true);
   };
@@ -618,6 +644,10 @@ export const InventoryModule: React.FC = () => {
       deviceUnits: mergedDeviceUnits,
       imageUrl: productForm.imageUrl,
       image_url: productForm.imageUrl,
+      ageRestricted: Boolean(productForm.ageRestricted),
+      minAgeRequired: productForm.ageRestricted
+        ? Math.max(1, Number(productForm.minAgeRequired) || defaultMinAge)
+        : undefined,
     };
     if (editingProduct) {
       updateProduct(editingProduct.id, productPayload);
@@ -1184,13 +1214,27 @@ export const InventoryModule: React.FC = () => {
               </option>
             </select>
 
-            {(searchQuery || selectedCategory !== 'All' || stockStatusFilter !== 'all') && (
+            <button
+              type="button"
+              data-testid="inventory-damaged-filter-pill"
+              onClick={() => setDamagedOnlyFilter((prev) => !prev)}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer whitespace-nowrap ${
+                damagedOnlyFilter
+                  ? 'bg-[#E11D48] text-white border-[#E11D48]'
+                  : 'bg-white text-[#E11D48] border-[#E11D48]/30 hover:bg-[#E11D48]/[0.05]'
+              }`}
+            >
+              Damaged / Hold ({damagedItemsCount})
+            </button>
+
+            {(searchQuery || selectedCategory !== 'All' || stockStatusFilter !== 'all' || damagedOnlyFilter) && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setSelectedCategory('All');
                   setStockStatusFilter('all');
+                  setDamagedOnlyFilter(false);
                 }}
                 className="px-2.5 py-2 text-xs font-medium text-[#2563EB] hover:underline cursor-pointer whitespace-nowrap"
               >
@@ -1583,6 +1627,30 @@ export const InventoryModule: React.FC = () => {
                               {dualActive.hasBulkBreakdown ? `${dualActive.secondaryTotalLabel} · ` : ''}
                               All branches: {totalCount}
                             </div>
+                            {(prod.damagedStockQty || 0) > 0 && (
+                              <div className="mt-1 flex items-center gap-1.5">
+                                <span
+                                  data-testid={`damaged-badge-${prod.sku}`}
+                                  className="px-1.5 py-0.5 rounded bg-[#E11D48]/10 text-[#E11D48] font-mono text-[10px] font-bold"
+                                >
+                                  Damaged / Hold: {prod.damagedStockQty}
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid={`write-off-btn-${prod.sku}`}
+                                  onClick={() =>
+                                    writeOffDamagedStock(
+                                      prod.id,
+                                      prod.damagedStockQty || 1,
+                                      `Quarantined damaged stock written off from Inventory`
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 rounded border border-[#E11D48]/30 bg-white hover:bg-[#E11D48] hover:text-white text-[#E11D48] text-[10px] font-bold transition cursor-pointer"
+                                >
+                                  Write-Off
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </td>
 
@@ -2332,6 +2400,50 @@ export const InventoryModule: React.FC = () => {
                         className="rounded border-zinc-300 text-[#2563EB] cursor-pointer"
                       />
                     </label>
+
+                    {/* Toggle: Age-Restricted Item (Require ID Check) */}
+                    <div className="p-2.5 rounded-xl bg-white border border-[#E4E4E7] space-y-2">
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <div>
+                          <span className="font-bold text-[#09090B] block">
+                            Age-Restricted Item (Require ID Check)
+                          </span>
+                          <span className="text-[10px] text-zinc-500">
+                            Prompts cashier to verify customer birth date at POS checkout (alcohol, tobacco, restricted items)
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          data-testid="product-age-restricted-toggle"
+                          checked={productForm.ageRestricted}
+                          onChange={(e) =>
+                            setProductForm({ ...productForm, ageRestricted: e.target.checked })
+                          }
+                          className="rounded border-zinc-300 text-[#E11D48] cursor-pointer"
+                        />
+                      </label>
+                      {productForm.ageRestricted && (
+                        <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#E4E4E7]">
+                          <label className="text-[11px] font-semibold text-zinc-600">
+                            Minimum Age Required ({activeGlobalCountry.iso2 === 'US' ? 'US default: 21' : 'Default: 18'})
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            data-testid="product-min-age-input"
+                            value={productForm.minAgeRequired}
+                            onChange={(e) =>
+                              setProductForm({
+                                ...productForm,
+                                minAgeRequired: Number(e.target.value) || defaultMinAge,
+                              })
+                            }
+                            className="w-20 px-2.5 py-1 border border-[#E4E4E7] rounded-lg text-xs font-mono font-bold text-center bg-[#F7F7F5] text-[#09090B]"
+                          />
+                        </div>
+                      )}
+                    </div>
 
                     {/* Toggle: Also Sell in Packs / Crates / Cartons */}
                     <div className="p-2.5 rounded-xl bg-white border border-[#E4E4E7] space-y-2.5">

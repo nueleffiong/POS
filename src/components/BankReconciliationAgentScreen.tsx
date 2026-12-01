@@ -18,9 +18,13 @@ import {
   verifyStatementBalanceIntegrity,
 } from '../utils/reconciliationEngine';
 import { getAgent4Permissions } from '../utils/rbacLogic';
+import { filterAndSummarizePosSalesForReconciliation } from '../utils/bankTerminalReconciliationLogic';
 import {
   AlertTriangle,
   ArrowRight,
+  Building2,
+  CreditCard,
+  UserCheck,
   Check,
   CheckCircle2,
   Download,
@@ -85,7 +89,36 @@ export const BankReconciliationAgentScreen: React.FC = () => {
     bulkApproveBankChargesInReconciliation,
     excludeReconciledLine,
     resolveOrEscalateMissingCredit,
+    bankAccounts,
+    posTerminals,
+    staffMembers,
   } = usePaySync();
+
+  const [selectedBankAccountFilter, setSelectedBankAccountFilter] = useState<string>('all');
+  const [selectedPosTerminalFilter, setSelectedPosTerminalFilter] = useState<string>('all');
+  const [selectedCashierFilter, setSelectedCashierFilter] = useState<string>('all');
+
+  const cashierOptions = useMemo(() => {
+    const names = new Set<string>();
+    staffMembers.forEach((s) => names.add(s.name));
+    orders.forEach((o) => {
+      if (o.cashierName) names.add(o.cashierName);
+    });
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [staffMembers, orders]);
+
+  const posReconciliationSummary = useMemo(
+    () =>
+      filterAndSummarizePosSalesForReconciliation({
+        orders,
+        bankAccounts,
+        posTerminals,
+        bankAccountId: selectedBankAccountFilter,
+        posTerminalId: selectedPosTerminalFilter,
+        cashierName: selectedCashierFilter,
+      }),
+    [orders, bankAccounts, posTerminals, selectedBankAccountFilter, selectedPosTerminalFilter, selectedCashierFilter]
+  );
 
   const perms = useMemo(() => getAgent4Permissions(currentUser?.role), [currentUser?.role]);
 
@@ -96,6 +129,11 @@ export const BankReconciliationAgentScreen: React.FC = () => {
     }
     return reconciliationRuns[0] || null;
   }, [reconciliationRuns, activeReconciliationRunId]);
+
+  const missingReceiptIds = useMemo(
+    () => new Set((activeRun?.missingPosReceipts || []).map((m) => m.orderId)),
+    [activeRun]
+  );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<ReconciliationTab>('missing_credits');
@@ -639,14 +677,11 @@ export const BankReconciliationAgentScreen: React.FC = () => {
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-xl font-bold tracking-tight text-[#09090B]">
-              Agent 4: Bank &amp; Sales Reconciliation
+              Bank &amp; POS Reconciliation
             </h1>
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] font-mono text-[10px] font-semibold tracking-tight">
-              [ DETERMINISTIC LEDGER ENGINE ]
-            </span>
           </div>
           <p className="text-xs text-zinc-500">
-            Reconcile bank &amp; PSP statements against POS &amp; Storefront sales, detect fake transfer alerts, and post unlogged fees &amp; expenses
+            Reconcile bank and card terminal statements against POS sales by bank account, physical POS machine, and cashier.
           </p>
         </div>
 
@@ -729,6 +764,186 @@ export const BankReconciliationAgentScreen: React.FC = () => {
         </div>
       )}
 
+      {/* Per-Account, Per-Terminal & Per-Cashier Filter Bar + POS Breakdown */}
+      <section
+        data-testid="bank-recon-account-terminal-section"
+        className="bg-white rounded-2xl border border-[#E4E4E7] overflow-hidden"
+      >
+        <div className="px-5 py-3.5 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3 bg-[#F7F7F5]/60">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 bg-white border border-[#E4E4E7] rounded-xl px-2.5 py-1.5">
+              <Building2 className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+              <select
+                aria-label="Filter by Bank Account"
+                data-testid="recon-filter-bank-account"
+                value={selectedBankAccountFilter}
+                onChange={(e) => setSelectedBankAccountFilter(e.target.value)}
+                className="bg-transparent text-xs font-semibold text-[#09090B] focus:outline-none cursor-pointer"
+              >
+                <option value="all">All Bank Accounts</option>
+                {bankAccounts.map((acct) => (
+                  <option key={acct.id} value={acct.id}>
+                    {acct.label} ({acct.bankName} ···{acct.accountNumber.slice(-4)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 bg-white border border-[#E4E4E7] rounded-xl px-2.5 py-1.5">
+              <CreditCard className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+              <select
+                aria-label="Filter by POS Terminal"
+                data-testid="recon-filter-pos-terminal"
+                value={selectedPosTerminalFilter}
+                onChange={(e) => setSelectedPosTerminalFilter(e.target.value)}
+                className="bg-transparent text-xs font-semibold text-[#09090B] focus:outline-none cursor-pointer"
+              >
+                <option value="all">All POS Terminals</option>
+                {posTerminals.map((term) => (
+                  <option key={term.id} value={term.id}>
+                    {term.label} (ID: {term.terminalId})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 bg-white border border-[#E4E4E7] rounded-xl px-2.5 py-1.5">
+              <UserCheck className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+              <select
+                aria-label="Filter by Cashier"
+                data-testid="recon-filter-cashier"
+                value={selectedCashierFilter}
+                onChange={(e) => setSelectedCashierFilter(e.target.value)}
+                className="bg-transparent text-xs font-semibold text-[#09090B] focus:outline-none cursor-pointer"
+              >
+                <option value="all">All Cashiers</option>
+                {cashierOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {(selectedBankAccountFilter !== 'all' ||
+              selectedPosTerminalFilter !== 'all' ||
+              selectedCashierFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedBankAccountFilter('all');
+                  setSelectedPosTerminalFilter('all');
+                  setSelectedCashierFilter('all');
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#2563EB] hover:bg-[#2563EB]/10 cursor-pointer"
+              >
+                Reset Filters
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums" dir="ltr">
+            <div>
+              <span className="text-zinc-500 font-sans">Expected Transfer: </span>
+              <strong className="text-[#09090B]">{formatAmount(posReconciliationSummary.totalTransferExpected)}</strong>
+            </div>
+            <span className="text-zinc-300">|</span>
+            <div>
+              <span className="text-zinc-500 font-sans">Expected Card / POS: </span>
+              <strong className="text-[#2563EB]">{formatAmount(posReconciliationSummary.totalCardPosExpected)}</strong>
+            </div>
+            <span className="text-zinc-300">|</span>
+            <div>
+              <span className="text-zinc-500 font-sans">Filtered Total: </span>
+              <strong className="text-[#10B981]">{formatAmount(posReconciliationSummary.totalExpectedPos)}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          {posReconciliationSummary.rows.length === 0 ? (
+            <div className="px-5 py-6 text-center text-xs text-zinc-500">
+              No bank transfer or card POS sales match the selected account, terminal, and cashier filters.
+            </div>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#E4E4E7] bg-white text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+                  <th className="py-2.5 px-4">Receipt &amp; Time</th>
+                  <th className="py-2.5 px-4">Method</th>
+                  <th className="py-2.5 px-4">Bank Account / POS Terminal ID</th>
+                  <th className="py-2.5 px-4">Cashier</th>
+                  <th className="py-2.5 px-4 text-right">POS Expected</th>
+                  <th className="py-2.5 px-4 text-right">Bank Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E4E4E7]">
+                {posReconciliationSummary.rows.slice(0, 8).map((row) => {
+                  const isMissing = missingReceiptIds.has(row.orderId) || row.status === 'pending_credit';
+                  const bankDisplay = row.bankAccountNumber
+                    ? `${row.bankAccountLabel} ···${row.bankAccountNumber.slice(-4)}`
+                    : row.bankAccountLabel;
+                  const terminalDisplay = row.posTerminalCode
+                    ? `${row.posTerminalLabel} (${row.posTerminalCode})`
+                    : row.posTerminalLabel;
+
+                  return (
+                    <tr key={row.orderId} className="hover:bg-[#F7F7F5]/60">
+                      <td className="py-2.5 px-4">
+                        <div className="font-mono font-semibold text-[#09090B]" dir="ltr">
+                          {row.receiptNumber}
+                        </div>
+                        <div className="text-[11px] text-zinc-500">
+                          {new Date(row.createdAt).toLocaleString([], {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F7F7F5] border border-[#E4E4E7] font-medium text-[11px] text-[#09090B]">
+                          {row.paymentChannel}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="font-medium text-[#09090B]" dir="ltr">
+                          {row.paymentChannel === 'Card / POS' ? terminalDisplay : bankDisplay}
+                        </div>
+                        <div className="text-[11px] text-zinc-500 font-mono" dir="ltr">
+                          {row.paymentChannel === 'Card / POS'
+                            ? `Settles → ${bankDisplay}`
+                            : row.transferRef
+                              ? `Ref: ${row.transferRef}`
+                              : 'Transfer Verified'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 text-zinc-700 font-medium">{row.cashierName}</td>
+                      <td className="py-2.5 px-4 text-right font-mono font-bold text-[#09090B]" dir="ltr">
+                        {formatAmount(row.expectedPosAmount)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        {isMissing ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E11D48]/10 text-[#E11D48] text-[11px] font-semibold">
+                            Missing Bank Credit
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#10B981]/10 text-[#059669] text-[11px] font-semibold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Matched / Settled
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
       {/* Upload Dropzone (Shown when no run yet, or toggled via Upload button) */}
       {(!activeRun || showUploadDropzone) && (
         <div
@@ -756,12 +971,12 @@ export const BankReconciliationAgentScreen: React.FC = () => {
             </div>
             <div className="space-y-1">
               <h2 className="text-base font-bold text-[#09090B]">
-                Drop Bank or PSP Statement to Start Deterministic Reconciliation
+                Upload Bank or Card Terminal Statement
               </h2>
               <p className="text-xs text-zinc-500 leading-relaxed">
                 Supports Moniepoint, OPay, GTBank, Zenith, Access, Paystack &amp; Monnify exports in{' '}
-                <span className="font-mono font-semibold text-[#09090B]">.CSV / .XLSX</span> (instant local parsing) or{' '}
-                <span className="font-mono font-semibold text-[#09090B]">.PDF / Screenshot</span> (Gemini 2.5 Flash extraction + deterministic kobo balance gate).
+                <span className="font-mono font-semibold text-[#09090B]">.CSV / .XLSX</span> or{' '}
+                <span className="font-mono font-semibold text-[#09090B]">.PDF / Screenshot</span>.
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">

@@ -5,10 +5,12 @@ import {
   generateReceiptPdf,
   generateQuotePdf,
   generateWaybillPdf,
+  generateCreditNotePdf,
+  generatePurchaseOrderPdf,
   buildSecurePdfWhatsAppDispatchUrl,
   dispatchSecurePdfEmailReceipt,
 } from './receiptPdfGenerator';
-import { Order, QuoteDocument } from '../types/paysync';
+import { Order, PurchaseOrder, QuoteDocument, ReturnRecord } from '../types/paysync';
 
 const mockOrder: Order = {
   id: 'ord-test-001',
@@ -389,5 +391,118 @@ describe('Secure PDF Receipt Generator', () => {
       order: mockOrder,
     });
     assert.ok(waybillDoc.internal.pages.length >= 1);
+  });
+
+  test('generateReceiptPdf stamps Stripe Terminal card details, Store Credit, and ID Verified audit', () => {
+    const stampedOrder: Order = {
+      ...mockOrder,
+      id: 'ord-stripe-01',
+      receiptNumber: 'IKJ-20261129-4242',
+      paymentMethod: 'stripe_card',
+      storeCreditApplied: 5000,
+      cardPaymentMeta: {
+        provider: 'stripe_terminal',
+        cardBrand: 'Visa',
+        last4: '4242',
+        entryMethod: 'contactless_tap',
+        authCode: '849201',
+        paymentIntentId: 'pi_sim_998877',
+        readerLabel: 'Tap to Pay on Phone (NFC)',
+      },
+      ageVerified: {
+        minAge: 18,
+        verifiedBy: 'Blessing Okon',
+        verifiedAt: '2026-11-29T12:00:00.000Z',
+      },
+    };
+    const doc = generateReceiptPdf({
+      storeName: 'EkoMega Hypermarket',
+      currency: 'NGN',
+      order: stampedOrder,
+    });
+    const out = doc.output();
+    assert.ok(out.includes('Visa'));
+    assert.ok(out.includes('4242'));
+    assert.ok(out.includes('849201'));
+    assert.ok(out.includes('ID VERIFIED'));
+    assert.ok(out.includes('Store Credit Applied'));
+  });
+
+  test('generateCreditNotePdf and generatePurchaseOrderPdf produce clean multi-currency A4 PDFs', () => {
+    const sampleReturn: ReturnRecord = {
+      id: 'ret-test-1',
+      returnNo: 'RET-2026-099',
+      businessId: 'biz-ekomega',
+      branchId: 'ikeja',
+      originalReceiptId: 'ord-test-001',
+      originalReceiptNumber: 'IKJ-20261112-9901',
+      customerName: 'Chief Mrs. Folake Adebayo',
+      currencyCode: 'NGN',
+      items: [
+        {
+          sku: 'IND-SP-40',
+          productName: 'Indomie Super Pack Carton (40 pcs)',
+          qtyReturned: 1,
+          unitPrice: 14500,
+          lineRefundTotal: 14500,
+          condition: 'damaged_quarantine',
+        },
+      ],
+      refundTotal: 14500,
+      refundMethod: 'store_credit',
+      reason: 'Damaged outer carton on delivery',
+      processedBy: 'Blessing Okon',
+      approvedByManager: 'Babatunde Adeleke',
+      createdAt: new Date().toISOString(),
+    };
+
+    const cnDoc = generateCreditNotePdf({
+      storeName: 'EkoMega Hypermarket',
+      branchName: 'Ikeja Main',
+      returnRecord: sampleReturn,
+    });
+    const cnOut = cnDoc.output();
+    assert.ok(cnOut.includes('CREDIT NOTE / RETURN RECEIPT'));
+    assert.ok(cnOut.includes('RET-2026-099'));
+    assert.ok(cnOut.includes('NGN 14,500.00'));
+
+    const samplePo: PurchaseOrder = {
+      id: 'po-test-1',
+      poNumber: 'PO-2026-055',
+      businessId: 'biz-ekomega',
+      supplierId: 'sup-1',
+      supplierName: 'Global Import Wholesalers',
+      branchId: 'ikeja',
+      expectedDate: '2026-12-10',
+      supplierCurrency: 'USD',
+      exchangeRateToLocal: 1550,
+      status: 'sent',
+      items: [
+        {
+          productId: 'prod-indomie',
+          sku: 'IND-SP-40',
+          productName: 'Indomie Super Pack Carton (40 pcs)',
+          unitMode: 'bulk',
+          unitLabel: 'Carton',
+          unitsPerBulk: 40,
+          orderedQty: 10,
+          receivedQty: 0,
+          unitCostSupplier: 8,
+        },
+      ],
+      createdAt: new Date().toISOString(),
+    };
+
+    const poDoc = generatePurchaseOrderPdf({
+      storeName: 'EkoMega Hypermarket',
+      branchName: 'Ikeja Main',
+      localCurrencyCode: 'NGN',
+      purchaseOrder: samplePo,
+    });
+    const poOut = poDoc.output();
+    assert.ok(poOut.includes('PURCHASE ORDER'));
+    assert.ok(poOut.includes('PO-2026-055'));
+    assert.ok(poOut.includes('USD 80.00'));
+    assert.ok(poOut.includes('NGN 124,000.00'));
   });
 });
