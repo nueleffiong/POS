@@ -85,12 +85,15 @@ export function createGiftCardSaleCartItem(params: {
       id: `gc-sale-${normalizedCode}-${Date.now()}`,
       name: label,
       sku: normalizedCode,
+      barcode: normalizedCode,
+      sellingPrice: safeAmount,
       price: safeAmount,
       costPrice: 0,
       stock: 9999,
       reorderLevel: 0,
       category: 'Gift Cards & Vouchers',
       unit: 'card',
+      expiryDate: params.expiresAt || '2030-12-31',
       variantMeta: params.recipientName
         ? `Recipient: ${params.recipientName}${params.recipientPhone ? ` · ${params.recipientPhone}` : ''}`
         : params.mode === 'top_up'

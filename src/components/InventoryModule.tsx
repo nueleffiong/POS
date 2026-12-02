@@ -75,6 +75,7 @@ import {
   InventoryStatusFilter,
 } from '../utils/inventorySummaryLogic';
 import { getDefaultMinAgeForCountry } from '../utils/globalCommercialLogic';
+import { normalizePharmacyProductCategory } from '../utils/posRewardsAndPromosLogic';
 
 export const InventoryModule: React.FC = () => {
   const {
@@ -109,7 +110,16 @@ export const InventoryModule: React.FC = () => {
     activeCurrencyCode,
     activeGlobalCountry,
     writeOffDamagedStock,
+    activeBusiness,
   } = useMbiteCore();
+
+  const defaultCategoryForBusiness = useMemo(() => {
+    if (activeBusiness?.categories && activeBusiness.categories.length > 0) {
+      return activeBusiness.categories[0];
+    }
+    if (businessVertical === 'pharmacy') return 'Antibiotics & Analgesics';
+    return 'Food & Grains';
+  }, [activeBusiness, businessVertical]);
 
   const currencySymbol = getCurrencySymbol(activeCurrencyCode);
   const defaultMinAge = getDefaultMinAgeForCountry(activeGlobalCountry.iso2);
@@ -167,7 +177,7 @@ export const InventoryModule: React.FC = () => {
     name: '',
     sku: '',
     barcode: '',
-    category: 'Food & Grains',
+    category: defaultCategoryForBusiness,
     costPrice: 0,
     price: 0,
     wholesalePrice: '' as string | number,
@@ -344,7 +354,7 @@ export const InventoryModule: React.FC = () => {
       name: '',
       sku: `SKU-${Math.floor(100 + Math.random() * 900)}`,
       barcode: generateEAN13Barcode('615'),
-      category: 'Food & Grains',
+      category: defaultCategoryForBusiness,
       costPrice: 2000,
       price: 2600,
       wholesalePrice: '',
@@ -634,7 +644,11 @@ export const InventoryModule: React.FC = () => {
       bulkPrice: numericBulkPrice,
       wholesalePrice: numericWholesalePrice,
       warrantyMonths: numericWarrantyMonths,
-      category: productForm.category as any,
+      category: normalizePharmacyProductCategory(
+        productForm.name,
+        productForm.category,
+        businessVertical
+      ) as any,
       sellingPrice: productForm.price,
       price: productForm.price,
       storefrontPrice: numericStorefrontPrice,

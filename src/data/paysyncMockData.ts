@@ -2893,7 +2893,7 @@ export const INITIAL_QUOTES: QuoteDocument[] = [
 export const INITIAL_LOYALTY_CAMPAIGNS: LoyaltyCampaign[] = [
   {
     id: '88881111-1111-4111-8111-111111111101',
-    businessId: 'biz-eko-mega',
+    businessId: 'biz-ekomega',
     orgId: '11111111-1111-4111-8111-111111111111',
     campaignName: 'Weekend Supermarket 5% Auto-Off',
     name: 'Weekend Supermarket 5% Auto-Off',
@@ -2918,7 +2918,7 @@ export const INITIAL_LOYALTY_CAMPAIGNS: LoyaltyCampaign[] = [
   },
   {
     id: '88881111-1111-4111-8111-111111111102',
-    businessId: 'biz-eko-mega',
+    businessId: 'biz-ekomega',
     orgId: '11111111-1111-4111-8111-111111111111',
     campaignName: 'VIP Promo Code — 10% Off Cart',
     name: 'VIP Promo Code — 10% Off Cart',
@@ -2945,7 +2945,7 @@ export const INITIAL_LOYALTY_CAMPAIGNS: LoyaltyCampaign[] = [
   },
   {
     id: '88881111-1111-4111-8111-111111111103',
-    businessId: 'biz-eko-mega',
+    businessId: 'biz-ekomega',
     orgId: '11111111-1111-4111-8111-111111111111',
     campaignName: 'Buy 2 Get 1 Free Beverages',
     name: 'Buy 2 Get 1 Free Beverages',
@@ -3003,7 +3003,7 @@ export const INITIAL_LOYALTY_CAMPAIGNS: LoyaltyCampaign[] = [
 export const INITIAL_GIFT_CARDS: GiftCard[] = [
   {
     id: '99991111-1111-4111-8111-111111111101',
-    businessId: 'biz-eko-mega',
+    businessId: 'biz-ekomega',
     orgId: '11111111-1111-4111-8111-111111111111',
     code: 'GIFT-EKO-25K',
     type: 'gift_card',
@@ -3034,7 +3034,7 @@ export const INITIAL_GIFT_CARDS: GiftCard[] = [
   },
   {
     id: '99991111-1111-4111-8111-111111111102',
-    businessId: 'biz-eko-mega',
+    businessId: 'biz-ekomega',
     orgId: '11111111-1111-4111-8111-111111111111',
     code: 'GIFT-VIP-10K',
     type: 'gift_card',
@@ -3073,7 +3073,7 @@ export const INITIAL_GIFT_CARDS: GiftCard[] = [
   },
   {
     id: '99991111-1111-4111-8111-111111111103',
-    businessId: 'biz-eko-mega',
+    businessId: 'biz-ekomega',
     orgId: '11111111-1111-4111-8111-111111111111',
     code: 'GIFT-CORP-50K',
     type: 'promo_voucher',

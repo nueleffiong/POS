@@ -42,7 +42,14 @@ import {
   RegisteredBankAccount,
   CustomerProfile,
   LoyaltyCampaign,
+  LoyaltyCampaignType,
+  LoyaltyCampaignStatus,
+  CampaignPromoType,
   GiftCard,
+  GiftCardStatus,
+  GiftCardTransaction,
+  BusinessLoyaltyConfig,
+  BusinessRulesConfig,
   AIAutopilotInsight,
   BusinessVerticalType,
   DeviceSerialUnit,
@@ -77,6 +84,12 @@ import {
   buildReceiptReconciliationMeta,
   resolveCashierDefaultSettlement,
 } from '../utils/bankTerminalReconciliationLogic';
+import {
+  buildDefaultBusinessRules,
+  calculateLoyaltyEarnedWithRules,
+  resolveEffectiveBusinessRules,
+  toLegacyBusinessLoyaltyConfig,
+} from '../utils/businessRulesLogic';
 import {
   anonymizeCustomerProfile,
   computePurchaseOrderStatus,
@@ -238,6 +251,16 @@ import {
   runAIAutopilotDiagnosticScan,
   buildMultichannelReceiptNotification,
 } from '../utils/autopilotAndRewardsLogic';
+import {
+  getEffectiveLoyaltyConfig,
+  isGiftCardCartItem,
+  createGiftCardSaleCartItem,
+  evaluateGiftCardLookup,
+  computeGiftCardSplitTender,
+  calculateLoyaltyEarnedWithConfig,
+  calculateLoyaltyRedemptionWithConfig,
+  computeGiftCardLiabilitySummary,
+} from '../utils/posRewardsAndPromosLogic';
 import {
   computeSimulatedSignature,
   processWebhookEndpointRequest,
@@ -632,26 +655,98 @@ interface PaySyncContextType {
     }
   ) => void;
   loyaltyCampaigns: LoyaltyCampaign[];
+  activeLoyaltyConfig: BusinessLoyaltyConfig;
+  updateBusinessLoyaltyConfig: (updates: Partial<BusinessLoyaltyConfig>) => void;
+  activeBusinessRules: BusinessRulesConfig;
+  updateBusinessRules: (
+    updates:
+      | Partial<BusinessRulesConfig>
+      | ((prev: BusinessRulesConfig) => BusinessRulesConfig)
+  ) => void;
+  resetBusinessRulesToDefaults: () => void;
+  openBusinessRulesScreen: () => void;
   createLoyaltyCampaign: (params: {
     campaignName: string;
-    campaignType: 'points_multiplier' | 'discount_tier' | 'gift_card';
+    campaignType: LoyaltyCampaignType;
+    type?: CampaignPromoType;
+    code?: string;
+    autoApply?: boolean;
+    discountValue?: number;
+    buyQty?: number;
+    getFreeQty?: number;
+    minSpendAmount?: number;
+    targetScope?: 'entire_cart' | 'category' | 'specific_skus';
+    targetIds?: string[];
+    eligibleTier?: 'all' | 'vip' | 'wholesale';
     budgetAllocated: number;
+    maxRedemptions?: number;
+    allowStacking?: boolean;
+    startsAt?: string;
+    endsAt?: string;
+    status?: LoyaltyCampaignStatus;
     rewardValue: number;
   }) => Promise<LoyaltyCampaign>;
   updateLoyaltyCampaign: (
     campaignId: string,
     updates: {
       campaignName: string;
-      campaignType: 'points_multiplier' | 'discount_tier' | 'gift_card';
+      campaignType: LoyaltyCampaignType;
+      type?: CampaignPromoType;
+      code?: string;
+      autoApply?: boolean;
+      discountValue?: number;
+      buyQty?: number;
+      getFreeQty?: number;
+      minSpendAmount?: number;
+      targetScope?: 'entire_cart' | 'category' | 'specific_skus';
+      targetIds?: string[];
+      eligibleTier?: 'all' | 'vip' | 'wholesale';
       budgetAllocated: number;
+      maxRedemptions?: number;
+      allowStacking?: boolean;
+      startsAt?: string;
+      endsAt?: string;
+      status?: LoyaltyCampaignStatus;
       rewardValue: number;
     }
   ) => Promise<void>;
   deleteLoyaltyCampaign: (campaignId: string) => Promise<void>;
-  updateLoyaltyCampaignStatus: (campaignId: string, status: 'active' | 'paused' | 'exhausted') => Promise<void>;
+  updateLoyaltyCampaignStatus: (campaignId: string, status: LoyaltyCampaignStatus) => Promise<void>;
   topUpLoyaltyCampaignBudget: (campaignId: string, additionalBudget: number) => Promise<void>;
   giftCards: GiftCard[];
-  createGiftCard: (params: { code: string; initialValue: number; expiresAt?: string }) => Promise<GiftCard>;
+  giftCardLiabilitySummary: {
+    unredeemedLiability: number;
+    totalIssuedAmount: number;
+    totalRedeemedAmount: number;
+    activeCardsCount: number;
+    soldViaPosAmount: number;
+  };
+  createGiftCard: (params: {
+    code: string;
+    initialValue: number;
+    type?: 'gift_card' | 'promo_voucher';
+    recipientName?: string;
+    recipientPhone?: string;
+    expiresAt?: string;
+    soldViaReceiptId?: string;
+  }) => Promise<GiftCard>;
+  topUpGiftCard: (params: {
+    cardIdOrCode: string;
+    amount: number;
+    receiptId?: string;
+    note?: string;
+  }) => GiftCard | null;
+  freezeOrUnfreezeGiftCard: (cardId: string, freeze: boolean, note?: string) => void;
+  voidGiftCard: (cardId: string) => void;
+  addGiftCardSaleToCart: (params: {
+    mode: 'new' | 'top_up';
+    code: string;
+    amount: number;
+    type?: 'gift_card' | 'promo_voucher';
+    recipientName?: string;
+    recipientPhone?: string;
+    expiresAt?: string;
+  }) => void;
   aiAutopilotInsights: AIAutopilotInsight[];
   markAIInsightRead: (id: string) => Promise<void>;
   runLiveAIAutopilotScan: () => Promise<number>;
@@ -678,9 +773,16 @@ interface PaySyncContextType {
   confirmInstantPosPayment: (params: {
     paymentMethod: PaymentMethod;
     redeemLoyaltyPoints?: boolean;
+    loyaltyPointsToRedeem?: number;
     applyStoreCredit?: boolean;
     manualDiscountAmount?: number;
+    promoCampaignId?: string;
+    promoCampaignName?: string;
+    promoCodeUsed?: string;
+    promoDiscountAmount?: number;
     giftCardCode?: string;
+    giftCardRedeemAmount?: number;
+    paidFullyByGiftCard?: boolean;
     customCustomerPhone?: string;
     isCreditOrPartPayment?: boolean;
     amountPaidToday?: number;
@@ -689,6 +791,7 @@ interface PaySyncContextType {
     cardPaymentMeta?: CardPaymentMeta;
     ageVerified?: AgeVerificationAudit;
     reconciliationMeta?: POSReceiptReconciliationMeta;
+    priceTier?: 'retail' | 'wholesale';
   }) => Promise<Order | null>;
 
   // Storefront Buyer Loyalty Points Tracking & Redemption
@@ -918,7 +1021,8 @@ interface PaySyncContextType {
   voidOrRefundOrder: (
     orderId: string,
     reason: string,
-    mode?: 'voided' | 'refunded'
+    mode?: 'voided' | 'refunded',
+    managerOverrideApproved?: boolean
   ) => { ok: boolean; error?: string };
 
   // Module 8: Advanced AI Intelligence Suite (Margins, Anomalies & Loyalty)
@@ -2181,10 +2285,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [virtualAccounts, setVirtualAccounts] = useState<VirtualAccount[]>(INITIAL_VIRTUAL_ACCOUNTS);
   const [settlementAccounts, setSettlementAccounts] = useState<MerchantSettlementAccount[]>(INITIAL_SETTLEMENT_ACCOUNTS);
   const [registeredBankAccounts, setRegisteredBankAccounts] = useState<RegisteredBankAccount[]>(INITIAL_REGISTERED_BANK_ACCOUNTS);
-  const [customers, setCustomers] = useState<CustomerProfile[]>(() => {
+  const [allCustomers, setCustomers] = useState<CustomerProfile[]>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const saved = localStorage.getItem('mbiteos_customers_v2');
+        const saved = localStorage.getItem('mbiteos_customers_v3');
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -2193,18 +2297,26 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         // ignore storage errors
       }
     }
-    return INITIAL_CUSTOMERS;
+    return INITIAL_CUSTOMERS.map((c) => ({
+      ...c,
+      businessId: c.businessId || DEFAULT_BUSINESS_ID,
+    }));
   });
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem('mbiteos_customers_v2', JSON.stringify(customers));
+        localStorage.setItem('mbiteos_customers_v3', JSON.stringify(allCustomers));
       } catch {
         // ignore quota errors
       }
     }
-  }, [customers]);
+  }, [allCustomers]);
+
+  const customers = useMemo(
+    () => scopeByBusinessId(allCustomers, activeBusinessId),
+    [allCustomers, activeBusinessId]
+  );
 
   const [selectedPosCustomer, setSelectedPosCustomerState] = useState<CustomerProfile | null>(null);
   const [activeReceiptCustomer, setActiveReceiptCustomerState] = useState<ReceiptCustomerDetails>({
@@ -2233,8 +2345,83 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveReceiptCustomerState({ fullName: DEFAULT_WALK_IN_CUSTOMER_NAME });
     }
   };
-  const [loyaltyCampaigns, setLoyaltyCampaigns] = useState<LoyaltyCampaign[]>(INITIAL_LOYALTY_CAMPAIGNS);
-  const [giftCards, setGiftCards] = useState<GiftCard[]>(INITIAL_GIFT_CARDS);
+
+  const [allLoyaltyCampaigns, setLoyaltyCampaigns] = useState<LoyaltyCampaign[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_campaigns_v2');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return INITIAL_LOYALTY_CAMPAIGNS.map((c) => ({
+      ...c,
+      businessId: c.businessId || DEFAULT_BUSINESS_ID,
+    }));
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_campaigns_v2', JSON.stringify(allLoyaltyCampaigns));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  }, [allLoyaltyCampaigns]);
+
+  const [allGiftCards, setGiftCards] = useState<GiftCard[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_giftcards_v2');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return INITIAL_GIFT_CARDS.map((g) => ({
+      ...g,
+      businessId: g.businessId || DEFAULT_BUSINESS_ID,
+    }));
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_giftcards_v2', JSON.stringify(allGiftCards));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  }, [allGiftCards]);
+
+  const loyaltyCampaigns = useMemo(
+    () => scopeByBusinessId(allLoyaltyCampaigns, activeBusinessId),
+    [allLoyaltyCampaigns, activeBusinessId]
+  );
+
+  const giftCards = useMemo(
+    () => scopeByBusinessId(allGiftCards, activeBusinessId),
+    [allGiftCards, activeBusinessId]
+  );
+
+  const activeBusinessRules = useMemo(
+    () => resolveEffectiveBusinessRules(activeBusiness),
+    [activeBusiness]
+  );
+
+  const activeLoyaltyConfig = useMemo(
+    () => toLegacyBusinessLoyaltyConfig(activeBusinessRules),
+    [activeBusinessRules]
+  );
+
   const [aiAutopilotInsights, setAiAutopilotInsights] = useState<AIAutopilotInsight[]>(INITIAL_AI_AUTOPILOT_INSIGHTS);
   const [lastMultichannelNotification, setLastMultichannelNotification] = useState<{
     smsDispatched: boolean;
@@ -3278,10 +3465,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const voidOrRefundOrder = (
     orderId: string,
     reason: string,
-    mode: 'voided' | 'refunded' = 'voided'
+    mode: 'voided' | 'refunded' = 'voided',
+    managerOverrideApproved: boolean = false
   ): { ok: boolean; error?: string } => {
     const role = currentUser?.role;
-    if (role !== 'owner' && role !== 'manager' && role !== 'supervisor' && role !== 'paysyncos_internal_admin') {
+    const isManagerial =
+      role === 'owner' ||
+      role === 'manager' ||
+      role === 'supervisor' ||
+      role === 'paysyncos_internal_admin';
+    if (
+      activeBusinessRules.posGuardrails.pinRequiredFor.voidSale &&
+      !isManagerial &&
+      !managerOverrideApproved
+    ) {
       return { ok: false, error: 'Manager or Store Owner authorization required to void/refund sales.' };
     }
     const cleanReason = reason.trim();
@@ -3312,10 +3509,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
     );
 
-    // Restore product stock and release sold IMEI/Serial units back to available
+    // Restore product stock (skipping non-inventory gift card sale items) and release sold IMEI/Serial units back to available
     setProducts((prev) =>
       prev.map((prod) => {
-        const matched = targetOrder.items.filter((i) => i.product.id === prod.id || i.product.sku === prod.sku);
+        const matched = targetOrder.items.filter(
+          (i) => !isGiftCardCartItem(i) && (i.product.id === prod.id || i.product.sku === prod.sku)
+        );
         if (matched.length === 0) return prod;
         const qtyRestore = matched.reduce((s, i) => {
           const pricing = computeCartItemPricing(i, targetOrder.priceTier || 'retail');
@@ -3334,6 +3533,51 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
     );
 
+    // Restore any gift card balance used on this receipt when business policy enables auto-restore
+    const gcCode = targetOrder.giftCardCodeRedeemed || targetOrder.giftCardCode;
+    const gcAmt = Number(targetOrder.giftCardAmountDeducted || targetOrder.giftCardRedeemedAmount || 0);
+    if (activeBusinessRules.giftCards.autoRestoreBalanceOnReturn && gcCode && gcAmt > 0) {
+      setGiftCards((prev) =>
+        prev.map((g) => {
+          if (g.code.trim().toUpperCase() !== gcCode.trim().toUpperCase()) return g;
+          const prevBal = Number(g.availableBalance ?? g.currentBalance ?? 0);
+          const nextBal = Math.round((prevBal + gcAmt) * 100) / 100;
+          const tx: GiftCardTransaction = {
+            id: `gctx-restore-${Date.now()}`,
+            type: 'refund_restored',
+            amount: gcAmt,
+            balanceAfter: nextBal,
+            receiptId: targetOrder.receiptNumber,
+            cashierName: actor,
+            timestamp: new Date().toISOString(),
+            note: `Restored from ${mode} receipt #${targetOrder.receiptNumber}`,
+          };
+          return {
+            ...g,
+            currentBalance: nextBal,
+            availableBalance: nextBal,
+            isRedeemed: false,
+            status: g.status === 'frozen' ? 'frozen' : 'active',
+            transactions: [tx, ...(g.transactions || [])],
+          };
+        })
+      );
+    }
+
+    // Restore redeemed loyalty points (and reverse earned points) on the customer
+    const targetCustId = targetOrder.customerId || targetOrder.customerDetails?.customerId;
+    const ptsRedeemed = Number(targetOrder.loyaltyPointsRedeemed || 0);
+    const ptsEarned = Number(targetOrder.loyaltyPointsEarned || 0);
+    if (targetCustId && (ptsRedeemed > 0 || ptsEarned > 0)) {
+      setCustomers((prev) =>
+        prev.map((c) => {
+          if (c.id !== targetCustId) return c;
+          const nextPts = Math.max(0, c.loyaltyPointsBalance + ptsRedeemed - ptsEarned);
+          return { ...c, loyaltyPointsBalance: nextPts };
+        })
+      );
+    }
+
     setAuditLogs((prev) => [
       {
         id: `aud-void-${Date.now()}`,
@@ -3343,14 +3587,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         supervisorPinMasked: 'RBAC',
         cashierName: targetOrder.cashierName,
         branchName: activeBranch.name,
-        details: `${mode.toUpperCase()} Receipt #${targetOrder.receiptNumber}: ${cleanReason} (Stock restored)`,
+        details: `${mode.toUpperCase()} Receipt #${targetOrder.receiptNumber}: ${cleanReason} (Stock${gcAmt > 0 ? ', Gift Card' : ''}${ptsRedeemed > 0 ? ', Points' : ''} restored)`,
         amount: targetOrder.totalAmount,
       },
       ...prev,
     ]);
 
     setSyncToast(
-      `Receipt #${targetOrder.receiptNumber} ${mode === 'refunded' ? 'refunded' : 'voided'} & stock restored.`
+      `Receipt #${targetOrder.receiptNumber} ${mode === 'refunded' ? 'refunded' : 'voided'} & stock/rewards restored.`
     );
     return { ok: true };
   };
@@ -3493,9 +3737,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
     );
     setSyncToast(
-      `Shelf price for ${updatedName} updated to ${formatNaira(newPrice)} across all POS counters!`
+      `Shelf price for ${updatedName} updated to ${formatMoney(newPrice, activeCurrencyCode)} across all POS counters!`
     );
-    speakAlert(`Shelf price updated to ${newPrice} Naira across all active POS terminals.`);
+    speakAlert(`Shelf price updated to ${formatMoney(newPrice, activeCurrencyCode)} across all active POS terminals.`);
     setTimeout(() => setSyncToast(null), 4000);
   };
 
@@ -3962,11 +4206,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, 0);
   const unclaimedTransfersCount = transfers.filter((t) => t.status === 'unclaimed').length;
 
-  // Auto-calculated P&L Metrics
-  const grossRevenue = orders.reduce((sum, o) => sum + o.totalAmount, 0);
-  const totalCogs = orders.reduce((sum, o) => sum + (o.cogsAmount || 0), 0);
+  // Auto-calculated P&L Metrics (exclude Gift Card Liability sales from merchandise revenue to avoid double-counting)
+  const giftCardLiabilitySummary = useMemo(
+    () => computeGiftCardLiabilitySummary({ giftCards, orders }),
+    [giftCards, orders]
+  );
+  const grossRevenue = orders
+    .filter((o) => o.status !== 'voided' && o.refundStatus !== 'voided')
+    .reduce((sum, o) => sum + Math.max(0, o.totalAmount - (o.giftCardLiabilitySold || 0)), 0);
+  const totalCogs = orders
+    .filter((o) => o.status !== 'voided' && o.refundStatus !== 'voided')
+    .reduce((sum, o) => sum + (o.cogsAmount || 0), 0);
   const grossProfit = grossRevenue - totalCogs;
-  const totalPosFees = orders.reduce((sum, o) => sum + o.posFee, 0);
+  const totalPosFees = orders
+    .filter((o) => o.status !== 'voided' && o.refundStatus !== 'voided')
+    .reduce((sum, o) => sum + o.posFee, 0);
   const totalOperatingExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
   const netProfit = grossProfit - totalPosFees - totalOperatingExpenses;
 
@@ -3990,6 +4244,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setSyncToast(`EXPIRED - LOCKED: "${product.name}" (Exp: ${product.expiryDate}) cannot be added to POS cart.`);
       speakAlert(`Warning. ${product.name} is expired and locked from sale.`);
       setTimeout(() => setSyncToast(null), 4000);
+      return;
+    }
+    if (!activeBusinessRules.posGuardrails.allowNegativeStockSales && (product.stock ?? 0) <= 0) {
+      setSyncToast(`OUT OF STOCK: "${product.name}" cannot be sold (blocked by store policy).`);
+      setTimeout(() => setSyncToast(null), 3500);
       return;
     }
     setCart((prev) => {
@@ -4566,10 +4825,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
     }
 
-    // 1. DEDUCT STOCK FROM INVENTORY (IN BASE UNITS) & MARK SOLD DEVICE IMEIs / SERIALS
+    // 1. DEDUCT STOCK FROM INVENTORY (IN BASE UNITS, SKIPPING NON-INVENTORY GIFT CARD SALES) & MARK SOLD DEVICE IMEIs / SERIALS
     setProducts((prev) =>
       prev.map((prod) => {
-        const matchingItems = finalizedOrder.items.filter((item) => item.product.id === prod.id);
+        const matchingItems = finalizedOrder.items.filter(
+          (item) => !isGiftCardCartItem(item) && item.product.id === prod.id
+        );
         if (matchingItems.length > 0) {
           const totalQtySold = matchingItems.reduce((sum, i) => {
             const pricing = computeCartItemPricing(i, finalizedOrder.priceTier || cartPriceTier);
@@ -4902,8 +5163,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
 
       // Trigger speech alert and link to cart or generate receipt
-      speakAlert(`Payment confirmed. ${transferAmount.toLocaleString()} Naira received.`);
-      setSyncToast(`Transfer claimed! ${formatNaira(transferAmount)} locked to cashier till.`);
+      speakAlert(`Payment confirmed. ${formatMoney(transferAmount, activeCurrencyCode)} received.`);
+      setSyncToast(`Transfer claimed! ${formatMoney(transferAmount, activeCurrencyCode)} locked to cashier till.`);
 
       const receiptNum = `REC-${Math.floor(1000 + Math.random() * 9000)}`;
       const orderItems = cart.length > 0 ? [...cart] : [{ product: products[0], quantity: 1 }];
@@ -5017,8 +5278,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           rawPayload: raw.raw_payload,
         };
         setTransfers((prev) => [newTx, ...prev]);
-        setSyncToast(`Inward NIP Transfer Received: ${formatNaira(newTx.amount)} from ${newTx.senderName}`);
-        speakAlert(`New incoming transfer of ${newTx.amount.toLocaleString()} Naira received from ${newTx.senderName}`);
+        setSyncToast(`Inward NIP Transfer Received: ${formatMoney(newTx.amount, activeCurrencyCode)} from ${newTx.senderName}`);
+        speakAlert(`New incoming transfer of ${formatMoney(newTx.amount, activeCurrencyCode)} received from ${newTx.senderName}`);
       }
     } catch (err) {
       // Local fallback
@@ -5101,8 +5362,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (prev.some((t) => t.id === newTx.id || t.sessionId === newTx.sessionId)) return prev;
           return [newTx, ...prev];
         });
-        setSyncToast(`⚡ Incoming Credit: ${formatNaira(newTx.amount)} from ${newTx.senderName}`);
-        speakAlert(`Incoming bank alert. ${newTx.amount.toLocaleString()} Naira received.`);
+        setSyncToast(`⚡ Incoming Credit: ${formatMoney(newTx.amount, activeCurrencyCode)} from ${newTx.senderName}`);
+        speakAlert(`Incoming bank alert. ${formatMoney(newTx.amount, activeCurrencyCode)} received.`);
       });
 
       socket.on('transfer:claimed', (payload: any) => {
@@ -5233,6 +5494,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const mappedCustomers: CustomerProfile[] = data.customers.map((row: any) => ({
             id: row.id,
             orgId: row.org_id || row.orgId || '11111111-1111-4111-8111-111111111111',
+            businessId: row.business_id || row.businessId || 'biz-ekomega',
             fullName: row.full_name || row.fullName,
             phoneNumber: row.phone_number || row.phoneNumber,
             email: row.email || '',
@@ -5243,41 +5505,56 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
           }));
           setCustomers((prev) => {
-            const byPhone = new Map<string, CustomerProfile>();
-            for (const c of mappedCustomers) byPhone.set(c.phoneNumber, c);
+            const byKey = new Map<string, CustomerProfile>();
+            for (const c of mappedCustomers) byKey.set(`${c.businessId || 'biz-ekomega'}:${c.phoneNumber}`, c);
             for (const local of prev) {
-              const serverMatch = byPhone.get(local.phoneNumber);
-              byPhone.set(local.phoneNumber, serverMatch ? { ...serverMatch, ...local } : local);
+              const k = `${local.businessId || 'biz-ekomega'}:${local.phoneNumber}`;
+              const serverMatch = byKey.get(k);
+              byKey.set(k, serverMatch ? { ...serverMatch, ...local } : local);
             }
-            return Array.from(byPhone.values());
+            return Array.from(byKey.values());
           });
         }
         if (data.loyaltyCampaigns && data.loyaltyCampaigns.length > 0) {
           const mappedCampaigns: LoyaltyCampaign[] = data.loyaltyCampaigns.map((row: any) => ({
             id: row.id,
             orgId: row.org_id || row.orgId || '11111111-1111-4111-8111-111111111111',
+            businessId: row.business_id || row.businessId || 'biz-ekomega',
             campaignName: row.campaign_name || row.campaignName,
             campaignType: row.campaign_type || row.campaignType || 'points_multiplier',
+            type: row.promo_type || row.type || 'percentage',
+            code: row.code || row.promo_code || undefined,
+            discountValue: Number(row.discount_value ?? row.reward_value ?? row.rewardValue ?? 5),
+            autoApply: Boolean(row.auto_apply ?? false),
+            targetScope: row.target_scope || 'entire_cart',
+            eligibleTier: row.eligible_tier || 'all',
+            allowStacking: Boolean(row.allow_stacking ?? false),
             budgetAllocated: Number(row.budget_allocated ?? row.budgetAllocated ?? 100000),
             budgetSpent: Number(row.budget_spent ?? row.budgetSpent ?? 0),
+            redemptionCount: Number(row.redemption_count ?? 0),
             rewardValue: Number(row.reward_value ?? row.rewardValue ?? 2),
             status: row.status || 'active',
             createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
           }));
-          setLoyaltyCampaigns(deduplicateCampaignsByName(mappedCampaigns));
+          setLoyaltyCampaigns((prev) => {
+            if (prev.length > 0) return prev;
+            return deduplicateCampaignsByName(mappedCampaigns);
+          });
         }
         if (data.giftCards && data.giftCards.length > 0) {
           const mappedCards: GiftCard[] = data.giftCards.map((row: any) => ({
             id: row.id,
             orgId: row.org_id || row.orgId || '11111111-1111-4111-8111-111111111111',
+            businessId: row.business_id || row.businessId || 'biz-ekomega',
             code: row.code,
             initialValue: Number(row.initial_value ?? row.initialValue ?? 10000),
             currentBalance: Number(row.current_balance ?? row.currentBalance ?? 10000),
             isRedeemed: Boolean(row.is_redeemed ?? row.isRedeemed ?? false),
+            status: row.status || (Boolean(row.is_redeemed ?? row.isRedeemed) ? 'redeemed' : 'active'),
             expiresAt: row.expires_at ? new Date(row.expires_at).getTime() : Date.now() + 90 * 86400000,
             createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
           }));
-          setGiftCards(mappedCards);
+          setGiftCards((prev) => (prev.length > 0 ? prev : mappedCards));
         }
         if (data.aiAutopilotInsights && data.aiAutopilotInsights.length > 0) {
           const mappedInsights: AIAutopilotInsight[] = data.aiAutopilotInsights.map((row: any) => ({
@@ -5392,7 +5669,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         speakAlert(result.voicePhrase);
       }
       setSyncToast(
-        `${formatNaira(req.payload.amount)} received from ${req.payload.sender_name} via ${req.payload.sender_bank}`
+        `${formatMoney(req.payload.amount, activeCurrencyCode)} received from ${req.payload.sender_name} via ${req.payload.sender_bank}`
       );
       setTimeout(() => setSyncToast(null), 4500);
     } else {
@@ -6737,6 +7014,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const raw = data.customer;
         const created: CustomerProfile = {
           id: raw.id,
+          businessId: activeBusinessId,
           orgId: raw.org_id || '11111111-1111-4111-8111-111111111111',
           fullName: raw.full_name || params.fullName,
           phoneNumber: raw.phone_number || cleanPhone,
@@ -6763,6 +7041,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const fallbackCustomer: CustomerProfile = {
       id: `cust-${Date.now()}`,
+      businessId: activeBusinessId,
       orgId: '11111111-1111-4111-8111-111111111111',
       fullName: params.fullName,
       phoneNumber: cleanPhone,
@@ -6890,77 +7169,225 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return updatedTarget;
   };
 
+  const updateBusinessRules = (
+    updates:
+      | Partial<BusinessRulesConfig>
+      | ((prev: BusinessRulesConfig) => BusinessRulesConfig)
+  ) => {
+    setBusinesses((prev) =>
+      prev.map((b) => {
+        if (b.id !== activeBusinessId) return b;
+        const currentRules = resolveEffectiveBusinessRules(b);
+        const nextRaw =
+          typeof updates === 'function'
+            ? updates(currentRules)
+            : {
+                ...currentRules,
+                ...updates,
+                discountsAndCampaigns: {
+                  ...currentRules.discountsAndCampaigns,
+                  ...(updates.discountsAndCampaigns || {}),
+                },
+                loyalty: {
+                  ...currentRules.loyalty,
+                  ...(updates.loyalty || {}),
+                  tiers: {
+                    ...currentRules.loyalty.tiers,
+                    ...(updates.loyalty?.tiers || {}),
+                  },
+                },
+                giftCards: {
+                  ...currentRules.giftCards,
+                  ...(updates.giftCards || {}),
+                },
+                posGuardrails: {
+                  ...currentRules.posGuardrails,
+                  ...(updates.posGuardrails || {}),
+                  pinRequiredFor: {
+                    ...currentRules.posGuardrails.pinRequiredFor,
+                    ...(updates.posGuardrails?.pinRequiredFor || {}),
+                  },
+                },
+              };
+        const sanitized = resolveEffectiveBusinessRules({ ...b, rules: nextRaw });
+        return {
+          ...b,
+          rules: sanitized,
+          loyaltyConfig: toLegacyBusinessLoyaltyConfig(sanitized),
+        };
+      })
+    );
+    setSyncToast('Business rules & policies saved and applied live to POS.');
+    setTimeout(() => setSyncToast(null), 3200);
+  };
+
+  const resetBusinessRulesToDefaults = () => {
+    setBusinesses((prev) =>
+      prev.map((b) => {
+        if (b.id !== activeBusinessId) return b;
+        const defaults = buildDefaultBusinessRules({
+          businessName: b.name,
+          currencyCode: b.currencyCode,
+          businessType: b.businessType,
+        });
+        return {
+          ...b,
+          rules: defaults,
+          loyaltyConfig: toLegacyBusinessLoyaltyConfig(defaults),
+        };
+      })
+    );
+    setSyncToast('Business rules & policies reset to store defaults.');
+    setTimeout(() => setSyncToast(null), 3200);
+  };
+
+  const openBusinessRulesScreen = () => {
+    navigateTo('/app/dashboard/branches', 'branches_hub');
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '/app/dashboard/branches#rules-policies');
+      window.dispatchEvent(new CustomEvent('mbite:open-rules-tab'));
+    }
+  };
+
+  const updateBusinessLoyaltyConfig = (updates: Partial<BusinessLoyaltyConfig>) => {
+    updateBusinessRules((prev) => ({
+      ...prev,
+      loyalty: {
+        ...prev.loyalty,
+        enabled: updates.enabled ?? prev.loyalty.enabled,
+        spendAmountPerPoint: updates.spendUnitForOnePoint ?? prev.loyalty.spendAmountPerPoint,
+        pointRedemptionValue: updates.pointRedemptionValue ?? prev.loyalty.pointRedemptionValue,
+        minPointsToRedeem: updates.minPointsToRedeem ?? prev.loyalty.minPointsToRedeem,
+        maxCartPercentPayableWithPoints:
+          updates.maxCartRedemptionPercent ?? prev.loyalty.maxCartPercentPayableWithPoints,
+      },
+    }));
+  };
+
   const createLoyaltyCampaign = async (params: {
     campaignName: string;
-    campaignType: 'points_multiplier' | 'discount_tier' | 'gift_card';
+    campaignType: LoyaltyCampaignType;
+    type?: CampaignPromoType;
+    code?: string;
+    autoApply?: boolean;
+    discountValue?: number;
+    buyQty?: number;
+    getFreeQty?: number;
+    minSpendAmount?: number;
+    targetScope?: 'entire_cart' | 'category' | 'specific_skus';
+    targetIds?: string[];
+    eligibleTier?: 'all' | 'vip' | 'wholesale';
     budgetAllocated: number;
+    maxRedemptions?: number;
+    allowStacking?: boolean;
+    startsAt?: string;
+    endsAt?: string;
+    status?: LoyaltyCampaignStatus;
     rewardValue: number;
   }): Promise<LoyaltyCampaign> => {
-    try {
-      const res = await fetch('/api/campaigns', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orgId: '11111111-1111-4111-8111-111111111111',
-          ...params,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.campaign) {
-        const raw = data.campaign;
-        const created: LoyaltyCampaign = {
-          id: raw.id,
-          orgId: raw.org_id || '11111111-1111-4111-8111-111111111111',
-          campaignName: raw.campaign_name,
-          campaignType: raw.campaign_type,
-          budgetAllocated: Number(raw.budget_allocated),
-          budgetSpent: Number(raw.budget_spent || 0),
-          rewardValue: Number(raw.reward_value),
-          status: raw.status || 'active',
-          createdAt: Date.now(),
-        };
-        setLoyaltyCampaigns((prev) => [created, ...prev]);
-        setSyncToast(`Loyalty Campaign Launched: ${created.campaignName}`);
-        speakAlert(`Loyalty campaign ${created.campaignName} is now active.`);
-        return created;
-      }
-    } catch {
-      // Fallback
-    }
-    const fallback: LoyaltyCampaign = {
+    const cleanCode = params.code?.trim().toUpperCase() || undefined;
+    const isAuto = params.autoApply ?? !cleanCode;
+    const resolvedType =
+      params.type ||
+      (params.campaignType === 'percentage' ||
+      params.campaignType === 'fixed_amount' ||
+      params.campaignType === 'bogo_buy_x_get_y' ||
+      params.campaignType === 'min_spend_discount'
+        ? params.campaignType
+        : params.campaignType === 'discount_tier'
+          ? 'percentage'
+          : undefined);
+    const created: LoyaltyCampaign = {
       id: `camp-${Date.now()}`,
+      businessId: activeBusinessId,
       orgId: '11111111-1111-4111-8111-111111111111',
-      campaignName: params.campaignName,
+      campaignName: params.campaignName.trim(),
+      name: params.campaignName.trim(),
+      code: cleanCode,
+      autoApply: isAuto,
       campaignType: params.campaignType,
+      type: resolvedType,
+      discountValue: params.discountValue ?? params.rewardValue,
+      buyQty: params.buyQty,
+      getFreeQty: params.getFreeQty,
+      minSpendAmount: params.minSpendAmount,
+      targetScope: params.targetScope || 'entire_cart',
+      targetIds: params.targetIds || [],
+      eligibleTier: params.eligibleTier || 'all',
       budgetAllocated: params.budgetAllocated,
+      budgetLimit: params.budgetAllocated,
       budgetSpent: 0,
+      budgetUtilized: 0,
+      maxRedemptions: params.maxRedemptions,
+      redemptionCount: 0,
+      allowStacking: Boolean(params.allowStacking),
+      startsAt: params.startsAt || new Date().toISOString().slice(0, 10),
+      endsAt: params.endsAt || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
       rewardValue: params.rewardValue,
-      status: 'active',
+      status: params.status || 'active',
       createdAt: Date.now(),
     };
-    setLoyaltyCampaigns((prev) => [fallback, ...prev]);
-    setSyncToast(`Loyalty Campaign Launched: ${fallback.campaignName}`);
-    return fallback;
+    setLoyaltyCampaigns((prev) => [created, ...prev]);
+    setSyncToast(`Campaign Launched: ${created.campaignName}`);
+    fetch('/api/campaigns', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(created),
+    }).catch(() => {});
+    return created;
   };
 
   const updateLoyaltyCampaign = async (
     campaignId: string,
     updates: {
       campaignName: string;
-      campaignType: 'points_multiplier' | 'discount_tier' | 'gift_card';
+      campaignType: LoyaltyCampaignType;
+      type?: CampaignPromoType;
+      code?: string;
+      autoApply?: boolean;
+      discountValue?: number;
+      buyQty?: number;
+      getFreeQty?: number;
+      minSpendAmount?: number;
+      targetScope?: 'entire_cart' | 'category' | 'specific_skus';
+      targetIds?: string[];
+      eligibleTier?: 'all' | 'vip' | 'wholesale';
       budgetAllocated: number;
+      maxRedemptions?: number;
+      allowStacking?: boolean;
+      startsAt?: string;
+      endsAt?: string;
+      status?: LoyaltyCampaignStatus;
       rewardValue: number;
     }
   ): Promise<void> => {
+    const cleanCode = updates.code?.trim().toUpperCase() || undefined;
     setLoyaltyCampaigns((prev) =>
       prev.map((c) =>
         c.id === campaignId
           ? {
               ...c,
               campaignName: updates.campaignName.trim() || c.campaignName,
+              name: updates.campaignName.trim() || c.campaignName,
               campaignType: updates.campaignType,
-              budgetAllocated: Math.max(5000, updates.budgetAllocated),
-              rewardValue: Math.max(1, updates.rewardValue),
+              type: updates.type ?? c.type,
+              code: cleanCode,
+              autoApply: updates.autoApply ?? !cleanCode,
+              discountValue: updates.discountValue ?? updates.rewardValue,
+              buyQty: updates.buyQty,
+              getFreeQty: updates.getFreeQty,
+              minSpendAmount: updates.minSpendAmount,
+              targetScope: updates.targetScope || c.targetScope || 'entire_cart',
+              targetIds: updates.targetIds ?? c.targetIds,
+              eligibleTier: updates.eligibleTier || c.eligibleTier || 'all',
+              budgetAllocated: Math.max(0, updates.budgetAllocated),
+              budgetLimit: Math.max(0, updates.budgetAllocated),
+              maxRedemptions: updates.maxRedemptions,
+              allowStacking: updates.allowStacking ?? c.allowStacking,
+              startsAt: updates.startsAt ?? c.startsAt,
+              endsAt: updates.endsAt ?? c.endsAt,
+              status: updates.status ?? c.status,
+              rewardValue: Math.max(0, updates.rewardValue),
             }
           : c
       )
@@ -6983,7 +7410,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateLoyaltyCampaignStatus = async (
     campaignId: string,
-    status: 'active' | 'paused' | 'exhausted'
+    status: LoyaltyCampaignStatus
   ): Promise<void> => {
     setLoyaltyCampaigns((prev) =>
       prev.map((c) => (c.id === campaignId ? { ...c, status } : c))
@@ -7006,13 +7433,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ? {
               ...c,
               budgetAllocated: c.budgetAllocated + additionalBudget,
+              budgetLimit: (c.budgetLimit ?? c.budgetAllocated) + additionalBudget,
               status: 'active',
             }
           : c
       )
     );
-    setSyncToast(`Campaign budget topped up by ${formatNaira(additionalBudget)}`);
-    speakAlert(`Campaign budget topped up by ${additionalBudget.toLocaleString()} Naira.`);
+    setSyncToast(`Campaign budget topped up by ${formatMoney(additionalBudget, activeCurrencyCode)}`);
     fetch(`/api/campaigns/${campaignId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -7023,50 +7450,170 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const createGiftCard = async (params: {
     code: string;
     initialValue: number;
+    type?: 'gift_card' | 'promo_voucher';
+    recipientName?: string;
+    recipientPhone?: string;
     expiresAt?: string;
+    soldViaReceiptId?: string;
   }): Promise<GiftCard> => {
-    try {
-      const res = await fetch('/api/gift-cards', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orgId: '11111111-1111-4111-8111-111111111111',
-          ...params,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.giftCard) {
-        const raw = data.giftCard;
-        const created: GiftCard = {
-          id: raw.id,
-          orgId: raw.org_id || '11111111-1111-4111-8111-111111111111',
-          code: raw.code,
-          initialValue: Number(raw.initial_value),
-          currentBalance: Number(raw.current_balance),
-          isRedeemed: Boolean(raw.is_redeemed),
-          expiresAt: raw.expires_at ? new Date(raw.expires_at).getTime() : Date.now() + 180 * 86400000,
-          createdAt: Date.now(),
-        };
-        setGiftCards((prev) => [created, ...prev]);
-        setSyncToast(`Branded Gift Card Generated: ${created.code} (${formatNaira(created.initialValue)})`);
-        return created;
-      }
-    } catch {
-      // Fallback
-    }
-    const fallbackCard: GiftCard = {
-      id: `gc-${Date.now()}`,
+    const cleanCode = params.code.trim().toUpperCase();
+    const nowIso = new Date().toISOString();
+    const actor = activeCashierShift?.cashierName || currentUser?.name || 'Store Owner';
+    const createdCard: GiftCard = {
+      id: `gc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      businessId: activeBusinessId,
       orgId: '11111111-1111-4111-8111-111111111111',
-      code: params.code.toUpperCase(),
+      code: cleanCode,
+      type: params.type || 'gift_card',
       initialValue: params.initialValue,
+      initialBalance: params.initialValue,
       currentBalance: params.initialValue,
+      availableBalance: params.initialValue,
+      currencyCode: activeCurrencyCode,
+      recipientName: params.recipientName?.trim() || undefined,
+      recipientPhone: params.recipientPhone?.trim() || undefined,
+      status: 'active',
       isRedeemed: false,
-      expiresAt: params.expiresAt ? new Date(params.expiresAt).getTime() : Date.now() + 180 * 86400000,
+      soldViaReceiptId: params.soldViaReceiptId,
+      issuedAt: nowIso,
+      expiresAt: params.expiresAt?.trim() || new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10),
       createdAt: Date.now(),
+      transactions: [
+        {
+          id: `gctx-init-${Date.now()}`,
+          type: 'issued',
+          amount: params.initialValue,
+          balanceAfter: params.initialValue,
+          receiptId: params.soldViaReceiptId,
+          cashierName: actor,
+          timestamp: nowIso,
+          note: params.soldViaReceiptId ? `Sold via POS (${params.soldViaReceiptId})` : 'Issued from Customers & Loyalty',
+        },
+      ],
     };
-    setGiftCards((prev) => [fallbackCard, ...prev]);
-    setSyncToast(`Branded Gift Card Generated: ${fallbackCard.code} (${formatNaira(fallbackCard.initialValue)})`);
-    return fallbackCard;
+    setGiftCards((prev) => [createdCard, ...prev]);
+    setSyncToast(`Gift Card Issued: ${createdCard.code} (${formatMoney(createdCard.initialValue, activeCurrencyCode)})`);
+    fetch('/api/gift-cards', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(createdCard),
+    }).catch(() => {});
+    return createdCard;
+  };
+
+  const topUpGiftCard = (params: {
+    cardIdOrCode: string;
+    amount: number;
+    receiptId?: string;
+    note?: string;
+  }): GiftCard | null => {
+    const safeAdd = Math.max(0, Number(params.amount) || 0);
+    if (safeAdd <= 0) return null;
+    const key = params.cardIdOrCode.trim().toUpperCase();
+    const actor = activeCashierShift?.cashierName || currentUser?.name || 'Store Owner';
+    let updatedCard: GiftCard | null = null;
+    setGiftCards((prev) =>
+      prev.map((g) => {
+        if ((g.businessId || DEFAULT_BUSINESS_ID) !== activeBusinessId) return g;
+        if (g.id !== params.cardIdOrCode && g.code.trim().toUpperCase() !== key) return g;
+        const prevBal = Number(g.availableBalance ?? g.currentBalance ?? 0);
+        const nextBal = Math.round((prevBal + safeAdd) * 100) / 100;
+        const nextInit = Math.round(((g.initialBalance ?? g.initialValue) + safeAdd) * 100) / 100;
+        const tx: GiftCardTransaction = {
+          id: `gctx-topup-${Date.now()}`,
+          type: 'top_up',
+          amount: safeAdd,
+          balanceAfter: nextBal,
+          receiptId: params.receiptId,
+          cashierName: actor,
+          timestamp: new Date().toISOString(),
+          note: params.note || (params.receiptId ? `Reloaded via POS (${params.receiptId})` : 'Manual balance top-up'),
+        };
+        updatedCard = {
+          ...g,
+          initialValue: nextInit,
+          initialBalance: nextInit,
+          currentBalance: nextBal,
+          availableBalance: nextBal,
+          isRedeemed: false,
+          status: g.status === 'frozen' ? 'frozen' : 'active',
+          transactions: [tx, ...(g.transactions || [])],
+        };
+        return updatedCard;
+      })
+    );
+    if (updatedCard) {
+      setSyncToast(`Reloaded ${(updatedCard as GiftCard).code} by +${formatMoney(safeAdd, activeCurrencyCode)}`);
+    }
+    return updatedCard;
+  };
+
+  const freezeOrUnfreezeGiftCard = (cardId: string, freeze: boolean, note?: string) => {
+    const actor = currentUser?.name || 'Store Manager';
+    setGiftCards((prev) =>
+      prev.map((g) => {
+        if (g.id !== cardId) return g;
+        const bal = Number(g.availableBalance ?? g.currentBalance ?? 0);
+        const tx: GiftCardTransaction = {
+          id: `gctx-frz-${Date.now()}`,
+          type: 'frozen',
+          amount: 0,
+          balanceAfter: bal,
+          cashierName: actor,
+          timestamp: new Date().toISOString(),
+          note: note || (freeze ? 'Card frozen by Owner/Manager' : 'Card unfrozen by Owner/Manager'),
+        };
+        return {
+          ...g,
+          status: freeze ? 'frozen' : bal > 0 ? 'active' : 'redeemed',
+          transactions: [tx, ...(g.transactions || [])],
+        };
+      })
+    );
+    setSyncToast(freeze ? 'Gift card frozen.' : 'Gift card reactivated.');
+  };
+
+  const voidGiftCard = (cardId: string) => {
+    const actor = currentUser?.name || 'Store Manager';
+    setGiftCards((prev) =>
+      prev.map((g) => {
+        if (g.id !== cardId) return g;
+        const tx: GiftCardTransaction = {
+          id: `gctx-void-${Date.now()}`,
+          type: 'frozen',
+          amount: Number(g.availableBalance ?? g.currentBalance ?? 0),
+          balanceAfter: 0,
+          cashierName: actor,
+          timestamp: new Date().toISOString(),
+          note: 'Card voided by Owner/Manager',
+        };
+        return {
+          ...g,
+          currentBalance: 0,
+          availableBalance: 0,
+          isRedeemed: true,
+          status: 'frozen',
+          transactions: [tx, ...(g.transactions || [])],
+        };
+      })
+    );
+    setSyncToast('Gift card voided.');
+  };
+
+  const addGiftCardSaleToCart = (params: {
+    mode: 'new' | 'top_up';
+    code: string;
+    amount: number;
+    type?: 'gift_card' | 'promo_voucher';
+    recipientName?: string;
+    recipientPhone?: string;
+    expiresAt?: string;
+  }) => {
+    const saleItem = createGiftCardSaleCartItem(params);
+    setCart((prev) => [...prev, saleItem]);
+    setSyncToast(
+      `Added ${params.mode === 'top_up' ? 'Gift Card Top-Up' : 'New Gift Card'} (${saleItem.product.sku}) — ${formatMoney(params.amount, activeCurrencyCode)} to cart.`
+    );
   };
 
   const markAIInsightRead = async (id: string): Promise<void> => {
@@ -7272,9 +7819,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const confirmInstantPosPayment = async (params: {
     paymentMethod: PaymentMethod;
     redeemLoyaltyPoints?: boolean;
+    loyaltyPointsToRedeem?: number;
     applyStoreCredit?: boolean;
     manualDiscountAmount?: number;
+    promoCampaignId?: string;
+    promoCampaignName?: string;
+    promoCodeUsed?: string;
+    promoDiscountAmount?: number;
     giftCardCode?: string;
+    giftCardRedeemAmount?: number;
+    paidFullyByGiftCard?: boolean;
     customCustomerPhone?: string;
     isCreditOrPartPayment?: boolean;
     amountPaidToday?: number;
@@ -7283,85 +7837,129 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     cardPaymentMeta?: CardPaymentMeta;
     ageVerified?: AgeVerificationAudit;
     reconciliationMeta?: POSReceiptReconciliationMeta;
+    priceTier?: 'retail' | 'wholesale';
   }): Promise<Order | null> => {
     if (cart.length === 0) return null;
 
+    const receiptNumber = `REC-${Math.floor(1000 + Math.random() * 9000)}`;
+    const cashierActor = activeCashierShift?.cashierName || activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon';
     const grossAmount = cartTotal;
     const cogs = cartCogs;
 
-    // 1. Evaluate Loyalty Points & Active Campaign
+    // 1. Evaluate Customer, Promo Campaign Discount, Manual Discount & Loyalty Points
     const activeCustomer =
       (params.customCustomerPhone
         ? customers.find((c) => c.phoneNumber === params.customCustomerPhone?.trim())
         : null) || selectedPosCustomer;
 
-    const pointsResult = calculateLoyaltyPointsEarned(grossAmount, loyaltyCampaigns);
-    const pointsEarned = pointsResult.pointsEarned;
+    const promoDiscount = Math.max(0, Math.min(grossAmount, Number(params.promoDiscountAmount || 0)));
+    const manualDiscount = Math.max(0, Math.min(grossAmount - promoDiscount, Number(params.manualDiscountAmount || 0)));
 
     let pointsRedeemed = 0;
     let loyaltyDiscountNaira = 0;
-    if (params.redeemLoyaltyPoints && activeCustomer && activeCustomer.loyaltyPointsBalance > 0) {
-      const redemption = calculateLoyaltyPointsRedemption(
-        activeCustomer.loyaltyPointsBalance,
-        activeCustomer.loyaltyPointsBalance,
-        grossAmount
-      );
-      pointsRedeemed = redemption.validPointsToRedeem;
-      loyaltyDiscountNaira = redemption.discountNaira;
+    const requestedPoints =
+      params.loyaltyPointsToRedeem !== undefined
+        ? params.loyaltyPointsToRedeem
+        : params.redeemLoyaltyPoints && activeCustomer
+          ? activeCustomer.loyaltyPointsBalance
+          : 0;
+    if (
+      activeBusinessRules.loyalty.enabled &&
+      requestedPoints > 0 &&
+      activeCustomer &&
+      activeCustomer.loyaltyPointsBalance > 0
+    ) {
+      const redemption = calculateLoyaltyRedemptionWithConfig({
+        pointsAvailable: activeCustomer.loyaltyPointsBalance,
+        pointsToRedeem: requestedPoints,
+        cartNetSubtotal: Math.max(0, grossAmount - promoDiscount - manualDiscount),
+        config: activeLoyaltyConfig,
+      });
+      if (redemption.eligible) {
+        pointsRedeemed = redemption.validPoints;
+        loyaltyDiscountNaira = redemption.discountAmount;
+      }
     }
 
-    const manualDiscount = Math.max(0, Math.min(grossAmount - loyaltyDiscountNaira, Number(params.manualDiscountAmount || 0)));
-
-    // 2. Evaluate Gift Card Redemption if code provided
+    // 2. Evaluate Gift Card Redemption (supports partial split-tender & 100% gift card payment)
     let giftCardDeductionNaira = 0;
     let appliedGiftCardCode: string | undefined;
-    if (params.giftCardCode && params.giftCardCode.trim()) {
-      const evalResult = evaluateGiftCardRedemption(
-        params.giftCardCode.trim(),
+    let giftCardRemainingAfter: number | undefined;
+    const dueBeforeGiftCard = Math.max(0, grossAmount - promoDiscount - manualDiscount - loyaltyDiscountNaira);
+
+    if (activeBusinessRules.giftCards.enabled && params.giftCardCode && params.giftCardCode.trim()) {
+      const lookup = evaluateGiftCardLookup({
+        code: params.giftCardCode.trim(),
         giftCards,
-        Math.max(0, grossAmount - loyaltyDiscountNaira - manualDiscount)
-      );
-      if (evalResult.valid && evalResult.redeemAmount > 0 && evalResult.giftCard) {
-        const targetCard = evalResult.giftCard;
-        giftCardDeductionNaira = evalResult.redeemAmount;
-        appliedGiftCardCode = targetCard.code;
+        businessId: activeBusinessId,
+      });
+      if (lookup.valid && lookup.card) {
+        const targetCard = lookup.card;
+        const split = computeGiftCardSplitTender({
+          availableBalance: lookup.availableBalance,
+          requestedAmount: params.giftCardRedeemAmount,
+          remainingTotalDue: dueBeforeGiftCard,
+        });
+        if (split.appliedAmount > 0) {
+          giftCardDeductionNaira = split.appliedAmount;
+          appliedGiftCardCode = targetCard.code;
+          giftCardRemainingAfter = split.cardBalanceAfter;
 
-        setGiftCards((prev) =>
-          prev.map((g) =>
-            g.id === targetCard.id
-              ? {
-                  ...g,
-                  currentBalance: evalResult.remainingCardBalance,
-                  isRedeemed: evalResult.remainingCardBalance <= 0,
-                }
-              : g
-          )
-        );
+          const redeemTx: GiftCardTransaction = {
+            id: `gctx-red-${Date.now()}`,
+            type: 'redeemed',
+            amount: split.appliedAmount,
+            balanceAfter: split.cardBalanceAfter,
+            receiptId: receiptNumber,
+            cashierName: cashierActor,
+            timestamp: new Date().toISOString(),
+            note: `Redeemed at POS (${receiptNumber})`,
+          };
 
-        fetch('/api/gift-cards/redeem', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            code: targetCard.code,
-            amountToDeduct: giftCardDeductionNaira,
-          }),
-        }).catch(() => {});
+          setGiftCards((prev) =>
+            prev.map((g) =>
+              g.id === targetCard.id
+                ? {
+                    ...g,
+                    currentBalance: split.cardBalanceAfter,
+                    availableBalance: split.cardBalanceAfter,
+                    isRedeemed: split.cardBalanceAfter <= 0,
+                    status: split.cardBalanceAfter <= 0 ? 'redeemed' : 'active',
+                    transactions: [redeemTx, ...(g.transactions || [])],
+                  }
+                : g
+            )
+          );
+
+          fetch('/api/gift-cards/redeem', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              code: targetCard.code,
+              amountToDeduct: giftCardDeductionNaira,
+            }),
+          }).catch(() => {});
+        }
       }
     }
 
     // 2B. Evaluate Store Credit Balance Deduction if toggled
-    const payableBeforeStoreCredit = Math.max(
-      0,
-      grossAmount - loyaltyDiscountNaira - manualDiscount - giftCardDeductionNaira
-    );
+    const payableBeforeStoreCredit = Math.max(0, dueBeforeGiftCard - giftCardDeductionNaira);
     const availableStoreCredit = activeCustomer?.storeCreditBalance || 0;
     const storeCreditApplied =
       params.applyStoreCredit && availableStoreCredit > 0
         ? Math.min(availableStoreCredit, payableBeforeStoreCredit)
         : 0;
 
-    const finalPayableAmount = Math.max(0, payableBeforeStoreCredit - storeCreditApplied);
-    const isCreditMode = Boolean(params.isCreditOrPartPayment || params.paymentMethod === 'part_payment_credit');
+    const finalPayableAmount = Math.max(0, Math.round((payableBeforeStoreCredit - storeCreditApplied) * 100) / 100);
+    const isPaidFullyByGiftCard = Boolean(
+      (params.paidFullyByGiftCard || (giftCardDeductionNaira > 0 && finalPayableAmount <= 0)) &&
+        giftCardDeductionNaira > 0
+    );
+    const effectivePaymentMethod: PaymentMethod = isPaidFullyByGiftCard ? 'gift_card' : params.paymentMethod;
+    const isCreditMode =
+      !isPaidFullyByGiftCard &&
+      Boolean(params.isCreditOrPartPayment || params.paymentMethod === 'part_payment_credit');
     const amountPaidToday = isCreditMode
       ? Math.min(finalPayableAmount, Math.max(0, Number(params.amountPaidToday ?? 0)))
       : finalPayableAmount;
@@ -7370,53 +7968,121 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       : 0;
     const depositMethod: PaymentMethod = isCreditMode
       ? params.depositPaymentMethod || 'cash'
-      : params.paymentMethod;
+      : effectivePaymentMethod;
 
-    const fee = calculatePOSFee(depositMethod, amountPaidToday);
-    const receiptNumber = `REC-${Math.floor(1000 + Math.random() * 9000)}`;
+    // 2C. Process any Non-Inventory Gift Card Sales / Top-Ups inside Cart (recorded as Liability)
+    const gcSaleItems = cart.filter((it) => isGiftCardCartItem(it));
+    let giftCardLiabilitySold = 0;
+    const soldGiftCardCodes: NonNullable<Order['soldGiftCardCodes']> = [];
+
+    for (const gcItem of gcSaleItems) {
+      const meta = gcItem.giftCardSaleMeta;
+      if (!meta) continue;
+      const lineAmt = Math.round(((gcItem.effectiveUnitPrice ?? gcItem.product.price) * gcItem.quantity) * 100) / 100;
+      giftCardLiabilitySold += lineAmt;
+      soldGiftCardCodes.push({
+        code: meta.code,
+        amount: lineAmt,
+        mode: meta.mode,
+        recipientName: meta.recipientName,
+        recipientPhone: meta.recipientPhone,
+      });
+
+      const existingCard = giftCards.find(
+        (g) => g.code.trim().toUpperCase() === meta.code.trim().toUpperCase()
+      );
+      if (meta.mode === 'top_up' && existingCard) {
+        topUpGiftCard({
+          cardIdOrCode: existingCard.id,
+          amount: lineAmt,
+          receiptId: receiptNumber,
+          note: `Topped up at POS (${receiptNumber})`,
+        });
+      } else if (existingCard) {
+        topUpGiftCard({
+          cardIdOrCode: existingCard.id,
+          amount: lineAmt,
+          receiptId: receiptNumber,
+          note: `Reloaded at POS (${receiptNumber})`,
+        });
+      } else {
+        await createGiftCard({
+          code: meta.code,
+          initialValue: lineAmt,
+          type: meta.type || 'gift_card',
+          recipientName: meta.recipientName,
+          recipientPhone: meta.recipientPhone,
+          expiresAt: meta.expiresAt,
+          soldViaReceiptId: receiptNumber,
+        });
+      }
+    }
+
+    // 2D. Update Applied Campaign Budget & Redemptions (auto-pause to 'exhausted' if cap reached)
+    if (params.promoCampaignId && promoDiscount > 0) {
+      setLoyaltyCampaigns((prev) =>
+        prev.map((c) => {
+          if (c.id !== params.promoCampaignId) return c;
+          const limit = Number(c.budgetLimit ?? c.budgetAllocated ?? 0);
+          const nextSpent = Math.round(((c.budgetUtilized ?? c.budgetSpent ?? 0) + promoDiscount) * 100) / 100;
+          const nextRedemptions = (c.redemptionCount || 0) + 1;
+          const budgetExhausted = limit > 0 && nextSpent >= limit;
+          const countExhausted = Boolean(c.maxRedemptions && c.maxRedemptions > 0 && nextRedemptions >= c.maxRedemptions);
+          return {
+            ...c,
+            budgetSpent: nextSpent,
+            budgetUtilized: nextSpent,
+            redemptionCount: nextRedemptions,
+            status: budgetExhausted || countExhausted ? 'exhausted' : c.status,
+          };
+        })
+      );
+    }
+
+    // Calculate loyalty points earned on net paid merchandise (excluding gift card liability sales)
+    const netMerchPaid = Math.max(0, finalPayableAmount - giftCardLiabilitySold);
+    const pointsResult = calculateLoyaltyEarnedWithRules({
+      netPaidAmount: netMerchPaid,
+      rules: activeBusinessRules,
+      priceTier: params.priceTier || cartPriceTier,
+      hadDiscounts: promoDiscount > 0 || manualDiscount > 0,
+      customerTotalSpend: activeCustomer?.totalSpend,
+      campaigns: loyaltyCampaigns,
+    });
+    const pointsEarned = activeCustomer ? pointsResult.pointsEarned : 0;
+
+    const fee = isPaidFullyByGiftCard ? 0 : calculatePOSFee(depositMethod, amountPaidToday);
     const shiftBank =
       registeredBankAccounts.find((b) => b.id === activeShiftSession?.assignedBankAccountId) ||
       registeredBankAccounts.find((b) => b.isActive) ||
       registeredBankAccounts[0];
 
-    const terminalLabel = activeShiftSession?.terminalIdentifier || 'Moniepoint Terminal #1';
+    const terminalLabel =
+      params.reconciliationMeta?.posTerminalLabel ||
+      activeCashierShift?.assignedPosTerminalLabel ||
+      activeShiftSession?.terminalIdentifier ||
+      'POS Counter #1';
     const shiftAccountLabel = shiftBank
       ? `${shiftBank.bankName} • ${shiftBank.accountNumber}`
-      : 'Moniepoint MFB • 8093829104';
+      : 'Default Counter Bank';
 
     const newPointsBalance = activeCustomer
       ? Math.max(0, activeCustomer.loyaltyPointsBalance - pointsRedeemed + pointsEarned)
-      : pointsEarned;
+      : 0;
 
-    // 3. Update Customer Loyalty Ledger in State & Cloud SQL
+    // 3. Update Customer Loyalty Ledger in State
     if (activeCustomer) {
       const updatedCustomer: CustomerProfile = {
         ...activeCustomer,
         loyaltyPointsBalance: newPointsBalance,
-        totalSpend: activeCustomer.totalSpend + finalPayableAmount,
-      };
-      setCustomers((prev) => prev.map((c) => (c.id === activeCustomer.id ? updatedCustomer : c)));
-      setSelectedPosCustomer({
-        ...updatedCustomer,
         storeCreditBalance: Math.max(
           0,
           Number(((activeCustomer.storeCreditBalance || 0) - storeCreditApplied).toFixed(2))
         ),
-      });
-
-      const activeCamp = loyaltyCampaigns.find((c) => c.status === 'active');
-      if (activeCamp && loyaltyDiscountNaira > 0) {
-        setLoyaltyCampaigns((prev) =>
-          prev.map((c) =>
-            c.id === activeCamp.id
-              ? {
-                  ...c,
-                  budgetSpent: Math.min(c.budgetAllocated, c.budgetSpent + loyaltyDiscountNaira),
-                }
-              : c
-          )
-        );
-      }
+        totalSpend: activeCustomer.totalSpend + finalPayableAmount,
+      };
+      setCustomers((prev) => prev.map((c) => (c.id === activeCustomer.id ? updatedCustomer : c)));
+      setSelectedPosCustomer(updatedCustomer);
 
       fetch('/api/customers/checkout-loyalty', {
         method: 'POST',
@@ -7427,8 +8093,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           pointsEarned,
           pointsRedeemed,
           amountSpent: finalPayableAmount,
-          campaignId: activeCamp?.id,
-          discountGranted: loyaltyDiscountNaira,
+          campaignId: params.promoCampaignId,
+          discountGranted: loyaltyDiscountNaira + promoDiscount,
         }),
       }).catch(() => {});
     }
@@ -7442,16 +8108,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? customerProfileToReceiptDetails(activeCustomer)
         : normalizeReceiptCustomerDetails(undefined);
 
-    // 4. Trigger Automated Multichannel Notification (SMS, Email, WhatsApp)
+    // 4. Trigger Automated Multichannel Notification (SMS, Email, WhatsApp) using business currency
     const multichannel = buildMultichannelReceiptNotification({
-      storeName: currentTenant.businessName,
+      storeName: activeBusiness?.name || currentTenant.businessName,
       customerName: resolvedReceiptCustomer.fullName,
-      customerPhone: resolvedReceiptCustomer.phone || activeCustomer?.phoneNumber || '08030000000',
+      customerPhone: resolvedReceiptCustomer.phone || activeCustomer?.phoneNumber || '',
       receiptNumber,
       amountPaid: amountPaidToday,
       pointsEarned,
       newPointsBalance,
       terminalLabel,
+      currencyCode: activeCurrencyCode,
+      pointValue: activeLoyaltyConfig.pointRedemptionValue,
     });
 
     setLastMultichannelNotification({
@@ -7463,6 +8131,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     const enrichedItems: CartItem[] = cart.map((item) => {
+      if (isGiftCardCartItem(item)) {
+        return {
+          ...item,
+          effectiveUnitPrice: item.effectiveUnitPrice ?? item.product.price,
+          baseUnitsDeducted: 0,
+        };
+      }
       const pricing = computeCartItemPricing(item, cartPriceTier);
       return {
         ...item,
@@ -7486,7 +8161,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       vatAmount: cartVat,
       totalAmount: finalPayableAmount,
       isVatApplied,
-      paymentMethod: isCreditMode ? 'part_payment_credit' : params.paymentMethod,
+      paymentMethod: isCreditMode ? 'part_payment_credit' : effectivePaymentMethod,
       status: isCreditMode && balanceDue > 0 ? 'partially_paid' : 'paid',
       priceTier: cartPriceTier,
       isCreditOrPartPayment: isCreditMode && balanceDue > 0,
@@ -7500,25 +8175,26 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       convertedFromQuoteId: convertedQuoteObj?.id,
       convertedFromQuoteNo: convertedQuoteObj?.quoteNo,
       createdAt: Date.now(),
-      cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon',
+      cashierName: cashierActor,
       terminalId: params.reconciliationMeta?.posTerminalCode || terminalLabel,
       terminalIdentifier: params.reconciliationMeta?.posTerminalLabel || terminalLabel,
-      shiftBankAccountLabel: params.reconciliationMeta?.bankName && params.reconciliationMeta?.accountNumber
-        ? `${params.reconciliationMeta.bankName} • ${params.reconciliationMeta.accountNumber}`
-        : shiftAccountLabel,
-      assignedBankName: params.reconciliationMeta?.bankName || shiftBank?.bankName || 'Moniepoint MFB',
-      assignedBankAccountNumber: params.reconciliationMeta?.accountNumber || shiftBank?.accountNumber || '8093829104',
+      shiftBankAccountLabel:
+        params.reconciliationMeta?.bankName && params.reconciliationMeta?.accountNumber
+          ? `${params.reconciliationMeta.bankName} • ${params.reconciliationMeta.accountNumber}`
+          : shiftAccountLabel,
+      assignedBankName: params.reconciliationMeta?.bankName || shiftBank?.bankName,
+      assignedBankAccountNumber: params.reconciliationMeta?.accountNumber || shiftBank?.accountNumber,
       webhookReference:
         params.reconciliationMeta?.transferRef || `POS_CONFIRMED_${Date.now().toString().slice(-6)}`,
       sessionId: generateSessionId(),
       rrn: generateRRN(),
       senderName: resolvedReceiptCustomer.fullName,
-      senderBank: params.reconciliationMeta?.bankName || shiftBank?.bankName || 'Moniepoint MFB',
+      senderBank: params.reconciliationMeta?.bankName || shiftBank?.bankName,
       posFee: fee,
       reconciliationMeta:
         params.reconciliationMeta ||
         buildReceiptReconciliationMeta({
-          paymentMethod: isCreditMode ? depositMethod : params.paymentMethod,
+          paymentMethod: isCreditMode ? depositMethod : effectivePaymentMethod,
           bankAccount:
             (activeCashierShift?.assignedBankAccountId
               ? bankAccounts.find((a) => a.id === activeCashierShift.assignedBankAccountId)
@@ -7533,7 +8209,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }),
       netSettlement: calculateNetSettlement(amountPaidToday, fee),
       cogsAmount: cogs,
-      grossProfit: finalPayableAmount - cogs,
+      grossProfit: Math.max(0, finalPayableAmount - giftCardLiabilitySold) - cogs,
       auditFlag: 'normal',
       customerTag: isCreditMode && balanceDue > 0 ? 'Wholesale Credit' : undefined,
       customerId: resolvedReceiptCustomer.customerId || activeCustomer?.id,
@@ -7542,10 +8218,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       customerDetails: resolvedReceiptCustomer,
       loyaltyPointsEarned: pointsEarned,
       loyaltyPointsRedeemed: pointsRedeemed,
-      loyaltyDiscountAmount: loyaltyDiscountNaira + manualDiscount,
+      loyaltyDiscountAmount: loyaltyDiscountNaira,
+      promoCampaignId: params.promoCampaignId,
+      promoCampaignName: params.promoCampaignName,
+      promoCodeUsed: params.promoCodeUsed,
+      promoDiscountAmount: promoDiscount > 0 ? promoDiscount : undefined,
+      manualDiscountAmount: manualDiscount > 0 ? manualDiscount : undefined,
+      discountTotal: promoDiscount + manualDiscount + loyaltyDiscountNaira,
       customerLoyaltyBalanceAfter: newPointsBalance,
+      giftCardCode: appliedGiftCardCode,
       giftCardCodeRedeemed: appliedGiftCardCode,
-      giftCardAmountDeducted: giftCardDeductionNaira,
+      giftCardRedeemedAmount: giftCardDeductionNaira > 0 ? giftCardDeductionNaira : undefined,
+      giftCardAmountDeducted: giftCardDeductionNaira > 0 ? giftCardDeductionNaira : undefined,
+      giftCardRemainingBalanceAfter: giftCardRemainingAfter,
+      giftCardLiabilitySold: giftCardLiabilitySold > 0 ? giftCardLiabilitySold : undefined,
+      soldGiftCardCodes: soldGiftCardCodes.length > 0 ? soldGiftCardCodes : undefined,
       storeCreditApplied: storeCreditApplied > 0 ? storeCreditApplied : undefined,
       cardPaymentMeta: params.cardPaymentMeta,
       ageVerified: params.ageVerified,
@@ -7553,10 +8240,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     completeCheckout(finalizedOrder);
+    const receiptCurr = finalizedOrder.currencyCode || activeCurrencyCode;
+    const paidDisplay = formatMoney(
+      isPaidFullyByGiftCard ? giftCardDeductionNaira : finalizedOrder.totalAmount,
+      receiptCurr
+    );
     setSyncToast(
       isCreditMode && balanceDue > 0
-        ? `✓ ${amountPaidToday > 0 ? 'Part-Payment' : 'Credit'} Sale Recorded (${receiptNumber}) • Paid Today: ${formatNaira(amountPaidToday)} • Balance Due: ${formatNaira(balanceDue)} logged to Debtors & Credit`
-        : `Payment Confirmed (${formatNaira(finalPayableAmount)}) on ${terminalLabel} • +${pointsEarned} pts`
+        ? `✓ ${amountPaidToday > 0 ? 'Part-Payment' : 'Credit'} Sale Recorded (${receiptNumber}) • Paid Today: ${formatMoney(amountPaidToday, receiptCurr)} • Balance Due: ${formatMoney(balanceDue, receiptCurr)}`
+        : isPaidFullyByGiftCard
+          ? `Payment Confirmed (${paidDisplay} via Gift Card ${appliedGiftCardCode}) • Receipt ${receiptNumber}`
+          : `Payment Confirmed (${paidDisplay}) on ${terminalLabel}${pointsEarned > 0 ? ` • +${pointsEarned} pts` : ''}`
     );
     speakAlert(
       `Payment confirmed on ${terminalLabel}. Receipt ${receiptNumber} unlocked for thermal printing.`
@@ -7776,7 +8470,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       setLedgerEntries((prev) => [...newLedgerEntries, ...prev]);
       setOfflineQueue([]);
-      const msg = `Synced ${totalReconciledCount} offline sales (${formatNaira(totalReconciledValue)}) to your ledger.`;
+      const msg = `Synced ${totalReconciledCount} offline sales (${formatMoney(totalReconciledValue, activeCurrencyCode)}) to your ledger.`;
       setSyncToast(msg);
       speakAlert(`All ${totalReconciledCount} offline sales synced.`);
       setTimeout(() => setSyncToast(null), 4500);
@@ -7818,7 +8512,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     setLedgerEntries((prev) => [saleEntry, ...prev]);
 
-    setSyncToast(`Receipt ${targetItem.receiptNumber} (${formatNaira(targetItem.totalAmount)}) synced to ledger.`);
+    setSyncToast(`Receipt ${targetItem.receiptNumber} (${formatMoney(targetItem.totalAmount, activeCurrencyCode)}) synced to ledger.`);
     speakAlert(`Receipt ${targetItem.receiptNumber} synced.`);
     setTimeout(() => setSyncToast(null), 4000);
   };
@@ -7865,7 +8559,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setOfflineQueue((prev) => [simulatedOrder, ...prev]);
     setOfflineSyncQueue((prev) => [syncItem, ...prev]);
     enqueueOfflineOrder(simulatedOrder, activeBranchId);
-    setSyncToast(`Queued local-first sale ${receiptNum} (${formatNaira(totalAmount)}) for NIBSS synchronization.`);
+    setSyncToast(`Queued local-first sale ${receiptNum} (${formatMoney(totalAmount, activeCurrencyCode)}) for synchronization.`);
     setTimeout(() => setSyncToast(null), 4000);
   };
 
@@ -8031,18 +8725,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setCurrentUser({
       id: 'stf-internal-admin',
-      name: 'PaySyncOS Internal Admin',
+      name: 'MbiteOS Admin',
       role: 'paysyncos_internal_admin',
       email: validation.normalizedEmail,
       phone: '08090001111',
-      storeName: 'PaySyncOS Platform HQ',
+      storeName: 'MbiteOS Platform HQ',
       branchId: 'ikeja',
       branchName: 'Platform Operations HQ',
     });
     setAuthenticatedAgentId(null);
     setIsAuthenticated(true);
     navigateTo('/app/admin', 'superadmin');
-    speakAlert('Authenticated as PaySyncOS Internal Super Admin.');
+    speakAlert('Authenticated as MbiteOS Admin.');
     return { success: true };
   };
 
@@ -8061,7 +8755,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       role: 'sales_agent',
       email: matchedAgent.email,
       phone: matchedAgent.phoneNumber,
-      storeName: 'PaySyncOS Partner Network',
+      storeName: 'MbiteOS Partner Network',
       branchId: 'ikeja',
       branchName: `Field Rep (${matchedAgent.referralCode})`,
     });
@@ -8164,25 +8858,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (role === 'paysyncos_internal_admin') {
       setCurrentUser({
         id: 'stf-internal-admin',
-        name: 'PaySyncOS Internal Admin',
+        name: 'MbiteOS Admin',
         role: 'paysyncos_internal_admin',
-        email: 'admin@paysyncos.africa',
+        email: 'admin@mbiteos.com',
         phone: '08090001111',
-        storeName: 'PaySyncOS Platform HQ',
+        storeName: 'MbiteOS Platform HQ',
         branchId: 'ikeja',
         branchName: 'Platform Operations HQ',
       });
       setIsAuthenticated(true);
       navigateTo('/app/admin', 'superadmin');
-      speakAlert('Authenticated as PaySyncOS Internal Super Admin.');
+      speakAlert('Authenticated as MbiteOS Admin.');
     } else if (role === 'sales_agent') {
       setCurrentUser({
         id: 'agent-usr-77777777-7777-4777-8777-777777777701',
         name: 'Tunde Bakare',
         role: 'sales_agent',
-        email: 'tunde.bakare@paysyncos.africa',
+        email: 'tunde.bakare@mbiteos.com',
         phone: '+234 803 441 9082',
-        storeName: 'PaySyncOS Partner Network',
+        storeName: 'MbiteOS Partner Network',
         branchId: 'ikeja',
         branchName: 'Field Rep (AGENT-LEKKI-04)',
       });
@@ -8660,7 +9354,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
     }
 
-    speakAlert(`Card payment of ${formatNaira(plan.monthlyPrice)} successful via OPay gateway! ${tier} plan extended.`);
+    speakAlert(`Card payment of ${formatMoney(plan.monthlyPrice, activeCurrencyCode)} successful! ${tier} plan extended.`);
   };
 
   // =========================================================================
@@ -9063,6 +9757,53 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
     }
 
+    // 2B. Automatically restore gift card balance and redeemed loyalty points if original order used them
+    const origGcCode = params.originalOrder.giftCardCodeRedeemed || params.originalOrder.giftCardCode;
+    const origGcAmt = Number(
+      params.originalOrder.giftCardAmountDeducted || params.originalOrder.giftCardRedeemedAmount || 0
+    );
+    if (activeBusinessRules.giftCards.autoRestoreBalanceOnReturn && origGcCode && origGcAmt > 0) {
+      const restoreAmt = Math.min(origGcAmt, params.refundTotal);
+      if (restoreAmt > 0) {
+        setGiftCards((prev) =>
+          prev.map((g) => {
+            if (g.code.trim().toUpperCase() !== origGcCode.trim().toUpperCase()) return g;
+            const prevBal = Number(g.availableBalance ?? g.currentBalance ?? 0);
+            const nextBal = Math.round((prevBal + restoreAmt) * 100) / 100;
+            const tx: GiftCardTransaction = {
+              id: `gctx-ret-${Date.now()}`,
+              type: 'refund_restored',
+              amount: restoreAmt,
+              balanceAfter: nextBal,
+              receiptId: params.originalOrder.receiptNumber,
+              cashierName: currentUser?.name || 'Store Manager',
+              timestamp: new Date().toISOString(),
+              note: `Restored via Return ${returnNo}`,
+            };
+            return {
+              ...g,
+              currentBalance: nextBal,
+              availableBalance: nextBal,
+              isRedeemed: false,
+              status: g.status === 'frozen' ? 'frozen' : 'active',
+              transactions: [tx, ...(g.transactions || [])],
+            };
+          })
+        );
+      }
+    }
+
+    const origPtsRedeemed = Number(params.originalOrder.loyaltyPointsRedeemed || 0);
+    if (resolvedCustomerId && origPtsRedeemed > 0) {
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === resolvedCustomerId
+            ? { ...c, loyaltyPointsBalance: c.loyaltyPointsBalance + origPtsRedeemed }
+            : c
+        )
+      );
+    }
+
     // 3. Log Cash Refund or Card Refund in Ledger
     const ledgerEntry: LedgerEntry = {
       id: `ledg-ret-${Date.now()}`,
@@ -9353,6 +10094,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       receiptLanguage:
         country.iso2 === 'AE' || country.iso2 === 'SA' ? 'en_ar_bilingual' : 'match_ui',
       logoDataUrl: draft.logoDataUrl || undefined,
+      rules: buildDefaultBusinessRules({
+        businessName: draft.businessName.trim(),
+        currencyCode: currency.code,
+        businessType: draft.businessType,
+      }),
       hasSampleData: isSample,
       sampleDataBannerDismissed: false,
       onboardingChecklistDismissed: false,
@@ -9756,13 +10502,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         registerOrLookupCustomer,
         updateCustomerTradeProfile,
         loyaltyCampaigns,
+        activeLoyaltyConfig,
+        updateBusinessLoyaltyConfig,
+        activeBusinessRules,
+        updateBusinessRules,
+        resetBusinessRulesToDefaults,
+        openBusinessRulesScreen,
         createLoyaltyCampaign,
         updateLoyaltyCampaign,
         deleteLoyaltyCampaign,
         updateLoyaltyCampaignStatus,
         topUpLoyaltyCampaignBudget,
         giftCards,
+        giftCardLiabilitySummary,
         createGiftCard,
+        topUpGiftCard,
+        freezeOrUnfreezeGiftCard,
+        voidGiftCard,
+        addGiftCardSaleToCart,
         aiAutopilotInsights,
         markAIInsightRead,
         runLiveAIAutopilotScan,

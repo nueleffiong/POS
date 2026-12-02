@@ -324,7 +324,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
       message: bcastMessage.trim(),
       audienceTier: bcastAudience,
       channels: bcastChannels.length > 0 ? bcastChannels : ['Dashboard Banner'],
-      sentBy: 'PaySyncOS Internal Admin',
+      sentBy: 'MbiteOS Admin',
       sentAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
       recipientsCount: recipientStores.length,
     };

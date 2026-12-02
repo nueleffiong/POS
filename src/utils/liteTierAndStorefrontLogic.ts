@@ -93,6 +93,7 @@ export interface DigitalReceiptContext {
   branchName: string;
   order: Order;
   currency?: string;
+  loyaltyEnabled?: boolean;
 }
 
 export function formatDigitalReceiptWhatsAppText(ctx: DigitalReceiptContext): string {
@@ -146,11 +147,52 @@ export function formatDigitalReceiptWhatsAppText(ctx: DigitalReceiptContext): st
     `------------------------------`,
     `Subtotal: ${fmt(order.subtotal)}`,
     `VAT (${order.taxRatePercent ?? 7.5}%): ${fmt(order.vatAmount)}`,
+    ...((order.promoDiscountAmount || 0) > 0
+      ? [
+          `Promo Discount${
+            order.promoCodeUsed
+              ? ` (${order.promoCodeUsed})`
+              : order.promoCampaignName
+              ? ` (${order.promoCampaignName})`
+              : ''
+          }: -${fmt(order.promoDiscountAmount || 0)}`,
+        ]
+      : []),
+    ...((order.manualDiscountAmount || 0) > 0
+      ? [`Manual Discount: -${fmt(order.manualDiscountAmount || 0)}`]
+      : []),
     ...((order.loyaltyDiscountAmount || 0) > 0
-      ? [`Discount: -${fmt(order.loyaltyDiscountAmount || 0)}`]
+      ? [
+          `Loyalty Points Redeemed (${order.loyaltyPointsRedeemed || 0} pts): -${fmt(
+            order.loyaltyDiscountAmount || 0
+          )}`,
+        ]
+      : []),
+    ...((order.giftCardAmountDeducted || 0) > 0
+      ? [
+          `Gift Card Used (${order.giftCardCodeRedeemed || 'Applied'}): -${fmt(
+            order.giftCardAmountDeducted || 0
+          )}`,
+          ...(order.giftCardRemainingBalanceAfter !== undefined
+            ? [`Gift Card Remaining Balance: ${fmt(order.giftCardRemainingBalanceAfter)}`]
+            : []),
+        ]
       : []),
     `*TOTAL PAID: ${fmt(order.totalAmount)}*`,
-    `Payment Method: ${order.paymentMethod.replace('_', ' ').toUpperCase()}`,
+    `Payment Method: ${order.paymentMethod.replace(/_/g, ' ').toUpperCase()}`,
+    ...(ctx.loyaltyEnabled !== false &&
+    ((order.loyaltyPointsEarned || 0) > 0 || order.customerLoyaltyBalanceAfter !== undefined)
+      ? [
+          `Loyalty Points: +${order.loyaltyPointsEarned || 0} pts earned | Updated Balance: ${(
+            order.customerLoyaltyBalanceAfter ??
+            order.loyaltyPointsEarned ??
+            0
+          ).toLocaleString()} pts`,
+        ]
+      : []),
+    ...(order.soldGiftCardCodes && order.soldGiftCardCodes.length > 0
+      ? [`Gift Cards Issued: ${order.soldGiftCardCodes.map((g) => g.code).join(', ')}`]
+      : []),
     `------------------------------`,
     `*SHIFT BANK ACCOUNT DETAILS:*`,
     `Bank: ${bankName}`,
@@ -222,7 +264,12 @@ export function generateDigitalReceiptHtmlEmail(
     <div style="margin-top:12px;padding-top:12px;border-top:1px dashed #CBD5E1;font-size:13px;">
       <p style="margin:4px 0;display:flex;justify-content:space-between;"><span>Subtotal:</span> <strong>${fmt(order.subtotal)}</strong></p>
       <p style="margin:4px 0;display:flex;justify-content:space-between;"><span>VAT:</span> <strong>${fmt(order.vatAmount)}</strong></p>
+      ${(order.promoDiscountAmount || 0) > 0 ? `<p style="margin:4px 0;display:flex;justify-content:space-between;color:#059669;"><span>Promo Discount${order.promoCodeUsed ? ` (${order.promoCodeUsed})` : ''}:</span> <strong>-${fmt(order.promoDiscountAmount || 0)}</strong></p>` : ''}
+      ${(order.loyaltyDiscountAmount || 0) > 0 ? `<p style="margin:4px 0;display:flex;justify-content:space-between;color:#059669;"><span>Points Redeemed (${order.loyaltyPointsRedeemed || 0} pts):</span> <strong>-${fmt(order.loyaltyDiscountAmount || 0)}</strong></p>` : ''}
+      ${(order.giftCardAmountDeducted || 0) > 0 ? `<p style="margin:4px 0;display:flex;justify-content:space-between;color:#2563EB;"><span>Gift Card (${order.giftCardCodeRedeemed || 'Applied'}):</span> <strong>-${fmt(order.giftCardAmountDeducted || 0)}</strong></p>` : ''}
+      ${(order.giftCardAmountDeducted || 0) > 0 && order.giftCardRemainingBalanceAfter !== undefined ? `<p style="margin:2px 0;display:flex;justify-content:space-between;font-size:11px;color:#52525B;"><span>Gift Card Remaining Balance:</span> <strong>${fmt(order.giftCardRemainingBalanceAfter)}</strong></p>` : ''}
       <p style="margin:8px 0;font-size:16px;font-weight:800;">TOTAL PAID: ${fmt(order.totalAmount)}</p>
+      ${ctx.loyaltyEnabled !== false && ((order.loyaltyPointsEarned || 0) > 0 || order.customerLoyaltyBalanceAfter !== undefined) ? `<p style="margin:4px 0;font-size:12px;color:#059669;"><strong>Loyalty Points:</strong> +${order.loyaltyPointsEarned || 0} pts earned &middot; Balance: ${(order.customerLoyaltyBalanceAfter ?? order.loyaltyPointsEarned ?? 0).toLocaleString()} pts</p>` : ''}
     </div>
     <div style="margin-top:12px;padding:10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-size:12px;">
       <strong>Shift Bank Account Verified:</strong> ${bankName} • ${bankAccNo}

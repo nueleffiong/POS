@@ -45,10 +45,13 @@ import {
   User,
   Pencil,
   Truck,
+  Gift,
 } from 'lucide-react';
 import { useThermalPrinter, ThermalPaperWidth } from '../services/thermalPrinterEngine';
 import { usePaySync } from '../context/PaySyncContext';
 import { useI18n } from '../context/I18nContext';
+import { buildQrMatrixGrid } from '../utils/posRewardsAndPromosLogic';
+import { buildGiftCardWhatsAppShareUrl } from '../utils/autopilotAndRewardsLogic';
 
 interface ThermalReceiptModalProps {
   order: Order | null;
@@ -74,6 +77,8 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     updateReceiptCustomerDetails,
     businessVertical,
     formatAmount,
+    giftCards,
+    activeBusinessRules,
   } = usePaySync();
   const { uiLanguage, receiptLanguage, receiptLabels, t } = useI18n();
 
@@ -93,6 +98,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     plainSummary: string;
   } | null>(null);
   const [copiedWaReceipt, setCopiedWaReceipt] = useState(false);
+  const [expandedQrGiftCardCode, setExpandedQrGiftCardCode] = useState<string | null>(null);
 
   // Post-checkout inline customer editor draft
   const [editDraft, setEditDraft] = useState({
@@ -206,6 +212,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
         businessVertical,
         receiptLanguage,
         uiLanguage,
+        loyaltyEnabled: activeBusinessRules.loyalty.enabled,
       });
       setPrintStatusMsg(`✓ Immutable PDF receipt generated & downloaded: ${filename} (${secureDigest.referenceId})`);
     } catch (err: any) {
@@ -250,6 +257,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
       currency,
       shiftId: 'SHIFT-01',
       businessVertical,
+      loyaltyEnabled: activeBusinessRules.loyalty.enabled,
     });
     setWhatsappDispatchedUrl(secureWa.whatsappUrl);
     setPrintStatusMsg(
@@ -274,6 +282,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
       currency,
       shiftId: 'SHIFT-01',
       businessVertical,
+      loyaltyEnabled: activeBusinessRules.loyalty.enabled,
     });
     setEmailDispatchedHtml({
       subject: emailResult.subject,
@@ -288,6 +297,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     branchName,
     order,
     currency: order.currency || currentTenant?.baseCurrency || 'NGN',
+    loyaltyEnabled: activeBusinessRules.loyalty.enabled,
   });
 
   const handleCopyWhatsAppText = () => {
@@ -909,24 +919,65 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                 <span dir="ltr" className="font-mono">{formatAmt(order.vatAmount)}</span>
               </div>
 
+              {(order.promoDiscountAmount || 0) > 0 && (
+                <div
+                  data-testid="receipt-promo-discount-line"
+                  className="flex justify-between items-start gap-2 text-[#059669] font-bold"
+                >
+                  <span className="min-w-0">
+                    Promo Discount
+                    {order.promoCampaignName
+                      ? ` (${order.promoCampaignName}${order.promoCodeUsed ? ` · ${order.promoCodeUsed}` : ''})`
+                      : order.promoCodeUsed
+                      ? ` (${order.promoCodeUsed})`
+                      : ''}
+                    :
+                  </span>
+                  <span dir="ltr" className="font-mono whitespace-nowrap shrink-0">-{formatAmt(order.promoDiscountAmount || 0)}</span>
+                </div>
+              )}
+
+              {(order.manualDiscountAmount || 0) > 0 && (
+                <div className="flex justify-between items-start gap-2 text-zinc-700 font-semibold">
+                  <span>Manual Discount:</span>
+                  <span dir="ltr" className="font-mono whitespace-nowrap shrink-0">-{formatAmt(order.manualDiscountAmount || 0)}</span>
+                </div>
+              )}
+
               {(order.loyaltyDiscountAmount || 0) > 0 && (
-                <div className="flex justify-between gap-2 text-emerald-700 font-bold">
+                <div
+                  data-testid="receipt-loyalty-discount-line"
+                  className="flex justify-between items-start gap-2 text-[#059669] font-bold"
+                >
                   <span>Loyalty Points Redeemed ({order.loyaltyPointsRedeemed} pts):</span>
-                  <span dir="ltr" className="font-mono">-{formatAmt(order.loyaltyDiscountAmount || 0)}</span>
+                  <span dir="ltr" className="font-mono whitespace-nowrap shrink-0">-{formatAmt(order.loyaltyDiscountAmount || 0)}</span>
                 </div>
               )}
 
               {(order.giftCardAmountDeducted || 0) > 0 && (
-                <div className="flex justify-between gap-2 text-blue-700 font-bold">
-                  <span>Gift Card ({order.giftCardCodeRedeemed}):</span>
-                  <span dir="ltr" className="font-mono">-{formatAmt(order.giftCardAmountDeducted || 0)}</span>
+                <div data-testid="receipt-giftcard-used-line" className="space-y-0.5">
+                  <div className="flex justify-between items-start gap-2 text-[#2563EB] font-bold">
+                    <span>Gift Card Used ({order.giftCardCodeRedeemed}):</span>
+                    <span dir="ltr" className="font-mono whitespace-nowrap shrink-0">-{formatAmt(order.giftCardAmountDeducted || 0)}</span>
+                  </div>
+                  {order.giftCardRemainingBalanceAfter !== undefined && (
+                    <div
+                      data-testid="receipt-giftcard-remaining-line"
+                      className="flex justify-between items-start gap-2 text-[10px] text-zinc-600 font-semibold"
+                    >
+                      <span>Gift Card Remaining Balance:</span>
+                      <span dir="ltr" className="font-mono text-[#09090B] whitespace-nowrap shrink-0">
+                        {formatAmt(order.giftCardRemainingBalanceAfter)}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
               {order.storeCreditApplied && order.storeCreditApplied > 0 && (
-                <div className="flex justify-between text-[#2563EB] font-bold">
+                <div className="flex justify-between items-start gap-2 text-[#2563EB] font-bold">
                   <span>Store Credit Applied:</span>
-                  <span dir="ltr" className="font-mono">-{formatAmt(order.storeCreditApplied)}</span>
+                  <span dir="ltr" className="font-mono whitespace-nowrap shrink-0">-{formatAmt(order.storeCreditApplied)}</span>
                 </div>
               )}
 
@@ -962,37 +1013,160 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
               )}
             </div>
 
-            {/* Customer Loyalty Points Balance & Multichannel Summary */}
-            <div className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px]">
-              <div className="font-bold uppercase text-[10px] text-slate-500 flex items-center gap-1">
-                <Award className="w-3 h-3 text-emerald-600" />
-                <span>Customer Loyalty &amp; Rewards Ledger:</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Customer:</span>
-                <span className="font-bold text-slate-900 text-right">
-                  {resolvedCustomer.phone
-                    ? `${resolvedCustomer.fullName} (${resolvedCustomer.phone})`
-                    : resolvedCustomer.fullName}
-                </span>
-              </div>
-              <div className="flex justify-between text-emerald-700 font-bold tabular-nums">
-                <span>Points Earned This Sale:</span>
-                <span>+{order.loyaltyPointsEarned || 0} pts</span>
-              </div>
-              <div className="flex justify-between text-slate-900 font-extrabold tabular-nums bg-emerald-50/80 px-2 py-1 rounded border border-emerald-200">
-                <span>Updated Loyalty Points Balance:</span>
-                <span>
-                  {(order.customerLoyaltyBalanceAfter ?? order.loyaltyPointsEarned ?? 0).toLocaleString()} pts
-                </span>
-              </div>
-              {order.multichannelAlertsSent && (
-                <div className="mt-1.5 p-2 rounded bg-emerald-50 border border-emerald-200 text-[10px] text-emerald-900 flex items-center gap-1.5">
-                  <Send className="w-3 h-3 text-emerald-600 shrink-0" />
-                  <span>SMS, Email &amp; WhatsApp receipt + points balance dispatched.</span>
+            {/* Customer Loyalty Points Balance & Multichannel Summary (hidden when rules.loyalty.enabled === false) */}
+            {activeBusinessRules.loyalty.enabled && (
+              <div
+                data-testid="receipt-loyalty-section"
+                className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px]"
+              >
+                <div className="font-bold uppercase text-[10px] text-slate-500 flex items-center gap-1">
+                  <Award className="w-3 h-3 text-emerald-600" />
+                  <span>Customer Loyalty &amp; Rewards Ledger:</span>
                 </div>
-              )}
-            </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Customer:</span>
+                  <span className="font-bold text-slate-900 text-right">
+                    {resolvedCustomer.phone
+                      ? `${resolvedCustomer.fullName} (${resolvedCustomer.phone})`
+                      : resolvedCustomer.fullName}
+                  </span>
+                </div>
+                <div className="flex justify-between text-emerald-700 font-bold tabular-nums">
+                  <span>Points Earned This Sale:</span>
+                  <span>+{order.loyaltyPointsEarned || 0} pts</span>
+                </div>
+                <div className="flex justify-between text-slate-900 font-extrabold tabular-nums bg-emerald-50/80 px-2 py-1 rounded border border-emerald-200">
+                  <span>Updated Loyalty Points Balance:</span>
+                  <span>
+                    {(order.customerLoyaltyBalanceAfter ?? order.loyaltyPointsEarned ?? 0).toLocaleString()} pts
+                  </span>
+                </div>
+                {order.multichannelAlertsSent && (
+                  <div className="mt-1.5 p-2 rounded bg-emerald-50 border border-emerald-200 text-[10px] text-emerald-900 flex items-center gap-1.5">
+                    <Send className="w-3 h-3 text-emerald-600 shrink-0" />
+                    <span>SMS, Email &amp; WhatsApp receipt + points balance dispatched.</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Sold / Reloaded Gift Cards Issued on This Receipt */}
+            {order.soldGiftCardCodes && order.soldGiftCardCodes.length > 0 && (
+              <div
+                data-testid="receipt-sold-giftcards-section"
+                className="py-2.5 border-b border-dashed border-slate-400 space-y-2 text-[11px]"
+              >
+                <div className="font-bold uppercase text-[10px] text-[#2563EB] flex items-center gap-1.5">
+                  <Gift className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Gift Cards Issued / Reloaded ({order.soldGiftCardCodes.length})</span>
+                </div>
+                {order.soldGiftCardCodes.map((soldGc) => {
+                  const gcCode = soldGc.code;
+                  const matchedCard = giftCards.find(
+                    (gc) => gc.code.toUpperCase() === gcCode.toUpperCase()
+                  );
+                  const cardBalance = matchedCard
+                    ? matchedCard.availableBalance ?? matchedCard.currentBalance
+                    : soldGc.amount || order.giftCardLiabilitySold || 0;
+                  const recipientName = matchedCard?.recipientName || soldGc.recipientName;
+                  const recipientPhone = matchedCard?.recipientPhone || soldGc.recipientPhone;
+                  const waUrl = matchedCard
+                    ? buildGiftCardWhatsAppShareUrl(
+                        matchedCard,
+                        activeBusiness.name || currentTenant.businessName,
+                        order.currency || activeCurrencyCode
+                      )
+                    : null;
+                  const isQrExpanded = expandedQrGiftCardCode === gcCode;
+                  const qrGrid = isQrExpanded ? buildQrMatrixGrid(gcCode) : null;
+
+                  return (
+                    <div
+                      key={gcCode}
+                      className="p-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-mono font-extrabold text-xs text-[#09090B]">
+                            {gcCode}
+                          </div>
+                          {recipientName && (
+                            <div className="text-[10px] text-zinc-500">
+                              For {recipientName}
+                              {recipientPhone ? ` · ${recipientPhone}` : ''}
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[9px] uppercase font-mono text-zinc-400">
+                            {soldGc.mode === 'top_up' ? 'Reloaded Bal' : 'Balance'}
+                          </div>
+                          <div
+                            dir="ltr"
+                            className="font-mono font-black text-xs text-[#10B981] tabular-nums"
+                          >
+                            {formatAmt(cardBalance)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {waUrl && (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex-1 py-1.5 px-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-[10px] font-bold inline-flex items-center justify-center gap-1 transition"
+                          >
+                            <MessageSquare className="w-3 h-3" />
+                            <span>Send Card on WhatsApp</span>
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedQrGiftCardCode(isQrExpanded ? null : gcCode)
+                          }
+                          className="py-1.5 px-2.5 rounded-lg bg-white hover:bg-zinc-100 text-[#09090B] border border-[#E4E4E7] text-[10px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer"
+                        >
+                          <QrCode className="w-3 h-3 text-[#2563EB]" />
+                          <span>{isQrExpanded ? 'Hide QR' : 'View QR Gift Card'}</span>
+                        </button>
+                      </div>
+
+                      {isQrExpanded && qrGrid && (
+                        <div className="pt-2 border-t border-[#E4E4E7] flex flex-col items-center gap-1.5">
+                          <svg
+                            viewBox="0 0 21 21"
+                            className="w-28 h-28 bg-white p-1.5 rounded-lg border border-[#E4E4E7]"
+                            shapeRendering="crispEdges"
+                            aria-label={`QR Code for ${gcCode}`}
+                          >
+                            {qrGrid.map((row, rIdx) =>
+                              row.map((filled, cIdx) =>
+                                filled ? (
+                                  <rect
+                                    key={`${rIdx}-${cIdx}`}
+                                    x={cIdx}
+                                    y={rIdx}
+                                    width={1}
+                                    height={1}
+                                    fill="#09090B"
+                                  />
+                                ) : null
+                              )
+                            )}
+                          </svg>
+                          <span className="text-[9.5px] font-mono text-zinc-500">
+                            Scan at counter to redeem {gcCode}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Payment Method & Settlement Details */}
             <div className="py-2.5 border-b border-dashed border-slate-400 space-y-1 text-[11px]">

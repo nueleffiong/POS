@@ -12,6 +12,12 @@ import {
   Pencil,
   Play,
   Plus,
+  QrCode,
+  History,
+  Settings,
+  ArrowUpRight,
+  Snowflake,
+  RefreshCw,
   Search,
   Shield,
   Trash2,
@@ -21,14 +27,26 @@ import {
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
 import {
-  LOYALTY_POINT_NAIRA_VALUE,
   buildGiftCardWhatsAppShareUrl,
   computeTotalCustomerSpend,
   deduplicateCampaignsByName,
   evaluateCampaignBudgetHealth,
-  generateGiftCardCode,
 } from '../utils/autopilotAndRewardsLogic';
-import { LoyaltyCampaign } from '../types/paysync';
+import {
+  buildQrMatrixGrid,
+  getNormalizedGiftCardStatus,
+} from '../utils/posRewardsAndPromosLogic';
+import {
+  buildGiftCardPreviewCode,
+  evaluateCustomerLoyaltyTier,
+  validateGiftCardIssueAmount,
+} from '../utils/businessRulesLogic';
+import {
+  BusinessLoyaltyConfig,
+  CampaignPromoType,
+  GiftCard,
+  LoyaltyCampaign,
+} from '../types/paysync';
 import { getCurrencySymbol } from '../utils/formatMoney';
 
 type CrmTab = 'customers' | 'campaigns' | 'gift_cards';
@@ -42,6 +60,14 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
     updateLoyaltyCampaignStatus,
     giftCards,
     createGiftCard,
+    topUpGiftCard,
+    freezeOrUnfreezeGiftCard,
+    voidGiftCard,
+    activeLoyaltyConfig,
+    updateBusinessLoyaltyConfig,
+    activeBusinessRules,
+    openBusinessRulesScreen,
+    products,
     customers,
     registerOrLookupCustomer,
     updateCustomerTradeProfile,
@@ -57,6 +83,11 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
   } = usePaySync();
 
   const currencySymbol = getCurrencySymbol(activeCurrencyCode);
+  const canManageCards =
+    !currentUser ||
+    currentUser.role === 'owner' ||
+    currentUser.role === 'manager' ||
+    currentUser.role === 'paysyncos_internal_admin';
 
   const [activeTab, setActiveTab] = useState<CrmTab>('customers');
   const [customerSearch, setCustomerSearch] = useState<string>('');
@@ -69,18 +100,47 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
   const [giftCardDrawerOpen, setGiftCardDrawerOpen] = useState(false);
   const [addCustomerDrawerOpen, setAddCustomerDrawerOpen] = useState(false);
   const [inspectedCustomerId, setInspectedCustomerId] = useState<string | null>(null);
+  const [loyaltyRulesModalOpen, setLoyaltyRulesModalOpen] = useState(false);
+  const [loyaltyRulesDraft, setLoyaltyRulesDraft] = useState<BusinessLoyaltyConfig>(activeLoyaltyConfig);
 
-  // Campaign Form State
+  // Gift Card History Slide-Over, Top-Up Modal & QR Preview Modal
+  const [historyGiftCardId, setHistoryGiftCardId] = useState<string | null>(null);
+  const [qrPreviewGiftCardId, setQrPreviewGiftCardId] = useState<string | null>(null);
+  const [topUpGiftCardTarget, setTopUpGiftCardTarget] = useState<GiftCard | null>(null);
+  const [topUpAmountInput, setTopUpAmountInput] = useState<string>('10000');
+  const [topUpNoteInput, setTopUpNoteInput] = useState<string>('');
+  const [confirmVoidCardId, setConfirmVoidCardId] = useState<string | null>(null);
+
+  // Upgraded Campaign Form State (4 Promo Types + Auto/Code + Targeting + Limits)
   const [campaignName, setCampaignName] = useState<string>('');
-  const [campaignType, setCampaignType] = useState<'points_multiplier' | 'discount_tier' | 'gift_card'>(
-    'points_multiplier'
-  );
+  const [promoType, setPromoType] = useState<CampaignPromoType>('percentage');
+  const [promoCodeInput, setPromoCodeInput] = useState<string>('');
+  const [autoApplyFlag, setAutoApplyFlag] = useState<boolean>(true);
+  const [discountValueInput, setDiscountValueInput] = useState<string>('10');
+  const [buyQtyInput, setBuyQtyInput] = useState<string>('2');
+  const [getFreeQtyInput, setGetFreeQtyInput] = useState<string>('1');
+  const [minSpendInput, setMinSpendInput] = useState<string>('25000');
+  const [targetScope, setTargetScope] = useState<'entire_cart' | 'category' | 'specific_skus'>('entire_cart');
+  const [targetIdsSelected, setTargetIdsSelected] = useState<string[]>([]);
+  const [eligibleTier, setEligibleTier] = useState<'all' | 'vip' | 'wholesale'>('all');
   const [budgetAllocated, setBudgetAllocated] = useState<string>('150000');
-  const [rewardValue, setRewardValue] = useState<string>('2');
+  const [maxRedemptionsInput, setMaxRedemptionsInput] = useState<string>('');
+  const [allowStacking, setAllowStacking] = useState<boolean>(false);
+  const [startsAtInput, setStartsAtInput] = useState<string>('');
+  const [endsAtInput, setEndsAtInput] = useState<string>('');
 
-  // Gift Card Form State
-  const [giftCodeInput, setGiftCodeInput] = useState<string>(() => generateGiftCardCode('GIFT-EKO'));
+  // Upgraded Gift Card Form State (Business-Scoped Prefix + Recipient + Expiry)
+  const [giftCodeInput, setGiftCodeInput] = useState<string>(() =>
+    buildGiftCardPreviewCode(activeBusinessRules.giftCards.codePrefix)
+  );
   const [giftValueInput, setGiftValueInput] = useState<string>('25000');
+  const [giftCardKind, setGiftCardKind] = useState<'gift_card' | 'promo_voucher'>('gift_card');
+  const [giftRecipientName, setGiftRecipientName] = useState<string>('');
+  const [giftRecipientPhone, setGiftRecipientPhone] = useState<string>('');
+  const [giftExpiryDays, setGiftExpiryDays] = useState<number>(
+    activeBusinessRules.giftCards.defaultExpiryDays ?? 0
+  );
+  const [giftIssueError, setGiftIssueError] = useState<string | null>(null);
 
   // Add Customer Form State
   const [custName, setCustName] = useState<string>('');
@@ -91,6 +151,14 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
   const [custCompanyOrTin, setCustCompanyOrTin] = useState<string>('');
   const [custMarketingConsent, setCustMarketingConsent] = useState<boolean>(false);
   const [confirmAnonymizeCustomerId, setConfirmAnonymizeCustomerId] = useState<string | null>(null);
+
+  const availableBusinessCategories = useMemo(() => {
+    const set = new Set<string>(activeBusiness?.categories || []);
+    products.forEach((p) => {
+      if (p.category) set.add(p.category);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [activeBusiness?.categories, products]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -118,14 +186,16 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
   // Live KPI metrics
   const totalBudgetAllocated = uniqueCampaigns.reduce((s, c) => s + c.budgetAllocated, 0);
   const totalBudgetSpent = uniqueCampaigns.reduce((s, c) => s + c.budgetSpent, 0);
-  const activeGiftCards = giftCards.filter((g) => !g.isRedeemed && g.currentBalance > 0);
+  const activeGiftCards = giftCards.filter((g) => getNormalizedGiftCardStatus(g) === 'active');
   const unusedGiftCardsBalance = activeGiftCards.reduce((s, g) => s + g.currentBalance, 0);
   const totalPointsPool = customers.reduce((s, c) => s + c.loyaltyPointsBalance, 0);
   const totalCustomerSpend = computeTotalCustomerSpend(customers);
   const avgCustomerSpend = customers.length > 0 ? Math.round(totalCustomerSpend / customers.length) : 0;
 
   const inspectedCustomer = customers.find((c) => c.id === inspectedCustomerId) || null;
-  const storeName = currentTenant?.businessName || activeBusiness?.name || 'MbiteOS Store';
+  const historyGiftCard = giftCards.find((g) => g.id === historyGiftCardId) || null;
+  const qrPreviewGiftCard = giftCards.find((g) => g.id === qrPreviewGiftCardId) || null;
+  const storeName = activeBusiness?.name || currentTenant?.businessName || 'MbiteOS Store';
   const optedInCustomersCount = useMemo(
     () => customers.filter((c) => Boolean(c.marketingConsent) && !c.isAnonymized).length,
     [customers]
@@ -202,29 +272,79 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
   const openCreateCampaignDrawer = () => {
     setEditingCampaignId(null);
     setCampaignName('');
-    setCampaignType('points_multiplier');
+    setPromoType('percentage');
+    setPromoCodeInput('');
+    setAutoApplyFlag(true);
+    setDiscountValueInput('10');
+    setBuyQtyInput('2');
+    setGetFreeQtyInput('1');
+    setMinSpendInput('25000');
+    setTargetScope('entire_cart');
+    setTargetIdsSelected([]);
+    setEligibleTier('all');
     setBudgetAllocated('150000');
-    setRewardValue('2');
+    setMaxRedemptionsInput('');
+    setAllowStacking(false);
+    setStartsAtInput('');
+    setEndsAtInput('');
     setCampaignDrawerOpen(true);
   };
 
   const openEditCampaignDrawer = (camp: LoyaltyCampaign) => {
     setEditingCampaignId(camp.id);
     setCampaignName(camp.campaignName);
-    setCampaignType(camp.campaignType);
+    setPromoType(camp.type || 'percentage');
+    setPromoCodeInput(camp.code || '');
+    setAutoApplyFlag(Boolean(camp.autoApply ?? !camp.code));
+    setDiscountValueInput(String(camp.discountValue ?? camp.rewardValue ?? 10));
+    setBuyQtyInput(String(camp.buyQty ?? 2));
+    setGetFreeQtyInput(String(camp.getFreeQty ?? 1));
+    setMinSpendInput(String(camp.minSpendAmount ?? 25000));
+    setTargetScope(camp.targetScope || 'entire_cart');
+    setTargetIdsSelected(camp.targetIds || []);
+    setEligibleTier(camp.eligibleTier || 'all');
     setBudgetAllocated(String(camp.budgetAllocated));
-    setRewardValue(String(camp.rewardValue));
+    setMaxRedemptionsInput(camp.maxRedemptions ? String(camp.maxRedemptions) : '');
+    setAllowStacking(Boolean(camp.allowStacking));
+    setStartsAtInput(camp.startsAt ? new Date(camp.startsAt).toISOString().slice(0, 10) : '');
+    setEndsAtInput(camp.endsAt ? new Date(camp.endsAt).toISOString().slice(0, 10) : '');
     setCampaignDrawerOpen(true);
   };
 
   const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!campaignName.trim()) return;
+    const numericDiscount = Math.max(0, Number(discountValueInput) || 0);
+    const parsedMaxRedemptions =
+      maxRedemptionsInput.trim() !== '' && Number(maxRedemptionsInput) > 0
+        ? Math.floor(Number(maxRedemptionsInput))
+        : undefined;
+    const parsedStartsAt = startsAtInput ? new Date(`${startsAtInput}T00:00:00`).toISOString() : undefined;
+    const parsedEndsAt = endsAtInput ? new Date(`${endsAtInput}T23:59:59`).toISOString() : undefined;
+
     const payload = {
       campaignName: campaignName.trim(),
-      campaignType,
-      budgetAllocated: Math.max(5000, Number(budgetAllocated) || 50000),
-      rewardValue: Math.max(1, Number(rewardValue) || 2),
+      campaignType: 'discount_tier' as const,
+      type: promoType,
+      code: promoCodeInput.trim() ? promoCodeInput.trim().toUpperCase() : undefined,
+      autoApply: autoApplyFlag && !promoCodeInput.trim(),
+      discountValue: promoType === 'bogo_buy_x_get_y' ? 0 : Math.max(1, numericDiscount),
+      buyQty: promoType === 'bogo_buy_x_get_y' ? Math.max(1, Math.floor(Number(buyQtyInput) || 2)) : undefined,
+      getFreeQty:
+        promoType === 'bogo_buy_x_get_y' ? Math.max(1, Math.floor(Number(getFreeQtyInput) || 1)) : undefined,
+      minSpendAmount:
+        promoType === 'min_spend_discount' || Number(minSpendInput) > 0
+          ? Math.max(0, Number(minSpendInput) || 0) || undefined
+          : undefined,
+      targetScope,
+      targetIds: targetScope === 'entire_cart' ? [] : targetIdsSelected,
+      eligibleTier,
+      budgetAllocated: Math.max(1000, Number(budgetAllocated) || 50000),
+      maxRedemptions: parsedMaxRedemptions,
+      allowStacking,
+      startsAt: parsedStartsAt,
+      endsAt: parsedEndsAt,
+      rewardValue: promoType === 'bogo_buy_x_get_y' ? Math.max(1, Number(getFreeQtyInput) || 1) : Math.max(1, numericDiscount),
     };
 
     if (editingCampaignId) {
@@ -232,7 +352,7 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
       showToast(`Updated campaign: ${payload.campaignName}`);
     } else {
       await createLoyaltyCampaign(payload);
-      showToast(`Created campaign: ${payload.campaignName}`);
+      showToast(`Launched campaign: ${payload.campaignName}`);
       setActiveTab('campaigns');
     }
     setCampaignDrawerOpen(false);
@@ -247,16 +367,71 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
 
   const handleIssueGiftCard = async (e: React.FormEvent) => {
     e.preventDefault();
-    const code = giftCodeInput.trim().toUpperCase() || generateGiftCardCode('GIFT-EKO');
-    const val = Math.max(1000, Number(giftValueInput) || 10000);
+    const code =
+      giftCodeInput.trim().toUpperCase() ||
+      buildGiftCardPreviewCode(activeBusinessRules.giftCards.codePrefix);
+    const val = Number(giftValueInput);
+    const validation = validateGiftCardIssueAmount({
+      amount: val,
+      rules: activeBusinessRules,
+      formatFn: formatAmount,
+    });
+    if (!validation.valid) {
+      setGiftIssueError(validation.error || 'Enter a valid gift card amount.');
+      return;
+    }
+    setGiftIssueError(null);
     await createGiftCard({
       code,
       initialValue: val,
+      type: giftCardKind,
+      recipientName: giftRecipientName.trim() || undefined,
+      recipientPhone: giftRecipientPhone.trim() || undefined,
+      expiresAt:
+        giftExpiryDays > 0
+          ? new Date(Date.now() + Math.max(7, giftExpiryDays) * 86400000)
+              .toISOString()
+              .slice(0, 10)
+          : undefined,
     });
-    showToast(`Issued gift card ${code} (${formatAmount(val)})`);
-    setGiftCodeInput(generateGiftCardCode('GIFT-EKO'));
+    showToast(`Issued ${giftCardKind === 'promo_voucher' ? 'voucher' : 'gift card'} ${code} (${formatAmount(val)})`);
+    setGiftCodeInput(buildGiftCardPreviewCode(activeBusinessRules.giftCards.codePrefix));
+    setGiftRecipientName('');
+    setGiftRecipientPhone('');
     setGiftCardDrawerOpen(false);
     setActiveTab('gift_cards');
+  };
+
+  const handleConfirmTopUpGiftCard = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!topUpGiftCardTarget) return;
+    const amt = Math.max(0, Number(topUpAmountInput) || 0);
+    if (amt <= 0) return;
+    topUpGiftCard({
+      cardIdOrCode: topUpGiftCardTarget.id,
+      amount: amt,
+      note: topUpNoteInput.trim() || undefined,
+    });
+    showToast(`Reloaded ${topUpGiftCardTarget.code} with +${formatAmount(amt)}`);
+    setTopUpGiftCardTarget(null);
+    setTopUpAmountInput('10000');
+    setTopUpNoteInput('');
+  };
+
+  const handleSaveLoyaltyRules = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateBusinessLoyaltyConfig({
+      enabled: loyaltyRulesDraft.enabled,
+      spendUnitForOnePoint: Math.max(1, Number(loyaltyRulesDraft.spendUnitForOnePoint) || 100),
+      pointRedemptionValue: Math.max(0.01, Number(loyaltyRulesDraft.pointRedemptionValue) || 1),
+      minPointsToRedeem: Math.max(0, Math.floor(Number(loyaltyRulesDraft.minPointsToRedeem) || 0)),
+      maxCartRedemptionPercent: Math.max(
+        5,
+        Math.min(100, Math.floor(Number(loyaltyRulesDraft.maxCartRedemptionPercent) || 50))
+      ),
+    });
+    setLoyaltyRulesModalOpen(false);
+    showToast(`Saved Loyalty Rules for ${storeName}.`);
   };
 
   const handleAddCustomer = async (e: React.FormEvent) => {
@@ -310,19 +485,32 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center flex-wrap gap-2">
             <button
               type="button"
-              data-testid="crm-issue-giftcard-btn"
-              onClick={() => {
-                setGiftCodeInput(generateGiftCardCode('GIFT-EKO'));
-                setGiftCardDrawerOpen(true);
-              }}
+              data-testid="crm-configure-rules-btn"
+              onClick={openBusinessRulesScreen}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>Issue Gift Card</span>
+              <Settings className="w-3.5 h-3.5 text-zinc-600" />
+              <span>Configure Rules</span>
             </button>
+            {activeBusinessRules.giftCards.enabled && (
+              <button
+                type="button"
+                data-testid="crm-issue-giftcard-btn"
+                onClick={() => {
+                  setGiftCodeInput(buildGiftCardPreviewCode(activeBusinessRules.giftCards.codePrefix));
+                  setGiftExpiryDays(activeBusinessRules.giftCards.defaultExpiryDays ?? 0);
+                  setGiftIssueError(null);
+                  setGiftCardDrawerOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Issue Gift Card</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="crm-new-campaign-btn"
@@ -386,7 +574,8 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
               {customers.length} Customers
             </div>
             <span className="text-[11px] font-mono text-zinc-500">
-              Points Pool: {totalPointsPool.toLocaleString()} pts ({formatAmount(totalPointsPool * LOYALTY_POINT_NAIRA_VALUE)})
+              Points Pool: {totalPointsPool.toLocaleString()} pts (
+              {formatAmount(totalPointsPool * activeLoyaltyConfig.pointRedemptionValue)})
             </span>
           </div>
 
@@ -484,7 +673,9 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
               <div>
                 <h2 className="text-sm font-bold text-[#09090B]">Customer Directory</h2>
                 <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
-                  1 pt per {formatAmount(100)} spent · 1 pt = {formatAmount(LOYALTY_POINT_NAIRA_VALUE)} discount (1% cashback)
+                  {activeLoyaltyConfig.enabled
+                    ? `1 pt per ${formatAmount(activeLoyaltyConfig.spendUnitForOnePoint)} spent · 1 pt = ${formatAmount(activeLoyaltyConfig.pointRedemptionValue)} · Min ${activeLoyaltyConfig.minPointsToRedeem} pts · Cap ${activeLoyaltyConfig.maxCartRedemptionPercent}%`
+                    : 'Loyalty points earning & redemption is paused for this business'}
                 </p>
               </div>
 
@@ -497,9 +688,21 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                     value={customerSearch}
                     onChange={(e) => setCustomerSearch(e.target.value)}
                     placeholder="Search name, phone, or email..."
-                    className="w-60 pl-8 pr-3 py-1.5 bg-white border border-[#E4E4E7] rounded-xl text-xs text-[#09090B] focus:border-[#2563EB] focus:outline-none"
+                    className="w-56 pl-8 pr-3 py-1.5 bg-white border border-[#E4E4E7] rounded-xl text-xs text-[#09090B] focus:border-[#2563EB] focus:outline-none"
                   />
                 </div>
+                <button
+                  type="button"
+                  data-testid="crm-loyalty-rules-btn"
+                  onClick={() => {
+                    setLoyaltyRulesDraft(activeLoyaltyConfig);
+                    setLoyaltyRulesModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] text-xs font-semibold transition cursor-pointer"
+                >
+                  <Settings className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Loyalty Rules</span>
+                </button>
                 <button
                   type="button"
                   data-testid="crm-add-customer-btn"
@@ -535,6 +738,10 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                       const isWholesale = c.priceTier === 'wholesale';
                       const storeCredit = c.storeCreditBalance || 0;
                       const isOptedIn = Boolean(c.marketingConsent) && !c.isAnonymized;
+                      const tierEval = evaluateCustomerLoyaltyTier(
+                        c.totalSpend,
+                        activeBusinessRules.loyalty.tiers
+                      );
                       return (
                         <tr
                           key={c.id}
@@ -546,8 +753,22 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                           className="hover:bg-[#F7F7F5]/70 transition-colors cursor-pointer"
                         >
                           <td className="py-3.5 px-5">
-                            <div className="font-bold text-[#09090B] flex items-center gap-1.5">
+                            <div className="font-bold text-[#09090B] flex items-center gap-1.5 flex-wrap">
                               <span>{c.fullName}</span>
+                              {tierEval.tier !== 'Regular' && (
+                                <span
+                                  data-testid={`crm-customer-tier-${c.id}`}
+                                  className={`font-mono text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                                    tierEval.tier === 'VIP'
+                                      ? 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/30'
+                                      : 'bg-[#2563EB]/10 text-[#2563EB] border-[#2563EB]/30'
+                                  }`}
+                                >
+                                  {tierEval.tier === 'VIP'
+                                    ? `VIP ${tierEval.multiplier}x`
+                                    : 'SILVER'}
+                                </span>
+                              )}
                               {c.isAnonymized && (
                                 <span className="font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-500 border border-[#E4E4E7]">
                                   Anonymized
@@ -659,6 +880,23 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
               <div className="divide-y divide-[#E4E4E7]">
                 {uniqueCampaigns.map((camp) => {
                   const health = evaluateCampaignBudgetHealth(camp);
+                  const redemptionsUsed = camp.redemptionCount || 0;
+                  const maxRedemptions = camp.maxRedemptions;
+                  const redemptionPct =
+                    maxRedemptions && maxRedemptions > 0
+                      ? Math.min(100, Math.round((redemptionsUsed / maxRedemptions) * 100))
+                      : 0;
+                  const promoLabel =
+                    camp.type === 'bogo_buy_x_get_y'
+                      ? `Buy ${camp.buyQty || 2} Get ${camp.getFreeQty || 1} Free`
+                      : camp.type === 'fixed_amount'
+                      ? `${formatAmount(camp.discountValue ?? camp.rewardValue)} Fixed Off`
+                      : camp.type === 'min_spend_discount'
+                      ? `${formatAmount(camp.discountValue ?? camp.rewardValue)} Off (Min ${formatAmount(
+                          camp.minSpendAmount || 0
+                        )})`
+                      : `${camp.discountValue ?? camp.rewardValue}% Off`;
+
                   return (
                     <div
                       key={camp.id}
@@ -671,38 +909,68 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                             <span className="font-bold text-sm text-[#09090B]">
                               {camp.campaignName}
                             </span>
-                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 uppercase">
-                              {camp.campaignType === 'points_multiplier'
-                                ? 'Points Multiplier'
-                                : camp.campaignType === 'discount_tier'
-                                  ? 'Instant Discount'
-                                  : 'Gift Card Pool'}
-                            </span>
+                            {camp.autoApply ? (
+                              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#2563EB]/10 text-[#2563EB] border border-[#2563EB]/25 uppercase">
+                                Auto-Apply
+                              </span>
+                            ) : camp.code ? (
+                              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#09090B] text-white uppercase">
+                                Code: {camp.code}
+                              </span>
+                            ) : null}
                             <span
                               className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full uppercase border ${
                                 camp.status === 'active'
                                   ? 'bg-[#10B981]/[0.1] text-[#10B981] border-[#10B981]/25'
+                                  : camp.status === 'scheduled'
+                                  ? 'bg-[#2563EB]/[0.08] text-[#2563EB] border-[#2563EB]/25'
                                   : camp.status === 'paused'
-                                    ? 'bg-zinc-100 text-zinc-600 border-[#E4E4E7]'
-                                    : 'bg-[#E11D48]/[0.08] text-[#E11D48] border-[#E11D48]/25'
+                                  ? 'bg-zinc-100 text-zinc-600 border-[#E4E4E7]'
+                                  : 'bg-[#E11D48]/[0.08] text-[#E11D48] border-[#E11D48]/25'
                               }`}
                             >
                               {camp.status}
                             </span>
+                            {camp.eligibleTier && camp.eligibleTier !== 'all' && (
+                              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 uppercase">
+                                {camp.eligibleTier} Only
+                              </span>
+                            )}
                           </div>
-                          <div className="text-xs font-mono text-zinc-500 mt-1">
-                            Reward Rule:{' '}
-                            <strong className="text-[#09090B]">
-                              {camp.campaignType === 'points_multiplier'
-                                ? `${camp.rewardValue}x points per ${formatAmount(100)} spent`
-                                : camp.campaignType === 'discount_tier'
-                                  ? `${camp.rewardValue}% instant discount`
-                                  : `${formatAmount(camp.rewardValue)} gift voucher`}
-                            </strong>
+                          <div className="text-xs font-mono text-zinc-500 mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                            <span>
+                              Rule: <strong className="text-[#09090B]">{promoLabel}</strong>
+                            </span>
+                            <span>
+                              Scope:{' '}
+                              <strong className="text-[#09090B]">
+                                {camp.targetScope === 'category'
+                                  ? camp.targetIds?.join(', ') || 'Selected Categories'
+                                  : camp.targetScope === 'specific_skus'
+                                  ? `${camp.targetIds?.length || 0} Specific SKU(s)`
+                                  : 'Entire Cart'}
+                              </strong>
+                            </span>
+                            <span>
+                              Stacking:{' '}
+                              <strong className="text-[#09090B]">
+                                {camp.allowStacking ? 'Allowed' : 'Best Single Only'}
+                              </strong>
+                            </span>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2 flex-wrap shrink-0">
+                          <button
+                            type="button"
+                            data-testid={`crm-test-campaign-pos-${camp.id}`}
+                            onClick={() => navigateTo('/app/pos', 'cashier')}
+                            className="px-3 py-1.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1 transition"
+                          >
+                            <span>Test in POS</span>
+                            <ArrowUpRight className="w-3.5 h-3.5 text-[#10B981]" />
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => openEditCampaignDrawer(camp)}
@@ -746,36 +1014,62 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Budget Utilization Bar */}
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[11px] font-mono">
-                          <span className="text-zinc-600">
-                            Spent: <strong className="text-[#09090B]">{formatAmount(camp.budgetSpent)}</strong> /{' '}
-                            {formatAmount(camp.budgetAllocated)}
-                          </span>
-                          <span
-                            className={`font-bold ${
-                              health.severity === 'action_required'
-                                ? 'text-[#E11D48]'
-                                : health.severity === 'warning'
+                      {/* Live Budget & Redemption Progress Bars */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-mono">
+                            <span className="text-zinc-600">
+                              Budget Utilized:{' '}
+                              <strong className="text-[#09090B]">{formatAmount(camp.budgetSpent)}</strong> /{' '}
+                              {formatAmount(camp.budgetAllocated)}
+                            </span>
+                            <span
+                              className={`font-bold ${
+                                health.severity === 'action_required'
+                                  ? 'text-[#E11D48]'
+                                  : health.severity === 'warning'
                                   ? 'text-[#2563EB]'
                                   : 'text-[#10B981]'
-                            }`}
-                          >
-                            {health.utilizationPercent}% used ({formatAmount(health.remainingBudget)} left)
-                          </span>
-                        </div>
-                        <div className="w-full h-1.5 rounded-full bg-[#E4E4E7] overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              health.severity === 'action_required'
-                                ? 'bg-[#E11D48]'
-                                : health.severity === 'warning'
+                              }`}
+                            >
+                              {health.utilizationPercent}%
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-[#E4E4E7] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                health.severity === 'action_required'
+                                  ? 'bg-[#E11D48]'
+                                  : health.severity === 'warning'
                                   ? 'bg-[#2563EB]'
                                   : 'bg-[#10B981]'
-                            }`}
-                            style={{ width: `${Math.min(100, health.utilizationPercent)}%` }}
-                          />
+                              }`}
+                              style={{ width: `${Math.min(100, health.utilizationPercent)}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-mono">
+                            <span className="text-zinc-600">
+                              POS Redemptions:{' '}
+                              <strong className="text-[#09090B]">{redemptionsUsed}</strong>
+                              {maxRedemptions ? ` / ${maxRedemptions} max` : ' (Unlimited)'}
+                            </span>
+                            {maxRedemptions ? (
+                              <span className="font-bold text-[#2563EB]">{redemptionPct}%</span>
+                            ) : (
+                              <span className="text-zinc-400">Live Sync</span>
+                            )}
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-[#E4E4E7] overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[#2563EB] transition-all"
+                              style={{
+                                width: `${maxRedemptions ? redemptionPct : Math.min(100, redemptionsUsed * 5)}%`,
+                              }}
+                            />
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -793,112 +1087,268 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
               <div>
                 <h2 className="text-sm font-bold text-[#09090B]">Gift Cards &amp; Vouchers</h2>
                 <p className="text-[11px] text-zinc-500 mt-0.5">
-                  Copy a code or share via WhatsApp — customers can redeem balances directly at POS checkout
+                  Scoped to {storeName} — sell or redeem directly in POS with live balance tracking and audit history
                 </p>
               </div>
               <span className="font-mono text-[11px] text-zinc-500">
-                {activeGiftCards.length} active · {giftCards.length - activeGiftCards.length} redeemed
+                {activeGiftCards.length} active · {giftCards.length - activeGiftCards.length} inactive/redeemed
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {giftCards.map((gc) => {
-                const isRedeemed = gc.isRedeemed || gc.currentBalance <= 0;
-                const isCopied = copiedCardId === gc.id;
-                const waShareUrl = buildGiftCardWhatsAppShareUrl(gc, storeName);
+            {giftCards.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-[#E4E4E7] p-10 text-center space-y-3">
+                <p className="text-xs text-zinc-500">
+                  No gift cards or vouchers issued for {storeName} yet.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGiftCodeInput(
+                      buildGiftCardPreviewCode(activeBusinessRules.giftCards.codePrefix)
+                    );
+                    setGiftExpiryDays(activeBusinessRules.giftCards.defaultExpiryDays ?? 0);
+                    setGiftIssueError(null);
+                    setGiftCardDrawerOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#09090B] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Issue First Gift Card</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {giftCards.map((gc) => {
+                  const status = getNormalizedGiftCardStatus(gc);
+                  const isActive = status === 'active';
+                  const isRedeemed = status === 'redeemed';
+                  const isFrozen = status === 'frozen';
+                  const isExpired = status === 'expired';
+                  const isCopied = copiedCardId === gc.id;
+                  const waShareUrl = buildGiftCardWhatsAppShareUrl(gc, storeName, activeCurrencyCode);
 
-                return (
-                  <div
-                    key={gc.id}
-                    data-testid={`crm-giftcard-${gc.code}`}
-                    className={`p-5 rounded-2xl border flex flex-col justify-between gap-4 transition ${
-                      isRedeemed
-                        ? 'bg-white border-[#E4E4E7] text-zinc-500'
-                        : 'bg-[#09090B] border-[#09090B] text-white tactile-btn-shadow'
-                    }`}
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-bold uppercase border ${
-                            isRedeemed
-                              ? 'bg-[#F7F7F5] text-zinc-500 border-[#E4E4E7]'
-                              : 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/30'
-                          }`}
-                        >
-                          {isRedeemed ? 'Redeemed' : 'Active'}
-                        </span>
-                        <span className={isRedeemed ? 'text-zinc-400' : 'text-zinc-400'}>
-                          Initial: {formatAmount(gc.initialValue)}
-                        </span>
-                      </div>
-
-                      <div>
-                        <div
-                          className={`font-mono font-black text-base tracking-wider ${
-                            isRedeemed ? 'text-zinc-700 line-through' : 'text-white'
-                          }`}
-                        >
-                          {gc.code}
-                        </div>
-                        <div className="mt-2 flex items-baseline justify-between">
-                          <span className="text-[11px] text-zinc-400">Available Balance</span>
-                          <span
-                            className={`text-lg font-mono font-black tabular-nums ${
-                              isRedeemed ? 'text-zinc-500' : 'text-[#10B981]'
-                            }`}
-                          >
-                            {formatAmount(gc.currentBalance)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
+                  return (
                     <div
-                      className={`pt-3 border-t flex items-center gap-2 ${
-                        isRedeemed ? 'border-[#E4E4E7]' : 'border-white/15'
+                      key={gc.id}
+                      data-testid={`crm-giftcard-${gc.code}`}
+                      className={`p-5 rounded-2xl border flex flex-col justify-between gap-4 transition ${
+                        isActive
+                          ? 'bg-[#09090B] border-[#09090B] text-white tactile-btn-shadow'
+                          : 'bg-white border-[#E4E4E7] text-zinc-600'
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => handleCopyGiftCode(gc.id, gc.code)}
-                        className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                          isRedeemed
-                            ? 'bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7]'
-                            : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
-                        }`}
-                      >
-                        {isCopied ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-[#10B981]" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy Code</span>
-                          </>
-                        )}
-                      </button>
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                          <span
+                            data-testid={`crm-giftcard-status-${gc.code}`}
+                            className={`px-2 py-0.5 rounded-full font-bold uppercase border ${
+                              isActive
+                                ? 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/30'
+                                : isFrozen
+                                ? 'bg-[#E11D48]/10 text-[#E11D48] border-[#E11D48]/30'
+                                : 'bg-[#F7F7F5] text-zinc-500 border-[#E4E4E7]'
+                            }`}
+                          >
+                            {isActive
+                              ? 'Active'
+                              : isFrozen
+                              ? 'Frozen'
+                              : isExpired
+                              ? 'Expired'
+                              : 'Redeemed'}
+                          </span>
+                          <span className="text-zinc-400">
+                            Initial: {formatAmount(gc.initialValue)}
+                          </span>
+                        </div>
 
-                      <a
-                        href={waShareUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`flex-1 py-2 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
-                          isRedeemed
-                            ? 'bg-white hover:bg-[#F7F7F5] text-zinc-600 border border-[#E4E4E7]'
-                            : 'bg-[#10B981] hover:bg-emerald-600 text-white'
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div
+                              className={`font-mono font-black text-base tracking-wider ${
+                                isActive ? 'text-white' : 'text-zinc-700'
+                              } ${isRedeemed ? 'line-through' : ''}`}
+                            >
+                              {gc.code}
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`View QR code for ${gc.code}`}
+                              data-testid={`crm-giftcard-qr-${gc.code}`}
+                              onClick={() => setQrPreviewGiftCardId(gc.id)}
+                              className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                                isActive
+                                  ? 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+                                  : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
+                              }`}
+                              title="Show QR Code"
+                            >
+                              <QrCode className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="mt-1 text-[11px] text-zinc-400 flex items-center justify-between gap-2">
+                            <span className="truncate">
+                              {gc.recipientName || 'Bearer Gift Card'}
+                              {gc.recipientPhone ? ` · ${gc.recipientPhone}` : ''}
+                            </span>
+                            {gc.expiresAt && (
+                              <span className="font-mono text-[10px] shrink-0">
+                                Exp: {new Date(gc.expiresAt).toLocaleDateString()}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-2.5 flex items-baseline justify-between">
+                            <span className="text-[11px] text-zinc-400">Available Balance</span>
+                            <span
+                              data-testid={`crm-giftcard-balance-${gc.code}`}
+                              className={`text-lg font-mono font-black tabular-nums ${
+                                isActive ? 'text-[#10B981]' : 'text-zinc-500'
+                              }`}
+                            >
+                              {formatAmount(gc.currentBalance)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Context-Sensitive Actions: Active vs Redeemed vs Frozen */}
+                      <div
+                        className={`pt-3 border-t space-y-2 ${
+                          isActive ? 'border-white/15' : 'border-[#E4E4E7]'
                         }`}
                       >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>WhatsApp</span>
-                      </a>
+                        {isActive ? (
+                          <>
+                            <div
+                              className={`grid gap-2 ${
+                                activeBusinessRules.giftCards.allowTopUpReload
+                                  ? 'grid-cols-2'
+                                  : 'grid-cols-1'
+                              }`}
+                            >
+                              {activeBusinessRules.giftCards.allowTopUpReload && (
+                                <button
+                                  type="button"
+                                  data-testid={`crm-giftcard-topup-${gc.code}`}
+                                  onClick={() => {
+                                    setTopUpGiftCardTarget(gc);
+                                    setTopUpAmountInput('10000');
+                                    setTopUpNoteInput('');
+                                  }}
+                                  className="py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <RefreshCw className="w-3 h-3 text-[#10B981]" />
+                                  <span>Top Up</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                data-testid={`crm-giftcard-history-${gc.code}`}
+                                onClick={() => setHistoryGiftCardId(gc.id)}
+                                className="py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <History className="w-3 h-3 text-[#2563EB]" />
+                                <span>History ({gc.transactions?.length || 0})</span>
+                              </button>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleCopyGiftCode(gc.id, gc.code)}
+                                className="flex-1 py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                {isCopied ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-[#10B981]" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                              <a
+                                href={waShareUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex-1 py-1.5 px-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>WhatsApp</span>
+                              </a>
+                              {canManageCards && (
+                                <button
+                                  type="button"
+                                  data-testid={`crm-giftcard-freeze-${gc.code}`}
+                                  onClick={() => freezeOrUnfreezeGiftCard(gc.id, true)}
+                                  title="Freeze Gift Card"
+                                  className="py-1.5 px-2.5 rounded-xl bg-[#E11D48]/15 hover:bg-[#E11D48]/25 text-[#E11D48] border border-[#E11D48]/30 text-[11px] font-semibold inline-flex items-center justify-center cursor-pointer"
+                                >
+                                  <Snowflake className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        ) : isFrozen ? (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              data-testid={`crm-giftcard-history-${gc.code}`}
+                              onClick={() => setHistoryGiftCardId(gc.id)}
+                              className="flex-1 py-2 px-3 rounded-xl bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <History className="w-3.5 h-3.5 text-[#2563EB]" />
+                              <span>View History</span>
+                            </button>
+                            {canManageCards && (
+                              <button
+                                type="button"
+                                onClick={() => freezeOrUnfreezeGiftCard(gc.id, false)}
+                                className="flex-1 py-2 px-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <span>Unfreeze</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          /* Redeemed (0.00) or Expired Card: Replace Copy & WhatsApp with View History & Reload Card */
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              data-testid={`crm-giftcard-history-${gc.code}`}
+                              onClick={() => setHistoryGiftCardId(gc.id)}
+                              className="flex-1 py-2 px-3 rounded-xl bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <History className="w-3.5 h-3.5 text-[#2563EB]" />
+                              <span>View History</span>
+                            </button>
+                            {activeBusinessRules.giftCards.allowTopUpReload && (
+                              <button
+                                type="button"
+                                data-testid={`crm-giftcard-reload-${gc.code}`}
+                                onClick={() => {
+                                  setTopUpGiftCardTarget(gc);
+                                  setTopUpAmountInput('10000');
+                                  setTopUpNoteInput('Reloaded redeemed card');
+                                }}
+                                className="flex-1 py-2 px-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5 text-[#10B981]" />
+                                <span>Reload Card</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -943,7 +1393,8 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Month-End Payday 2x Points"
+                  data-testid="crm-campaign-name-input"
+                  placeholder="e.g. Weekend 10% Off Cart or Buy 2 Get 1 Drinks"
                   value={campaignName}
                   onChange={(e) => setCampaignName(e.target.value)}
                   className="w-full px-3 py-2.5 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none font-medium text-[#09090B]"
@@ -953,51 +1404,283 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-[#09090B] block mb-1.5">
-                    Campaign Type
+                    Promo Type
                   </label>
                   <select
-                    value={campaignType}
-                    onChange={(e) => setCampaignType(e.target.value as any)}
+                    data-testid="crm-campaign-type-select"
+                    value={promoType}
+                    onChange={(e) => setPromoType(e.target.value as CampaignPromoType)}
                     className="w-full px-3 py-2.5 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none font-medium text-[#09090B]"
                   >
-                    <option value="points_multiplier">Points Multiplier (2x/3x)</option>
-                    <option value="discount_tier">Instant Discount (%)</option>
-                    <option value="gift_card">Gift Card Pool</option>
+                    <option value="percentage">Percentage Off (%)</option>
+                    <option value="fixed_amount">Fixed Amount Off ({currencySymbol})</option>
+                    <option value="bogo_buy_x_get_y">Buy X Get Y Free</option>
+                    <option value="min_spend_discount">Min Spend Discount</option>
+                  </select>
+                </div>
+
+                {promoType !== 'bogo_buy_x_get_y' ? (
+                  <div>
+                    <label className="font-semibold text-[#09090B] block mb-1.5">
+                      {promoType === 'percentage'
+                        ? 'Discount (%)'
+                        : `Discount Amount (${currencySymbol})`}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={discountValueInput}
+                      onChange={(e) => setDiscountValueInput(e.target.value)}
+                      className="w-full px-3 py-2.5 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                    />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="font-semibold text-[#09090B] block mb-1.5">Buy Qty</label>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={buyQtyInput}
+                        onChange={(e) => setBuyQtyInput(e.target.value)}
+                        className="w-full px-2.5 py-2.5 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-[#09090B] block mb-1.5">Get Free</label>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={getFreeQtyInput}
+                        onChange={(e) => setGetFreeQtyInput(e.target.value)}
+                        className="w-full px-2.5 py-2.5 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Trigger Mode: Auto-Apply vs Promo Code */}
+              <div className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2.5">
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-white border border-[#E4E4E7]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutoApplyFlag(true);
+                      setPromoCodeInput('');
+                    }}
+                    className={`py-1.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                      autoApplyFlag && !promoCodeInput.trim()
+                        ? 'bg-[#09090B] text-white'
+                        : 'text-zinc-600'
+                    }`}
+                  >
+                    Auto-Apply at POS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutoApplyFlag(false);
+                      if (!promoCodeInput.trim()) setPromoCodeInput('SAVE10');
+                    }}
+                    className={`py-1.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                      !autoApplyFlag || Boolean(promoCodeInput.trim())
+                        ? 'bg-[#09090B] text-white'
+                        : 'text-zinc-600'
+                    }`}
+                  >
+                    Promo Code Required
+                  </button>
+                </div>
+
+                {(!autoApplyFlag || promoCodeInput.trim() !== '') && (
+                  <div>
+                    <label className="font-semibold text-[#09090B] block mb-1">
+                      Promo Code (Cashier enters at POS)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. SAVE10"
+                      value={promoCodeInput}
+                      onChange={(e) => {
+                        const v = e.target.value.toUpperCase().replace(/\s+/g, '');
+                        setPromoCodeInput(v);
+                        if (v) setAutoApplyFlag(false);
+                      }}
+                      className="w-full px-3 py-2 font-mono font-bold uppercase border border-[#E4E4E7] rounded-xl bg-white text-[#09090B]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Targeting & Min Spend */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">
+                    Applies To
+                  </label>
+                  <select
+                    value={targetScope}
+                    onChange={(e) => {
+                      setTargetScope(e.target.value as 'entire_cart' | 'category' | 'specific_skus');
+                      setTargetIdsSelected([]);
+                    }}
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] font-medium text-[#09090B]"
+                  >
+                    <option value="entire_cart">Entire Cart</option>
+                    <option value="category">Specific Categories</option>
+                    <option value="specific_skus">Specific Products (SKUs)</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="font-semibold text-[#09090B] block mb-1.5">
-                    {campaignType === 'points_multiplier'
-                      ? 'Points Multiplier (x)'
-                      : campaignType === 'discount_tier'
-                        ? 'Discount (%)'
-                        : `Voucher Value (${currencySymbol})`}
+                    Min Spend ({currencySymbol})
                   </label>
                   <input
                     type="number"
-                    min={1}
-                    required
-                    value={rewardValue}
-                    onChange={(e) => setRewardValue(e.target.value)}
-                    className="w-full px-3 py-2.5 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
+                    min={0}
+                    placeholder="Optional (e.g. 25000)"
+                    value={minSpendInput}
+                    onChange={(e) => setMinSpendInput(e.target.value)}
+                    className="w-full px-3 py-2 font-mono border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="font-semibold text-[#09090B] block mb-1.5">
-                  Campaign Budget Cap ({currencySymbol}) *
+              {targetScope === 'category' && availableBusinessCategories.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="font-semibold text-[#09090B] block">Select Target Categories</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableBusinessCategories.map((cat) => {
+                      const active = targetIdsSelected.includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() =>
+                            setTargetIdsSelected((prev) =>
+                              active ? prev.filter((x) => x !== cat) : [...prev, cat]
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                            active
+                              ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                              : 'bg-[#F7F7F5] text-zinc-700 border-[#E4E4E7]'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {targetScope === 'specific_skus' && products.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="font-semibold text-[#09090B] block">Select Target Products</label>
+                  <div className="max-h-28 overflow-y-auto p-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] space-y-1">
+                    {products.slice(0, 20).map((p) => {
+                      const checked = targetIdsSelected.includes(p.id);
+                      return (
+                        <label key={p.id} className="flex items-center gap-2 text-[11px] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setTargetIdsSelected((prev) =>
+                                checked ? prev.filter((x) => x !== p.id) : [...prev, p.id]
+                              )
+                            }
+                          />
+                          <span className="truncate font-medium text-[#09090B]">{p.name}</span>
+                          <span className="font-mono text-[10px] text-zinc-500 ml-auto">{p.sku}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">
+                    Budget Cap ({currencySymbol}) *
+                  </label>
+                  <input
+                    type="number"
+                    min={1000}
+                    step={1000}
+                    required
+                    value={budgetAllocated}
+                    onChange={(e) => setBudgetAllocated(e.target.value)}
+                    className="w-full px-3 py-2 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">
+                    Max Redemptions (Optional)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="Unlimited"
+                    value={maxRedemptionsInput}
+                    onChange={(e) => setMaxRedemptionsInput(e.target.value)}
+                    className="w-full px-3 py-2 font-mono border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">Start Date</label>
+                  <input
+                    type="date"
+                    value={startsAtInput}
+                    onChange={(e) => setStartsAtInput(e.target.value)}
+                    className="w-full px-3 py-2 font-mono border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">End Date</label>
+                  <input
+                    type="date"
+                    value={endsAtInput}
+                    onChange={(e) => setEndsAtInput(e.target.value)}
+                    className="w-full px-3 py-2 font-mono border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">Eligible Customers</label>
+                  <select
+                    value={eligibleTier}
+                    onChange={(e) => setEligibleTier(e.target.value as 'all' | 'vip' | 'wholesale')}
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  >
+                    <option value="all">All Customers</option>
+                    <option value="vip">VIP / Enrolled Only</option>
+                    <option value="wholesale">Wholesale Tier Only</option>
+                  </select>
+                </div>
+
+                <label className="flex items-center gap-2 pt-5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowStacking}
+                    onChange={(e) => setAllowStacking(e.target.checked)}
+                    className="rounded border-zinc-300 cursor-pointer"
+                  />
+                  <span className="font-semibold text-[#09090B]">Allow Stacking</span>
                 </label>
-                <input
-                  type="number"
-                  min={5000}
-                  step={5000}
-                  required
-                  value={budgetAllocated}
-                  onChange={(e) => setBudgetAllocated(e.target.value)}
-                  className="w-full px-3 py-2.5 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
-                />
               </div>
 
               <div className="pt-4 border-t border-[#E4E4E7] flex justify-end gap-2">
@@ -1010,6 +1693,7 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                 </button>
                 <button
                   type="submit"
+                  data-testid="crm-save-campaign-btn"
                   className="px-5 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold cursor-pointer tactile-btn-shadow"
                 >
                   {editingCampaignId ? 'Save Changes' : 'Launch Campaign'}
@@ -1036,7 +1720,7 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
             <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
               <div>
                 <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
-                  GIFT CARDS &amp; VOUCHERS
+                  GIFT CARDS &amp; VOUCHERS · {storeName}
                 </span>
                 <h3 className="text-base font-bold text-[#09090B] tracking-tight">
                   Issue New Gift Card
@@ -1053,20 +1737,46 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
             </div>
 
             <form onSubmit={handleIssueGiftCard} className="p-6 flex-1 overflow-y-auto space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
+                <button
+                  type="button"
+                  onClick={() => setGiftCardKind('gift_card')}
+                  className={`py-1.5 rounded-lg font-bold cursor-pointer ${
+                    giftCardKind === 'gift_card' ? 'bg-[#09090B] text-white' : 'text-zinc-600'
+                  }`}
+                >
+                  Prepaid Gift Card
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGiftCardKind('promo_voucher')}
+                  className={`py-1.5 rounded-lg font-bold cursor-pointer ${
+                    giftCardKind === 'promo_voucher' ? 'bg-[#09090B] text-white' : 'text-zinc-600'
+                  }`}
+                >
+                  Promo Voucher
+                </button>
+              </div>
+
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="font-semibold text-[#09090B]">Voucher Code *</label>
                   <button
                     type="button"
-                    onClick={() => setGiftCodeInput(generateGiftCardCode('GIFT-EKO'))}
+                    onClick={() =>
+                      setGiftCodeInput(
+                        buildGiftCardPreviewCode(activeBusinessRules.giftCards.codePrefix)
+                      )
+                    }
                     className="font-mono text-[10px] font-bold text-[#2563EB] hover:underline cursor-pointer"
                   >
-                    Generate New Code
+                    Generate New Code ({activeBusinessRules.giftCards.codePrefix})
                   </button>
                 </div>
                 <input
                   type="text"
                   required
+                  data-testid="crm-issue-giftcard-code-input"
                   value={giftCodeInput}
                   onChange={(e) => setGiftCodeInput(e.target.value.toUpperCase())}
                   className="w-full px-3 py-2.5 font-mono font-bold tracking-wider border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
@@ -1074,30 +1784,91 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
               </div>
 
               <div>
-                <label className="font-semibold text-[#09090B] block mb-1.5">
-                  Card Value ({currencySymbol}) *
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="font-semibold text-[#09090B]">
+                    Card Value ({currencySymbol}) *
+                  </label>
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    Range: {formatAmount(activeBusinessRules.giftCards.minIssueAmount)} –{' '}
+                    {formatAmount(activeBusinessRules.giftCards.maxIssueAmount)}
+                  </span>
+                </div>
                 <input
                   type="number"
-                  min={1000}
-                  step={1000}
+                  min={activeBusinessRules.giftCards.minIssueAmount}
+                  max={activeBusinessRules.giftCards.maxIssueAmount}
+                  step={1}
                   required
+                  data-testid="crm-issue-giftcard-value-input"
                   value={giftValueInput}
-                  onChange={(e) => setGiftValueInput(e.target.value)}
+                  onChange={(e) => {
+                    setGiftValueInput(e.target.value);
+                    setGiftIssueError(null);
+                  }}
                   className="w-full px-3 py-2.5 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] focus:bg-white focus:border-[#2563EB] focus:outline-none text-[#09090B]"
                 />
+                {giftIssueError && (
+                  <p className="text-[11px] font-semibold text-[#E11D48] mt-1">{giftIssueError}</p>
+                )}
                 <div className="flex items-center gap-1.5 pt-2 flex-wrap">
-                  {[10000, 25000, 50000, 100000].map((amt) => (
+                  {[5000, 10000, 25000, 50000].map((amt) => (
                     <button
                       key={amt}
                       type="button"
-                      onClick={() => setGiftValueInput(String(amt))}
+                      onClick={() => {
+                        setGiftValueInput(String(amt));
+                        setGiftIssueError(null);
+                      }}
                       className="px-2.5 py-1 text-[10px] font-mono font-bold rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] cursor-pointer"
                     >
                       {formatAmount(amt)}
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">
+                    Recipient Name (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Chidinma Okafor"
+                    value={giftRecipientName}
+                    onChange={(e) => setGiftRecipientName(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1.5">
+                    Recipient Phone
+                  </label>
+                  <input
+                    type="tel"
+                    placeholder="e.g. 0803..."
+                    value={giftRecipientPhone}
+                    onChange={(e) => setGiftRecipientPhone(e.target.value)}
+                    className="w-full px-3 py-2 font-mono border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1.5">
+                  Expiry Period
+                </label>
+                <select
+                  value={giftExpiryDays}
+                  onChange={(e) => setGiftExpiryDays(Number(e.target.value))}
+                  className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                >
+                  <option value={0}>Never Expires</option>
+                  <option value={90}>90 Days</option>
+                  <option value={180}>6 Months (180 Days)</option>
+                  <option value={365}>1 Year (365 Days)</option>
+                  <option value={730}>2 Years</option>
+                </select>
               </div>
 
               <div className="pt-4 border-t border-[#E4E4E7] flex justify-end gap-2">
@@ -1330,7 +2101,9 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                 <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
                   <div className="font-mono text-[10px] uppercase text-zinc-500">POINTS VALUE</div>
                   <div className="font-mono text-base font-extrabold text-[#09090B] mt-1 tabular-nums">
-                    {formatAmount(inspectedCustomer.loyaltyPointsBalance * LOYALTY_POINT_NAIRA_VALUE)}
+                    {formatAmount(
+                      inspectedCustomer.loyaltyPointsBalance * activeLoyaltyConfig.pointRedemptionValue
+                    )}
                   </div>
                 </div>
               </div>
@@ -1537,6 +2310,453 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
           </aside>
         </div>
       )}
+
+      {/* MODAL: LOYALTY RULES CONFIGURATION (PER BUSINESS) */}
+      {loyaltyRulesModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="crm-loyalty-rules-modal"
+          className="fixed inset-0 z-50 bg-[#09090B]/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E4E4E7]">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                  LOYALTY ENGINE · {storeName}
+                </span>
+                <h3 className="text-base font-bold text-[#09090B] mt-0.5">
+                  Configure Loyalty Points Rules
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLoyaltyRulesModalOpen(false)}
+                className="p-1 rounded-lg text-zinc-400 hover:text-[#09090B] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveLoyaltyRules} className="space-y-3.5 text-xs">
+              <label className="flex items-center justify-between p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] cursor-pointer">
+                <div>
+                  <div className="font-bold text-[#09090B]">Enable Loyalty Points</div>
+                  <div className="text-[11px] text-zinc-500">
+                    Automatically award &amp; redeem points on POS sales for this business.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={loyaltyRulesDraft.enabled}
+                  onChange={(e) =>
+                    setLoyaltyRulesDraft((prev) => ({ ...prev, enabled: e.target.checked }))
+                  }
+                  className="rounded cursor-pointer"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1">
+                    Spend for 1 Point ({currencySymbol})
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={loyaltyRulesDraft.spendUnitForOnePoint}
+                    onChange={(e) =>
+                      setLoyaltyRulesDraft((prev) => ({
+                        ...prev,
+                        spendUnitForOnePoint: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full px-3 py-2 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1">
+                    1 Point Value ({currencySymbol})
+                  </label>
+                  <input
+                    type="number"
+                    min={0.01}
+                    step="0.01"
+                    required
+                    value={loyaltyRulesDraft.pointRedemptionValue}
+                    onChange={(e) =>
+                      setLoyaltyRulesDraft((prev) => ({
+                        ...prev,
+                        pointRedemptionValue: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full px-3 py-2 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1">
+                    Minimum Points to Redeem
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={loyaltyRulesDraft.minPointsToRedeem}
+                    onChange={(e) =>
+                      setLoyaltyRulesDraft((prev) => ({
+                        ...prev,
+                        minPointsToRedeem: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full px-3 py-2 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[#09090B] block mb-1">
+                    Max % of Cart Payable
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={100}
+                    required
+                    value={loyaltyRulesDraft.maxCartRedemptionPercent}
+                    onChange={(e) =>
+                      setLoyaltyRulesDraft((prev) => ({
+                        ...prev,
+                        maxCartRedemptionPercent: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full px-3 py-2 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E4E4E7]">
+                <button
+                  type="button"
+                  onClick={() => setLoyaltyRulesModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-[#E4E4E7] text-zinc-700 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  data-testid="crm-save-loyalty-rules-btn"
+                  className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-bold cursor-pointer"
+                >
+                  Save Rules
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* SLIDE-OVER: GIFT CARD TRANSACTION HISTORY & VOID/FREEZE AUDIT */}
+      {historyGiftCard && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="crm-giftcard-history-drawer"
+          className="fixed inset-0 z-50 bg-[#09090B]/45 backdrop-blur-[2px] flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setHistoryGiftCardId(null);
+              setConfirmVoidCardId(null);
+            }
+          }}
+        >
+          <aside className="w-full max-w-md h-full bg-white border-l border-[#E4E4E7] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  GIFT CARD AUDIT TRAIL
+                </span>
+                <h3 className="text-base font-mono font-bold text-[#09090B]">
+                  {historyGiftCard.code}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setHistoryGiftCardId(null);
+                  setConfirmVoidCardId(null);
+                }}
+                className="p-1.5 rounded-lg border border-[#E4E4E7] text-zinc-500 hover:text-[#09090B] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 flex-1 overflow-y-auto space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
+                  <div className="font-mono text-[10px] text-zinc-500 uppercase">INITIAL VALUE</div>
+                  <div className="font-mono text-base font-bold text-[#09090B] mt-0.5">
+                    {formatAmount(historyGiftCard.initialValue)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#10B981]/[0.08] border border-[#10B981]/25">
+                  <div className="font-mono text-[10px] text-[#10B981] uppercase font-bold">
+                    AVAILABLE BALANCE
+                  </div>
+                  <div className="font-mono text-base font-extrabold text-[#10B981] mt-0.5">
+                    {formatAmount(historyGiftCard.currentBalance)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  IMMUTABLE TRANSACTIONS ({historyGiftCard.transactions?.length || 0})
+                </div>
+                {(historyGiftCard.transactions || []).length === 0 ? (
+                  <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-500">
+                    No redemptions or top-ups logged yet.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#E4E4E7] rounded-xl border border-[#E4E4E7] overflow-hidden">
+                    {(historyGiftCard.transactions || []).map((tx) => {
+                      const isPositive =
+                        tx.type === 'issued' ||
+                        tx.type === 'top_up' ||
+                        tx.type === 'refund_restored';
+                      const absAmt = Math.abs(Number(tx.amount) || 0);
+                      return (
+                        <div key={tx.id} className="p-3 bg-white flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#09090B] capitalize">
+                              {tx.type.replace(/_/g, ' ')}
+                              {tx.receiptId && (
+                                <span className="ml-1.5 font-mono text-[10px] text-[#2563EB]">
+                                  {tx.receiptId}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10.5px] text-zinc-500 mt-0.5">
+                              {tx.note || 'Balance updated'} ·{' '}
+                              {new Date(tx.timestamp).toLocaleString()}
+                            </div>
+                          </div>
+                          <div className="text-right font-mono shrink-0">
+                            <div
+                              className={`font-bold ${
+                                isPositive ? 'text-[#10B981]' : 'text-[#E11D48]'
+                              }`}
+                            >
+                              {isPositive ? '+' : '-'}
+                              {formatAmount(absAmt)}
+                            </div>
+                            <div className="text-[10px] text-zinc-500">
+                              Bal: {formatAmount(tx.balanceAfter)}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {canManageCards && getNormalizedGiftCardStatus(historyGiftCard) !== 'frozen' && (
+                <div className="pt-3 border-t border-[#E4E4E7] space-y-2">
+                  {confirmVoidCardId === historyGiftCard.id ? (
+                    <div className="p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 space-y-2">
+                      <p className="text-[11px] font-semibold text-[#E11D48]">
+                        Voiding zeroes out the remaining balance and freezes this card permanently.
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmVoidCardId(null)}
+                          className="flex-1 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-zinc-700 font-semibold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            voidGiftCard(historyGiftCard.id);
+                            setConfirmVoidCardId(null);
+                          }}
+                          className="flex-1 py-1.5 rounded-lg bg-[#E11D48] text-white font-bold cursor-pointer"
+                        >
+                          Confirm Void
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmVoidCardId(historyGiftCard.id)}
+                      className="w-full py-2 rounded-xl border border-[#E11D48]/30 bg-[#E11D48]/[0.05] hover:bg-[#E11D48]/[0.1] text-[#E11D48] font-semibold cursor-pointer"
+                    >
+                      Void Card &amp; Zero Balance
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* MODAL: TOP UP / RELOAD GIFT CARD */}
+      {topUpGiftCardTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="crm-giftcard-topup-modal"
+          className="fixed inset-0 z-50 bg-[#09090B]/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-sm w-full p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between pb-2.5 border-b border-[#E4E4E7]">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                  RELOAD GIFT CARD
+                </span>
+                <h3 className="text-base font-mono font-bold text-[#09090B]">
+                  {topUpGiftCardTarget.code}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTopUpGiftCardTarget(null)}
+                className="p-1 text-zinc-400 hover:text-[#09090B] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmTopUpGiftCard} className="space-y-3 text-xs">
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] font-mono">
+                <span className="text-zinc-500">Current Balance</span>
+                <strong className="text-[#09090B]">
+                  {formatAmount(topUpGiftCardTarget.currentBalance)}
+                </strong>
+              </div>
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1">
+                  Top-Up Amount ({currencySymbol}) *
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  required
+                  value={topUpAmountInput}
+                  onChange={(e) => setTopUpAmountInput(e.target.value)}
+                  className="w-full px-3 py-2 font-mono font-bold border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-[#09090B] block mb-1">
+                  Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Cash reload at counter"
+                  value={topUpNoteInput}
+                  onChange={(e) => setTopUpNoteInput(e.target.value)}
+                  className="w-full px-3 py-2 border border-[#E4E4E7] rounded-xl bg-[#F7F7F5] text-[#09090B]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#E4E4E7]">
+                <button
+                  type="button"
+                  onClick={() => setTopUpGiftCardTarget(null)}
+                  className="px-3.5 py-2 rounded-xl border border-[#E4E4E7] text-zinc-600 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-[#09090B] text-white font-bold cursor-pointer"
+                >
+                  Confirm Reload
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: COMPACT QR CODE PREVIEW FOR GIFT CARD */}
+      {qrPreviewGiftCard && (() => {
+        const grid = buildQrMatrixGrid(qrPreviewGiftCard.code);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-testid="crm-giftcard-qr-modal"
+            className="fixed inset-0 z-50 bg-[#09090B]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setQrPreviewGiftCardId(null);
+            }}
+          >
+            <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-xs w-full p-6 shadow-2xl text-center space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                  {storeName} GIFT CARD
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setQrPreviewGiftCardId(null)}
+                  className="p-1 text-zinc-400 hover:text-[#09090B] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="inline-block p-3 bg-white rounded-2xl border border-[#E4E4E7] shadow-xs">
+                <svg
+                  viewBox={`0 0 ${grid.length} ${grid.length}`}
+                  className="w-44 h-44 mx-auto"
+                  aria-label={`QR code for ${qrPreviewGiftCard.code}`}
+                >
+                  <rect width={grid.length} height={grid.length} fill="#FFFFFF" />
+                  {grid.map((row, rIdx) =>
+                    row.map((filled, cIdx) =>
+                      filled ? (
+                        <rect
+                          key={`${rIdx}-${cIdx}`}
+                          x={cIdx}
+                          y={rIdx}
+                          width={1}
+                          height={1}
+                          fill="#09090B"
+                        />
+                      ) : null
+                    )
+                  )}
+                </svg>
+              </div>
+              <div>
+                <div className="font-mono text-base font-black text-[#09090B] tracking-wider">
+                  {qrPreviewGiftCard.code}
+                </div>
+                <div className="font-mono text-sm font-bold text-[#10B981] mt-0.5">
+                  Balance: {formatAmount(qrPreviewGiftCard.currentBalance)}
+                </div>
+                {qrPreviewGiftCard.recipientName && (
+                  <div className="text-xs text-zinc-500 mt-0.5">
+                    {qrPreviewGiftCard.recipientName}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrPreviewGiftCardId(null)}
+                className="w-full py-2 rounded-xl bg-[#09090B] text-white text-xs font-bold cursor-pointer"
+              >
+                Close Preview
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

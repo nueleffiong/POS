@@ -188,7 +188,7 @@ export function evaluateGiftCardRedemption(
 export function evaluateCampaignBudgetHealth(campaign: LoyaltyCampaign): {
   utilizationPercent: number;
   remainingBudget: number;
-  recommendedStatus: 'active' | 'paused' | 'exhausted';
+  recommendedStatus: 'active' | 'scheduled' | 'paused' | 'exhausted';
   isNearExhaustion: boolean;
   severity: 'info' | 'warning' | 'action_required';
 } {

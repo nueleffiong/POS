@@ -145,7 +145,7 @@ export const SalesAgentPortalScreen: React.FC = () => {
 
   const handleShareWhatsApp = () => {
     const message = encodeURIComponent(
-      `Hello! Set up your store on PaySyncOS (anti-fake alert POS, FEFO expiry guardrails & barcode sticker studio). Register with my partner referral link for fast white-glove onboarding: ${referralSignupUrl}`
+      `Hello! Set up your store on MbiteOS (anti-fake alert POS, FEFO expiry guardrails & barcode sticker studio). Register with my partner referral link for fast white-glove onboarding: ${referralSignupUrl}`
     );
     window.open(`https://wa.me/?text=${message}`, '_blank', 'noopener,noreferrer');
   };

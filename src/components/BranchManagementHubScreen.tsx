@@ -45,8 +45,14 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { BusinessRulesPoliciesPanel } from './BusinessRulesPoliciesPanel';
 
-type WorkspaceTab = 'branches' | 'business_type' | 'categories_brands' | 'region_currency_tax';
+type WorkspaceTab =
+  | 'branches'
+  | 'business_type'
+  | 'categories_brands'
+  | 'region_currency_tax'
+  | 'rules_policies';
 
 interface BranchFormState {
   name: string;
@@ -103,20 +109,28 @@ export const BranchManagementHubScreen: React.FC = () => {
   } = useI18n();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
-    if (typeof window !== 'undefined' && window.location.hash === '#region-tax') {
-      return 'region_currency_tax';
+    if (typeof window !== 'undefined') {
+      if (window.location.hash === '#rules-policies') return 'rules_policies';
+      if (window.location.hash === '#region-tax') return 'region_currency_tax';
     }
     return 'branches';
   });
 
   useEffect(() => {
     const syncHash = () => {
-      if (window.location.hash === '#region-tax') {
+      if (window.location.hash === '#rules-policies') {
+        setActiveTab('rules_policies');
+      } else if (window.location.hash === '#region-tax') {
         setActiveTab('region_currency_tax');
       }
     };
+    const openRulesListener = () => setActiveTab('rules_policies');
     window.addEventListener('hashchange', syncHash);
-    return () => window.removeEventListener('hashchange', syncHash);
+    window.addEventListener('mbite:open-rules-tab', openRulesListener);
+    return () => {
+      window.removeEventListener('hashchange', syncHash);
+      window.removeEventListener('mbite:open-rules-tab', openRulesListener);
+    };
   }, []);
 
   // Slide-over drawer for Add / Edit Branch
@@ -406,6 +420,24 @@ export const BranchManagementHubScreen: React.FC = () => {
             <span dir="ltr" className="ms-2 font-mono text-xs text-zinc-400">
               {activeGlobalCountry.iso2} · {activeCurrencyCode}
             </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="tab-rules-policies"
+            onClick={() => {
+              setActiveTab('rules_policies');
+              if (typeof window !== 'undefined') {
+                window.location.hash = '#rules-policies';
+              }
+            }}
+            className={`-mb-px px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
+              activeTab === 'rules_policies'
+                ? 'border-[#09090B] text-[#09090B]'
+                : 'border-transparent text-zinc-500 hover:text-[#09090B]'
+            }`}
+          >
+            Rules &amp; Policies
           </button>
         </div>
 
@@ -1461,6 +1493,9 @@ export const BranchManagementHubScreen: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* TAB 5: BUSINESS RULES & POLICIES */}
+        {activeTab === 'rules_policies' && <BusinessRulesPoliciesPanel />}
       </div>
 
       {/* Slide-Over Modal: Add / Edit Branch */}

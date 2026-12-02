@@ -119,12 +119,12 @@ export const ROLE_CONFIGURATIONS: Record<StaffRole, RoleConfig> = {
   },
   paysyncos_internal_admin: {
     role: 'paysyncos_internal_admin',
-    title: 'PaySyncOS Internal Super Admin',
-    badge: 'Internal Admin',
-    badgeBg: 'bg-amber-500/10 border-amber-500/20 text-amber-300',
-    badgeText: 'text-amber-300',
+    title: 'MbiteOS Admin',
+    badge: 'MbiteOS Admin',
+    badgeBg: 'bg-blue-500/10 border-blue-500/20 text-blue-600',
+    badgeText: 'text-blue-600',
     description: 'Platform-wide tenant oversight, global SaaS billing, and sales agent Friday batch payouts.',
-    summary: 'Exclusive internal PaySyncOS platform operations and partner commission settlement.',
+    summary: 'Exclusive internal MbiteOS platform operations and partner commission settlement.',
     permissions: [
       'pos_checkout',
       'view_catalog',
@@ -189,7 +189,7 @@ export function canAccessRoute(
       allowed: false,
       redirectTo: '/app/dashboard',
       reason:
-        '403 Forbidden — Access Restricted: The Sales Agent Portal is strictly isolated to authenticated Sales Agents and PaySyncOS Internal Super Admins.',
+        '403 Forbidden — Access Restricted: The Sales Agent Portal is strictly isolated to authenticated Sales Agents and MbiteOS Admins.',
     };
   }
 
@@ -206,7 +206,7 @@ export function canAccessRoute(
     return {
       allowed: false,
       redirectTo: '/app/dashboard',
-      reason: '404 Not Found — Restricted to PaySyncOS Internal Super Admins.',
+      reason: '404 Not Found — Restricted to MbiteOS Admins.',
     };
   }
 
@@ -356,7 +356,7 @@ export function canAccessModule(
       allowed: false,
       fallbackModule: 'owner',
       reason:
-        '403 Forbidden — Access Restricted: The Sales Agent Portal is strictly isolated to authenticated Sales Agents and PaySyncOS Internal Super Admins.',
+        '403 Forbidden — Access Restricted: The Sales Agent Portal is strictly isolated to authenticated Sales Agents and MbiteOS Admins.',
     };
   }
 
@@ -368,7 +368,7 @@ export function canAccessModule(
     return {
       allowed: false,
       fallbackModule: 'owner',
-      reason: '404 Not Found — Super Admin tools and agent payout approvals are isolated to PaySyncOS internal administrators.',
+      reason: '404 Not Found — Super Admin tools and agent payout approvals are isolated to MbiteOS administrators.',
     };
   }
 

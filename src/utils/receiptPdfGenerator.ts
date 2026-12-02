@@ -57,6 +57,7 @@ export interface ReceiptPdfContext {
   businessVertical?: BusinessVerticalType;
   receiptLanguage?: ReceiptLanguage;
   uiLanguage?: UiLanguage;
+  loyaltyEnabled?: boolean;
 }
 
 export interface QuotePdfContext {
@@ -470,9 +471,23 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   // 5. Totals & Reconciliation Box (Right-aligned)
   const taxComponents = order.taxComponents && order.taxComponents.length > 0 ? order.taxComponents : [];
   const extraTaxRowsHeight = taxComponents.length * 4.5;
+  const hasPromoDiscount = (order.promoDiscountAmount || 0) > 0;
+  const hasManualDiscount = (order.manualDiscountAmount || 0) > 0;
+  const hasLoyaltyDiscount = (order.loyaltyDiscountAmount || 0) > 0;
+  const hasGiftCardDeduction = (order.giftCardAmountDeducted || 0) > 0;
+  const hasGiftCardRemaining =
+    hasGiftCardDeduction && order.giftCardRemainingBalanceAfter !== undefined;
+  const extraDiscountRows =
+    (hasPromoDiscount ? 1 : 0) +
+    (hasManualDiscount ? 1 : 0) +
+    (hasLoyaltyDiscount ? 1 : 0) +
+    (hasGiftCardDeduction ? 1 : 0) +
+    (hasGiftCardRemaining ? 1 : 0);
+
   const totalsBoxWidth = 86;
   const totalsBoxX = pageWidth - rightMargin - totalsBoxWidth;
-  const totalsBoxHeight = (isPartOrCredit ? 36 : 23) + extraTaxRowsHeight;
+  const totalsBoxHeight =
+    (isPartOrCredit ? 36 : 23) + extraTaxRowsHeight + extraDiscountRows * 4.6;
 
   doc.setFillColor(247, 247, 245);
   doc.setDrawColor(228, 228, 231);
@@ -521,6 +536,83 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
     doc.setTextColor(9, 9, 11);
     doc.text(fmt(order.vatAmount || 0), totalsBoxX + totalsBoxWidth - 3, ty, { align: 'right' });
     ty += 4.5;
+  }
+
+  if (hasPromoDiscount) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(5, 150, 105);
+    const promoLabel = order.promoCodeUsed
+      ? `Promo (${order.promoCodeUsed}):`
+      : order.promoCampaignName
+      ? `Promo (${order.promoCampaignName.slice(0, 18)}):`
+      : 'Promo Discount:';
+    doc.text(promoLabel, totalsBoxX + 3, ty);
+    doc.setFont('courier', 'bold');
+    doc.text(`-${fmt(order.promoDiscountAmount || 0)}`, totalsBoxX + totalsBoxWidth - 3, ty, {
+      align: 'right',
+    });
+    ty += 4.6;
+  }
+
+  if (hasManualDiscount) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(82, 82, 91);
+    doc.text('Manual Discount:', totalsBoxX + 3, ty);
+    doc.setFont('courier', 'normal');
+    doc.text(`-${fmt(order.manualDiscountAmount || 0)}`, totalsBoxX + totalsBoxWidth - 3, ty, {
+      align: 'right',
+    });
+    ty += 4.6;
+  }
+
+  if (hasLoyaltyDiscount) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(5, 150, 105);
+    doc.text(
+      `Points Redeemed (${order.loyaltyPointsRedeemed || 0} pts):`,
+      totalsBoxX + 3,
+      ty
+    );
+    doc.setFont('courier', 'bold');
+    doc.text(`-${fmt(order.loyaltyDiscountAmount || 0)}`, totalsBoxX + totalsBoxWidth - 3, ty, {
+      align: 'right',
+    });
+    ty += 4.6;
+  }
+
+  if (hasGiftCardDeduction) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(37, 99, 235);
+    doc.text(
+      `Gift Card (${order.giftCardCodeRedeemed || 'Applied'}):`,
+      totalsBoxX + 3,
+      ty
+    );
+    doc.setFont('courier', 'bold');
+    doc.text(`-${fmt(order.giftCardAmountDeducted || 0)}`, totalsBoxX + totalsBoxWidth - 3, ty, {
+      align: 'right',
+    });
+    ty += 4.6;
+  }
+
+  if (hasGiftCardRemaining) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(82, 82, 91);
+    doc.text('Gift Card Remaining:', totalsBoxX + 3, ty);
+    doc.setFont('courier', 'bold');
+    doc.setTextColor(9, 9, 11);
+    doc.text(
+      fmt(order.giftCardRemainingBalanceAfter || 0),
+      totalsBoxX + totalsBoxWidth - 3,
+      ty,
+      { align: 'right' }
+    );
+    ty += 4.6;
   }
 
   doc.setDrawColor(203, 213, 225);
@@ -581,7 +673,7 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
     doc.text(`Due Date: ${order.balanceDueDate || 'On Demand'}`, totalsBoxX + 3, ty);
   }
 
-  // Shift Settlement Bank details + Card Terminal / Age Check Audit stamps on the left of totals
+  // Shift Settlement Bank details + Card Terminal / Loyalty / Age Check Audit stamps on the left of totals
   let leftAuditY = y + 6;
   if (ctx.bankName || order.assignedBankName) {
     const bankLabel = ctx.bankName || order.assignedBankName || 'Primary Settlement Bank';
@@ -603,6 +695,34 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
     doc.setFontSize(7.5);
     doc.setTextColor(9, 9, 11);
     doc.text(cardStamp.replace(/••••/g, '****').replace(/•/g, '|'), leftMargin, leftAuditY);
+    leftAuditY += 4.2;
+  }
+
+  if (
+    ctx.loyaltyEnabled !== false &&
+    ((order.loyaltyPointsEarned || 0) > 0 || order.customerLoyaltyBalanceAfter !== undefined)
+  ) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(5, 150, 105);
+    const updatedPts = order.customerLoyaltyBalanceAfter ?? order.loyaltyPointsEarned ?? 0;
+    doc.text(
+      `LOYALTY: +${order.loyaltyPointsEarned || 0} pts earned | New Balance: ${updatedPts.toLocaleString()} pts`,
+      leftMargin,
+      leftAuditY
+    );
+    leftAuditY += 4.2;
+  }
+
+  if (order.soldGiftCardCodes && order.soldGiftCardCodes.length > 0) {
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(37, 99, 235);
+    doc.text(
+      `GIFT CARDS ISSUED: ${order.soldGiftCardCodes.map((g) => g.code).join(', ')}`,
+      leftMargin,
+      leftAuditY
+    );
     leftAuditY += 4.2;
   }
 

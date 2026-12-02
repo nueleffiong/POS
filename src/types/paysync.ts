@@ -213,8 +213,65 @@ export interface BusinessEntity {
   receiptFooterNote?: string;
   promptCustomerDetailsOnPos?: boolean;
   showLogoOnReceipt?: boolean;
-  // Per-business Loyalty Points Configuration
+  // Per-business Loyalty Points Configuration (synced with rules.loyalty)
   loyaltyConfig?: BusinessLoyaltyConfig;
+  // Per-business Rules & Policies Engine configuration
+  rules?: BusinessRulesConfig;
+}
+
+export type DiscountStackingPolicy =
+  | 'best_single_only'
+  | 'allow_stacking'
+  | 'campaign_blocks_manual';
+
+export interface BusinessRulesConfig {
+  discountsAndCampaigns: {
+    allowManualDiscounts: boolean;
+    quickDiscountPresets: number[];
+    cashierMaxDiscountPercent: number;
+    maxTotalCartDiscountPercent: number;
+    stackingPolicy: DiscountStackingPolicy;
+    allowDiscountsOnWholesale: boolean;
+    autoApplyBestCampaign: boolean;
+  };
+  loyalty: {
+    enabled: boolean;
+    spendAmountPerPoint: number;
+    pointsEarnedPerUnit: number;
+    pointRedemptionValue: number;
+    minPointsToRedeem: number;
+    maxCartPercentPayableWithPoints: number;
+    earnOnWholesaleOrders: boolean;
+    earnOnDiscountedOrders: boolean;
+    pointsExpiryMonths: number | null;
+    tiers: {
+      silverMinSpend: number;
+      vipMinSpend: number;
+      vipPointsMultiplier: number;
+    };
+  };
+  giftCards: {
+    enabled: boolean;
+    codePrefix: string;
+    minIssueAmount: number;
+    maxIssueAmount: number;
+    defaultExpiryDays: number | null;
+    allowPartialRedemption: boolean;
+    allowTopUpReload: boolean;
+    autoRestoreBalanceOnReturn: boolean;
+  };
+  posGuardrails: {
+    pinRequiredFor: {
+      discountOverCap: boolean;
+      returnsAndRefunds: boolean;
+      voidSale: boolean;
+      creditLimitOverride: boolean;
+      manualPriceEdit: boolean;
+    };
+    returnWindowDays: number;
+    allowNegativeStockSales: boolean;
+    requireCustomerAboveAmount: number | null;
+  };
 }
 
 export interface BusinessLoyaltyConfig {

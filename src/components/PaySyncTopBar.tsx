@@ -648,10 +648,10 @@ export const PaySyncTopBar: React.FC = () => {
                     className="w-full text-left px-3 py-2 hover:bg-slate-800 flex items-center justify-between text-slate-200 cursor-pointer border-t border-slate-800/80"
                   >
                     <div>
-                      <div className="font-semibold text-amber-300">PaySyncOS Internal Admin</div>
+                      <div className="font-semibold text-blue-300">MbiteOS Admin</div>
                       <div className="text-[10px] text-slate-400">Platform Super Admin Only</div>
                     </div>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-600 text-white font-bold">Super Admin</span>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-600 text-white font-bold">Super Admin</span>
                   </button>
                   <div className="border-t border-slate-800 mt-1 pt-1">
                     <button
@@ -704,7 +704,7 @@ export const PaySyncTopBar: React.FC = () => {
                 <span className="shrink-0">{item.icon}</span>
                 <span className="truncate">{item.label}</span>
                 {item.id === 'ai_sentinel' && !tierEntitlements.allowAiSentinel && (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-mono uppercase shrink-0">
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 text-[9px] font-mono uppercase shrink-0">
                     <Lock className="w-2.5 h-2.5" /> Pro
                   </span>
                 )}
@@ -723,7 +723,7 @@ export const PaySyncTopBar: React.FC = () => {
           <div className="lg:hidden bg-slate-950 border-t border-slate-800 px-4 py-4 space-y-4 max-h-[80vh] overflow-y-auto">
             <div className="flex items-center justify-between text-xs text-slate-400 border-b border-slate-800 pb-2">
               <span className="font-mono uppercase font-bold text-slate-300">
-                All PaySyncOS Workspace Modules
+                All MbiteOS Workspace Modules
               </span>
               <span className="text-[11px] font-mono text-emerald-400">
                 Role: {currentUser?.role.toUpperCase() || 'GUEST'}

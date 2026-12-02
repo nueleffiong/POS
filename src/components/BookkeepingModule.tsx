@@ -19,6 +19,7 @@ import {
   UserPlus,
   ChevronDown,
   FileSpreadsheet,
+  Gift,
 } from 'lucide-react';
 import { DebtRecoveryCopilotModal } from './copilot/DebtRecoveryCopilotModal';
 import { AddManualDebtorDrawer } from './copilot/AddManualDebtorDrawer';
@@ -29,6 +30,7 @@ import { generateQuickBooksCsv, generateXeroCsv } from '../utils/globalCommercia
 export const BookkeepingModule: React.FC = () => {
   const {
     pnlMetrics,
+    giftCardLiabilitySummary,
     ledgerEntries,
     expenses,
     recordExpense,
@@ -466,6 +468,65 @@ export const BookkeepingModule: React.FC = () => {
             {formatAmount(pnlMetrics.netProfit)}
           </div>
           <div className="text-[10px] font-mono text-zinc-400 mt-0.5">After all fees &amp; overhead</div>
+        </div>
+      </div>
+
+      {/* Gift Card Liability Ledger Summary Strip */}
+      <div
+        data-testid="bookkeeping-giftcard-liability-card"
+        className="bg-white rounded-2xl border border-[#E4E4E7] spatial-card px-4 py-3 flex flex-wrap items-center justify-between gap-4"
+      >
+        <div className="flex items-center gap-3 min-w-[220px]">
+          <div className="w-9 h-9 rounded-xl bg-[#2563EB]/[0.08] border border-[#2563EB]/20 flex items-center justify-center shrink-0">
+            <Gift className="w-4 h-4 text-[#2563EB]" />
+          </div>
+          <div>
+            <div className="text-[11px] font-bold text-[#09090B] flex items-center gap-2">
+              <span>Gift Card Liability</span>
+              <span className="px-1.5 py-0.5 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-[10px] font-mono font-semibold text-zinc-600">
+                {giftCardLiabilitySummary.activeCardsCount} active
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              Prepaid gift card sales stay in Liability until redeemed at POS checkout.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-5 sm:gap-7">
+          <div>
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+              Unredeemed Liability
+            </div>
+            <div
+              dir="ltr"
+              className="text-sm font-mono font-black text-[#2563EB] tabular-nums"
+            >
+              {formatAmount(giftCardLiabilitySummary.unredeemedLiability)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+              Sold / Reloaded (POS)
+            </div>
+            <div
+              dir="ltr"
+              className="text-sm font-mono font-bold text-[#09090B] tabular-nums"
+            >
+              {formatAmount(giftCardLiabilitySummary.soldViaPosAmount)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+              Redeemed to Sales
+            </div>
+            <div
+              dir="ltr"
+              className="text-sm font-mono font-bold text-[#10B981] tabular-nums"
+            >
+              {formatAmount(giftCardLiabilitySummary.totalRedeemedAmount)}
+            </div>
+          </div>
         </div>
       </div>
 

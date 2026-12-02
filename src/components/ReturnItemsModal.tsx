@@ -12,6 +12,7 @@ import {
 import type { Order, ReturnRecord } from '../types/paysync';
 import { useMbiteCore } from '../context/MbiteCoreContext';
 import { buildReturnCalculation } from '../utils/globalCommercialLogic';
+import { evaluateReturnWindowPolicy } from '../utils/businessRulesLogic';
 import { downloadCreditNotePdf } from '../utils/receiptPdfGenerator';
 import { ManagerOverrideModal } from './ManagerOverrideModal';
 
@@ -42,11 +43,21 @@ export const ReturnItemsModal: React.FC<ReturnItemsModalProps> = ({
     currentUser,
     customers,
     activeBusiness,
+    activeBusinessRules,
     activeBranch,
     activeGlobalCountry,
     processReturn,
     formatAmount,
   } = useMbiteCore();
+
+  const returnWindowEval = useMemo(
+    () =>
+      evaluateReturnWindowPolicy(
+        order.createdAt,
+        activeBusinessRules.posGuardrails.returnWindowDays
+      ),
+    [order.createdAt, activeBusinessRules.posGuardrails.returnWindowDays]
+  );
 
   const currencyCode = order.currencyCode || order.currency || activeBusiness.currencyCode || 'USD';
 
@@ -168,7 +179,11 @@ export const ReturnItemsModal: React.FC<ReturnItemsModalProps> = ({
       setErrorMsg('Select a customer profile to receive Store Credit.');
       return;
     }
-    if (currentUser?.role === 'cashier') {
+    const requiresPinForReturn =
+      returnWindowEval.isOutsideWindow ||
+      (currentUser?.role === 'cashier' &&
+        activeBusinessRules.posGuardrails.pinRequiredFor.returnsAndRefunds);
+    if (requiresPinForReturn) {
       setShowManagerPin(true);
       return;
     }
@@ -265,6 +280,19 @@ export const ReturnItemsModal: React.FC<ReturnItemsModalProps> = ({
         ) : (
           <>
             <div className="p-5 overflow-y-auto space-y-4">
+              {returnWindowEval.isOutsideWindow && (
+                <div
+                  data-testid="return-outside-window-warning"
+                  className="p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 flex items-start gap-2.5 text-xs text-[#E11D48]"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold">Outside Standard Return Window</div>
+                    <p className="mt-0.5 text-[11px]">{returnWindowEval.warningMessage}</p>
+                  </div>
+                </div>
+              )}
+
               {/* Line Items Table */}
               <div className="space-y-2">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">

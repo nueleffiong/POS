@@ -56,6 +56,7 @@ import {
 } from '../utils/receiptCustomerLogic';
 import { DailyExpiringSoonReportView } from './DailyExpiringSoonReportView';
 import { ReturnItemsModal } from './ReturnItemsModal';
+import { ManagerOverrideModal } from './ManagerOverrideModal';
 import { formatCardPaymentStamp } from '../services/stripeTerminalAdapter';
 import { getCurrencySymbol } from '../utils/formatMoney';
 
@@ -148,12 +149,14 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
     openOwnerExpiryReportRequested,
     clearOwnerExpiryReportRequest,
     activeBusiness,
+    activeBusinessRules,
     activeGlobalCountry,
     activeCurrencyCode,
   } = useMbiteCore();
 
   const { t, uiLanguage, receiptLanguage } = useI18n();
   const currencySymbol = getCurrencySymbol(activeCurrencyCode);
+  const [voidPinPromptOpen, setVoidPinPromptOpen] = useState(false);
 
   const role = currentUser?.role || 'owner';
   const isCashierOnly = role === 'cashier';
@@ -162,7 +165,8 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
     role === 'owner' ||
     role === 'manager' ||
     role === 'supervisor' ||
-    role === 'paysyncos_internal_admin';
+    role === 'paysyncos_internal_admin' ||
+    !activeBusinessRules.posGuardrails.pinRequiredFor.voidSale;
 
   // Primary navigation & time filter
   const [activeTab, setActiveTab] = useState<HubTab>(
@@ -510,14 +514,14 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
     setTimeout(() => setCopiedSummary(false), 2500);
   };
 
-  const handleConfirmRefund = (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeRefundOrder = (managerOverrideApproved = false) => {
     if (!viewingReceipt) return;
-    if (refundReason.trim().length < 3) {
-      setRefundError('Please enter a short reason for cancelling or refunding this sale.');
-      return;
-    }
-    const res = voidOrRefundOrder(viewingReceipt.id, refundReason.trim(), 'refunded');
+    const res = voidOrRefundOrder(
+      viewingReceipt.id,
+      refundReason.trim(),
+      'refunded',
+      managerOverrideApproved
+    );
     if (!res.ok) {
       setRefundError(res.error || 'Could not refund this sale.');
       return;
@@ -525,6 +529,20 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
     setRefundReason('');
     setRefundError(null);
     setShowRefundBox(false);
+  };
+
+  const handleConfirmRefund = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!viewingReceipt) return;
+    if (refundReason.trim().length < 3) {
+      setRefundError('Please enter a short reason for cancelling or refunding this sale.');
+      return;
+    }
+    if (isCashierOnly && activeBusinessRules.posGuardrails.pinRequiredFor.voidSale) {
+      setVoidPinPromptOpen(true);
+      return;
+    }
+    executeRefundOrder(false);
   };
 
   return (
@@ -2293,6 +2311,21 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
           </div>
         </div>
       )}
+      <ManagerOverrideModal
+        open={voidPinPromptOpen}
+        actionType="void_sale"
+        actionTitle="Manager Approval: Void / Refund Sale"
+        actionDetails={
+          viewingReceipt
+            ? `Void receipt #${viewingReceipt.receiptNumber} (${formatAmount(viewingReceipt.totalAmount)}) — Reason: ${refundReason.trim()}`
+            : 'Authorize sale void/refund.'
+        }
+        onCancel={() => setVoidPinPromptOpen(false)}
+        onApproved={() => {
+          setVoidPinPromptOpen(false);
+          executeRefundOrder(true);
+        }}
+      />
     </div>
   );
 };
