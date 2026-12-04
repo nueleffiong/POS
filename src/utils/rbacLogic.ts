@@ -259,8 +259,8 @@ export function canAccessRoute(
     };
   }
 
-  // Agent 4: Bank & Sales Reconciliation requires Store Owner or Manager (hidden for Cashier/Dispatch)
-  if (route === '/finance/reconciliation') {
+  // B2B Invoices & Quotes and Bank Reconciliation require Store Owner or Manager
+  if (route === '/finance/reconciliation' || route === '/finance/invoices') {
     if (
       role === 'owner' ||
       role === 'manager' ||
@@ -271,7 +271,10 @@ export function canAccessRoute(
     return {
       allowed: false,
       redirectTo: '/app/pos',
-      reason: 'Bank & Sales Reconciliation (Agent 4) requires Store Owner or Manager privileges.',
+      reason:
+        route === '/finance/invoices'
+          ? 'Invoices & Quotes requires Store Owner or Manager privileges.'
+          : 'Bank & Sales Reconciliation requires Store Owner or Manager privileges.',
     };
   }
 
@@ -404,6 +407,7 @@ export function canAccessModule(
       module === 'hardware_hub' ||
       ((module === 'bank_accounts' ||
         module === 'bank_reconciliation' ||
+        module === 'invoices_hub' ||
         module === 'campaigns_hub' ||
         module === 'ai_sentinel') &&
         role === 'manager')
@@ -457,6 +461,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'inventory',
       'suppliers_restock',
       'shifts_hub',
+      'invoices_hub',
       'bank_accounts',
       'bank_reconciliation',
       'campaigns_hub',
@@ -479,6 +484,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'inventory',
       'suppliers_restock',
       'shifts_hub',
+      'invoices_hub',
       'bank_accounts',
       'bank_reconciliation',
       'campaigns_hub',
@@ -504,6 +510,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     'inventory',
     'suppliers_restock',
     'shifts_hub',
+    'invoices_hub',
     'bank_accounts',
     'bank_reconciliation',
     'campaigns_hub',

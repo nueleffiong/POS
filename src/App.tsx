@@ -32,11 +32,62 @@ import { GlobalCornerToast } from './components/GlobalCornerToast';
 import { StorefrontSettingsScreen } from './components/StorefrontSettingsScreen';
 import { PublicMiniStorefrontScreen } from './components/PublicMiniStorefrontScreen';
 import { StandaloneMbiteApp } from './components/mbite/StandaloneMbiteApp';
+import { ClientHostedInvoicePreview } from './components/ClientHostedInvoicePreview';
+import {
+  B2BInvoicesStatementsWorkspace,
+  type InvoicesSubTab,
+} from './components/B2BInvoicesStatementsWorkspace';
 import {
   evaluateProtectedRouteGuard,
   getTierFeatureEntitlements,
 } from './utils/routeAndTierGuardLogic';
 import { Lock, ShieldAlert, ArrowLeft, Sparkles } from 'lucide-react';
+import { initAnalytics, trackPageView } from './lib/analytics';
+
+function InvoicesAndQuotesPage() {
+  const { activeBusiness, activeBranch } = usePaySync();
+  const [intent] = React.useState<{
+    subTab?: InvoicesSubTab;
+    customerId?: string;
+    openNewInvoice?: boolean;
+  }>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.sessionStorage.getItem('mbite_pending_invoices_intent');
+      if (raw) {
+        window.sessionStorage.removeItem('mbite_pending_invoices_intent');
+        return JSON.parse(raw);
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  });
+
+  return (
+    <div
+      data-testid="invoices-quotes-page"
+      className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5"
+    >
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#09090B] dark:text-white">
+            Invoices &amp; Quotes
+          </h1>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+            {activeBusiness?.name}
+            {activeBranch ? ` · ${activeBranch.name}` : ''} — B2B invoicing, milestone schedules, recurring billing, credit notes, and client statements.
+          </p>
+        </div>
+      </div>
+      <B2BInvoicesStatementsWorkspace
+        initialSubTab={intent.subTab}
+        initialCustomerId={intent.customerId}
+        initialOpenNewInvoice={intent.openNewInvoice}
+      />
+    </div>
+  );
+}
 
 function AppContent() {
   const {
@@ -51,7 +102,31 @@ function AppContent() {
     updateSubscriptionState,
     navigateTo,
     loginWithDemoAccount,
+    getB2BInvoiceById,
+    businesses,
+    branches,
+    bankAccounts,
+    markInvoiceViewedByClient,
+    recordB2BInvoicePayment,
   } = usePaySync();
+
+  React.useEffect(() => {
+    initAnalytics();
+    try {
+      const savedTheme = window.localStorage.getItem('mbite_theme');
+      if (savedTheme === 'dark') {
+        document.documentElement.classList.add('dark');
+      } else if (savedTheme === 'light') {
+        document.documentElement.classList.remove('dark');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  React.useEffect(() => {
+    trackPageView(currentRoute);
+  }, [currentRoute]);
 
   // 1. Dedicated Standalone Authentication & Onboarding Screens
   if (currentRoute === '/app/login' || currentRoute === '/login') {
@@ -132,6 +207,73 @@ function AppContent() {
     return <PublicMiniStorefrontScreen />;
   }
 
+  // Standalone Hosted Client B2B Invoice Preview (/invoice/:id)
+  if (
+    currentRoute.startsWith('/invoice/') ||
+    (typeof window !== 'undefined' && window.location.pathname.startsWith('/invoice/'))
+  ) {
+    const rawPath = currentRoute.startsWith('/invoice/')
+      ? currentRoute
+      : window.location.pathname;
+    const invoiceKey = decodeURIComponent(
+      rawPath.replace(/^\/invoice\//, '').split(/[?#]/)[0] || ''
+    );
+    const hostedInvoice = getB2BInvoiceById(invoiceKey);
+    if (!hostedInvoice) {
+      return (
+        <div className="min-h-screen bg-[#F7F7F5] text-[#09090B] flex items-center justify-center p-6">
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] p-8 max-w-md w-full text-center space-y-4">
+            <h1 className="text-lg font-bold text-[#09090B]">Invoice Link Not Found</h1>
+            <p className="text-xs text-zinc-600">
+              This hosted invoice link ({invoiceKey || 'unknown'}) could not be found or has been archived.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigateTo('/finance/invoices', 'invoices_hub')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#09090B] text-white text-xs font-semibold cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Return to Invoices &amp; Quotes</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+    const invoiceBusiness =
+      businesses.find((b) => b.id === hostedInvoice.businessId) || null;
+    const invoiceBranch =
+      branches.find((b) => b.id === hostedInvoice.branchId) || null;
+    const invoiceBank =
+      bankAccounts.find(
+        (acc) => acc.id === hostedInvoice.bankAccountId
+      ) ||
+      bankAccounts.find(
+        (acc) => acc.businessId === hostedInvoice.businessId && acc.active
+      ) ||
+      bankAccounts[0] ||
+      null;
+    return (
+      <ClientHostedInvoicePreview
+        standalone
+        invoice={hostedInvoice}
+        business={invoiceBusiness}
+        branch={invoiceBranch}
+        bankAccount={invoiceBank}
+        onViewed={markInvoiceViewedByClient}
+        onPayOnline={({ invoiceId, amount, paymentChannel, reference, milestoneId }) =>
+          recordB2BInvoicePayment({
+            invoiceId,
+            amount,
+            paymentChannel,
+            reference,
+            milestoneId,
+          })
+        }
+        onClose={() => navigateTo('/finance/invoices', 'invoices_hub')}
+      />
+    );
+  }
+
   // 2. Public Marketing Portal (when route is '/' or user selected landing module while not on /app/*)
   if (
     currentRoute === '/' ||
@@ -144,7 +286,7 @@ function AppContent() {
       currentRoute !== '/dashboard')
   ) {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] text-[#09090B] flex flex-col antialiased relative">
+      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA] flex flex-col antialiased relative">
         <LandingPage />
         <MerchantOnboardingModal />
       </div>
@@ -296,6 +438,7 @@ function AppContent() {
             {activeModule === 'storefront_settings' && <StorefrontSettingsScreen />}
             {activeModule === 'inventory' && <InventoryModule />}
             {activeModule === 'suppliers_restock' && <SuppliersAndRestockScreen />}
+            {activeModule === 'invoices_hub' && <InvoicesAndQuotesPage />}
             {activeModule === 'bookkeeping' && <BookkeepingModule />}
             {activeModule === 'owner' && <OwnerModule />}
             {activeModule === 'regional_setup' && <RegionalPaymentSetupScreen />}

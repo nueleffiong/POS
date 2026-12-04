@@ -64,17 +64,17 @@ export const SearchableCountryPicker: React.FC<SearchableCountryPickerProps> = (
         data-testid={`${testId}-trigger`}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E4E4E7] bg-white hover:border-[#09090B]/40 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer"
+        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-zinc-900 hover:border-[#09090B]/40 dark:hover:border-zinc-600 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer"
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="text-lg leading-none shrink-0" aria-hidden="true">
             {selected.flag}
           </span>
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-[#09090B] truncate">
+            <div className="text-sm font-semibold text-[#09090B] dark:text-white truncate">
               {selected.name}
             </div>
-            <div dir="ltr" className="font-mono text-[11px] text-zinc-500 truncate text-start">
+            <div dir="ltr" className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 truncate text-start">
               {selected.iso2} · {selected.dialCode} · {selected.region} · Default {selected.defaultCurrency}
             </div>
           </div>
@@ -89,9 +89,9 @@ export const SearchableCountryPicker: React.FC<SearchableCountryPickerProps> = (
       {open && (
         <div
           data-testid={`${testId}-dropdown`}
-          className="absolute left-0 right-0 mt-1.5 bg-white border border-[#E4E4E7] rounded-xl shadow-xl z-50 overflow-hidden"
+          className="absolute left-0 right-0 mt-1.5 bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] rounded-xl shadow-xl z-50 overflow-hidden"
         >
-          <div className="p-2.5 border-b border-[#E4E4E7] flex items-center gap-2 bg-[#F7F7F5]/60">
+          <div className="p-2.5 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center gap-2 bg-[#F7F7F5]/60 dark:bg-zinc-900">
             <Search className="w-4 h-4 text-zinc-400 shrink-0" />
             <input
               ref={inputRef}
@@ -100,26 +100,26 @@ export const SearchableCountryPicker: React.FC<SearchableCountryPickerProps> = (
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={placeholder}
-              className="flex-1 bg-transparent text-sm text-[#09090B] placeholder:text-zinc-400 focus:outline-none"
+              className="flex-1 bg-transparent text-sm text-[#09090B] dark:text-white placeholder:text-zinc-400 focus:outline-none"
             />
             {query && (
               <button
                 type="button"
                 aria-label="Clear country search"
                 onClick={() => setQuery('')}
-                className="p-1 text-zinc-400 hover:text-[#09090B] cursor-pointer"
+                className="p-1 text-zinc-400 hover:text-[#09090B] dark:hover:text-white cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
-          <div className="px-3 py-1.5 border-b border-[#E4E4E7] flex items-center justify-between text-[11px] text-zinc-500 bg-white">
+          <div className="px-3 py-1.5 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400 bg-white dark:bg-[#111113]">
             <span>Showing {matches.length} of {GLOBAL_COUNTRIES.length} countries &amp; territories</span>
             <span className="font-mono">ISO 3166</span>
           </div>
-          <div className="max-h-72 overflow-y-auto divide-y divide-[#E4E4E7]/60">
+          <div className="max-h-72 overflow-y-auto divide-y divide-[#E4E4E7]/60 dark:divide-zinc-800/70">
             {matches.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-zinc-500">
+              <div className="px-4 py-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
                 No matching countries for &ldquo;{query}&rdquo;.
               </div>
             ) : (
@@ -134,8 +134,8 @@ export const SearchableCountryPicker: React.FC<SearchableCountryPickerProps> = (
                       onSelect(country);
                       setOpen(false);
                     }}
-                    className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-start hover:bg-[#F7F7F5] transition-colors cursor-pointer ${
-                      isSelected ? 'bg-[#2563EB]/[0.05]' : ''
+                    className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-start hover:bg-[#F7F7F5] dark:hover:bg-zinc-900 transition-colors cursor-pointer ${
+                      isSelected ? 'bg-[#2563EB]/[0.07]' : ''
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -143,16 +143,16 @@ export const SearchableCountryPicker: React.FC<SearchableCountryPickerProps> = (
                         {country.flag}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-[#09090B] truncate">
+                        <div className="text-sm font-medium text-[#09090B] dark:text-white truncate">
                           {country.name}
                         </div>
-                        <div dir="ltr" className="font-mono text-[11px] text-zinc-500 truncate text-start">
+                        <div dir="ltr" className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 truncate text-start">
                           {country.iso2} · {country.dialCode} · {country.taxLabel} {country.defaultTaxRate}%
                         </div>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span dir="ltr" className="font-mono text-xs font-semibold text-zinc-600">
+                      <span dir="ltr" className="font-mono text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                         {country.defaultCurrency}
                       </span>
                       {isSelected && <Check className="w-4 h-4 text-[#2563EB]" />}

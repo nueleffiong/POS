@@ -1554,6 +1554,7 @@ export interface OnboardingDraftState {
   currencyCode: string;
   uiLanguage: UiLanguageCode;
   businessType: BusinessVerticalType;
+  workspaceMode?: 'pos_and_b2b' | 'b2b_invoicing_only' | 'retail_pos_only';
   businessName: string;
   branchName: string;
   branchAddress: string;

@@ -122,6 +122,16 @@ export function buildDefaultBusinessRules(params: {
       allowNegativeStockSales: false,
       requireCustomerAboveAmount: null,
     },
+    invoicingRules: {
+      defaultPaymentTermsDays: 14,
+      autoReminderDaysBeforeDue: 3,
+      autoReminderDaysAfterOverdue: [1, 7, 14],
+      autoLateFeeEnabled: false,
+      lateFeePercent: 2,
+      lateFeeGraceDays: 7,
+      defaultWhtRate: (params.currencyCode || 'NGN').toUpperCase() === 'NGN' ? 5 : 0,
+      fiscalServiceId: `MBT${deriveDefaultGiftCardPrefix(params.businessName).slice(0, 3).padEnd(3, '0')}`,
+    },
   };
 }
 
@@ -329,6 +339,84 @@ export function resolveEffectiveBusinessRules(
         existing?.posGuardrails?.requireCustomerAboveAmount !== undefined
           ? existing.posGuardrails.requireCustomerAboveAmount
           : defaults.posGuardrails.requireCustomerAboveAmount,
+    },
+    invoicingRules: {
+      defaultPaymentTermsDays: Math.max(
+        0,
+        Math.min(
+          180,
+          Math.floor(
+            Number(
+              existing?.invoicingRules?.defaultPaymentTermsDays ??
+                defaults.invoicingRules.defaultPaymentTermsDays
+            )
+          )
+        )
+      ),
+      autoReminderDaysBeforeDue: Math.max(
+        0,
+        Math.min(
+          30,
+          Math.floor(
+            Number(
+              existing?.invoicingRules?.autoReminderDaysBeforeDue ??
+                defaults.invoicingRules.autoReminderDaysBeforeDue
+            )
+          )
+        )
+      ),
+      autoReminderDaysAfterOverdue:
+        Array.isArray(existing?.invoicingRules?.autoReminderDaysAfterOverdue) &&
+        existing.invoicingRules.autoReminderDaysAfterOverdue.length > 0
+          ? Array.from(
+              new Set(
+                existing.invoicingRules.autoReminderDaysAfterOverdue
+                  .map((d) => Math.floor(Number(d)))
+                  .filter((d) => Number.isFinite(d) && d > 0 && d <= 180)
+              )
+            ).sort((a, b) => a - b)
+          : defaults.invoicingRules.autoReminderDaysAfterOverdue,
+      autoLateFeeEnabled:
+        existing?.invoicingRules?.autoLateFeeEnabled ??
+        defaults.invoicingRules.autoLateFeeEnabled,
+      lateFeePercent: Math.max(
+        0,
+        Math.min(
+          25,
+          Number(
+            existing?.invoicingRules?.lateFeePercent ?? defaults.invoicingRules.lateFeePercent
+          )
+        )
+      ),
+      lateFeeGraceDays: Math.max(
+        0,
+        Math.min(
+          60,
+          Math.floor(
+            Number(
+              existing?.invoicingRules?.lateFeeGraceDays ??
+                defaults.invoicingRules.lateFeeGraceDays
+            )
+          )
+        )
+      ),
+      defaultWhtRate: Math.max(
+        0,
+        Math.min(
+          30,
+          Number(
+            existing?.invoicingRules?.defaultWhtRate ?? defaults.invoicingRules.defaultWhtRate
+          )
+        )
+      ),
+      fiscalServiceId: (
+        existing?.invoicingRules?.fiscalServiceId ||
+        defaults.invoicingRules.fiscalServiceId ||
+        'MBT001'
+      )
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 12),
     },
   };
 }

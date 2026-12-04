@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   ArrowLeft,
@@ -53,6 +53,7 @@ import {
   SearchableCountryPicker,
   SearchableCurrencyPicker,
 } from './GlobalLocalePickers';
+import { trackEvent } from '../lib/analytics';
 
 type WizardStep = 1 | 2 | 3 | 4;
 
@@ -109,7 +110,7 @@ export const OnboardingWizardScreen: React.FC = () => {
     isAuthenticated,
   } = useMbiteCore();
 
-  const defaultCountry = getCountryByIso2('US');
+  const defaultCountry = getCountryByIso2(onboardingPrefill?.countryCode || 'US');
 
   const [step, setStep] = useState<WizardStep>(1);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -117,6 +118,13 @@ export const OnboardingWizardScreen: React.FC = () => {
   const [importError, setImportError] = useState<string | null>(null);
   const [importFileName, setImportFileName] = useState<string | null>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
+
+  useEffect(() => {
+    trackEvent('onboarding_step_view', {
+      step,
+      step_name: STEP_META[step - 1]?.label || `Step ${step}`,
+    });
+  }, [step]);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -126,6 +134,7 @@ export const OnboardingWizardScreen: React.FC = () => {
     currencyCode: defaultCountry.defaultCurrency,
     uiLanguage: 'en',
     businessType: 'solar_energy',
+    workspaceMode: 'pos_and_b2b',
     businessName: onboardingPrefill?.businessName || '',
     branchName: 'Main Branch',
     branchAddress: onboardingPrefill?.branchAddress || '',
@@ -327,6 +336,12 @@ export const OnboardingWizardScreen: React.FC = () => {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    trackEvent('onboarding_business_launched', {
+      business_type: draft.businessType,
+      workspace_mode: draft.workspaceMode || 'pos_and_b2b',
+      country: draft.countryCode,
+      currency: draft.currencyCode,
+    });
     createBusinessFromOnboarding(draft);
   };
 
@@ -567,6 +582,87 @@ export const OnboardingWizardScreen: React.FC = () => {
                   <p className="mt-0.5 text-sm text-zinc-500">
                     Pick your primary trade. MbiteOS turns on only the tools your shop needs and keeps everything else out of the way.
                   </p>
+                </div>
+
+                {/* Workspace Mode 3-Card Selector ("How do you mostly sell?") Directly Above Business Type Cards */}
+                <div
+                  data-testid="onboarding-workspace-mode-selector"
+                  className="rounded-xl border border-[#E4E4E7] bg-[#F7F7F5]/65 p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#09090B]">
+                      How do you mostly sell?
+                    </span>
+                    <span className="text-[11px] text-zinc-500">
+                      You can switch modes anytime in 1 click
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    {(
+                      [
+                        {
+                          id: 'pos_and_b2b' as const,
+                          title: 'Full TradeOS (POS + B2B Invoices)',
+                          badge: 'Recommended',
+                          description:
+                            'Counter register, inventory, quotes, waybills, invoices & books',
+                        },
+                        {
+                          id: 'b2b_invoicing_only' as const,
+                          title: 'B2B Invoicing & Trade Only',
+                          badge: null,
+                          description:
+                            'Quotes, milestone invoices, waybills, WHT, statements & bookkeeping — no cash register',
+                        },
+                        {
+                          id: 'retail_pos_only' as const,
+                          title: 'Counter POS & Retail Only',
+                          badge: null,
+                          description:
+                            'Fast barcode register, shifts, stock & books',
+                        },
+                      ]
+                    ).map((modeOpt) => {
+                      const activeMode =
+                        (draft.workspaceMode || 'pos_and_b2b') === modeOpt.id;
+                      return (
+                        <button
+                          key={modeOpt.id}
+                          type="button"
+                          data-testid={`onboarding-mode-${modeOpt.id}`}
+                          onClick={() =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              workspaceMode: modeOpt.id,
+                            }))
+                          }
+                          className={`relative p-3 rounded-xl border text-start transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                            activeMode
+                              ? 'border-[#2563EB] bg-white ring-1 ring-[#2563EB]/25'
+                              : 'border-[#E4E4E7] bg-white hover:border-[#09090B]/35'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="text-[12.5px] font-bold text-[#09090B] leading-snug">
+                              {modeOpt.title}
+                            </div>
+                            {activeMode ? (
+                              <span className="w-4 h-4 rounded-full bg-[#2563EB] text-white flex items-center justify-center shrink-0 mt-0.5">
+                                <Check className="w-2.5 h-2.5" />
+                              </span>
+                            ) : modeOpt.badge ? (
+                              <span className="px-1.5 py-0.5 rounded bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/25 font-mono text-[10px] font-semibold shrink-0">
+                                {modeOpt.badge}
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="text-[11px] text-zinc-500 leading-relaxed">
+                            {modeOpt.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Clean 3x3 Clickable Icon Cards */}

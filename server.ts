@@ -4,9 +4,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import * as dotenv from 'dotenv';
 import { Server as SocketIOServer } from 'socket.io';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
-import { requireAuth, AuthRequest } from './src/middleware/auth.ts';
+import type { AuthRequest } from './src/middleware/auth.ts';
 import {
   computeWebhookHmacSha512,
   mbiteEscrowEngine,
@@ -91,21 +90,32 @@ async function startServer() {
   });
 
   // 1. Firebase Auth User Synchronization to PostgreSQL
-  app.post('/api/auth/sync', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const uid = req.user?.uid;
-      const email = req.user?.email || 'merchant@paysyncos.africa';
-      const name = req.user?.name;
-      if (!uid) {
-        return res.status(400).json({ error: 'Invalid user UID in token' });
+  app.post(
+    '/api/auth/sync',
+    async (req, res, next) => {
+      try {
+        const { requireAuth } = await import('./src/middleware/auth.ts');
+        return requireAuth(req as AuthRequest, res, next);
+      } catch (err) {
+        return next(err);
       }
-      const dbUser = await getOrCreateUser(uid, email, name);
-      res.json({ user: dbUser });
-    } catch (error: any) {
-      console.error('Failed to sync authenticated user:', error);
-      res.status(500).json({ error: error.message || 'Failed to sync user' });
+    },
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user?.uid;
+        const email = req.user?.email || 'merchant@paysyncos.africa';
+        const name = req.user?.name;
+        if (!uid) {
+          return res.status(400).json({ error: 'Invalid user UID in token' });
+        }
+        const dbUser = await getOrCreateUser(uid, email, name);
+        res.json({ user: dbUser });
+      } catch (error: any) {
+        console.error('Failed to sync authenticated user:', error);
+        res.status(500).json({ error: error.message || 'Failed to sync user' });
+      }
     }
-  });
+  );
 
   // 2. Fetch Core PaySyncOS Database Snapshot
   app.get('/api/core-snapshot', async (_req, res) => {
@@ -1391,23 +1401,32 @@ async function startServer() {
     }
   });
 
-  // Vite middleware for development (initialized asynchronously so port 3000 binds immediately)
-  let viteInstance: Awaited<ReturnType<typeof createViteServer>> | null = null;
-  if (process.env.NODE_ENV !== 'production') {
-    const viteReady = createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
-      },
-      appType: 'spa',
-    }).then((vite) => {
-      viteInstance = vite;
-      return vite;
-    });
+  // Vite middleware for development (dynamically imported after port 3000 binds immediately)
+  let viteInstance: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
+  let viteReadyPromise: Promise<{ middlewares: express.RequestHandler; close: () => Promise<void> }> | null = null;
 
+  const ensureViteServer = () => {
+    if (!viteReadyPromise) {
+      viteReadyPromise = import('vite').then(({ createServer }) =>
+        createServer({
+          server: {
+            middlewareMode: true,
+            hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
+          },
+          appType: 'spa',
+        }).then((vite) => {
+          viteInstance = vite;
+          return vite;
+        })
+      );
+    }
+    return viteReadyPromise;
+  };
+
+  if (process.env.NODE_ENV !== 'production') {
     app.use(async (req, res, next) => {
       try {
-        const vite = viteInstance || (await viteReady);
+        const vite = viteInstance || (await ensureViteServer());
         vite.middlewares(req, res, next);
       } catch (err) {
         next(err);
@@ -1423,6 +1442,11 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`MbiteOS Full-Stack Server & Socket.io running on http://0.0.0.0:${PORT}`);
+    if (process.env.NODE_ENV !== 'production') {
+      ensureViteServer().catch((err) => {
+        console.error('Failed to initialize Vite dev middleware:', err);
+      });
+    }
   });
 
   const shutdown = () => {

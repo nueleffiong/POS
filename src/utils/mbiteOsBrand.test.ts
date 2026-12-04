@@ -29,6 +29,17 @@ test('MbiteOS sidebar navigation groups into 4 sections and enforces Cashier RBA
   assert.ok(ownerLabels.includes('Sales & Reports'));
   assert.ok(ownerLabels.includes('Hardware & Receipts'));
 
+  const financeSection = ownerSections.find((s) => s.id === 'finance_ledger');
+  assert.deepEqual(
+    financeSection?.items.map((i) => i.label),
+    [
+      'Invoices & Quotes',
+      'Sales & Reports',
+      'Bookkeeping & Expenses',
+      'Bank Reconciliation',
+    ]
+  );
+
   const inventorySection = ownerSections.find((s) => s.id === 'inventory_catalog');
   assert.equal(
     inventorySection?.items.find((i) => i.label === 'Suppliers & Restock')?.id,
@@ -65,6 +76,10 @@ test('Breadcrumb resolver maps active modules and held-cart route cleanly', () =
   assert.deepEqual(getMbiteOsBreadcrumb('branches_hub'), {
     section: 'Workspace',
     page: 'Business & Branches',
+  });
+  assert.deepEqual(getMbiteOsBreadcrumb('invoices_hub'), {
+    section: 'Finance & Ledger',
+    page: 'Invoices & Quotes',
   });
   assert.deepEqual(getMbiteOsBreadcrumb('team_roles'), {
     section: 'Workspace',
@@ -137,3 +152,28 @@ test('Stock badge classifier and Command-K quick jump match SKUs, barcodes, and 
   assert.equal(barcodeHits[0]?.type, 'product');
   assert.equal(barcodeHits[0]?.product?.sku, 'RICE-50KG');
 });
+
+test('Workspace Mode filter hides POS Register Terminal and Held Carts when workspaceMode === b2b_invoicing_only', () => {
+  const b2bOnlySections = getMbiteOsSidebarSections({
+    role: 'owner',
+    isLiteTier: false,
+    workspaceMode: 'b2b_invoicing_only',
+  });
+  const b2bOnlyLabels = b2bOnlySections.flatMap((s) => s.items.map((i) => i.label));
+  assert.equal(b2bOnlyLabels.includes('POS Register Terminal'), false);
+  assert.equal(b2bOnlyLabels.includes('Held Carts'), false);
+  assert.ok(b2bOnlyLabels.includes('Invoices & Quotes'));
+  assert.ok(b2bOnlyLabels.includes('Sales & Reports'));
+  assert.ok(b2bOnlyLabels.includes('Business & Branches'));
+
+  const retailPosSections = getMbiteOsSidebarSections({
+    role: 'owner',
+    isLiteTier: false,
+    workspaceMode: 'retail_pos_only',
+  });
+  const retailPosLabels = retailPosSections.flatMap((s) => s.items.map((i) => i.label));
+  assert.ok(retailPosLabels.includes('POS Register Terminal'));
+  assert.ok(retailPosLabels.includes('Held Carts'));
+  assert.equal(retailPosLabels.includes('Invoices & Quotes'), false);
+});
+

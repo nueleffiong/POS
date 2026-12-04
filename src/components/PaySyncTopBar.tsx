@@ -464,18 +464,17 @@ export const PaySyncTopBar: React.FC = () => {
               <span>{isLiteTier ? `Plan: Lite ${formatAmount(6500)}` : `Plan: Pro ${formatAmount(15000)}`}</span>
             </button>
 
-            {/* POS Active Queue (Parked Orders) Indicator */}
+            {/* Held Carts Indicator */}
             <button
               type="button"
               onClick={() => {
                 navigateTo('/app/pos/queue', 'cashier');
                 setIsQueueDrawerOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/90 hover:bg-amber-900 border border-amber-500/50 text-amber-300 text-[11px] font-bold transition cursor-pointer font-mono tabular-nums shrink-0"
-              title="Open Parked Orders Queue Drawer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#2563EB]/15 hover:bg-[#2563EB]/25 border border-[#2563EB]/40 text-blue-200 text-[11px] font-semibold transition cursor-pointer font-mono tabular-nums shrink-0"
+              title="Open Held Carts Drawer"
             >
-              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-              <span>Active Queue ({parkedOrders.length})</span>
+              <span>Held Carts ({parkedOrders.length})</span>
             </button>
 
             {/* Active Drawer Shift Status Pill */}

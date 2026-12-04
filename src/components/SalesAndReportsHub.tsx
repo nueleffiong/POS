@@ -60,7 +60,12 @@ import { ManagerOverrideModal } from './ManagerOverrideModal';
 import { formatCardPaymentStamp } from '../services/stripeTerminalAdapter';
 import { getCurrencySymbol } from '../utils/formatMoney';
 
-type HubTab = 'overview' | 'staff_shifts' | 'receipts' | 'quotes' | 'expiring_soon';
+type HubTab =
+  | 'overview'
+  | 'staff_shifts'
+  | 'receipts'
+  | 'quotes'
+  | 'expiring_soon';
 type SimpleTimeFilter = 'today' | 'yesterday' | 'week_7d' | 'month_30d' | 'year_12m' | 'custom';
 type SimplePaymentFilter = 'all' | 'cash' | 'transfer' | 'card' | 'online';
 
@@ -169,9 +174,10 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
     !activeBusinessRules.posGuardrails.pinRequiredFor.voidSale;
 
   // Primary navigation & time filter
-  const [activeTab, setActiveTab] = useState<HubTab>(
-    openOwnerExpiryReportRequested ? 'expiring_soon' : defaultTab
-  );
+  const [activeTab, setActiveTab] = useState<HubTab>(() => {
+    if (openOwnerExpiryReportRequested) return 'expiring_soon';
+    return defaultTab;
+  });
 
   useEffect(() => {
     if (openOwnerExpiryReportRequested) {
@@ -546,15 +552,15 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 text-[#09090B]">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 text-[#09090B] dark:text-zinc-100">
       {/* Clean Header + Quiet Shop Type & Time Filter */}
-      <div className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-5">
+      <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#09090B]">
+            <h1 className="text-2xl font-bold tracking-tight text-[#09090B] dark:text-white">
               {t('sales.title')}
             </h1>
-            <p className="text-sm text-zinc-500 mt-1">
+            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
               {t('sales.subtitlePrefix')} {currentTenant.businessName} · {activeBranch.name}
             </p>
           </div>
@@ -564,7 +570,7 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
               <button
                 type="button"
                 onClick={showTerminalSetupAction}
-                className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-xs font-semibold text-[#09090B] transition cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 border border-[#E4E4E7] dark:border-[#27272A] text-xs font-semibold text-[#09090B] dark:text-zinc-100 transition cursor-pointer"
               >
                 {t('sales.bankTerminalSetup')}
               </button>
@@ -573,7 +579,7 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
             <button
               type="button"
               onClick={() => setWhatsAppSummaryOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-xs font-semibold text-[#09090B] transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 border border-[#E4E4E7] dark:border-[#27272A] text-xs font-semibold text-[#09090B] dark:text-zinc-100 transition cursor-pointer"
             >
               <Send className="w-3.5 h-3.5 text-[#10B981]" />
               <span>{t('sales.whatsappSummary')}</span>
@@ -582,7 +588,7 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
             <button
               type="button"
               onClick={handleExportReport}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#09090B] dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-[#09090B] text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
             >
               {exportConfirmed ? (
                 <>
@@ -596,28 +602,28 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
           </div>
         </div>
 
-        {/* Simple Time Filter + 4-Tab Switcher */}
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-4 border-t border-[#E4E4E7]">
-          {/* 5 Clean Tabs (including Daily 'Expiring Soon' Report) */}
+        {/* Simple Time Filter + Primary Tab Switcher */}
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-4 border-t border-[#E4E4E7] dark:border-zinc-800">
+          {/* Primary Tabs (POS Receipts, Shift Cash Reports, Returns & Analytics) */}
           <div
             role="tablist"
             aria-label="Sales and Reports tabs"
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] self-start"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F7F7F5] dark:bg-zinc-900 border border-[#E4E4E7] dark:border-zinc-800 self-start"
           >
             {(
               [
-                { id: 'overview', label: t('sales.tab.overview') },
-                { id: 'staff_shifts', label: t('sales.tab.staffShifts') },
-                { id: 'receipts', label: t('sales.tab.receipts') },
+                { id: 'overview' as const, label: t('sales.tab.overview') },
+                { id: 'staff_shifts' as const, label: t('sales.tab.staffShifts') },
+                { id: 'receipts' as const, label: t('sales.tab.receipts') },
                 {
-                  id: 'quotes',
+                  id: 'quotes' as const,
                   label: `${t('sales.tab.quotes')} (${quotes.filter((q) => q.status === 'open').length})`,
                 },
                 {
-                  id: 'expiring_soon',
+                  id: 'expiring_soon' as const,
                   label: `${t('sales.tab.expiringSoon')} (${dailyExpiringSoonReport.summary.totalFlaggedSkus})`,
                 },
-              ] as const
+              ]
             ).map((tab) => (
               <button
                 key={tab.id}
@@ -628,8 +634,8 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                 onClick={() => setActiveTab(tab.id)}
                 className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
                   activeTab === tab.id
-                    ? 'bg-[#09090B] text-white'
-                    : 'text-zinc-600 hover:text-[#09090B]'
+                    ? 'bg-[#09090B] dark:bg-white text-white dark:text-[#09090B]'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-[#09090B] dark:hover:text-white'
                 }`}
               >
                 <span>{tab.label}</span>
@@ -640,7 +646,7 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
             ))}
           </div>
 
-          {/* Simple Top Time Filter */}
+          {/* Simple Top Time Filter (shown on POS Analytics/Receipts tabs) */}
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [

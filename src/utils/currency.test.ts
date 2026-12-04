@@ -9,6 +9,9 @@ import {
   createParkedOrder,
   recallParkedOrderFromQueue,
   discardParkedOrderWithPin,
+  discardParkedOrderDirect,
+  formatHeldCartTimestamp,
+  getQuickTenderDenominations,
 } from './currency';
 
 describe('Global Multi-Currency Engine & POS Multi-Customer Queue Tests', () => {
@@ -133,5 +136,37 @@ describe('Global Multi-Currency Engine & POS Multi-Customer Queue Tests', () => 
     assert.equal(validPinDiscard.success, true);
     assert.equal(validPinDiscard.discardedOrder?.queueTag, 'Table 4 - VIP Dine-In');
     assert.equal(validPinDiscard.remainingQueue.length, 0);
+
+    // Direct discard when voidSale PIN rule is disabled
+    const directDiscard = discardParkedOrderDirect([order1], order1.id);
+    assert.equal(directDiscard.success, true);
+    assert.equal(directDiscard.remainingQueue.length, 0);
+  });
+
+  it('formats held cart relative timestamps cleanly without raw minute overflows', () => {
+    const now = new Date('2026-12-03T12:00:00Z').getTime();
+    assert.equal(formatHeldCartTimestamp(now - 20_000, now), 'Just now');
+    assert.equal(formatHeldCartTimestamp(now - 14 * 60_000, now), '14m ago');
+    assert.equal(formatHeldCartTimestamp(now - 2 * 3600_000, now), '2h ago');
+
+    const older = now - 29582 * 60_000;
+    const formattedOlder = formatHeldCartTimestamp(older, now);
+    assert.ok(formattedOlder.includes('·'), `Expected calendar format with separator, got: ${formattedOlder}`);
+    assert.ok(!formattedOlder.includes('mins ago'), 'Must never show raw huge minute counts');
+  });
+
+  it('generates 4 currency-scaled quick-tender cash denominations (Exact + 3 bills)', () => {
+    const usdBills = getQuickTenderDenominations(43.5, 'USD');
+    assert.equal(usdBills.length, 4);
+    assert.equal(usdBills[0].isExact, true);
+    assert.equal(usdBills[0].amount, 43.5);
+    assert.ok(usdBills.slice(1).every((b) => b.amount > 43.5));
+
+    const ngnBills = getQuickTenderDenominations(18400, 'NGN');
+    assert.equal(ngnBills.length, 4);
+    assert.equal(ngnBills[0].isExact, true);
+    assert.equal(ngnBills[1].amount, 20000);
+    assert.ok(ngnBills[2].amount > ngnBills[1].amount);
+    assert.ok(ngnBills[3].amount > ngnBills[2].amount);
   });
 });

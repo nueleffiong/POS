@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  FileText,
   Gift,
   Lock,
   Percent,
@@ -17,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 
-type RuleCardId = 'discounts' | 'loyalty' | 'giftCards' | 'guardrails';
+type RuleCardId = 'discounts' | 'loyalty' | 'giftCards' | 'guardrails' | 'invoicing';
 
 const STACKING_OPTIONS: {
   id: DiscountStackingPolicy;
@@ -140,6 +141,7 @@ export const BusinessRulesPoliciesPanel: React.FC = () => {
     loyalty: true,
     giftCards: true,
     guardrails: true,
+    invoicing: true,
   });
   const [newPresetInput, setNewPresetInput] = useState('');
   const [presetError, setPresetError] = useState<string | null>(null);
@@ -1314,6 +1316,282 @@ export const BusinessRulesPoliciesPanel: React.FC = () => {
                 label="Block Selling Out-of-Stock Items"
                 description="Prevent cashiers from adding products with 0 available units to the POS cart."
               />
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* CARD 5: B2B INVOICING, DUNNING & LATE FEE RULES */}
+      <section
+        data-testid="rules-card-invoicing"
+        className="bg-white dark:bg-[#111114] rounded-xl border border-[#E4E4E7] dark:border-zinc-800 overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={() => toggleCard('invoicing')}
+          aria-expanded={expandedCards.invoicing}
+          className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-[#F7F7F5]/60 dark:hover:bg-zinc-900/60 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-[#2563EB]/10 border border-[#2563EB]/20 flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4 text-[#2563EB]" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-[#09090B] dark:text-zinc-50">
+                B2B Invoicing, Dunning &amp; Late Fee Rules
+              </h3>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Payment terms, automated overdue reminders, WHT defaults, and e-invoicing readiness
+              </p>
+            </div>
+          </div>
+          {expandedCards.invoicing ? (
+            <ChevronUp className="w-4 h-4 text-zinc-500 shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
+          )}
+        </button>
+
+        {expandedCards.invoicing && (
+          <div className="px-5 pb-5 pt-2 border-t border-[#E4E4E7] dark:border-zinc-800 space-y-4">
+            {/* Payment Terms, Default WHT & Fiscal Service ID */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#09090B] dark:text-zinc-100 mb-1">
+                  Default Payment Terms (Days)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={180}
+                  disabled={!canEdit}
+                  data-testid="input-invoicing-payment-terms"
+                  value={draft.invoicingRules.defaultPaymentTermsDays}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      invoicingRules: {
+                        ...prev.invoicingRules,
+                        defaultPaymentTermsDays: Math.max(
+                          0,
+                          Math.min(180, Math.floor(Number(e.target.value) || 0))
+                        ),
+                      },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm font-mono text-[#09090B] dark:text-zinc-100"
+                />
+                <p className="text-[11px] text-zinc-500 mt-1">
+                  Auto-calculates due date on new B2B invoices (e.g. Net 14 or Net 30).
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#09090B] dark:text-zinc-100 mb-1">
+                  Default Withholding Tax (WHT %)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  step={0.5}
+                  disabled={!canEdit}
+                  data-testid="input-invoicing-default-wht"
+                  value={draft.invoicingRules.defaultWhtRate}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      invoicingRules: {
+                        ...prev.invoicingRules,
+                        defaultWhtRate: Math.max(0, Math.min(30, Number(e.target.value) || 0)),
+                      },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm font-mono text-[#09090B] dark:text-zinc-100"
+                />
+                <p className="text-[11px] text-zinc-500 mt-1">
+                  Pre-filled when enabling WHT on B2B invoices (e.g. 2%, 5%, or 10%).
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#09090B] dark:text-zinc-100 mb-1">
+                  Fiscal E-Invoice Service ID
+                </label>
+                <input
+                  type="text"
+                  maxLength={16}
+                  disabled={!canEdit}
+                  data-testid="input-invoicing-fiscal-service-id"
+                  value={draft.invoicingRules.fiscalServiceId || ''}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      invoicingRules: {
+                        ...prev.invoicingRules,
+                        fiscalServiceId: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''),
+                      },
+                    }))
+                  }
+                  placeholder="MBITE94F"
+                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm font-mono uppercase text-[#09090B] dark:text-zinc-100"
+                />
+                <p className="text-[11px] text-zinc-500 mt-1">
+                  Used in Invoice Reference Numbers (IRN) for UBL 2.1 / Peppol &amp; NRS MBS exports.
+                </p>
+              </div>
+            </div>
+
+            {/* Automated Dunning Reminders */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-[#E4E4E7] dark:border-zinc-800">
+              <div>
+                <label className="block text-xs font-semibold text-[#09090B] dark:text-zinc-100 mb-1">
+                  Friendly Reminder Before Due Date (Days)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  disabled={!canEdit}
+                  data-testid="input-invoicing-remind-before"
+                  value={draft.invoicingRules.autoReminderDaysBeforeDue}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      invoicingRules: {
+                        ...prev.invoicingRules,
+                        autoReminderDaysBeforeDue: Math.max(
+                          0,
+                          Math.min(30, Math.floor(Number(e.target.value) || 0))
+                        ),
+                      },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm font-mono text-[#09090B] dark:text-zinc-100"
+                />
+                <p className="text-[11px] text-zinc-500 mt-1">
+                  Flags upcoming invoices for a polite WhatsApp / Email nudge before due date.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#09090B] dark:text-zinc-100 mb-1.5">
+                  Overdue Escalation Cadence (Days Past Due)
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {[1, 3, 7, 14, 30].map((day) => {
+                    const active = draft.invoicingRules.autoReminderDaysAfterOverdue.includes(day);
+                    return (
+                      <button
+                        key={day}
+                        type="button"
+                        disabled={!canEdit}
+                        data-testid={`dunning-overdue-day-${day}`}
+                        onClick={() =>
+                          setDraft((prev) => {
+                            const current = prev.invoicingRules.autoReminderDaysAfterOverdue;
+                            const next = current.includes(day)
+                              ? current.filter((d) => d !== day)
+                              : [...current, day].sort((a, b) => a - b);
+                            return {
+                              ...prev,
+                              invoicingRules: {
+                                ...prev.invoicingRules,
+                                autoReminderDaysAfterOverdue: next.length > 0 ? next : [1],
+                              },
+                            };
+                          })
+                        }
+                        className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition cursor-pointer disabled:opacity-50 ${
+                          active
+                            ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                            : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border-[#E4E4E7] dark:border-zinc-700 hover:border-[#09090B]'
+                        }`}
+                      >
+                        +{day}d
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-zinc-500 mt-1.5">
+                  Active follow-up schedule: {draft.invoicingRules.autoReminderDaysAfterOverdue.map((d) => `${d}d`).join(', ')} after due date.
+                </p>
+              </div>
+            </div>
+
+            {/* Automatic Late Fee Rule */}
+            <div className="pt-2 border-t border-[#E4E4E7] dark:border-zinc-800 space-y-3">
+              <ToggleSwitch
+                checked={draft.invoicingRules.autoLateFeeEnabled}
+                onChange={(enabled) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    invoicingRules: {
+                      ...prev.invoicingRules,
+                      autoLateFeeEnabled: enabled,
+                    },
+                  }))
+                }
+                disabled={!canEdit}
+                testId="toggle-invoicing-late-fee"
+                label="Suggest Automatic Late Payment Fee"
+                description="Calculates an optional late fee on overdue invoices once the grace period expires."
+              />
+
+              {draft.invoicingRules.autoLateFeeEnabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pl-0 sm:pl-1">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#09090B] dark:text-zinc-100 mb-1">
+                      Late Fee Rate (% of Balance Due)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={25}
+                      step={0.5}
+                      disabled={!canEdit}
+                      data-testid="input-invoicing-late-fee-pct"
+                      value={draft.invoicingRules.lateFeePercent}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          invoicingRules: {
+                            ...prev.invoicingRules,
+                            lateFeePercent: Math.max(0, Math.min(25, Number(e.target.value) || 0)),
+                          },
+                        }))
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm font-mono text-[#09090B] dark:text-zinc-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#09090B] dark:text-zinc-100 mb-1">
+                      Grace Period Before Fee Applies (Days)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      disabled={!canEdit}
+                      data-testid="input-invoicing-late-fee-grace"
+                      value={draft.invoicingRules.lateFeeGraceDays}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          invoicingRules: {
+                            ...prev.invoicingRules,
+                            lateFeeGraceDays: Math.max(
+                              0,
+                              Math.min(60, Math.floor(Number(e.target.value) || 0))
+                            ),
+                          },
+                        }))
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm font-mono text-[#09090B] dark:text-zinc-100"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

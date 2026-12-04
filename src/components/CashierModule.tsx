@@ -8,6 +8,7 @@ import {
   CashierShift,
   ManagerOverrideActionType,
   PaymentMethod,
+  POSReceiptReconciliationMeta,
   Product,
   QuoteDocument,
 } from '../types/paysync';
@@ -1207,6 +1208,7 @@ export const CashierModule: React.FC = () => {
     cardPaymentMeta?: CardPaymentMeta;
     ageVerifiedOverride?: AgeVerificationAudit | null;
     overrideMethod?: PaymentMethod;
+    reconciliationMetaOverride?: POSReceiptReconciliationMeta;
   }) => {
     const resolvedAgeAudit = opts?.ageVerifiedOverride ?? ageVerifiedAudit ?? undefined;
     const chosenMethod: PaymentMethod = isFullyCoveredByGiftCard
@@ -1282,12 +1284,14 @@ export const CashierModule: React.FC = () => {
       return;
     }
 
-    const saleReconMeta = buildReceiptReconciliationMeta({
-      paymentMethod: chosenMethod,
-      bankAccount: effectiveTransferBankAccount,
-      posTerminal: activeShiftPosTerminal,
-      transferRef: transferRefNote,
-    });
+    const saleReconMeta =
+      opts?.reconciliationMetaOverride ||
+      buildReceiptReconciliationMeta({
+        paymentMethod: chosenMethod,
+        bankAccount: effectiveTransferBankAccount,
+        posTerminal: activeShiftPosTerminal,
+        transferRef: transferRefNote,
+      });
     const completedOrder = await confirmInstantPosPayment({
       paymentMethod: chosenMethod,
       redeemLoyaltyPoints: activeBusinessRules.loyalty.enabled && redeemLoyaltyPoints,
@@ -1349,13 +1353,7 @@ export const CashierModule: React.FC = () => {
       return;
     }
 
-    // 3. Split Payment Drawer
-    if (segmentedPayment === 'split') {
-      setActivePaymentMethod('split');
-      return;
-    }
-
-    // 4. Stripe Terminal / Tap-to-Pay Modal when Card / POS selected & reader connected
+    // 3. Stripe Terminal / Tap-to-Pay Modal when Card / POS selected & reader connected
     if (
       segmentedPayment === 'moniepoint_pos' &&
       isTerminalReaderConnected &&
@@ -1365,9 +1363,16 @@ export const CashierModule: React.FC = () => {
       return;
     }
 
-    await finalizePosCheckoutNow({
-      ageVerifiedOverride: ageVerifiedOverride ?? ageVerifiedAudit,
-    });
+    // 4. Part-Payment / Credit completes directly from the inline credit panel (with guardrails)
+    if (segmentedPayment === 'part_payment_credit') {
+      await finalizePosCheckoutNow({
+        ageVerifiedOverride: ageVerifiedOverride ?? ageVerifiedAudit,
+      });
+      return;
+    }
+
+    // 5. Open compact Complete Payment confirmation modal tied to the active cart payment method
+    setActivePaymentMethod(segmentedPayment as any);
   };
 
   const handleApplyPromoCodeSubmit = (e: React.FormEvent) => {
@@ -3505,10 +3510,10 @@ export const CashierModule: React.FC = () => {
               <button
                 type="button"
                 disabled={cart.length === 0}
-                onClick={() => setActivePaymentMethod('nibss_transfer')}
+                onClick={() => setActivePaymentMethod('bank_transfer')}
                 className="hover:text-[#2563EB] disabled:opacity-40 cursor-pointer"
               >
-                {t('pos.verifyBankAlert')} {isRtl ? '←' : '→'}
+                Transfer Details {isRtl ? '←' : '→'}
               </button>
             </div>
 
@@ -3946,20 +3951,37 @@ export const CashierModule: React.FC = () => {
         </div>
       )}
 
-      {/* Checkout Modal (Cash Change / Bank Transfer / Split Pay) */}
+      {/* Compact Tactile OS Complete Payment Modal (Cash / Transfer / Card POS / Split) */}
       {activePaymentMethod && (
         <CheckoutModal
           items={cart as any}
           subtotal={cartSubtotal}
           vatAmount={cartVat}
-          totalAmount={cartTotal}
+          totalAmount={effectiveTotalDue}
           isVatApplied={isVatApplied}
           activeMethod={activePaymentMethod as any}
-          terminals={terminals as any}
           cashierName={activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon'}
+          activeBankAccount={effectiveTransferBankAccount || undefined}
+          branchBankAccounts={branchActiveBankAccounts}
+          activePosTerminal={activeShiftPosTerminal || undefined}
+          branchPosTerminals={branchActivePosTerminals}
+          isTerminalReaderConnected={isTerminalReaderConnected}
+          initialTransferRef={transferRefNote}
+          onLaunchTapToPay={() => setIsStripeModalOpen(true)}
+          onOpenBankSettings={() => navigateTo('/app/dashboard/settings/bank-accounts', 'bank_accounts')}
           onClose={() => setActivePaymentMethod(null)}
-          onPaymentSuccess={(order) => {
-            completeCheckout(order as any);
+          onConfirmPayment={async (payload) => {
+            if (payload.method === 'split' && payload.orderFallback) {
+              completeCheckout(payload.orderFallback as any);
+              resetRewardsAndCheckoutState();
+              setHighTicketCustomerError(null);
+            } else if (payload.method !== 'split') {
+              await finalizePosCheckoutNow({
+                overrideMethod: payload.method,
+                reconciliationMetaOverride: payload.reconciliationMeta,
+                ageVerifiedOverride: ageVerifiedAudit,
+              });
+            }
             setActivePaymentMethod(null);
           }}
         />

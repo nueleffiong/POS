@@ -6,6 +6,7 @@ import {
   Copy,
   CreditCard,
   Download,
+  FileText,
   Gift,
   MessageCircle,
   Pause,
@@ -13,6 +14,7 @@ import {
   Play,
   Plus,
   QrCode,
+  Receipt,
   History,
   Settings,
   ArrowUpRight,
@@ -67,6 +69,7 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
     updateBusinessLoyaltyConfig,
     activeBusinessRules,
     openBusinessRulesScreen,
+    openB2BInvoicesScreen,
     products,
     customers,
     registerOrLookupCustomer,
@@ -486,6 +489,33 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="crm-statement-btn"
+              onClick={() =>
+                openB2BInvoicesScreen({
+                  subTab: 'credit_statements',
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Statement</span>
+            </button>
+            <button
+              type="button"
+              data-testid="crm-new-invoice-btn"
+              onClick={() =>
+                openB2BInvoicesScreen({
+                  subTab: 'all_invoices',
+                  openNewInvoice: true,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#2563EB] hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Invoice</span>
+            </button>
             <button
               type="button"
               data-testid="crm-configure-rules-btn"
@@ -2074,6 +2104,43 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
             </div>
 
             <div className="p-6 flex-1 overflow-y-auto space-y-5 text-xs">
+              {/* Direct B2B Billing & Statements Actions */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="crm-drawer-new-invoice-btn"
+                  onClick={() => {
+                    const targetId = inspectedCustomer.id;
+                    setInspectedCustomerId(null);
+                    openB2BInvoicesScreen({
+                      subTab: 'all_invoices',
+                      customerId: targetId,
+                      openNewInvoice: true,
+                    });
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-semibold transition cursor-pointer"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>+ New Invoice</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="crm-drawer-statement-btn"
+                  onClick={() => {
+                    const targetId = inspectedCustomer.id;
+                    setInspectedCustomerId(null);
+                    openB2BInvoicesScreen({
+                      subTab: 'credit_statements',
+                      customerId: targetId,
+                    });
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] font-semibold transition cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Statement</span>
+                </button>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
                   <div className="font-mono text-[10px] uppercase text-zinc-500">LOYALTY POINTS</div>

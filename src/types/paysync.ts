@@ -129,9 +129,11 @@ export type AppRoute =
   | '/app/agent/leads'
   | '/app/agent/earnings'
   | '/app/dashboard/admin/agents'
+  | '/finance/invoices'
   | '/finance/reconciliation'
   | '/workspace/branches'
-  | '/inventory/suppliers';
+  | '/inventory/suppliers'
+  | `/invoice/${string}`;
 
 export type ActiveModule =
   | 'landing'
@@ -139,6 +141,7 @@ export type ActiveModule =
   | 'cashier'
   | 'inventory'
   | 'suppliers_restock'
+  | 'invoices_hub'
   | 'bookkeeping'
   | 'owner'
   | 'branches_hub'
@@ -179,11 +182,17 @@ export type ReceiptLanguageCode =
   | 'es'
   | 'pt';
 
+export type BusinessWorkspaceMode =
+  | 'pos_and_b2b'
+  | 'b2b_invoicing_only'
+  | 'retail_pos_only';
+
 export interface BusinessEntity {
   id: string;
   name: string;
   domain: string;
   businessType: BusinessVerticalType;
+  workspaceMode?: BusinessWorkspaceMode;
   categories: string[];
   brands: string[];
   defaultBranchId: string;
@@ -272,6 +281,18 @@ export interface BusinessRulesConfig {
     allowNegativeStockSales: boolean;
     requireCustomerAboveAmount: number | null;
   };
+  invoicingRules: BusinessInvoicingRulesConfig;
+}
+
+export interface BusinessInvoicingRulesConfig {
+  defaultPaymentTermsDays: number;
+  autoReminderDaysBeforeDue: number;
+  autoReminderDaysAfterOverdue: number[];
+  autoLateFeeEnabled: boolean;
+  lateFeePercent: number;
+  lateFeeGraceDays: number;
+  defaultWhtRate: number;
+  fiscalServiceId?: string;
 }
 
 export interface BusinessLoyaltyConfig {
@@ -1690,6 +1711,233 @@ export interface PurchaseOrder {
   createdAt: string;
 }
 
+// ---------------------------------------------------------------------------
+// B2B INVOICING, MILESTONES, WHT, STATEMENTS & GLOBAL E-INVOICING READINESS
+// ---------------------------------------------------------------------------
 
+export type B2BInvoiceKind = 'B2B' | 'B2G' | 'B2C';
+export type B2BDocumentTypeCode = '380' | '381' | '383';
+export type B2BTaxCategory = 'STANDARD' | 'ZERO_RATED' | 'EXEMPT';
 
+export interface B2BInvoiceLineItem {
+  id: string;
+  productId?: string;
+  sku?: string;
+  description: string;
+  hsnOrIsicCode?: string;
+  qty: number;
+  unitCode: string;
+  unitPrice: number;
+  discountAmount: number;
+  taxCategory: B2BTaxCategory;
+  taxRate: number;
+  taxAmount: number;
+  lineTotal: number;
+  serialNumbers?: string[];
+  waybillRef?: string;
+}
 
+export interface B2BEInvoiceMeta {
+  irn?: string;
+  status: 'not_submitted' | 'payload_ready' | 'sandbox_validated';
+  serviceId?: string;
+  payloadHash?: string;
+  qrPayload?: string;
+}
+
+export interface B2BInvoiceMilestone {
+  id: string;
+  label: string;
+  percentage: number;
+  amount: number;
+  dueDate: string;
+  status: 'pending' | 'due' | 'paid';
+  paidAt?: string;
+}
+
+export interface B2BWhtApplied {
+  enabled: boolean;
+  ratePercent: number;
+  whtAmount: number;
+  whtCreditNoteRef?: string;
+  certificateReceived: boolean;
+}
+
+export type B2BInvoiceStatus =
+  | 'draft'
+  | 'sent'
+  | 'viewed'
+  | 'partially_paid'
+  | 'paid'
+  | 'overdue'
+  | 'void';
+
+export type B2BInvoiceActivityEvent =
+  | 'created'
+  | 'sent'
+  | 'viewed_by_client'
+  | 'reminder_sent'
+  | 'payment_recorded'
+  | 'wht_recorded'
+  | 'credit_note_applied'
+  | 'paid_in_full';
+
+export interface B2BInvoiceActivityItem {
+  timestamp: string;
+  event: B2BInvoiceActivityEvent;
+  note: string;
+}
+
+export interface B2BInvoicePaymentRecord {
+  id: string;
+  paidAt: string;
+  amount: number;
+  bankAccountId?: string;
+  bankAccountLabel?: string;
+  paymentChannel: string;
+  reference?: string;
+  milestoneId?: string;
+  milestoneLabel?: string;
+  whtDeductedAmount?: number;
+  whtCertRef?: string;
+}
+
+export interface B2BInvoice {
+  id: string;
+  invoiceNumber: string;
+  businessId: string;
+  branchId: string;
+  customerId: string;
+  customerName: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  customerTaxId?: string;
+  customerAddress?: string;
+  currencyCode: string;
+  issueDate: string;
+  dueDate: string;
+  purchaseOrderRef?: string;
+  linkedQuoteId?: string;
+  linkedWaybillIds?: string[];
+  bankAccountId?: string;
+  notes?: string;
+  invoiceKind: B2BInvoiceKind;
+  documentTypeCode: B2BDocumentTypeCode;
+  lineItems: B2BInvoiceLineItem[];
+  eInvoiceMeta: B2BEInvoiceMeta;
+  milestones?: B2BInvoiceMilestone[];
+  retentionPercent?: number;
+  retentionHeldAmount?: number;
+  retentionReleaseDate?: string;
+  whtApplied?: B2BWhtApplied;
+  stampDutyAmount?: number;
+  subtotal: number;
+  taxTotal: number;
+  grandTotal: number;
+  netCashCollectible: number;
+  amountPaid: number;
+  balanceDue: number;
+  status: B2BInvoiceStatus;
+  payments?: B2BInvoicePaymentRecord[];
+  activityLog: B2BInvoiceActivityItem[];
+}
+
+export interface CreditDebitNote {
+  id: string;
+  noteNumber: string;
+  businessId: string;
+  type: 'credit_note' | 'debit_note';
+  originalInvoiceId: string;
+  originalInvoiceNumber: string;
+  originalIrn?: string;
+  customerId: string;
+  customerName: string;
+  reason: string;
+  amount: number;
+  taxAmount: number;
+  currencyCode: string;
+  status: 'open' | 'applied_to_invoice' | 'refunded';
+  appliedToInvoiceId?: string;
+  appliedToInvoiceNumber?: string;
+  createdAt: string;
+}
+
+export type RecurringInvoiceFrequency =
+  | 'weekly'
+  | 'biweekly'
+  | 'monthly'
+  | 'quarterly'
+  | 'annually';
+
+export interface RecurringSchedule {
+  id: string;
+  businessId: string;
+  branchId: string;
+  title: string;
+  customerId: string;
+  customerName: string;
+  frequency: RecurringInvoiceFrequency;
+  nextRunDate: string;
+  autoSendReminder: boolean;
+  lineItems: B2BInvoiceLineItem[];
+  currencyCode: string;
+  status: 'active' | 'paused';
+  invoicesGeneratedCount: number;
+  createdAt?: string;
+}
+
+export interface SignedWaybillRecord {
+  id: string;
+  waybillNumber: string;
+  businessId: string;
+  branchId: string;
+  customerId: string;
+  customerName: string;
+  deliveredAt: string;
+  signedBy: string;
+  vehicleOrDriver?: string;
+  billedInvoiceId?: string;
+  billedInvoiceNumber?: string;
+  items: Array<{
+    productId?: string;
+    sku?: string;
+    description: string;
+    qty: number;
+    unitCode: string;
+    unitPrice: number;
+    taxCategory?: B2BTaxCategory;
+    hsnOrIsicCode?: string;
+    serialNumbers?: string[];
+  }>;
+}
+
+export interface CustomerStatementLine {
+  id: string;
+  date: string;
+  type: 'invoice' | 'payment' | 'wht_deduction' | 'credit_note' | 'debit_note';
+  reference: string;
+  description: string;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+}
+
+export interface CustomerStatementSummary {
+  customerId: string;
+  startDate: string;
+  endDate: string;
+  currencyCode: string;
+  openingBalance: number;
+  totalInvoiced: number;
+  totalPaid: number;
+  totalWhtCredits: number;
+  totalCreditNotes: number;
+  closingBalanceDue: number;
+  aging: {
+    current: number;
+    days1to30: number;
+    days31to60: number;
+    days60Plus: number;
+  };
+  lines: CustomerStatementLine[];
+}

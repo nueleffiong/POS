@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 *, *::before, *::after {
   box-sizing: border-box;
@@ -19,6 +20,11 @@ html, body {
     color: #09090B;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  html.dark body {
+    background-color: #09090B;
+    color: #FAFAFA;
   }
 
   html[lang="ar"] body,

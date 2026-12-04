@@ -327,7 +327,8 @@ export const PARKED_ORDERS_STORAGE_KEY = 'paysyncos_parked_orders_v1';
 
 export interface ParkedOrder {
   id: string;
-  queueTag: string; // e.g., "Customer #3 - Red Jacket" or "Table 4" or "Customer #[Timestamp]"
+  businessId?: string;
+  queueTag: string; // e.g., "Customer #3 - Front Counter" or "Customer #[Timestamp]"
   customerId?: string;
   customerName?: string;
   customerPhone?: string;
@@ -357,6 +358,7 @@ export function generateDefaultQueueTag(timestamp: number = Date.now()): string 
 }
 
 export interface CreateParkedOrderInput {
+  businessId?: string;
   queueTag?: string;
   items: CartItem[];
   subtotal: number;
@@ -387,6 +389,7 @@ export function createParkedOrder(input: CreateParkedOrderInput): ParkedOrder {
 
   return {
     id: `park-${now}-${Math.floor(100 + Math.random() * 900)}`,
+    businessId: input.businessId,
     queueTag: cleanTag,
     customerId: input.customerId,
     customerName: input.customerName,
@@ -462,3 +465,156 @@ export function discardParkedOrderWithPin(
     remainingQueue: queue.filter((o) => o.id !== parkedOrderId),
   };
 }
+
+/**
+ * Discards a held cart immediately when Manager PIN is not required by business policy.
+ */
+export function discardParkedOrderDirect(
+  queue: ParkedOrder[],
+  parkedOrderId: string
+): {
+  success: boolean;
+  discardedOrder?: ParkedOrder;
+  remainingQueue: ParkedOrder[];
+  error?: string;
+} {
+  const target = queue.find((o) => o.id === parkedOrderId);
+  if (!target) {
+    return {
+      success: false,
+      remainingQueue: queue,
+      error: 'Held cart not found.',
+    };
+  }
+  return {
+    success: true,
+    discardedOrder: target,
+    remainingQueue: queue.filter((o) => o.id !== parkedOrderId),
+  };
+}
+
+/**
+ * Formats a held cart timestamp cleanly:
+ * - < 1 minute -> "Just now"
+ * - < 60 minutes -> "14m ago"
+ * - < 24 hours -> "2h ago"
+ * - >= 24 hours -> "Nov 12 · 11:23 AM"
+ */
+export function formatHeldCartTimestamp(
+  timestamp: number,
+  now: number = Date.now()
+): string {
+  const safeTs = Number.isFinite(timestamp) ? timestamp : now;
+  const diffMs = Math.max(0, now - safeTs);
+  const diffMins = Math.floor(diffMs / 60000);
+
+  if (diffMins < 1) return 'Just now';
+  if (diffMins < 60) return `${diffMins}m ago`;
+
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+
+  const d = new Date(safeTs);
+  const datePart = d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+  const timePart = d.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  return `${datePart} · ${timePart}`;
+}
+
+const HIGH_UNIT_CURRENCIES = new Set([
+  'NGN',
+  'KES',
+  'UGX',
+  'TZS',
+  'JPY',
+  'KRW',
+  'IDR',
+  'VND',
+  'XOF',
+  'XAF',
+  'RWF',
+  'COP',
+  'CLP',
+  'PKR',
+  'LKR',
+  'HUF',
+  'ISK',
+  'MMK',
+]);
+
+/**
+ * Computes 4 dynamic quick-tender cash denominations scaled to the active currency:
+ * [Exact, rounded bill 1, rounded bill 2, rounded bill 3].
+ */
+export function getQuickTenderDenominations(
+  totalAmount: number,
+  currencyCode: string = 'USD'
+): Array<{ amount: number; isExact: boolean }> {
+  const safeTotal = Math.max(0, Number.isFinite(totalAmount) ? totalAmount : 0);
+  const code = (currencyCode || 'USD').trim().toUpperCase();
+  const isHighUnit = HIGH_UNIT_CURRENCIES.has(code);
+
+  const candidates = new Set<number>();
+
+  if (isHighUnit) {
+    const standardNotes = [
+      500, 1000, 2000, 5000, 10000, 20000, 25000, 50000, 100000, 200000, 250000,
+      500000, 1000000, 2000000, 5000000,
+    ];
+    for (const note of standardNotes) {
+      if (note > safeTotal) candidates.add(note);
+    }
+    // Dynamic magnitude round-ups for arbitrary totals
+    const baseStep =
+      safeTotal >= 500000
+        ? 50000
+        : safeTotal >= 100000
+        ? 10000
+        : safeTotal >= 10000
+        ? 5000
+        : 1000;
+    const step1 = Math.ceil((safeTotal + 1) / baseStep) * baseStep;
+    const step2 = Math.ceil((safeTotal + 1) / (baseStep * 2)) * (baseStep * 2);
+    const step3 = Math.ceil((safeTotal + 1) / (baseStep * 5)) * (baseStep * 5);
+    [step1, step2, step3].forEach((v) => {
+      if (v > safeTotal) candidates.add(v);
+    });
+  } else {
+    const standardNotes = [
+      5, 10, 20, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000,
+    ];
+    for (const note of standardNotes) {
+      if (note > safeTotal) candidates.add(note);
+    }
+    const baseStep =
+      safeTotal >= 1000
+        ? 100
+        : safeTotal >= 200
+        ? 50
+        : safeTotal >= 50
+        ? 10
+        : 5;
+    const step1 = Math.ceil((safeTotal + 0.01) / baseStep) * baseStep;
+    const step2 = Math.ceil((safeTotal + 0.01) / (baseStep * 2)) * (baseStep * 2);
+    const step3 = Math.ceil((safeTotal + 0.01) / (baseStep * 5)) * (baseStep * 5);
+    [step1, step2, step3].forEach((v) => {
+      if (v > safeTotal) candidates.add(v);
+    });
+  }
+
+  const extraThree = Array.from(candidates)
+    .filter((v) => v > safeTotal)
+    .sort((a, b) => a - b)
+    .slice(0, 3);
+
+  return [
+    { amount: safeTotal, isExact: true },
+    ...extraThree.map((amount) => ({ amount, isExact: false })),
+  ];
+}
+

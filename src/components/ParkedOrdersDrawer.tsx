@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
-import { formatCurrency, generateDefaultQueueTag } from '../utils/currency';
+import {
+  generateDefaultQueueTag,
+  formatHeldCartTimestamp,
+} from '../utils/currency';
+import { formatMoney } from '../utils/formatMoney';
 import {
   Clock,
   PauseCircle,
@@ -10,10 +14,7 @@ import {
   ShoppingBag,
   Tag,
   Lock,
-  CheckCircle2,
   AlertCircle,
-  User,
-  Sparkles,
 } from 'lucide-react';
 
 interface ParkOrderModalProps {
@@ -32,14 +33,18 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
   const {
     cart,
     cartTotal,
-    activeCurrency,
+    activeBusiness,
     selectedPosCustomer,
-    activeOrderType,
     parkCurrentCart,
   } = usePaySync();
 
   const [queueTag, setQueueTag] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+
+  const currencyCode = activeBusiness?.currencyCode || 'USD';
+  const isQsrVertical =
+    activeBusiness?.businessType === 'qsr_eatery' ||
+    (activeBusiness?.businessType as string) === 'qsr_restaurant';
 
   useEffect(() => {
     if (isOpen) {
@@ -55,12 +60,19 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
 
   const totalUnits = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  const presetTags = [
-    'Customer #3 - Red Jacket',
-    'Table 4 - Dine-In',
-    'Aisle 2 - Grabbing Extra Item',
-    'VIP Customer - Fetching Wallet',
-  ];
+  const presetTags = isQsrVertical
+    ? [
+        'Table 4 - Dine-In',
+        'Counter Pickup - Waiting',
+        'Customer #3 - Adding Drinks',
+        'Takeaway Order - Hold',
+      ]
+    : [
+        'Customer #3 - Front Counter',
+        'Aisle 2 - Grabbing Extra Item',
+        'Checking Specs / Price',
+        'Customer Fetching Card',
+      ];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,51 +89,57 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#09090B]/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="park-order-modal-title"
+      aria-labelledby="hold-cart-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="bg-white rounded-xl border border-[#E2E8F0] max-w-md w-full p-5 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] max-w-md w-full p-5 shadow-2xl space-y-4">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E4E4E7] dark:border-[#27272A]">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-[#2563EB]/10 border border-[#2563EB]/25 text-[#2563EB] flex items-center justify-center shrink-0">
-              <PauseCircle className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-[#F7F7F5] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-[#09090B] dark:text-[#FAFAFA] flex items-center justify-center shrink-0">
+              <PauseCircle className="w-4 h-4" />
             </div>
             <div>
-              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-[#2563EB]/10 text-[#2563EB] border border-[#2563EB]/25">
-                POS MULTI-CUSTOMER QUEUE
-              </span>
-              <h3 id="park-order-modal-title" className="text-sm font-bold text-slate-900 mt-0.5">
-                Park Order / Hold Cart in Queue
+              <h3
+                id="hold-cart-modal-title"
+                className="text-sm font-bold text-[#09090B] dark:text-[#FAFAFA]"
+              >
+                Hold Current Cart
               </h3>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Save basket and clear register for the next customer
+              </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Park Order Modal"
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+            aria-label="Close Hold Cart Modal"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-[#09090B] dark:hover:text-white hover:bg-[#F7F7F5] dark:hover:bg-[#18181B] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Active Cart Summary */}
-        <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between text-xs">
+        <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between text-xs">
           <div>
-            <div className="font-bold text-slate-800">
+            <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
               Active Basket ({totalUnits} {totalUnits === 1 ? 'item' : 'items'})
             </div>
-            <div className="text-[11px] text-slate-500 capitalize">
-              Mode: {activeOrderType.replace('_', '-')} • Clears screen for next customer
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              Recall anytime from Held Carts
             </div>
           </div>
           <div className="text-right">
-            <div className="text-[10px] font-mono uppercase text-slate-400">Cart Total</div>
-            <div className="text-sm font-black font-mono text-slate-900 tabular-nums">
-              {formatCurrency(cartTotal, activeCurrency)}
+            <div className="text-[10px] font-mono uppercase text-zinc-400">Cart Total</div>
+            <div className="text-sm font-bold font-mono text-[#09090B] dark:text-[#FAFAFA] tabular-nums">
+              {formatMoney(cartTotal, currencyCode)}
             </div>
           </div>
         </div>
@@ -130,12 +148,12 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
           <div>
             <label
               htmlFor="queue-identifier-input"
-              className="block font-bold text-slate-700 mb-1"
+              className="block font-semibold text-[#09090B] dark:text-zinc-200 mb-1"
             >
-              Queue Identifier (Customer Name, Phone, or Table/Tag #) *
+              Cart Label (Customer Name, Phone, or Reference) *
             </label>
             <div className="relative">
-              <Tag className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Tag className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 id="queue-identifier-input"
                 type="text"
@@ -143,15 +161,19 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
                 autoFocus
                 value={queueTag}
                 onChange={(e) => setQueueTag(e.target.value)}
-                placeholder="e.g. Customer #3 - Red Jacket or Table 4"
-                className="w-full pl-8 pr-3 py-2 rounded-lg border border-[#E4E4E7] bg-white font-semibold text-[#09090B] focus:ring-2 focus:ring-[#2563EB] focus:outline-none"
+                placeholder={
+                  isQsrVertical
+                    ? 'e.g. Table 4 or Customer #3'
+                    : 'e.g. Customer #3 - Front Counter'
+                }
+                className="w-full pl-8 pr-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] font-semibold text-[#09090B] dark:text-[#FAFAFA] placeholder:text-zinc-400 focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB] focus:outline-none"
               />
             </div>
 
             {/* Quick Tag Presets */}
             <div className="mt-2">
-              <span className="text-[10px] font-semibold text-zinc-400 block mb-1">
-                Quick Cashier Tags:
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400 block mb-1.5">
+                Quick labels:
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {presetTags.map((preset) => (
@@ -159,7 +181,7 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
                     key={preset}
                     type="button"
                     onClick={() => setQueueTag(preset)}
-                    className="px-2 py-1 rounded bg-[#F7F7F5] hover:bg-[#2563EB]/10 hover:text-[#2563EB] hover:border-[#2563EB]/30 border border-[#E4E4E7] text-[10px] font-semibold text-zinc-700 transition cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-[#F7F7F5] dark:bg-[#18181B] hover:border-[#2563EB] hover:text-[#2563EB] border border-[#E4E4E7] dark:border-[#27272A] text-[11px] font-medium text-zinc-700 dark:text-zinc-300 transition cursor-pointer"
                   >
                     {preset}
                   </button>
@@ -169,33 +191,37 @@ export const ParkOrderModal: React.FC<ParkOrderModalProps> = ({
           </div>
 
           <div>
-            <label htmlFor="park-order-notes" className="block font-bold text-zinc-700 mb-1">
-              Hold Note / Reason (Optional)
+            <label
+              htmlFor="park-order-notes"
+              className="block font-semibold text-[#09090B] dark:text-zinc-200 mb-1"
+            >
+              Hold Note (Optional)
             </label>
             <input
               id="park-order-notes"
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="e.g. Stepped out to get cash or checking size in aisle 3"
-              className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B] focus:ring-1 focus:ring-[#2563EB] focus:outline-none"
+              placeholder="e.g. Stepped out to get cash or adding another item"
+              className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA] placeholder:text-zinc-400 focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB] focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E4E4E7]">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E4E4E7] dark:border-[#27272A]">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-full border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 font-semibold cursor-pointer"
+              className="px-4 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer tactile-btn-shadow transition"
+              data-testid="confirm-hold-cart-btn"
+              className="px-4 py-2 rounded-xl bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 text-white dark:text-[#09090B] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
             >
               <PauseCircle className="w-4 h-4" />
-              <span>Confirm &amp; Park Order</span>
+              <span>Hold Cart</span>
             </button>
           </div>
         </form>
@@ -211,7 +237,8 @@ export const ParkedOrdersDrawer: React.FC = () => {
     setIsQueueDrawerOpen,
     recallParkedOrder,
     discardParkedOrder,
-    activeCurrency,
+    activeBusiness,
+    activeBusinessRules,
     activeBranch,
     currentRoute,
     navigateTo,
@@ -223,6 +250,15 @@ export const ParkedOrdersDrawer: React.FC = () => {
 
   if (!isQueueDrawerOpen) return null;
 
+  const currencyCode = activeBusiness?.currencyCode || 'USD';
+  const taxLabel = activeBusiness?.taxLabel || 'Tax';
+  const isQsrVertical =
+    activeBusiness?.businessType === 'qsr_eatery' ||
+    (activeBusiness?.businessType as string) === 'qsr_restaurant';
+  const requireManagerPinToDiscard = Boolean(
+    activeBusinessRules?.posGuardrails?.pinRequiredFor?.voidSale
+  );
+
   const handleCloseDrawer = () => {
     setIsQueueDrawerOpen(false);
     setDiscardingOrderId(null);
@@ -233,18 +269,20 @@ export const ParkedOrdersDrawer: React.FC = () => {
     }
   };
 
-  const formatParkedTime = (timestamp: number) => {
-    const diffMins = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
-    const timeStr = new Date(timestamp).toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    if (diffMins === 0) return `Just now (${timeStr})`;
-    if (diffMins === 1) return `1 min ago (${timeStr})`;
-    return `${diffMins} mins ago (${timeStr})`;
+  const handleDiscardClick = (orderId: string) => {
+    if (!requireManagerPinToDiscard) {
+      discardParkedOrder(orderId);
+      setDiscardingOrderId(null);
+      setManagerPin('');
+      setPinError(null);
+      return;
+    }
+    setDiscardingOrderId(orderId);
+    setManagerPin('');
+    setPinError(null);
   };
 
-  const handleConfirmDiscard = (e: React.FormEvent, orderId: string) => {
+  const handleConfirmDiscardWithPin = (e: React.FormEvent, orderId: string) => {
     e.preventDefault();
     const res = discardParkedOrder(orderId, managerPin);
     if (!res.success) {
@@ -258,32 +296,36 @@ export const ParkedOrdersDrawer: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex justify-end"
+      data-testid="held-carts-drawer"
+      className="fixed inset-0 z-50 bg-[#09090B]/60 backdrop-blur-[2px] flex justify-end"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="parked-orders-drawer-title"
+      aria-labelledby="held-carts-drawer-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleCloseDrawer();
+      }}
     >
-      <div className="bg-white w-full max-w-md h-full border-l border-[#E2E8F0] shadow-2xl flex flex-col justify-between overflow-hidden animate-in slide-in-from-right duration-200">
+      <div className="bg-[#F7F7F5] dark:bg-[#09090B] w-full max-w-md h-full border-l border-[#E4E4E7] dark:border-[#27272A] shadow-2xl flex flex-col justify-between overflow-hidden">
         {/* Drawer Top Header */}
-        <div className="p-4 bg-[#09090B] text-white border-b border-zinc-800 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-[#2563EB]/20 border border-[#2563EB]/40 text-blue-300 flex items-center justify-center shrink-0">
-              <Clock className="w-5 h-5" />
+        <div className="px-5 py-4 bg-white dark:bg-[#111113] border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#F7F7F5] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-[#09090B] dark:text-[#FAFAFA] flex items-center justify-center shrink-0">
+              <Clock className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2
-                  id="parked-orders-drawer-title"
-                  className="text-sm font-bold text-white truncate"
+                  id="held-carts-drawer-title"
+                  className="text-sm font-bold text-[#09090B] dark:text-[#FAFAFA] truncate"
                 >
-                  Parked Orders Queue
+                  Held Carts
                 </h2>
-                <span className="px-2 py-0.5 rounded bg-[#2563EB] text-white font-mono text-[10px] font-bold shrink-0">
-                  Active Queue ({parkedOrders.length})
+                <span className="font-mono text-xs font-semibold text-[#2563EB] tabular-nums shrink-0">
+                  Active ({parkedOrders.length})
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 truncate">
-                {activeBranch.name} • 1-Click Recall to POS Register
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                {activeBranch?.name} · 1-click recall to register
               </p>
             </div>
           </div>
@@ -291,110 +333,138 @@ export const ParkedOrdersDrawer: React.FC = () => {
           <button
             type="button"
             onClick={handleCloseDrawer}
-            aria-label="Close Parked Orders Drawer"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer shrink-0"
+            aria-label="Close Held Carts Drawer"
+            className="p-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] text-zinc-500 hover:text-[#09090B] dark:hover:text-white cursor-pointer shrink-0 transition"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Queue List Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#F8FAFC]">
+        {/* Held Carts List Body */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {parkedOrders.length === 0 ? (
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-8 text-center space-y-2.5 my-6">
-              <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-                <ShoppingBag className="w-6 h-6" />
+            <div className="bg-white dark:bg-[#111113] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-8 text-center space-y-2.5 my-6">
+              <div className="w-11 h-11 rounded-xl bg-[#F7F7F5] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-zinc-400 flex items-center justify-center mx-auto">
+                <ShoppingBag className="w-5 h-5" />
               </div>
-              <h3 className="text-xs font-bold text-slate-800">No Parked Orders in Queue</h3>
-              <p className="text-[11px] text-slate-500 max-w-xs mx-auto leading-relaxed">
-                When a customer steps away or needs a price check, click{' '}
-                <strong>"Park Order (Hold)"</strong> in the POS cart summary to hold their basket
-                here while serving the next person in line.
+              <h3 className="text-sm font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                No Held Carts
+              </h3>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-xs mx-auto leading-relaxed">
+                When a customer steps away or adds extra items, hold their cart from the register so you can serve the next person in line.
               </p>
             </div>
           ) : (
             parkedOrders.map((order) => {
               const isDiscardingThis = discardingOrderId === order.id;
+              const itemsSubtotal =
+                Number.isFinite(order.subtotal) && order.subtotal > 0
+                  ? order.subtotal
+                  : order.items.reduce(
+                      (sum, item) => sum + item.product.price * item.quantity,
+                      0
+                    );
+              const taxAmount = Number.isFinite(order.vatAmount) ? order.vatAmount : 0;
+              const totalAmount = Number.isFinite(order.totalAmount)
+                ? order.totalAmount
+                : itemsSubtotal + taxAmount;
 
               return (
                 <div
                   key={order.id}
-                  className="bg-white rounded-xl border border-[#E2E8F0] p-4 shadow-2xs space-y-3 hover:border-slate-300 transition"
+                  data-testid={`held-cart-card-${order.id}`}
+                  className="bg-white dark:bg-[#111113] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-4 space-y-3"
                 >
-                  {/* Top Row: Queue Tag & Formatted Total */}
+                  {/* Top Row: HELD CART badge, Label, Relative Timestamp */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2563EB]/10 border border-[#2563EB]/25 text-[#2563EB] text-[10px] font-mono font-bold uppercase">
-                          <Tag className="w-3 h-3 text-[#2563EB]" />
-                          <span>HELD TAB</span>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] text-[10px] font-mono font-bold uppercase tracking-wide">
+                          HELD CART
                         </span>
-                        <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
-                          {order.orderType.replace('_', '-')}
-                        </span>
+                        {isQsrVertical && order.orderType !== 'retail' && (
+                          <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 capitalize">
+                            {order.orderType.replace('_', '-')}
+                          </span>
+                        )}
                       </div>
-                      <h4 className="text-sm font-extrabold text-slate-900 mt-1 break-words">
+                      <h4 className="text-sm font-bold text-[#09090B] dark:text-[#FAFAFA] break-words">
                         {order.queueTag}
                       </h4>
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-slate-400" />
-                          <span>{formatParkedTime(order.parkedAt)}</span>
+                      <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <span className="font-mono tabular-nums">
+                          {formatHeldCartTimestamp(order.parkedAt)}
                         </span>
-                        <span>•</span>
-                        <span className="font-semibold text-slate-700">
+                        <span aria-hidden="true">·</span>
+                        <span>
                           {order.itemCount} {order.itemCount === 1 ? 'item' : 'items'}
                         </span>
                       </div>
                     </div>
-
-                    <div className="text-right shrink-0">
-                      <span className="text-[10px] font-mono uppercase text-slate-400 block">
-                        Total Amount
-                      </span>
-                      <span className="text-base font-black font-mono text-slate-900 tabular-nums">
-                        {formatCurrency(order.totalAmount, activeCurrency)}
-                      </span>
-                    </div>
                   </div>
 
-                  {/* Line Items Preview */}
-                  <div className="p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] space-y-1 text-[11px]">
-                    {order.items.slice(0, 3).map((item, idx) => (
+                  {/* Line Items Preview + Reconciled Subtotal / Tax / Total */}
+                  <div className="pt-2.5 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-1.5 text-xs">
+                    {order.items.slice(0, 4).map((item, idx) => (
                       <div
                         key={`${item.product.id}-${idx}`}
-                        className="flex items-center justify-between gap-2 text-slate-700"
+                        className="flex items-center justify-between gap-2 text-zinc-700 dark:text-zinc-300"
                       >
-                        <span className="truncate font-medium">
-                          {item.quantity}x {item.product.name}
+                        <span className="truncate">
+                          <span className="font-mono text-zinc-500 dark:text-zinc-400">
+                            {item.quantity}x
+                          </span>{' '}
+                          {item.product.name}
                         </span>
-                        <span className="font-mono font-semibold text-slate-900 shrink-0 tabular-nums">
-                          {formatCurrency(item.product.price * item.quantity, activeCurrency)}
+                        <span className="font-mono font-medium text-[#09090B] dark:text-[#FAFAFA] shrink-0 tabular-nums">
+                          {formatMoney(item.product.price * item.quantity, currencyCode)}
                         </span>
                       </div>
                     ))}
-                    {order.items.length > 3 && (
-                      <div className="text-[10px] font-mono text-slate-400 pt-0.5">
-                        + {order.items.length - 3} more SKU(s) in basket...
+                    {order.items.length > 4 && (
+                      <div className="text-[11px] font-mono text-zinc-400">
+                        + {order.items.length - 4} more item(s)
                       </div>
                     )}
                     {order.notes && (
-                      <div className="pt-1 mt-1 border-t border-[#E4E4E7] text-[10px] text-[#2563EB] italic">
-                        Note: "{order.notes}"
+                      <div className="pt-1 text-[11px] text-zinc-500 dark:text-zinc-400 italic">
+                        Note: &ldquo;{order.notes}&rdquo;
                       </div>
                     )}
+
+                    {/* Reconciled Subtotal + Tax + Total Summary */}
+                    <div className="pt-2 mt-2 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-1 text-[11px]">
+                      <div className="flex items-center justify-between text-zinc-500 dark:text-zinc-400">
+                        <span>Subtotal</span>
+                        <span className="font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                          {formatMoney(itemsSubtotal, currencyCode)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-zinc-500 dark:text-zinc-400">
+                        <span>{taxLabel}</span>
+                        <span className="font-mono tabular-nums text-zinc-700 dark:text-zinc-300">
+                          {formatMoney(taxAmount, currencyCode)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between pt-1 text-xs font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                        <span>Total</span>
+                        <span className="font-mono text-sm tabular-nums">
+                          {formatMoney(totalAmount, currencyCode)}
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Manager PIN Confirmation Box (when Discard Order is clicked) */}
-                  {isDiscardingThis ? (
+                  {/* Optional Manager PIN Confirmation Box (ONLY when pinRequiredFor.voidSale is enabled) */}
+                  {isDiscardingThis && requireManagerPinToDiscard ? (
                     <form
-                      onSubmit={(e) => handleConfirmDiscard(e, order.id)}
-                      className="p-3 rounded-lg bg-rose-50 border border-rose-200 space-y-2.5 text-xs"
+                      onSubmit={(e) => handleConfirmDiscardWithPin(e, order.id)}
+                      className="p-3 rounded-xl bg-[#E11D48]/[0.06] border border-[#E11D48]/30 space-y-2.5 text-xs"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-rose-900 flex items-center gap-1.5">
-                          <Lock className="w-3.5 h-3.5 text-rose-600" />
-                          <span>Manager PIN Required to Discard Held Order</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#E11D48] flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>Manager PIN required to discard</span>
                         </span>
                         <button
                           type="button"
@@ -402,14 +472,14 @@ export const ParkedOrdersDrawer: React.FC = () => {
                             setDiscardingOrderId(null);
                             setPinError(null);
                           }}
-                          className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                          className="text-[11px] font-medium text-zinc-500 hover:text-[#09090B] dark:hover:text-white cursor-pointer"
                         >
                           Cancel
                         </button>
                       </div>
 
                       {pinError && (
-                        <div className="text-[11px] font-semibold text-rose-700 flex items-center gap-1">
+                        <div className="text-[11px] font-medium text-[#E11D48] flex items-center gap-1">
                           <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                           <span>{pinError}</span>
                         </div>
@@ -426,41 +496,39 @@ export const ParkedOrdersDrawer: React.FC = () => {
                             setManagerPin(e.target.value);
                             setPinError(null);
                           }}
-                          placeholder="Enter 4-Digit PIN (4829)"
+                          placeholder="4-digit PIN"
                           aria-label="Manager Confirmation PIN"
-                          className="flex-1 px-2.5 py-1.5 rounded border border-rose-300 bg-white font-mono text-xs font-bold text-slate-900 tracking-widest focus:outline-none focus:ring-2 focus:ring-rose-500"
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-[#E11D48]/40 bg-white dark:bg-[#09090B] font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] tracking-widest focus:outline-none focus:ring-2 focus:ring-[#E11D48]/30"
                         />
                         <button
                           type="submit"
-                          className="px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer shrink-0"
+                          className="px-3 py-1.5 rounded-lg bg-[#E11D48] hover:opacity-90 text-white font-semibold text-xs cursor-pointer shrink-0"
                         >
                           Confirm Discard
                         </button>
                       </div>
                     </form>
                   ) : (
-                    /* Action Buttons: Recall Order & Discard Order */
-                    <div className="grid grid-cols-2 gap-2 pt-1">
+                    /* Clean Actions: Prominent Obsidian Recall to Register + Subtle Crimson Outline Discard */
+                    <div className="flex items-center gap-2 pt-1">
                       <button
                         type="button"
+                        data-testid={`recall-held-cart-${order.id}`}
                         onClick={() => recallParkedOrder(order.id)}
-                        className="py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer shadow-2xs"
+                        className="flex-1 py-2 px-3 rounded-xl bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 text-white dark:text-[#09090B] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Recall Order</span>
+                        <span>Recall to Register</span>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => {
-                          setDiscardingOrderId(order.id);
-                          setManagerPin('');
-                          setPinError(null);
-                        }}
-                        className="py-2 px-3 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                        data-testid={`discard-held-cart-${order.id}`}
+                        onClick={() => handleDiscardClick(order.id)}
+                        className="py-2 px-3.5 rounded-xl border border-[#E11D48]/35 bg-transparent hover:bg-[#E11D48]/[0.08] text-[#E11D48] font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>Discard Order</span>
+                        <span>Discard</span>
                       </button>
                     </div>
                   )}
@@ -470,15 +538,15 @@ export const ParkedOrdersDrawer: React.FC = () => {
           )}
         </div>
 
-        {/* Drawer Footer */}
-        <div className="p-3.5 bg-white border-t border-[#E2E8F0] flex items-center justify-between text-[11px] text-slate-500 shrink-0">
-          <span className="font-mono">
-            Queue Synced: <strong>IndexedDB + Local State</strong>
+        {/* Plain-English Drawer Footer */}
+        <div className="px-4 py-3 bg-white dark:bg-[#111113] border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-2 text-xs shrink-0">
+          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            Saved on this device · Ready offline
           </span>
           <button
             type="button"
             onClick={handleCloseDrawer}
-            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] hover:bg-zinc-200/70 dark:hover:bg-zinc-800 text-[#09090B] dark:text-[#FAFAFA] font-semibold text-xs cursor-pointer transition shrink-0"
           >
             Back to Register
           </button>

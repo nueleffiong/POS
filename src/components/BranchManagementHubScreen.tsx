@@ -99,6 +99,9 @@ export const BranchManagementHubScreen: React.FC = () => {
     updateBusinessLocale,
     applyCountryDefaults,
     setBusinessCurrencyOverride,
+    workspaceMode,
+    setBusinessWorkspaceMode,
+    openB2BInvoicesScreen,
   } = usePaySync();
   const {
     uiLanguage,
@@ -359,6 +362,107 @@ export const BranchManagementHubScreen: React.FC = () => {
               <span>{t('workspace.addBranch')}</span>
             </button>
           )}
+        </div>
+
+        {/* 1-Click Workspace Mode Switcher (Retail POS · B2B Invoicing · Full TradeOS) */}
+        <div
+          data-testid="workspace-mode-switcher-card"
+          className="bg-white dark:bg-[#111113] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-4 space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#09090B] dark:text-white">
+                  Workspace Operating Mode
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/25 font-mono text-[10px] font-semibold">
+                  1-Click Switch · Zero Data Loss
+                </span>
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                All customers, products, serial numbers, and books stay shared on the same ledger when you switch modes.
+              </p>
+            </div>
+            {workspaceMode !== 'retail_pos_only' && (
+              <button
+                type="button"
+                data-testid="workspace-mode-open-invoices-btn"
+                onClick={() => openB2BInvoicesScreen({ subTab: 'all_invoices' })}
+                className="px-3 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-zinc-900 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 text-xs font-semibold text-[#09090B] dark:text-zinc-100 transition-colors cursor-pointer self-start sm:self-auto shrink-0"
+              >
+                Open Invoices &amp; Statements ↗
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {(
+              [
+                {
+                  id: 'pos_and_b2b' as const,
+                  title: 'Full TradeOS (POS + B2B Invoices)',
+                  badge: 'Recommended',
+                  description:
+                    'Counter register, inventory, quotes, waybills, invoices & books',
+                },
+                {
+                  id: 'b2b_invoicing_only' as const,
+                  title: 'B2B Invoicing & Trade Only',
+                  badge: null,
+                  description:
+                    'Quotes, milestone invoices, waybills, WHT, statements & bookkeeping — no cash register',
+                },
+                {
+                  id: 'retail_pos_only' as const,
+                  title: 'Counter POS & Retail Only',
+                  badge: null,
+                  description:
+                    'Fast barcode register, shifts, stock & books',
+                },
+              ]
+            ).map((opt) => {
+              const isCurrentMode = workspaceMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`switch-workspace-mode-${opt.id}`}
+                  aria-pressed={isCurrentMode}
+                  onClick={() => {
+                    if (opt.id === 'b2b_invoicing_only') {
+                      setBusinessWorkspaceMode('b2b_invoicing_only');
+                    } else {
+                      setBusinessWorkspaceMode(opt.id);
+                    }
+                  }}
+                  className={`p-3.5 rounded-xl border text-start transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                    isCurrentMode
+                      ? 'border-[#2563EB] bg-[#2563EB]/[0.04] dark:bg-[#2563EB]/10 ring-1 ring-[#2563EB]/25'
+                      : 'border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5]/60 dark:bg-zinc-900/50 hover:border-[#09090B]/35 dark:hover:border-zinc-600'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-xs font-bold text-[#09090B] dark:text-white leading-snug">
+                      {opt.title}
+                    </span>
+                    {isCurrentMode ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2563EB] text-white font-mono text-[10px] font-semibold shrink-0">
+                        <Check className="w-3 h-3" />
+                        Active
+                      </span>
+                    ) : opt.badge ? (
+                      <span className="px-1.5 py-0.5 rounded bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/25 font-mono text-[10px] font-semibold shrink-0">
+                        {opt.badge}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                    {opt.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* 4 Real Working Horizontal Tabs */}
@@ -1496,6 +1600,32 @@ export const BranchManagementHubScreen: React.FC = () => {
 
         {/* TAB 5: BUSINESS RULES & POLICIES */}
         {activeTab === 'rules_policies' && <BusinessRulesPoliciesPanel />}
+
+        {/* Subtle Footer Promo when running in B2B Invoicing & Trade Only mode */}
+        {workspaceMode === 'b2b_invoicing_only' && (
+          <div
+            data-testid="b2b-only-pos-footer-promo"
+            className="mt-4 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+          >
+            <div className="flex items-center gap-2.5 text-xs text-zinc-600 dark:text-zinc-300">
+              <MonitorSmartphone className="w-4 h-4 text-[#2563EB] shrink-0" />
+              <span className="font-medium text-[#09090B] dark:text-white">
+                Need a counter cash register? Switch to Full TradeOS in 1 click
+              </span>
+              <span className="hidden md:inline text-zinc-400">
+                — Your products, customers, and books are already synced.
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="b2b-footer-switch-full-tradeos-btn"
+              onClick={() => setBusinessWorkspaceMode('pos_and_b2b')}
+              className="px-3.5 py-1.5 rounded-lg bg-[#09090B] dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-[#09090B] text-xs font-semibold transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+            >
+              Switch to Full TradeOS
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Slide-Over Modal: Add / Edit Branch */}

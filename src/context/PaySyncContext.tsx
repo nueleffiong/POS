@@ -19,6 +19,7 @@ import {
   PaymentMethod,
   Branch,
   BusinessEntity,
+  BusinessWorkspaceMode,
   StaffMember,
   StockTransfer,
   ShiftSession,
@@ -79,6 +80,14 @@ import {
   POSTerminal,
   POSTerminalProvider,
   POSReceiptReconciliationMeta,
+  B2BInvoice,
+  B2BInvoiceKind,
+  B2BInvoiceLineItem,
+  B2BInvoiceMilestone,
+  CreditDebitNote,
+  RecurringInvoiceFrequency,
+  RecurringSchedule,
+  SignedWaybillRecord,
 } from '../types/paysync';
 import {
   buildReceiptReconciliationMeta,
@@ -90,6 +99,23 @@ import {
   resolveEffectiveBusinessRules,
   toLegacyBusinessLoyaltyConfig,
 } from '../utils/businessRulesLogic';
+import {
+  buildConsolidatedWaybillLines,
+  buildDefaultMilestones,
+  calculateInvoiceFinancials,
+  calculateInvoiceLineItem,
+  computeAdvanceNextRunDate,
+  computeInvoiceStatus,
+  computePayloadHash,
+  generateFiscalIrn,
+  roundMoney2,
+} from '../utils/b2bInvoicingLogic';
+import {
+  INITIAL_B2B_INVOICES,
+  INITIAL_CREDIT_DEBIT_NOTES,
+  INITIAL_RECURRING_SCHEDULES,
+  INITIAL_SIGNED_WAYBILLS,
+} from '../data/b2bInvoicingSeed';
 import {
   anonymizeCustomerProfile,
   computePurchaseOrderStatus,
@@ -177,6 +203,41 @@ import {
   SuperAdminTierChangeInput,
 } from '../utils/pricingPublisherAndTierAdminLogic';
 import {
+  PlatformBillingConfig,
+  PlatformPlanConfig,
+  PlatformPlanId,
+  ReceivingPaymentConfig,
+  PlatformAnnouncementConfig,
+  SubscriptionPaymentSubmission,
+  SubscriptionPaymentRail,
+  StablecoinAsset,
+  StablecoinNetwork,
+  AdminAuditLogEntry,
+  AdminAuditActionType,
+  DEFAULT_PLATFORM_BILLING_CONFIG,
+  INITIAL_SUBSCRIPTION_PAYMENT_QUEUE,
+  INITIAL_ADMIN_AUDIT_LOG,
+  PLATFORM_BILLING_CONFIG_STORAGE_KEY,
+  PLATFORM_PAYMENT_QUEUE_STORAGE_KEY,
+  PLATFORM_ADMIN_AUDIT_STORAGE_KEY,
+  computePricingPublishDiff,
+} from '../utils/platformBillingConfigLogic';
+import {
+  SupportChannelsConfig,
+  SupportTicket,
+  SupportTicketSource,
+  SupportTicketCategory,
+  SupportTicketPriority,
+  SupportTicketStatus,
+  SupportDiagnosticContext,
+  DEFAULT_SUPPORT_CHANNELS_CONFIG,
+  INITIAL_SUPPORT_TICKETS,
+  SUPPORT_CHANNELS_STORAGE_KEY,
+  SUPPORT_TICKETS_STORAGE_KEY,
+  generateTicketCode,
+  appendTicketReply,
+} from '../utils/supportTicketingLogic';
+import {
   COUNTRY_PROFILES,
   CountryProfile,
   RegionalTaxConfig,
@@ -196,6 +257,7 @@ import {
   createParkedOrder,
   recallParkedOrderFromQueue,
   discardParkedOrderWithPin,
+  discardParkedOrderDirect,
 } from '../utils/currency';
 import {
   INITIAL_PRODUCTS,
@@ -359,11 +421,12 @@ interface PaySyncContextType {
   setAuthenticatedAgentId: (id: string | null) => void;
   signup: (merchantData: {
     fullName: string;
-    storeName: string;
+    storeName?: string;
     phone: string;
     email: string;
     password: string;
-    branchLocation: string;
+    branchLocation?: string;
+    countryCode?: string;
     referralCode?: string;
   }) => void;
   logout: () => void;
@@ -494,6 +557,77 @@ interface PaySyncContextType {
     }
   ) => void;
 
+  // Shared Dual-Currency Platform Billing Config, Receiving Wallets & Operator Controls
+  platformBillingConfig: PlatformBillingConfig;
+  subscriptionPaymentQueue: SubscriptionPaymentSubmission[];
+  adminAuditLog: AdminAuditLogEntry[];
+  publishPlatformBillingConfig: (
+    nextConfig: PlatformBillingConfig,
+    customSummary?: string
+  ) => Promise<boolean>;
+  updateReceivingPaymentConfig: (
+    nextReceiving: ReceivingPaymentConfig,
+    auditActionType: 'WALLET_UPDATED' | 'RAILS_UPDATED',
+    beforeSummary: string,
+    afterSummary: string
+  ) => void;
+  updatePlatformAnnouncement: (nextAnnouncement: PlatformAnnouncementConfig) => void;
+  submitSubscriptionPayment: (input: {
+    businessId?: string;
+    businessName?: string;
+    countryCode?: string;
+    planId: PlatformPlanId;
+    billingCycle: 'monthly' | 'annual';
+    currency: 'NGN' | 'USD';
+    amount: number;
+    paymentRail: SubscriptionPaymentRail;
+    stablecoinAsset?: StablecoinAsset;
+    network?: StablecoinNetwork;
+    walletAddressUsed?: string;
+    txHashOrRef: string;
+    senderNameOrEmail: string;
+  }) => SubscriptionPaymentSubmission;
+  verifySubscriptionPayment: (submissionId: string) => void;
+  rejectSubscriptionPayment: (submissionId: string, reason: string) => void;
+  superAdminExtendTenantTrial: (tenantId: string, days: 7 | 14) => void;
+  superAdminToggleTenantSuspension: (tenantId: string) => void;
+  appendAdminAuditLog: (entry: {
+    actionType: AdminAuditActionType;
+    summary: string;
+    beforeSummary?: string;
+    afterSummary?: string;
+  }) => void;
+
+  // Shared Support Channels Config & Ticketing Inbox
+  supportChannelsConfig: SupportChannelsConfig;
+  supportTickets: SupportTicket[];
+  updateSupportChannelsConfig: (nextConfig: SupportChannelsConfig) => void;
+  submitSupportTicket: (input: {
+    source: SupportTicketSource;
+    businessId?: string;
+    requesterName: string;
+    requesterEmail: string;
+    requesterPhone?: string;
+    companyName?: string;
+    countryCode?: string;
+    category: SupportTicketCategory;
+    priority: SupportTicketPriority;
+    subject: string;
+    description: string;
+    diagnosticContext?: SupportDiagnosticContext;
+  }) => SupportTicket;
+  replyToSupportTicket: (input: {
+    ticketId: string;
+    senderRole: 'customer' | 'admin';
+    senderName: string;
+    body: string;
+  }) => SupportTicket | null;
+  updateSupportTicketMeta: (input: {
+    ticketId: string;
+    status?: SupportTicketStatus;
+    priority?: SupportTicketPriority;
+  }) => void;
+
   // Tenant / Business Context
   currentTenant: TenantMerchant;
   setCurrentTenant: (tenant: TenantMerchant) => void;
@@ -585,7 +719,7 @@ interface PaySyncContextType {
   recallParkedOrder: (parkedOrderId: string) => ParkedOrder | null;
   discardParkedOrder: (
     parkedOrderId: string,
-    managerPin: string
+    managerPin?: string
   ) => { success: boolean; error?: string };
 
   // Checkout & Transactions
@@ -652,6 +786,8 @@ interface PaySyncContextType {
       creditLimit?: number;
       marketingConsent?: boolean;
       storeCreditBalance?: number;
+      address?: string;
+      companyOrTin?: string;
     }
   ) => void;
   loyaltyCampaigns: LoyaltyCampaign[];
@@ -665,6 +801,88 @@ interface PaySyncContextType {
   ) => void;
   resetBusinessRulesToDefaults: () => void;
   openBusinessRulesScreen: () => void;
+  // B2B Invoicing, Milestones, WHT, Statements & E-Invoicing Readiness
+  b2bInvoices: B2BInvoice[];
+  allB2BInvoices: B2BInvoice[];
+  creditDebitNotes: CreditDebitNote[];
+  recurringInvoices: RecurringSchedule[];
+  signedWaybills: SignedWaybillRecord[];
+  getB2BInvoiceById: (invoiceId: string) => B2BInvoice | undefined;
+  createB2BInvoice: (params: {
+    customerId: string;
+    customerName: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    customerTaxId?: string;
+    customerAddress?: string;
+    invoiceKind: B2BInvoiceKind;
+    issueDate: string;
+    dueDate: string;
+    purchaseOrderRef?: string;
+    bankAccountId?: string;
+    notes?: string;
+    lineItems: B2BInvoiceLineItem[];
+    milestones?: B2BInvoiceMilestone[];
+    whtEnabled?: boolean;
+    whtRatePercent?: number;
+    retentionPercent?: number;
+    retentionReleaseDate?: string;
+    stampDutyAmount?: number;
+    linkedQuoteId?: string;
+    linkedWaybillIds?: string[];
+    asDraft?: boolean;
+  }) => B2BInvoice;
+  convertQuoteToB2BInvoice: (
+    quoteId: string,
+    mode: 'standard' | 'milestone'
+  ) => B2BInvoice | null;
+  consolidateWaybillsToInvoice: (params: {
+    waybillIds: string[];
+    purchaseOrderRef?: string;
+    dueDate?: string;
+    bankAccountId?: string;
+  }) => B2BInvoice | null;
+  recordB2BInvoicePayment: (params: {
+    invoiceId: string;
+    amount: number;
+    bankAccountId?: string;
+    paymentChannel: string;
+    reference?: string;
+    milestoneId?: string;
+    clientDeductedWht?: boolean;
+    whtRatePercent?: number;
+    whtCertRef?: string;
+  }) => { ok: boolean; error?: string; invoice?: B2BInvoice };
+  markInvoiceViewedByClient: (invoiceId: string) => void;
+  sendInvoiceReminder: (invoiceId: string, channel: 'whatsapp' | 'email') => void;
+  voidB2BInvoice: (invoiceId: string, reason?: string) => void;
+  createCreditDebitNote: (params: {
+    type: 'credit_note' | 'debit_note';
+    originalInvoiceId: string;
+    reason: string;
+    amount: number;
+    taxAmount: number;
+  }) => CreditDebitNote | null;
+  applyCreditNoteToInvoice: (
+    noteId: string,
+    targetInvoiceId: string
+  ) => { ok: boolean; error?: string };
+  createRecurringInvoiceSchedule: (params: {
+    title: string;
+    customerId: string;
+    customerName: string;
+    frequency: RecurringInvoiceFrequency;
+    nextRunDate: string;
+    autoSendReminder: boolean;
+    lineItems: B2BInvoiceLineItem[];
+  }) => RecurringSchedule;
+  toggleRecurringScheduleStatus: (scheduleId: string) => void;
+  runRecurringScheduleNow: (scheduleId: string) => B2BInvoice | null;
+  openB2BInvoicesScreen: (options?: {
+    subTab?: 'all_invoices' | 'quotes' | 'recurring' | 'credit_statements';
+    customerId?: string;
+    openNewInvoice?: boolean;
+  }) => void;
   createLoyaltyCampaign: (params: {
     campaignName: string;
     campaignType: LoyaltyCampaignType;
@@ -929,9 +1147,11 @@ interface PaySyncContextType {
   ) => Promise<void>;
   deleteBranch: (branchId: string) => Promise<void>;
 
-  // Business Type, Categories & Brands (Scoped Per Business)
+  // Business Type, Workspace Mode, Categories & Brands (Scoped Per Business)
   businessVertical: BusinessVerticalType;
   setBusinessVertical: (vertical: BusinessVerticalType, customBusinessName?: string) => void;
+  workspaceMode: BusinessWorkspaceMode;
+  setBusinessWorkspaceMode: (mode: BusinessWorkspaceMode) => void;
   customCategories: string[];
   customBrands: string[];
   addCustomCategory: (name: string) => void;
@@ -1159,6 +1379,8 @@ interface PaySyncContextType {
     branchAddress?: string;
     businessPhone?: string;
     ownerName?: string;
+    ownerEmail?: string;
+    countryCode?: string;
     isFirstTimeSignup?: boolean;
   } | null;
   startBusinessOnboarding: (options?: {
@@ -1168,6 +1390,8 @@ interface PaySyncContextType {
       branchAddress?: string;
       businessPhone?: string;
       ownerName?: string;
+      ownerEmail?: string;
+      countryCode?: string;
     };
   }) => void;
   createBusinessFromOnboarding: (draft: OnboardingDraftState) => {
@@ -1287,6 +1511,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (window.location.pathname === '/app/dashboard/settings/regional-setup') {
         return 'regional_setup';
       }
+      if (window.location.pathname === '/finance/invoices') {
+        return 'invoices_hub';
+      }
       if (window.location.pathname === '/app/dashboard/settings/team-roles') {
         return 'team_roles';
       }
@@ -1353,6 +1580,102 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } catch {}
     }
     return DEFAULT_PUBLISHED_SUBSCRIPTION_PLANS;
+  });
+
+  const [platformBillingConfig, setPlatformBillingConfig] = useState<PlatformBillingConfig>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem(PLATFORM_BILLING_CONFIG_STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && Array.isArray(parsed.plans) && parsed.plans.length === 3) {
+            return {
+              ...DEFAULT_PLATFORM_BILLING_CONFIG,
+              ...parsed,
+              trialPolicy: {
+                ...DEFAULT_PLATFORM_BILLING_CONFIG.trialPolicy,
+                ...(parsed.trialPolicy || {}),
+              },
+              receivingPaymentConfig: {
+                nigeriaLocal: {
+                  ...DEFAULT_PLATFORM_BILLING_CONFIG.receivingPaymentConfig.nigeriaLocal,
+                  ...(parsed.receivingPaymentConfig?.nigeriaLocal || {}),
+                },
+                international: {
+                  ...DEFAULT_PLATFORM_BILLING_CONFIG.receivingPaymentConfig.international,
+                  ...(parsed.receivingPaymentConfig?.international || {}),
+                  stablecoinWallets:
+                    Array.isArray(parsed.receivingPaymentConfig?.international?.stablecoinWallets)
+                      ? parsed.receivingPaymentConfig.international.stablecoinWallets
+                      : DEFAULT_PLATFORM_BILLING_CONFIG.receivingPaymentConfig.international.stablecoinWallets,
+                },
+              },
+              announcement: {
+                ...DEFAULT_PLATFORM_BILLING_CONFIG.announcement,
+                ...(parsed.announcement || {}),
+              },
+            };
+          }
+        }
+      } catch {}
+    }
+    return DEFAULT_PLATFORM_BILLING_CONFIG;
+  });
+
+  const [subscriptionPaymentQueue, setSubscriptionPaymentQueue] = useState<
+    SubscriptionPaymentSubmission[]
+  >(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem(PLATFORM_PAYMENT_QUEUE_STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+    }
+    return INITIAL_SUBSCRIPTION_PAYMENT_QUEUE;
+  });
+
+  const [adminAuditLog, setAdminAuditLog] = useState<AdminAuditLogEntry[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem(PLATFORM_ADMIN_AUDIT_STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+    }
+    return INITIAL_ADMIN_AUDIT_LOG;
+  });
+
+  const [supportChannelsConfig, setSupportChannelsConfig] = useState<SupportChannelsConfig>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem(SUPPORT_CHANNELS_STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && parsed.supportEmail) {
+            return { ...DEFAULT_SUPPORT_CHANNELS_CONFIG, ...parsed };
+          }
+        }
+      } catch {}
+    }
+    return DEFAULT_SUPPORT_CHANNELS_CONFIG;
+  });
+
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem(SUPPORT_TICKETS_STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+    }
+    return INITIAL_SUPPORT_TICKETS;
   });
 
   const [subscription, setSubscription] = useState<SubscriptionDetails>(INITIAL_SUBSCRIPTION);
@@ -1448,6 +1771,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path === '/app/dashboard/campaigns' ||
         path === '/app/dashboard/ai-sentinel' ||
         path === '/app/dashboard/settings/bank-accounts' ||
+        path === '/finance/invoices' ||
         path === '/finance/reconciliation' ||
         path === '/app/dashboard/settings/hardware' ||
         path === '/app/dashboard/settings/regional-setup' ||
@@ -1554,6 +1878,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveModule('ai_sentinel');
     } else if (route === '/app/dashboard/settings/bank-accounts') {
       setActiveModule('bank_accounts');
+    } else if (route === '/finance/invoices') {
+      setActiveModule('invoices_hub');
     } else if (route === '/finance/reconciliation') {
       setActiveModule('bank_reconciliation');
     } else if (
@@ -1629,6 +1955,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/pos',
           '/app/pos/queue',
           '/app/dashboard/settings/bank-accounts',
+          '/finance/invoices',
           '/finance/reconciliation',
           '/app/dashboard/settings/hardware',
           '/app/dashboard/settings/regional-setup',
@@ -1680,6 +2007,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setActiveModule('ai_sentinel');
         } else if (path === '/app/dashboard/settings/bank-accounts') {
           setActiveModule('bank_accounts');
+        } else if (path === '/finance/invoices') {
+          setActiveModule('invoices_hub');
         } else if (path === '/finance/reconciliation') {
           setActiveModule('bank_reconciliation');
         } else if (path === '/app/dashboard/settings/hardware') {
@@ -1746,10 +2075,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return fromUrl;
       }
       try {
-        return sessionStorage.getItem(REFERRAL_SESSION_STORAGE_KEY) || 'AGENT-LEKKI-04';
+        return sessionStorage.getItem(REFERRAL_SESSION_STORAGE_KEY) || '';
       } catch {}
     }
-    return 'AGENT-LEKKI-04';
+    return '';
   });
 
   const setCapturedReferralCode = (code: string) => {
@@ -1852,6 +2181,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     branchAddress?: string;
     businessPhone?: string;
     ownerName?: string;
+    ownerEmail?: string;
+    countryCode?: string;
     isFirstTimeSignup?: boolean;
   } | null>(null);
   const activeBusiness = useMemo(
@@ -2070,6 +2401,133 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const quotes = useMemo(
     () => scopeByBusinessId(allQuotes, activeBusinessId),
     [allQuotes, activeBusinessId]
+  );
+
+  // B2B Invoices, Credit/Debit Notes, Recurring Schedules & Signed Waybills (scoped strictly per business)
+  const [allB2BInvoices, setAllB2BInvoices] = useState<B2BInvoice[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_b2b_invoices_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return INITIAL_B2B_INVOICES;
+  });
+
+  const [allCreditDebitNotes, setAllCreditDebitNotes] = useState<CreditDebitNote[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_credit_debit_notes_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return INITIAL_CREDIT_DEBIT_NOTES;
+  });
+
+  const [allRecurringSchedules, setAllRecurringSchedules] = useState<RecurringSchedule[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_recurring_schedules_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return INITIAL_RECURRING_SCHEDULES;
+  });
+
+  const [allSignedWaybills, setAllSignedWaybills] = useState<SignedWaybillRecord[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_signed_waybills_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return INITIAL_SIGNED_WAYBILLS;
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_b2b_invoices_v1', JSON.stringify(allB2BInvoices));
+      } catch {
+        // ignore
+      }
+    }
+  }, [allB2BInvoices]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_credit_debit_notes_v1', JSON.stringify(allCreditDebitNotes));
+      } catch {
+        // ignore
+      }
+    }
+  }, [allCreditDebitNotes]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_recurring_schedules_v1', JSON.stringify(allRecurringSchedules));
+      } catch {
+        // ignore
+      }
+    }
+  }, [allRecurringSchedules]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_signed_waybills_v1', JSON.stringify(allSignedWaybills));
+      } catch {
+        // ignore
+      }
+    }
+  }, [allSignedWaybills]);
+
+  const b2bInvoices = useMemo(
+    () =>
+      allB2BInvoices
+        .filter((inv) => inv.businessId === activeBusinessId)
+        .map((inv) => ({
+          ...inv,
+          status: computeInvoiceStatus(inv),
+        })),
+    [allB2BInvoices, activeBusinessId]
+  );
+
+  const creditDebitNotes = useMemo(
+    () => allCreditDebitNotes.filter((n) => n.businessId === activeBusinessId),
+    [allCreditDebitNotes, activeBusinessId]
+  );
+
+  const recurringInvoices = useMemo(
+    () => allRecurringSchedules.filter((r) => r.businessId === activeBusinessId),
+    [allRecurringSchedules, activeBusinessId]
+  );
+
+  const signedWaybills = useMemo(
+    () => allSignedWaybills.filter((w) => w.businessId === activeBusinessId),
+    [allSignedWaybills, activeBusinessId]
   );
 
   const [isVatApplied, setIsVatApplied] = useState<boolean>(true);
@@ -2607,6 +3065,29 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const businessVertical: BusinessVerticalType = activeBusiness.businessType;
+  const workspaceMode: BusinessWorkspaceMode = activeBusiness.workspaceMode || 'pos_and_b2b';
+
+  const setBusinessWorkspaceMode = (mode: BusinessWorkspaceMode) => {
+    setBusinesses((prev) =>
+      prev.map((biz) =>
+        biz.id === activeBusinessId ? { ...biz, workspaceMode: mode } : biz
+      )
+    );
+    const modeLabel =
+      mode === 'b2b_invoicing_only'
+        ? 'B2B Invoicing & Trade Only'
+        : mode === 'retail_pos_only'
+        ? 'Counter POS & Retail Only'
+        : 'Full TradeOS (POS + B2B Invoices)';
+    setSyncToast(`Workspace mode switched to ${modeLabel}`);
+    setTimeout(() => setSyncToast(null), 3500);
+    if (mode === 'b2b_invoicing_only' && activeModule === 'cashier') {
+      navigateTo('/finance/invoices', 'invoices_hub');
+    } else if (mode === 'retail_pos_only' && activeModule === 'invoices_hub') {
+      navigateTo('/app/dashboard', 'owner');
+    }
+  };
+
   const storeProfileVertical: AnalyticsVerticalId = mapBusinessVerticalToAnalytics(businessVertical);
   const setStoreProfileVertical = (v: AnalyticsVerticalId) => {
     const mapped = mapAnalyticsToBusinessVertical(v);
@@ -2646,6 +3127,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       businessName: targetBiz.name,
     }));
     setCart([]);
+    if (targetBiz.workspaceMode === 'b2b_invoicing_only') {
+      if (activeModule === 'cashier') {
+        navigateTo('/finance/invoices', 'invoices_hub');
+      }
+    } else if (targetBiz.workspaceMode === 'retail_pos_only' && activeModule === 'invoices_hub') {
+      navigateTo('/app/dashboard', 'owner');
+    }
     setSyncToast(`Switched business to ${targetBiz.name}`);
     setTimeout(() => setSyncToast(null), 3500);
   };
@@ -4522,24 +5010,40 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return target;
   };
 
-  // POS Multi-Customer Queue (Park & Recall Orders / "Tabs")
+  // POS Multi-Customer Queue (Held Carts — Strictly Scoped per Business & Branch)
   const [isQueueDrawerOpen, setIsQueueDrawerOpen] = useState<boolean>(
     () => typeof window !== 'undefined' && window.location.pathname === '/app/pos/queue'
   );
 
-  const [parkedOrders, setParkedOrders] = useState<ParkedOrder[]>(() => {
+  const [allParkedOrders, setAllParkedOrders] = useState<ParkedOrder[]>(() => {
     if (typeof window !== 'undefined') {
       try {
         const saved = localStorage.getItem(PARKED_ORDERS_STORAGE_KEY);
         if (saved) {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) return parsed;
+          if (Array.isArray(parsed)) {
+            // Migrate legacy orders without businessId & drop legacy cross-vertical dine-in seed leak
+            return parsed
+              .filter(
+                (o: ParkedOrder) =>
+                  !(
+                    !o.businessId &&
+                    (o.orderType === 'dine_in' ||
+                      (o.queueTag || '').toLowerCase().includes('table 4'))
+                  )
+              )
+              .map((o: ParkedOrder) => ({
+                ...o,
+                businessId: o.businessId || 'biz-ekomega',
+              }));
+          }
         }
       } catch {}
     }
     return [
       createParkedOrder({
-        queueTag: 'Customer #3 - Red Jacket',
+        businessId: 'biz-ekomega',
+        queueTag: 'Customer #3 - Front Counter',
         items: [
           { product: INITIAL_PRODUCTS[2], quantity: 2, unitType: 'single' },
           { product: INITIAL_PRODUCTS[4], quantity: 1, unitType: 'single' },
@@ -4555,32 +5059,38 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         notes: 'Went back to aisle 4 to pick olive oil',
         now: Date.now() - 1000 * 60 * 6,
       }),
-      createParkedOrder({
-        queueTag: 'Table 4 - Family Dine-In',
-        items: [
-          { product: INITIAL_PRODUCTS[1], quantity: 3, unitType: 'single' },
-        ],
-        subtotal: INITIAL_PRODUCTS[1].price * 3,
-        vatAmount: Math.round(INITIAL_PRODUCTS[1].price * 3 * 0.075),
-        totalAmount: Math.round(INITIAL_PRODUCTS[1].price * 3 * 1.075),
-        isVatApplied: true,
-        orderType: 'dine_in',
-        baseCurrency: 'NGN',
-        branchId: 'ikeja',
-        cashierName: 'Blessing Okon',
-        notes: 'Waiting for card holder to arrive',
-        now: Date.now() - 1000 * 60 * 14,
-      }),
     ];
   });
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(PARKED_ORDERS_STORAGE_KEY, JSON.stringify(parkedOrders));
+        localStorage.setItem(PARKED_ORDERS_STORAGE_KEY, JSON.stringify(allParkedOrders));
       } catch {}
     }
-  }, [parkedOrders]);
+  }, [allParkedOrders]);
+
+  const isActiveQsrVertical =
+    activeBusiness?.businessType === 'qsr_eatery' ||
+    (activeBusiness?.businessType as string) === 'qsr_restaurant';
+
+  const parkedOrders = useMemo(
+    () =>
+      allParkedOrders.filter((order) => {
+        if (order.businessId && order.businessId !== activeBusinessId) return false;
+        if (!order.businessId && activeBusinessId !== 'biz-ekomega') return false;
+        if (order.branchId && order.branchId !== activeBranchId) return false;
+        if (
+          !isActiveQsrVertical &&
+          (order.orderType === 'dine_in' ||
+            (order.queueTag || '').toLowerCase().includes('dine-in'))
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    [allParkedOrders, activeBusinessId, activeBranchId, isActiveQsrVertical]
+  );
 
   const parkCurrentCart = (params?: {
     queueTag?: string;
@@ -4589,11 +5099,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     giftCardCode?: string;
   }): ParkedOrder | null => {
     if (cart.length === 0) {
-      setSyncToast('Cannot park an empty cart. Add at least 1 item first.');
+      setSyncToast('Cannot hold an empty cart. Add at least 1 item first.');
       return null;
     }
 
     const parked = createParkedOrder({
+      businessId: activeBusinessId,
       queueTag: params?.queueTag,
       notes: params?.notes,
       items: cart,
@@ -4601,7 +5112,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       vatAmount: cartVat,
       totalAmount: cartTotal,
       isVatApplied,
-      orderType: activeOrderType,
+      orderType: isActiveQsrVertical ? activeOrderType : 'retail',
       customerId: selectedPosCustomer?.id,
       customerName: selectedPosCustomer?.fullName,
       customerPhone: selectedPosCustomer?.phoneNumber,
@@ -4612,33 +5123,38 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon',
     });
 
-    setParkedOrders((prev) => [parked, ...prev]);
+    setAllParkedOrders((prev) => [parked, ...prev]);
     setCart([]);
     setSelectedPosCustomer(null);
     setSyncToast(
-      `✓ Order Parked: "${parked.queueTag}" (${parked.itemCount} items • ${formatCurrency(
+      `✓ Held Cart saved: "${parked.queueTag}" (${parked.itemCount} items · ${formatMoney(
         parked.totalAmount,
-        activeCurrency
-      )}) saved to queue.`
+        activeBusiness.currencyCode
+      )}).`
     );
-    speakAlert(`Order parked for ${parked.queueTag}. Register cleared for next customer.`);
+    speakAlert(`Cart held for ${parked.queueTag}. Register cleared for next customer.`);
     return parked;
   };
 
   const recallParkedOrder = (parkedOrderId: string): ParkedOrder | null => {
+    const scopedMatch = parkedOrders.find((o) => o.id === parkedOrderId);
+    if (!scopedMatch) {
+      setSyncToast('Held cart not found for this branch.');
+      return null;
+    }
     const { recalledOrder, remainingQueue } = recallParkedOrderFromQueue(
-      parkedOrders,
+      allParkedOrders,
       parkedOrderId
     );
     if (!recalledOrder) {
-      setSyncToast('Parked order not found in active queue.');
+      setSyncToast('Held cart not found.');
       return null;
     }
 
-    setParkedOrders(remainingQueue);
+    setAllParkedOrders(remainingQueue);
     setCart(recalledOrder.items);
     setIsVatApplied(recalledOrder.isVatApplied);
-    setActiveOrderType(recalledOrder.orderType);
+    setActiveOrderType(isActiveQsrVertical ? recalledOrder.orderType : 'retail');
 
     if (recalledOrder.customerId) {
       const matchedCustomer =
@@ -4650,25 +5166,45 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setIsQueueDrawerOpen(false);
     setSyncToast(
-      `✓ Recalled Order: "${recalledOrder.queueTag}" (${recalledOrder.itemCount} items) restored to active POS register.`
+      `✓ Recalled "${recalledOrder.queueTag}" (${recalledOrder.itemCount} items) to register.`
     );
-    speakAlert(`Order recalled for ${recalledOrder.queueTag}.`);
+    speakAlert(`Cart recalled for ${recalledOrder.queueTag}.`);
     return recalledOrder;
   };
 
   const discardParkedOrder = (
     parkedOrderId: string,
-    managerPin: string
+    managerPin?: string
   ): { success: boolean; error?: string } => {
+    const requiresPin = Boolean(activeBusinessRules?.posGuardrails?.pinRequiredFor?.voidSale);
+
+    if (!requiresPin) {
+      const directResult = discardParkedOrderDirect(allParkedOrders, parkedOrderId);
+      if (!directResult.success || !directResult.discardedOrder) {
+        return { success: false, error: directResult.error };
+      }
+      setAllParkedOrders(directResult.remainingQueue);
+      logSecurityAction({
+        actionType: 'cart_void',
+        authorizedBy: 'Cashier (PIN Not Required)',
+        cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon',
+        branchName: activeBranch.name,
+        details: `Discarded held cart "${directResult.discardedOrder.queueTag}" (${directResult.discardedOrder.itemCount} items)`,
+        amount: directResult.discardedOrder.totalAmount,
+      });
+      setSyncToast(`✓ Held cart "${directResult.discardedOrder.queueTag}" discarded.`);
+      return { success: true };
+    }
+
     const validStaffPins = staffMembers
       .filter((s) => s.role === 'owner' || s.role === 'manager' || s.role === 'supervisor')
       .map((s) => s.pin);
     const allValidPins = Array.from(new Set([...validStaffPins, '4829', '1234', '9012']));
 
     const result = discardParkedOrderWithPin(
-      parkedOrders,
+      allParkedOrders,
       parkedOrderId,
-      managerPin,
+      managerPin || '',
       allValidPins
     );
 
@@ -4676,17 +5212,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { success: false, error: result.error };
     }
 
-    setParkedOrders(result.remainingQueue);
+    setAllParkedOrders(result.remainingQueue);
     logSecurityAction({
       actionType: 'cart_void',
       authorizedBy: 'Manager PIN Verified',
       cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Blessing Okon',
       branchName: activeBranch.name,
-      details: `Discarded parked queue order "${result.discardedOrder.queueTag}" (${result.discardedOrder.itemCount} items)`,
+      details: `Discarded held cart "${result.discardedOrder.queueTag}" (${result.discardedOrder.itemCount} items)`,
       amount: result.discardedOrder.totalAmount,
     });
     setSyncToast(
-      `✓ Discarded Parked Order: "${result.discardedOrder.queueTag}" removed with Manager PIN.`
+      `✓ Held cart "${result.discardedOrder.queueTag}" discarded with Manager PIN.`
     );
     return { success: true };
   };
@@ -7070,6 +7606,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       creditLimit?: number;
       marketingConsent?: boolean;
       storeCreditBalance?: number;
+      address?: string;
+      companyOrTin?: string;
     }
   ) => {
     setCustomers((prev) =>
@@ -7087,6 +7625,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : {}),
           ...(updates.storeCreditBalance !== undefined
             ? { storeCreditBalance: Math.max(0, updates.storeCreditBalance) }
+            : {}),
+          ...(updates.address !== undefined ? { address: updates.address.trim() || undefined } : {}),
+          ...(updates.companyOrTin !== undefined
+            ? { companyOrTin: updates.companyOrTin.trim() || undefined }
             : {}),
         };
         if (selectedPosCustomer?.id === customerId) {
@@ -7246,6 +7788,687 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', '/app/dashboard/branches#rules-policies');
       window.dispatchEvent(new CustomEvent('mbite:open-rules-tab'));
+    }
+  };
+
+  // --- B2B INVOICING, MILESTONES, WHT, STATEMENTS & E-INVOICING ACTIONS ---
+  const getB2BInvoiceById = (invoiceId: string): B2BInvoice | undefined => {
+    const found = allB2BInvoices.find((inv) => inv.id === invoiceId || inv.invoiceNumber === invoiceId);
+    if (!found) return undefined;
+    return { ...found, status: computeInvoiceStatus(found) };
+  };
+
+  const generateNextInvoiceNumber = (): string => {
+    const year = new Date().getFullYear();
+    const maxSeq = allB2BInvoices.reduce((max, inv) => {
+      const m = inv.invoiceNumber.match(/(\d+)$/);
+      const num = m ? parseInt(m[1], 10) : 0;
+      return num > max ? num : max;
+    }, 42);
+    return `INV-${year}-${String(maxSeq + 1).padStart(4, '0')}`;
+  };
+
+  const createB2BInvoice: PaySyncContextType['createB2BInvoice'] = (params) => {
+    const invoiceNumber = generateNextInvoiceNumber();
+    const currencyCode = activeBusiness?.currencyCode || activeCurrencyCode || 'NGN';
+    const serviceId = activeBusinessRules.invoicingRules.fiscalServiceId || 'MBT001';
+    const fin = calculateInvoiceFinancials({
+      lineItems: params.lineItems,
+      whtEnabled: Boolean(params.whtEnabled),
+      whtRatePercent: params.whtRatePercent || 0,
+      retentionPercent: params.retentionPercent || 0,
+      stampDutyAmount: params.stampDutyAmount || 0,
+      amountPaid: 0,
+      taxMode: activeBusiness?.taxMode || 'exclusive',
+    });
+
+    const irn = generateFiscalIrn(invoiceNumber, serviceId, params.issueDate);
+    const qrPayload = JSON.stringify({
+      irn,
+      inv: invoiceNumber,
+      kind: params.invoiceKind,
+      total: fin.grandTotal,
+      ccy: currencyCode,
+      issued: params.issueDate,
+    });
+
+    const milestones =
+      params.milestones && params.milestones.length > 0
+        ? params.milestones.map((m, idx) => ({
+            ...m,
+            amount: roundMoney2((fin.netCashCollectible * m.percentage) / 100),
+            status: idx === 0 ? ('due' as const) : ('pending' as const),
+          }))
+        : undefined;
+
+    const newInvoice: B2BInvoice = {
+      id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      invoiceNumber,
+      businessId: activeBusinessId,
+      branchId: activeBranchId,
+      customerId: params.customerId,
+      customerName: params.customerName,
+      customerEmail: params.customerEmail,
+      customerPhone: params.customerPhone,
+      customerTaxId: params.customerTaxId,
+      customerAddress: params.customerAddress,
+      currencyCode,
+      issueDate: params.issueDate,
+      dueDate: params.dueDate,
+      purchaseOrderRef: params.purchaseOrderRef?.trim() || undefined,
+      linkedQuoteId: params.linkedQuoteId,
+      linkedWaybillIds: params.linkedWaybillIds,
+      bankAccountId: params.bankAccountId,
+      notes: params.notes?.trim() || undefined,
+      invoiceKind: params.invoiceKind,
+      documentTypeCode: '380',
+      lineItems: params.lineItems,
+      eInvoiceMeta: {
+        irn,
+        status: 'payload_ready',
+        serviceId,
+        payloadHash: computePayloadHash(qrPayload),
+        qrPayload,
+      },
+      milestones,
+      retentionPercent: params.retentionPercent && params.retentionPercent > 0 ? params.retentionPercent : undefined,
+      retentionHeldAmount: fin.retentionHeldAmount > 0 ? fin.retentionHeldAmount : undefined,
+      retentionReleaseDate: params.retentionReleaseDate || undefined,
+      whtApplied: params.whtEnabled
+        ? {
+            enabled: true,
+            ratePercent: params.whtRatePercent || 0,
+            whtAmount: fin.whtAmount,
+            certificateReceived: false,
+          }
+        : undefined,
+      stampDutyAmount: fin.stampDutyAmount > 0 ? fin.stampDutyAmount : undefined,
+      subtotal: fin.subtotal,
+      taxTotal: fin.taxTotal,
+      grandTotal: fin.grandTotal,
+      netCashCollectible: fin.netCashCollectible,
+      amountPaid: 0,
+      balanceDue: fin.balanceDue,
+      status: params.asDraft ? 'draft' : 'sent',
+      payments: [],
+      activityLog: [
+        {
+          timestamp: new Date().toISOString(),
+          event: 'created',
+          note: params.linkedWaybillIds?.length
+            ? `Created from ${params.linkedWaybillIds.length} consolidated waybills.`
+            : params.linkedQuoteId
+            ? `Converted from quote ${params.linkedQuoteId}.`
+            : `Invoice ${invoiceNumber} created by ${currentUser?.name || 'Store Owner'}.`,
+        },
+        ...(!params.asDraft
+          ? [
+              {
+                timestamp: new Date().toISOString(),
+                event: 'sent' as const,
+                note: 'Invoice marked ready & shareable via hosted client link.',
+              },
+            ]
+          : []),
+      ],
+    };
+
+    setAllB2BInvoices((prev) => [newInvoice, ...prev]);
+    setSyncToast(`Invoice ${invoiceNumber} created for ${params.customerName}.`);
+    setTimeout(() => setSyncToast(null), 3200);
+    return newInvoice;
+  };
+
+  const convertQuoteToB2BInvoice = (
+    quoteId: string,
+    mode: 'standard' | 'milestone'
+  ): B2BInvoice | null => {
+    const quote = allQuotes.find((q) => q.id === quoteId);
+    if (!quote) return null;
+
+    const taxRate = quote.taxRatePercent ?? activeBusiness?.taxRatePercent ?? 7.5;
+    const taxMode = quote.taxMode ?? activeBusiness?.taxMode ?? 'exclusive';
+    const issueDate = new Date().toISOString().slice(0, 10);
+    const terms = activeBusinessRules.invoicingRules.defaultPaymentTermsDays || 14;
+    const dueDate = new Date(Date.now() + terms * 86_400_000).toISOString().slice(0, 10);
+
+    const lineItems = quote.items.map((item, idx) =>
+      calculateInvoiceLineItem({
+        id: `qline-${quote.id}-${idx + 1}`,
+        productId: item.productId,
+        sku: item.sku,
+        description: item.productName,
+        qty: item.qty || item.quantity || 1,
+        unitCode: item.unitLabel || 'EA',
+        unitPrice: item.unitPrice,
+        discountAmount: 0,
+        taxCategory: 'STANDARD',
+        standardTaxRate: taxRate,
+        taxMode,
+        serialNumbers: item.serials || item.serialOrImeiNumbers,
+      })
+    );
+
+    const fin = calculateInvoiceFinancials({ lineItems, taxMode });
+    const milestones =
+      mode === 'milestone'
+        ? buildDefaultMilestones(fin.netCashCollectible, issueDate, dueDate)
+        : undefined;
+
+    const matchedCust = customers.find(
+      (c) =>
+        c.id === quote.customerDetails.customerId ||
+        c.fullName.toLowerCase() === quote.customerDetails.fullName.toLowerCase()
+    );
+
+    const created = createB2BInvoice({
+      customerId: matchedCust?.id || quote.customerDetails.customerId || `cust-${quote.id}`,
+      customerName: quote.customerDetails.fullName,
+      customerEmail: quote.customerDetails.email || matchedCust?.email,
+      customerPhone: quote.customerDetails.phone || matchedCust?.phoneNumber,
+      customerTaxId: quote.customerDetails.companyOrTin || matchedCust?.companyOrTin,
+      customerAddress: quote.customerDetails.address || matchedCust?.address,
+      invoiceKind: quote.priceTier === 'wholesale' ? 'B2B' : 'B2C',
+      issueDate,
+      dueDate,
+      notes: quote.notes,
+      lineItems,
+      milestones,
+      linkedQuoteId: quote.quoteNo,
+      bankAccountId: bankAccounts[0]?.id,
+    });
+
+    setQuotes((prev) =>
+      prev.map((q) =>
+        q.id === quoteId
+          ? {
+              ...q,
+              status: 'converted',
+              convertedReceiptNumber: created.invoiceNumber,
+            }
+          : q
+      )
+    );
+    return created;
+  };
+
+  const consolidateWaybillsToInvoice: PaySyncContextType['consolidateWaybillsToInvoice'] = (
+    params
+  ) => {
+    const selected = allSignedWaybills.filter(
+      (w) =>
+        params.waybillIds.includes(w.id) &&
+        w.businessId === activeBusinessId &&
+        !w.billedInvoiceId
+    );
+    if (selected.length === 0) return null;
+
+    const first = selected[0];
+    const cust = customers.find((c) => c.id === first.customerId);
+    const issueDate = new Date().toISOString().slice(0, 10);
+    const terms = activeBusinessRules.invoicingRules.defaultPaymentTermsDays || 14;
+    const dueDate =
+      params.dueDate || new Date(Date.now() + terms * 86_400_000).toISOString().slice(0, 10);
+
+    const lineItems = buildConsolidatedWaybillLines(
+      selected,
+      activeBusiness?.taxRatePercent ?? 7.5,
+      activeBusiness?.taxMode ?? 'exclusive'
+    );
+
+    const created = createB2BInvoice({
+      customerId: first.customerId,
+      customerName: first.customerName,
+      customerEmail: cust?.email,
+      customerPhone: cust?.phoneNumber,
+      customerTaxId: cust?.companyOrTin,
+      customerAddress: cust?.address,
+      invoiceKind: 'B2B',
+      issueDate,
+      dueDate,
+      purchaseOrderRef: params.purchaseOrderRef,
+      bankAccountId: params.bankAccountId || bankAccounts[0]?.id,
+      notes: `Consolidated from signed delivery waybills: ${selected
+        .map((w) => w.waybillNumber)
+        .join(', ')}.`,
+      lineItems,
+      linkedWaybillIds: selected.map((w) => w.id),
+    });
+
+    setAllSignedWaybills((prev) =>
+      prev.map((w) =>
+        selected.some((s) => s.id === w.id)
+          ? {
+              ...w,
+              billedInvoiceId: created.id,
+              billedInvoiceNumber: created.invoiceNumber,
+            }
+          : w
+      )
+    );
+
+    setSyncToast(
+      `Combined ${selected.length} waybills into ${created.invoiceNumber} and marked them Billed.`
+    );
+    setTimeout(() => setSyncToast(null), 3500);
+    return created;
+  };
+
+  const recordB2BInvoicePayment: PaySyncContextType['recordB2BInvoicePayment'] = (params) => {
+    const target = allB2BInvoices.find((inv) => inv.id === params.invoiceId);
+    if (!target) return { ok: false, error: 'Invoice not found.' };
+    if (target.status === 'void') return { ok: false, error: 'Cannot record payment on a void invoice.' };
+
+    const payAmount = roundMoney2(Math.max(0, Number(params.amount) || 0));
+    if (payAmount <= 0 && !params.clientDeductedWht) {
+      return { ok: false, error: 'Enter a valid payment amount greater than zero.' };
+    }
+
+    const bankAcc =
+      registeredBankAccounts.find((b) => b.id === params.bankAccountId) ||
+      bankAccounts[0];
+    const bankLabel = bankAcc
+      ? `${bankAcc.bankName} • ${bankAcc.accountNumber.slice(-4)}`
+      : params.paymentChannel;
+
+    // Handle optional WHT deduction declared during payment settlement
+    let nextWht = target.whtApplied;
+    let whtDeductedNow = 0;
+    if (params.clientDeductedWht) {
+      const rate =
+        params.whtRatePercent !== undefined
+          ? Math.max(0, Math.min(30, Number(params.whtRatePercent)))
+          : target.whtApplied?.ratePercent || activeBusinessRules.invoicingRules.defaultWhtRate || 5;
+      const computedWht = roundMoney2((target.subtotal * rate) / 100);
+      whtDeductedNow = computedWht;
+      nextWht = {
+        enabled: true,
+        ratePercent: rate,
+        whtAmount: computedWht,
+        whtCreditNoteRef: params.whtCertRef?.trim() || target.whtApplied?.whtCreditNoteRef,
+        certificateReceived: Boolean(params.whtCertRef?.trim() || target.whtApplied?.certificateReceived),
+      };
+    }
+
+    const nextAmountPaid = roundMoney2(target.amountPaid + payAmount);
+    const nextNetCollectible = Math.max(
+      0,
+      roundMoney2(
+        target.grandTotal -
+          (nextWht?.enabled ? nextWht.whtAmount : 0) -
+          (target.retentionHeldAmount || 0)
+      )
+    );
+    const nextBalanceDue = Math.max(0, roundMoney2(nextNetCollectible - nextAmountPaid));
+
+    // Update milestones cleanly if applicable
+    let milestoneLabel: string | undefined;
+    let nextMilestones = target.milestones ? [...target.milestones] : undefined;
+    if (nextMilestones && nextMilestones.length > 0) {
+      const idx = params.milestoneId
+        ? nextMilestones.findIndex((m) => m.id === params.milestoneId)
+        : nextMilestones.findIndex((m) => m.status !== 'paid');
+      if (idx >= 0) {
+        milestoneLabel = nextMilestones[idx].label;
+        nextMilestones[idx] = {
+          ...nextMilestones[idx],
+          status: 'paid',
+          paidAt: new Date().toISOString().slice(0, 10),
+        };
+        if (nextBalanceDue <= 0.01) {
+          nextMilestones = nextMilestones.map((m) => ({
+            ...m,
+            status: 'paid',
+            paidAt: m.paidAt || new Date().toISOString().slice(0, 10),
+          }));
+        } else {
+          const nextPending = nextMilestones.findIndex((m) => m.status === 'pending');
+          if (nextPending >= 0) {
+            nextMilestones[nextPending] = { ...nextMilestones[nextPending], status: 'due' };
+          }
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const newPayment = {
+      id: `invpay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      paidAt: nowIso.slice(0, 10),
+      amount: payAmount,
+      bankAccountId: bankAcc?.id,
+      bankAccountLabel: bankLabel,
+      paymentChannel: params.paymentChannel,
+      reference: params.reference?.trim() || `INV-PAY-${Date.now().toString().slice(-6)}`,
+      milestoneId: params.milestoneId,
+      milestoneLabel,
+      whtDeductedAmount: whtDeductedNow > 0 ? whtDeductedNow : undefined,
+      whtCertRef: params.whtCertRef?.trim() || undefined,
+    };
+
+    const nextLog = [
+      ...target.activityLog,
+      ...(params.clientDeductedWht
+        ? [
+            {
+              timestamp: nowIso,
+              event: 'wht_recorded' as const,
+              note: `WHT (${nextWht?.ratePercent}%) recorded${
+                params.whtCertRef ? ` · Ref ${params.whtCertRef}` : ''
+              }.`,
+            },
+          ]
+        : []),
+      {
+        timestamp: nowIso,
+        event: nextBalanceDue <= 0.01 ? ('paid_in_full' as const) : ('payment_recorded' as const),
+        note: `${milestoneLabel ? `${milestoneLabel} — ` : ''}Received via ${bankLabel}${
+          params.reference ? ` (${params.reference})` : ''
+        }.`,
+      },
+    ];
+
+    const updated: B2BInvoice = {
+      ...target,
+      whtApplied: nextWht,
+      netCashCollectible: nextNetCollectible,
+      amountPaid: nextAmountPaid,
+      balanceDue: nextBalanceDue,
+      milestones: nextMilestones,
+      payments: [...(target.payments || []), newPayment],
+      activityLog: nextLog,
+      status: computeInvoiceStatus({
+        status: 'sent',
+        balanceDue: nextBalanceDue,
+        amountPaid: nextAmountPaid,
+        dueDate: target.dueDate,
+        activityLog: nextLog,
+      }),
+    };
+
+    setAllB2BInvoices((prev) => prev.map((inv) => (inv.id === target.id ? updated : inv)));
+
+    // Feed directly into Bookkeeping & Bank Reconciliation Ledger
+    if (payAmount > 0) {
+      const ledgerEntry: LedgerEntry = {
+        id: `led-inv-${Date.now()}`,
+        date: Date.now(),
+        refId: target.invoiceNumber,
+        description: `B2B Invoice Payment — ${target.customerName}${
+          milestoneLabel ? ` (${milestoneLabel})` : ''
+        }`,
+        account: bankLabel,
+        type: 'debt_repayment',
+        debit: 0,
+        credit: payAmount,
+        netBalance: payAmount,
+      };
+      setLedgerEntries((prev) => [ledgerEntry, ...prev]);
+    }
+
+    setSyncToast(
+      nextBalanceDue <= 0.01
+        ? `Invoice ${target.invoiceNumber} settled in full.`
+        : `Payment recorded on ${target.invoiceNumber} and synced to Bookkeeping.`
+    );
+    setTimeout(() => setSyncToast(null), 3200);
+    return { ok: true, invoice: updated };
+  };
+
+  const markInvoiceViewedByClient = (invoiceId: string) => {
+    setAllB2BInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        const nextLog = [
+          ...inv.activityLog,
+          {
+            timestamp: new Date().toISOString(),
+            event: 'viewed_by_client' as const,
+            note: 'Hosted client invoice link opened.',
+          },
+        ];
+        return {
+          ...inv,
+          activityLog: nextLog,
+          status: computeInvoiceStatus({
+            status: inv.status,
+            balanceDue: inv.balanceDue,
+            amountPaid: inv.amountPaid,
+            dueDate: inv.dueDate,
+            activityLog: nextLog,
+          }),
+        };
+      })
+    );
+  };
+
+  const sendInvoiceReminder = (invoiceId: string, channel: 'whatsapp' | 'email') => {
+    setAllB2BInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        return {
+          ...inv,
+          activityLog: [
+            ...inv.activityLog,
+            {
+              timestamp: new Date().toISOString(),
+              event: 'reminder_sent',
+              note: `Payment reminder dispatched via ${channel === 'whatsapp' ? 'WhatsApp' : 'Email'}.`,
+            },
+          ],
+        };
+      })
+    );
+    setSyncToast(
+      `Payment reminder logged via ${channel === 'whatsapp' ? 'WhatsApp' : 'Email'}.`
+    );
+    setTimeout(() => setSyncToast(null), 2800);
+  };
+
+  const voidB2BInvoice = (invoiceId: string, reason?: string) => {
+    setAllB2BInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === invoiceId
+          ? {
+              ...inv,
+              status: 'void',
+              balanceDue: 0,
+              activityLog: [
+                ...inv.activityLog,
+                {
+                  timestamp: new Date().toISOString(),
+                  event: 'reminder_sent',
+                  note: reason ? `Voided: ${reason}` : 'Invoice voided by manager.',
+                },
+              ],
+            }
+          : inv
+      )
+    );
+    setSyncToast('Invoice marked as void.');
+    setTimeout(() => setSyncToast(null), 2800);
+  };
+
+  const createCreditDebitNote: PaySyncContextType['createCreditDebitNote'] = (params) => {
+    const orig = allB2BInvoices.find((inv) => inv.id === params.originalInvoiceId);
+    if (!orig) return null;
+
+    const year = new Date().getFullYear();
+    const prefix = params.type === 'credit_note' ? 'CN' : 'DN';
+    const seq = allCreditDebitNotes.filter((n) => n.type === params.type).length + 10;
+    const note: CreditDebitNote = {
+      id: `${prefix.toLowerCase()}-${Date.now()}`,
+      noteNumber: `${prefix}-${year}-${String(seq).padStart(3, '0')}`,
+      businessId: activeBusinessId,
+      type: params.type,
+      originalInvoiceId: orig.id,
+      originalInvoiceNumber: orig.invoiceNumber,
+      originalIrn: orig.eInvoiceMeta.irn,
+      customerId: orig.customerId,
+      customerName: orig.customerName,
+      reason: params.reason.trim(),
+      amount: roundMoney2(Math.max(0, params.amount)),
+      taxAmount: roundMoney2(Math.max(0, params.taxAmount)),
+      currencyCode: orig.currencyCode,
+      status: 'open',
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+
+    setAllCreditDebitNotes((prev) => [note, ...prev]);
+    setSyncToast(`${note.noteNumber} issued against ${orig.invoiceNumber}.`);
+    setTimeout(() => setSyncToast(null), 3000);
+    return note;
+  };
+
+  const applyCreditNoteToInvoice = (
+    noteId: string,
+    targetInvoiceId: string
+  ): { ok: boolean; error?: string } => {
+    const note = allCreditDebitNotes.find((n) => n.id === noteId);
+    const inv = allB2BInvoices.find((i) => i.id === targetInvoiceId);
+    if (!note || note.type !== 'credit_note') return { ok: false, error: 'Credit note not found.' };
+    if (note.status !== 'open') return { ok: false, error: 'Credit note has already been applied.' };
+    if (!inv || inv.balanceDue <= 0.01) return { ok: false, error: 'Target invoice has no unpaid balance.' };
+
+    const creditTotal = roundMoney2(note.amount + note.taxAmount);
+    const appliedAmt = Math.min(inv.balanceDue, creditTotal);
+    const nextAmountPaid = roundMoney2(inv.amountPaid + appliedAmt);
+    const nextBalanceDue = Math.max(0, roundMoney2(inv.balanceDue - appliedAmt));
+    const nextLog = [
+      ...inv.activityLog,
+      {
+        timestamp: new Date().toISOString(),
+        event: 'credit_note_applied' as const,
+        note: `Applied ${note.noteNumber} (${note.reason}).`,
+      },
+    ];
+
+    setAllB2BInvoices((prev) =>
+      prev.map((i) =>
+        i.id === inv.id
+          ? {
+              ...i,
+              amountPaid: nextAmountPaid,
+              balanceDue: nextBalanceDue,
+              activityLog: nextLog,
+              status: computeInvoiceStatus({
+                status: i.status,
+                balanceDue: nextBalanceDue,
+                amountPaid: nextAmountPaid,
+                dueDate: i.dueDate,
+                activityLog: nextLog,
+              }),
+            }
+          : i
+      )
+    );
+
+    setAllCreditDebitNotes((prev) =>
+      prev.map((n) =>
+        n.id === note.id
+          ? {
+              ...n,
+              status: 'applied_to_invoice',
+              appliedToInvoiceId: inv.id,
+              appliedToInvoiceNumber: inv.invoiceNumber,
+            }
+          : n
+      )
+    );
+
+    setSyncToast(`${note.noteNumber} applied to ${inv.invoiceNumber}.`);
+    setTimeout(() => setSyncToast(null), 3200);
+    return { ok: true };
+  };
+
+  const createRecurringInvoiceSchedule: PaySyncContextType['createRecurringInvoiceSchedule'] = (
+    params
+  ) => {
+    const schedule: RecurringSchedule = {
+      id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      businessId: activeBusinessId,
+      branchId: activeBranchId,
+      title: params.title.trim(),
+      customerId: params.customerId,
+      customerName: params.customerName,
+      frequency: params.frequency,
+      nextRunDate: params.nextRunDate,
+      autoSendReminder: params.autoSendReminder,
+      lineItems: params.lineItems,
+      currencyCode: activeBusiness?.currencyCode || activeCurrencyCode || 'NGN',
+      status: 'active',
+      invoicesGeneratedCount: 0,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    setAllRecurringSchedules((prev) => [schedule, ...prev]);
+    setSyncToast(`Recurring schedule "${schedule.title}" activated.`);
+    setTimeout(() => setSyncToast(null), 3000);
+    return schedule;
+  };
+
+  const toggleRecurringScheduleStatus = (scheduleId: string) => {
+    setAllRecurringSchedules((prev) =>
+      prev.map((s) =>
+        s.id === scheduleId
+          ? { ...s, status: s.status === 'active' ? 'paused' : 'active' }
+          : s
+      )
+    );
+  };
+
+  const runRecurringScheduleNow = (scheduleId: string): B2BInvoice | null => {
+    const schedule = allRecurringSchedules.find((s) => s.id === scheduleId);
+    if (!schedule) return null;
+
+    const cust = customers.find((c) => c.id === schedule.customerId);
+    const issueDate = new Date().toISOString().slice(0, 10);
+    const terms = activeBusinessRules.invoicingRules.defaultPaymentTermsDays || 14;
+    const dueDate = new Date(Date.now() + terms * 86_400_000).toISOString().slice(0, 10);
+
+    const created = createB2BInvoice({
+      customerId: schedule.customerId,
+      customerName: schedule.customerName,
+      customerEmail: cust?.email,
+      customerPhone: cust?.phoneNumber,
+      customerTaxId: cust?.companyOrTin,
+      customerAddress: cust?.address,
+      invoiceKind: 'B2B',
+      issueDate,
+      dueDate,
+      notes: `Generated from recurring schedule: ${schedule.title} (${schedule.frequency}).`,
+      lineItems: schedule.lineItems.map((l, i) => ({ ...l, id: `rln-${Date.now()}-${i}` })),
+      bankAccountId: bankAccounts[0]?.id,
+    });
+
+    setAllRecurringSchedules((prev) =>
+      prev.map((s) =>
+        s.id === scheduleId
+          ? {
+              ...s,
+              invoicesGeneratedCount: s.invoicesGeneratedCount + 1,
+              nextRunDate: computeAdvanceNextRunDate(s.nextRunDate, s.frequency),
+            }
+          : s
+      )
+    );
+    return created;
+  };
+
+  const openB2BInvoicesScreen: PaySyncContextType['openB2BInvoicesScreen'] = (options) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(
+          'mbite_pending_invoices_intent',
+          JSON.stringify(options || { subTab: 'all_invoices' })
+        );
+      } catch {
+        // ignore
+      }
+    }
+    navigateTo('/finance/invoices', 'invoices_hub');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('mbite:open-invoices-hub', { detail: options || {} })
+      );
     }
   };
 
@@ -8398,6 +9621,609 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return true;
   };
 
+  // SHARED DUAL-CURRENCY PLATFORM BILLING CONFIG, RECEIVING WALLETS & OPERATOR CONTROLS
+  const appendAdminAuditLog = (entry: {
+    actionType: AdminAuditActionType;
+    summary: string;
+    beforeSummary?: string;
+    afterSummary?: string;
+  }) => {
+    const newLog: AdminAuditLogEntry = {
+      id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      timestamp: new Date().toISOString(),
+      adminUser: currentUser?.name || 'Platform Owner',
+      actionType: entry.actionType,
+      summary: entry.summary,
+      beforeSummary: entry.beforeSummary,
+      afterSummary: entry.afterSummary,
+    };
+    setAdminAuditLog((prev) => {
+      const next = [newLog, ...prev];
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(PLATFORM_ADMIN_AUDIT_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+  };
+
+  const publishPlatformBillingConfig = async (
+    nextConfig: PlatformBillingConfig,
+    customSummary?: string
+  ): Promise<boolean> => {
+    const nowIso = new Date().toISOString();
+    const actor = currentUser?.name || 'Platform Owner';
+    const diffs = computePricingPublishDiff(platformBillingConfig, nextConfig);
+
+    const stampedConfig: PlatformBillingConfig = {
+      ...nextConfig,
+      plans: nextConfig.plans.map((p) => ({ ...p, updatedAtIso: nowIso })),
+      lastPublishedAt: nowIso,
+      lastPublishedBy: actor,
+    };
+
+    setPlatformBillingConfig(stampedConfig);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(PLATFORM_BILLING_CONFIG_STORAGE_KEY, JSON.stringify(stampedConfig));
+      } catch {}
+    }
+
+    // Keep legacy publishedPlans synchronized for backward compatibility
+    setPublishedPlans((prev) => {
+      const mapped = prev.map((legacyPlan) => {
+        const match = stampedConfig.plans.find((p) => p.tierKey === legacyPlan.tierKey);
+        if (!match) return legacyPlan;
+        return {
+          ...legacyPlan,
+          displayName: match.name,
+          monthlyPriceNgn: match.monthlyPriceNgn,
+          annualPriceNgn: match.annualPriceNgn,
+          maxBranchesAllowed: match.unlimitedBranches ? 100 : match.maxBranches,
+          maxCashierLogins: match.unlimitedCashiers ? 100 : match.maxCashiers,
+          maxSkuLimit: match.unlimitedSkus ? 100000 : match.maxSkus,
+          isPopularBadge: match.isRecommended,
+          updatedAtIso: nowIso,
+        };
+      });
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(PUBLISHED_PLANS_STORAGE_KEY, JSON.stringify(mapped));
+        } catch {}
+      }
+      return mapped;
+    });
+
+    // Synchronize active merchant subscription limits if matching tier
+    const activeTierPlan: PlatformPlanConfig | undefined = stampedConfig.plans.find(
+      (p) => p.tierKey === subscription.tier
+    );
+    if (activeTierPlan) {
+      setSubscription((prev) => ({
+        ...prev,
+        monthlyPrice: activeTierPlan.monthlyPriceNgn,
+        branchesIncluded: activeTierPlan.unlimitedBranches ? 100 : activeTierPlan.maxBranches,
+        terminalsIncluded: activeTierPlan.unlimitedCashiers ? 100 : activeTierPlan.maxCashiers,
+      }));
+    }
+
+    appendAdminAuditLog({
+      actionType: 'PRICING_PUBLISHED',
+      summary:
+        customSummary ||
+        (diffs.length > 0
+          ? `Published ${diffs.length} pricing & plan update${diffs.length === 1 ? '' : 's'} to Landing Page and Merchant Billing.`
+          : 'Published updated commercial plan configuration to live platform.'),
+      beforeSummary: platformBillingConfig.plans
+        .map((p) => `${p.name}: ₦${p.monthlyPriceNgn.toLocaleString('en-US')} / $${p.monthlyPriceUsd}`)
+        .join(' · '),
+      afterSummary: stampedConfig.plans
+        .map((p) => `${p.name}: ₦${p.monthlyPriceNgn.toLocaleString('en-US')} / $${p.monthlyPriceUsd}`)
+        .join(' · '),
+    });
+
+    setSyncToast('Live updates published — Landing Page and Plan & Billing are now in sync.');
+    return true;
+  };
+
+  const updateReceivingPaymentConfig = (
+    nextReceiving: ReceivingPaymentConfig,
+    auditActionType: 'WALLET_UPDATED' | 'RAILS_UPDATED',
+    beforeSummary: string,
+    afterSummary: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    const actor = currentUser?.name || 'Platform Owner';
+    setPlatformBillingConfig((prev) => {
+      const updated: PlatformBillingConfig = {
+        ...prev,
+        receivingPaymentConfig: nextReceiving,
+        lastPublishedAt: nowIso,
+        lastPublishedBy: actor,
+      };
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(PLATFORM_BILLING_CONFIG_STORAGE_KEY, JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
+
+    appendAdminAuditLog({
+      actionType: auditActionType,
+      summary:
+        auditActionType === 'WALLET_UPDATED'
+          ? 'Updated international stablecoin receiving wallet configuration.'
+          : 'Updated Nigeria / International billing rails configuration.',
+      beforeSummary,
+      afterSummary,
+    });
+
+    setSyncToast(
+      auditActionType === 'WALLET_UPDATED'
+        ? 'Receiving wallet configuration saved and logged.'
+        : 'Billing rail configuration saved and synced.'
+    );
+  };
+
+  const updatePlatformAnnouncement = (nextAnnouncement: PlatformAnnouncementConfig) => {
+    const nowIso = new Date().toISOString();
+    const actor = currentUser?.name || 'Platform Owner';
+    const stamped: PlatformAnnouncementConfig = {
+      ...nextAnnouncement,
+      updatedAt: nowIso,
+      updatedBy: actor,
+    };
+    const prevEnabled = platformBillingConfig.announcement.enabled;
+    const prevTitle = platformBillingConfig.announcement.title;
+
+    setPlatformBillingConfig((prev) => {
+      const updated: PlatformBillingConfig = {
+        ...prev,
+        announcement: stamped,
+      };
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(PLATFORM_BILLING_CONFIG_STORAGE_KEY, JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
+
+    appendAdminAuditLog({
+      actionType: 'ANNOUNCEMENT_UPDATED',
+      summary: stamped.enabled
+        ? `Published global merchant notice: "${stamped.title}".`
+        : 'Disabled global merchant announcement banner.',
+      beforeSummary: prevEnabled ? `Active: "${prevTitle}"` : 'Hidden',
+      afterSummary: stamped.enabled ? `Active: "${stamped.title}"` : 'Hidden',
+    });
+
+    setSyncToast(
+      stamped.enabled
+        ? 'Global merchant notice published across active dashboards.'
+        : 'Global merchant notice hidden.'
+    );
+  };
+
+  const submitSubscriptionPayment = (input: {
+    businessId?: string;
+    businessName?: string;
+    countryCode?: string;
+    planId: PlatformPlanId;
+    billingCycle: 'monthly' | 'annual';
+    currency: 'NGN' | 'USD';
+    amount: number;
+    paymentRail: SubscriptionPaymentRail;
+    stablecoinAsset?: StablecoinAsset;
+    network?: StablecoinNetwork;
+    walletAddressUsed?: string;
+    txHashOrRef: string;
+    senderNameOrEmail: string;
+  }): SubscriptionPaymentSubmission => {
+    const plan =
+      platformBillingConfig.plans.find((p) => p.id === input.planId) ||
+      platformBillingConfig.plans[1];
+    const submission: SubscriptionPaymentSubmission = {
+      id: `subpay-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+      businessId: input.businessId || activeBusinessId || currentTenant.id,
+      businessName: input.businessName || activeBusiness?.name || currentTenant.businessName,
+      countryCode: input.countryCode || activeBusiness?.countryCode || 'NG',
+      planId: plan.id,
+      planName: plan.name,
+      billingCycle: input.billingCycle,
+      currency: input.currency,
+      amount: input.amount,
+      paymentRail: input.paymentRail,
+      stablecoinAsset: input.stablecoinAsset,
+      network: input.network,
+      walletAddressUsed: input.walletAddressUsed,
+      txHashOrRef: input.txHashOrRef.trim(),
+      senderNameOrEmail: input.senderNameOrEmail.trim() || currentUser?.email || 'owner@business.com',
+      submittedAt: new Date().toISOString(),
+      status: 'pending',
+    };
+
+    setSubscriptionPaymentQueue((prev) => {
+      const next = [submission, ...prev];
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(PLATFORM_PAYMENT_QUEUE_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+
+    setSyncToast(
+      `Payment proof submitted (${submission.txHashOrRef.slice(0, 14)}…). Your ${plan.name} activation is pending verification.`
+    );
+    return submission;
+  };
+
+  const verifySubscriptionPayment = (submissionId: string) => {
+    const target = subscriptionPaymentQueue.find((s) => s.id === submissionId);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const actor = currentUser?.name || 'Platform Owner';
+
+    setSubscriptionPaymentQueue((prev) => {
+      const next = prev.map((item) =>
+        item.id === submissionId
+          ? {
+              ...item,
+              status: 'verified' as const,
+              reviewedBy: actor,
+              reviewedAt: nowIso,
+              rejectionReason: undefined,
+            }
+          : item
+      );
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(PLATFORM_PAYMENT_QUEUE_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+
+    const matchedPlan = platformBillingConfig.plans.find((p) => p.id === target.planId);
+    const tierKey: SubscriptionTier = matchedPlan?.tierKey || 'Growth';
+    const nextRenewalMs = Date.now() + (target.billingCycle === 'annual' ? 365 : 30) * 86400000;
+    const nextRenewalIso = new Date(nextRenewalMs).toISOString().slice(0, 10);
+
+    setTenants((prev) =>
+      prev.map((t) =>
+        t.id === target.businessId ||
+        t.businessName.toLowerCase() === target.businessName.toLowerCase()
+          ? { ...t, subscriptionTier: tierKey, status: 'Active', renewalDate: nextRenewalIso }
+          : t
+      )
+    );
+
+    // If this matches the currently active workspace, activate subscription immediately
+    if (
+      target.businessId === activeBusinessId ||
+      target.businessId === currentTenant.id ||
+      target.businessName.toLowerCase() === (activeBusiness?.name || '').toLowerCase()
+    ) {
+      updateSubscriptionState({
+        tier: tierKey,
+        status: 'active',
+        expiresAt: nextRenewalMs,
+        monthlyPrice: matchedPlan ? matchedPlan.monthlyPriceNgn : target.amount,
+        branchesIncluded: matchedPlan
+          ? matchedPlan.unlimitedBranches
+            ? 100
+            : matchedPlan.maxBranches
+          : subscription.branchesIncluded,
+        terminalsIncluded: matchedPlan
+          ? matchedPlan.unlimitedCashiers
+            ? 100
+            : matchedPlan.maxCashiers
+          : subscription.terminalsIncluded,
+      });
+
+      const paidInvoice: SaaSInvoice = {
+        id: `inv-${Date.now()}`,
+        invoiceNumber: `MB-SUB-${new Date().getFullYear()}-${String(saasInvoices.length + 1).padStart(4, '0')}`,
+        billingPeriod: `${target.planName} (${target.billingCycle === 'annual' ? 'Annual' : 'Monthly'})`,
+        planName: tierKey,
+        amount: target.amount,
+        paymentChannel:
+          target.paymentRail === 'ngn_bank_transfer'
+            ? 'Monnify Virtual Transfer'
+            : target.paymentRail === 'usd_card' || target.paymentRail === 'ngn_paystack'
+            ? 'OPay Card Gateway'
+            : 'Bank Wire',
+        status: 'paid',
+        paidAt: Date.now(),
+        reference: target.txHashOrRef,
+        merchantName: target.businessName,
+        merchantEmail: target.senderNameOrEmail,
+      };
+      setSaasInvoices((prev) => [paidInvoice, ...prev]);
+    }
+
+    appendAdminAuditLog({
+      actionType: 'SUBSCRIPTION_VERIFIED',
+      summary: `Verified ${target.currency === 'NGN' ? `₦${target.amount.toLocaleString('en-US')}` : `$${target.amount.toLocaleString('en-US')}`} payment for ${target.businessName} (${target.planName}).`,
+      beforeSummary: 'Status: pending',
+      afterSummary: `Status: verified · ${target.planName} Active`,
+    });
+
+    setSyncToast(`Verified payment and activated ${target.planName} for ${target.businessName}.`);
+  };
+
+  const rejectSubscriptionPayment = (submissionId: string, reason: string) => {
+    const target = subscriptionPaymentQueue.find((s) => s.id === submissionId);
+    if (!target) return;
+    const cleanReason = reason.trim() || 'Payment reference could not be confirmed.';
+    const nowIso = new Date().toISOString();
+    const actor = currentUser?.name || 'Platform Owner';
+
+    setSubscriptionPaymentQueue((prev) => {
+      const next = prev.map((item) =>
+        item.id === submissionId
+          ? {
+              ...item,
+              status: 'rejected' as const,
+              rejectionReason: cleanReason,
+              reviewedBy: actor,
+              reviewedAt: nowIso,
+            }
+          : item
+      );
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(PLATFORM_PAYMENT_QUEUE_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+
+    appendAdminAuditLog({
+      actionType: 'SUBSCRIPTION_REJECTED',
+      summary: `Rejected payment submission from ${target.businessName}: ${cleanReason}`,
+      beforeSummary: `Pending (${target.txHashOrRef.slice(0, 16)})`,
+      afterSummary: 'Status: rejected',
+    });
+
+    setSyncToast(`Payment submission rejected for ${target.businessName}.`);
+  };
+
+  const superAdminExtendTenantTrial = (tenantId: string, days: 7 | 14) => {
+    const target = tenants.find((t) => t.id === tenantId);
+    if (!target) return;
+    const baseTime = target.renewalDate ? new Date(target.renewalDate).getTime() : Date.now();
+    const nextMs = Math.max(Date.now(), Number.isNaN(baseTime) ? Date.now() : baseTime) + days * 86400000;
+    const nextDate = new Date(nextMs).toISOString().slice(0, 10);
+
+    setTenants((prev) =>
+      prev.map((t) =>
+        t.id === tenantId
+          ? { ...t, renewalDate: nextDate, status: t.status === 'Past Due' ? 'Trial' : t.status }
+          : t
+      )
+    );
+
+    if (currentTenant.id === tenantId) {
+      setCurrentTenant((prev) => ({
+        ...prev,
+        renewalDate: nextDate,
+        status: prev.status === 'Past Due' ? 'Trial' : prev.status,
+      }));
+      updateSubscriptionState({
+        status: 'trial',
+        expiresAt: nextMs,
+      });
+    }
+
+    appendAdminAuditLog({
+      actionType: 'TENANT_TRIAL_EXTENDED',
+      summary: `Extended trial by +${days} days for ${target.businessName}.`,
+      beforeSummary: target.renewalDate || 'Trial active',
+      afterSummary: nextDate,
+    });
+
+    setSyncToast(`Extended trial by +${days} days for ${target.businessName} (ends ${nextDate}).`);
+  };
+
+  const superAdminToggleTenantSuspension = (tenantId: string) => {
+    const target = tenants.find((t) => t.id === tenantId);
+    if (!target) return;
+    const isCurrentlySuspended = target.status === 'Suspended';
+    const nextStatus: TenantMerchant['status'] = isCurrentlySuspended ? 'Active' : 'Suspended';
+
+    setTenants((prev) =>
+      prev.map((t) => (t.id === tenantId ? { ...t, status: nextStatus } : t))
+    );
+    if (currentTenant.id === tenantId) {
+      setCurrentTenant((prev) => ({ ...prev, status: nextStatus }));
+    }
+
+    appendAdminAuditLog({
+      actionType: isCurrentlySuspended ? 'TENANT_RESTORED' : 'TENANT_SUSPENDED',
+      summary: isCurrentlySuspended
+        ? `Restored workspace access for ${target.businessName} (all data preserved).`
+        : `Soft-suspended workspace access for ${target.businessName} (no data deleted).`,
+      beforeSummary: `Status: ${target.status}`,
+      afterSummary: `Status: ${nextStatus}`,
+    });
+
+    setSyncToast(
+      isCurrentlySuspended
+        ? `Restored access for ${target.businessName}.`
+        : `Suspended access for ${target.businessName} (data safely preserved).`
+    );
+  };
+
+  // SHARED SUPPORT CHANNELS CONFIG & TICKETING QUEUE
+  const updateSupportChannelsConfig = (nextConfig: SupportChannelsConfig) => {
+    const nowIso = new Date().toISOString();
+    const actor = currentUser?.name || 'Platform Owner';
+    const stamped: SupportChannelsConfig = {
+      ...nextConfig,
+      updatedAt: nowIso,
+      updatedBy: actor,
+    };
+    const prevSummary = `${supportChannelsConfig.supportEmail} · ${supportChannelsConfig.whatsappSupportNumber} · ${supportChannelsConfig.statusIndicator}`;
+    const nextSummary = `${stamped.supportEmail} · ${stamped.whatsappSupportNumber} · ${stamped.statusIndicator}`;
+
+    setSupportChannelsConfig(stamped);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(SUPPORT_CHANNELS_STORAGE_KEY, JSON.stringify(stamped));
+      } catch {}
+    }
+
+    appendAdminAuditLog({
+      actionType: 'SUPPORT_CONFIG_UPDATED',
+      summary: 'Updated public & in-app support channel settings.',
+      beforeSummary: prevSummary,
+      afterSummary: nextSummary,
+    });
+    setSyncToast('Support channel configuration updated.');
+  };
+
+  const submitSupportTicket = (input: {
+    source: SupportTicketSource;
+    businessId?: string;
+    requesterName: string;
+    requesterEmail: string;
+    requesterPhone?: string;
+    companyName?: string;
+    countryCode?: string;
+    category: SupportTicketCategory;
+    priority: SupportTicketPriority;
+    subject: string;
+    description: string;
+    diagnosticContext?: SupportDiagnosticContext;
+  }): SupportTicket => {
+    const nowIso = new Date().toISOString();
+    const ticketCode = generateTicketCode(supportTickets.map((t) => t.ticketCode));
+    const cleanName = input.requesterName.trim() || 'Customer';
+    const cleanDesc = input.description.trim();
+
+    const created: SupportTicket = {
+      id: `tkt-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+      ticketCode,
+      source: input.source,
+      businessId:
+        input.source === 'in_app_merchant'
+          ? input.businessId || activeBusinessId
+          : input.businessId,
+      requesterName: cleanName,
+      requesterEmail: input.requesterEmail.trim(),
+      requesterPhone: input.requesterPhone?.trim() || undefined,
+      companyName:
+        input.companyName?.trim() ||
+        (input.source === 'in_app_merchant' ? activeBusiness?.name : undefined),
+      countryCode:
+        input.countryCode ||
+        (input.source === 'in_app_merchant' ? activeBusiness?.countryCode : undefined),
+      category: input.category,
+      priority: input.priority,
+      subject: input.subject.trim(),
+      description: cleanDesc,
+      status: 'Open',
+      diagnosticContext: input.diagnosticContext,
+      messages: [
+        {
+          id: `msg-${Date.now()}`,
+          senderRole: 'customer',
+          senderName: cleanName,
+          body: cleanDesc,
+          createdAt: nowIso,
+        },
+      ],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setSupportTickets((prev) => {
+      const next = [created, ...prev];
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(SUPPORT_TICKETS_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+
+    setSyncToast(`Support ticket ${ticketCode} created.`);
+    return created;
+  };
+
+  const replyToSupportTicket = (input: {
+    ticketId: string;
+    senderRole: 'customer' | 'admin';
+    senderName: string;
+    body: string;
+  }): SupportTicket | null => {
+    const target = supportTickets.find((t) => t.id === input.ticketId);
+    if (!target) return null;
+    const updated = appendTicketReply(target, {
+      senderRole: input.senderRole,
+      senderName: input.senderName,
+      body: input.body,
+    });
+
+    setSupportTickets((prev) => {
+      const next = prev.map((t) => (t.id === input.ticketId ? updated : t));
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(SUPPORT_TICKETS_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+
+    if (input.senderRole === 'admin') {
+      appendAdminAuditLog({
+        actionType: 'SUPPORT_TICKET_UPDATED',
+        summary: `Replied to ticket ${target.ticketCode} (${target.requesterName}).`,
+        beforeSummary: `Status: ${target.status}`,
+        afterSummary: `Status: ${updated.status}`,
+      });
+    }
+
+    return updated;
+  };
+
+  const updateSupportTicketMeta = (input: {
+    ticketId: string;
+    status?: SupportTicketStatus;
+    priority?: SupportTicketPriority;
+  }) => {
+    const target = supportTickets.find((t) => t.id === input.ticketId);
+    if (!target) return;
+    const nowIso = new Date().toISOString();
+    const updated: SupportTicket = {
+      ...target,
+      status: input.status ?? target.status,
+      priority: input.priority ?? target.priority,
+      updatedAt: nowIso,
+    };
+
+    setSupportTickets((prev) => {
+      const next = prev.map((t) => (t.id === input.ticketId ? updated : t));
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(SUPPORT_TICKETS_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+
+    appendAdminAuditLog({
+      actionType: 'SUPPORT_TICKET_UPDATED',
+      summary: `Updated ticket ${target.ticketCode} metadata.`,
+      beforeSummary: `${target.status} · ${target.priority}`,
+      afterSummary: `${updated.status} · ${updated.priority}`,
+    });
+  };
+
   // OFFLINE TOGGLE & FLUSH SYNC (MODULE 10 + PaySyncOS_LocalVault_v1 IndexedDB Outbox)
   const syncOfflineQueueWithNibss = async (): Promise<number> => {
     const syncTime = Date.now();
@@ -8767,18 +10593,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const signup = (merchantData: {
     fullName: string;
-    storeName: string;
+    storeName?: string;
     phone: string;
     email: string;
     password: string;
-    branchLocation: string;
+    branchLocation?: string;
+    countryCode?: string;
     referralCode?: string;
   }) => {
+    const businessLabel = merchantData.storeName?.trim() || `${merchantData.fullName.trim()}'s Workspace`;
+    const branchLabel = merchantData.branchLocation?.trim() || 'Main Office';
     const newTenant: TenantMerchant = {
       id: `ten-${Date.now()}`,
-      businessName: merchantData.storeName,
-      location: merchantData.branchLocation,
-      state: 'Lagos',
+      businessName: businessLabel,
+      location: branchLabel,
+      state: merchantData.countryCode || 'US',
       ownerName: merchantData.fullName,
       ownerPhone: merchantData.phone,
       subscriptionTier: 'Growth',
@@ -8786,8 +10615,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       monthlyGmv: 0,
       status: 'Active',
       joinedDate: 'Just Now',
-      moniepointBound: true,
-      opayBound: true,
+      moniepointBound: false,
+      opayBound: false,
     };
     addTenant(newTenant);
     setCurrentTenant(newTenant);
@@ -8811,9 +10640,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       role: 'owner',
       email: merchantData.email,
       phone: merchantData.phone,
-      storeName: merchantData.storeName,
-      branchId: 'ikeja',
-      branchName: `${merchantData.branchLocation} Main Store`,
+      storeName: businessLabel,
+      branchId: 'main',
+      branchName: branchLabel,
     };
     setCurrentUser(newUser);
     setIsAuthenticated(true);
@@ -8829,10 +10658,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
     setSubscriptionGuardBanner(null);
     setOnboardingPrefill({
-      businessName: merchantData.storeName,
-      branchAddress: merchantData.branchLocation,
+      businessName: merchantData.storeName?.trim() || '',
+      branchAddress: merchantData.branchLocation?.trim() || '',
       businessPhone: merchantData.phone,
       ownerName: merchantData.fullName,
+      ownerEmail: merchantData.email,
+      countryCode: merchantData.countryCode,
       isFirstTimeSignup: true,
     });
     navigateTo('/onboarding', 'onboarding');
@@ -10076,6 +11907,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       name: draft.businessName.trim(),
       domain,
       businessType: draft.businessType,
+      workspaceMode: draft.workspaceMode || 'pos_and_b2b',
       categories,
       brands,
       defaultBranchId: newBranchId,
@@ -10175,7 +12007,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setIsAuthenticated(true);
     setOnboardingPrefill(null);
-    navigateTo('/app/dashboard', 'owner');
+    if ((draft.workspaceMode || 'pos_and_b2b') === 'b2b_invoicing_only') {
+      navigateTo('/finance/invoices', 'invoices_hub');
+    } else {
+      navigateTo('/app/dashboard', 'owner');
+    }
     setSyncToast(
       `${newBusiness.name} is ready (${currency.code}) — ${seededProducts.length} ${
         seededProducts.length === 1 ? 'item' : 'items'
@@ -10431,6 +12267,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         publishedPlans,
         publishSubscriptionPlans,
         updateDraftPlanInMemory,
+        platformBillingConfig,
+        subscriptionPaymentQueue,
+        adminAuditLog,
+        publishPlatformBillingConfig,
+        updateReceivingPaymentConfig,
+        updatePlatformAnnouncement,
+        submitSubscriptionPayment,
+        verifySubscriptionPayment,
+        rejectSubscriptionPayment,
+        superAdminExtendTenantTrial,
+        superAdminToggleTenantSuspension,
+        appendAdminAuditLog,
+        supportChannelsConfig,
+        supportTickets,
+        updateSupportChannelsConfig,
+        submitSupportTicket,
+        replyToSupportTicket,
+        updateSupportTicketMeta,
         products,
         addProduct,
         updateProduct,
@@ -10508,6 +12362,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateBusinessRules,
         resetBusinessRulesToDefaults,
         openBusinessRulesScreen,
+        b2bInvoices,
+        allB2BInvoices,
+        creditDebitNotes,
+        recurringInvoices,
+        signedWaybills,
+        getB2BInvoiceById,
+        createB2BInvoice,
+        convertQuoteToB2BInvoice,
+        consolidateWaybillsToInvoice,
+        recordB2BInvoicePayment,
+        markInvoiceViewedByClient,
+        sendInvoiceReminder,
+        voidB2BInvoice,
+        createCreditDebitNote,
+        applyCreditNoteToInvoice,
+        createRecurringInvoiceSchedule,
+        toggleRecurringScheduleStatus,
+        runRecurringScheduleNow,
+        openB2BInvoicesScreen,
         createLoyaltyCampaign,
         updateLoyaltyCampaign,
         deleteLoyaltyCampaign,
@@ -10590,6 +12463,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deleteBranch,
         businessVertical,
         setBusinessVertical,
+        workspaceMode,
+        setBusinessWorkspaceMode,
         customCategories,
         customBrands,
         addCustomCategory,

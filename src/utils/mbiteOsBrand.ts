@@ -1,4 +1,4 @@
-import { ActiveModule, Order, Product, StaffRole } from '../types/paysync';
+import { ActiveModule, BusinessWorkspaceMode, Order, Product, StaffRole } from '../types/paysync';
 import { canAccessModule } from './rbacLogic';
 
 export const MBITE_OS_NAME = 'MbiteOS';
@@ -69,6 +69,18 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
     title: 'FINANCE & LEDGER',
     items: [
       {
+        id: 'invoices_hub',
+        label: 'Invoices & Quotes',
+        route: '/finance/invoices',
+        section: 'finance_ledger',
+      },
+      {
+        id: 'owner',
+        label: 'Sales & Reports',
+        route: '/app/dashboard',
+        section: 'finance_ledger',
+      },
+      {
         id: 'bookkeeping',
         label: 'Bookkeeping & Expenses',
         route: '/app/dashboard',
@@ -78,12 +90,6 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
         id: 'bank_reconciliation',
         label: 'Bank Reconciliation',
         route: '/finance/reconciliation',
-        section: 'finance_ledger',
-      },
-      {
-        id: 'owner',
-        label: 'Sales & Reports',
-        route: '/app/dashboard',
         section: 'finance_ledger',
       },
     ],
@@ -138,16 +144,25 @@ export const MBITE_OS_SECONDARY_ITEMS: MbiteOsSecondaryNavItem[] = [
 export function getMbiteOsSidebarSections(params: {
   role: StaffRole | null | undefined;
   isLiteTier?: boolean;
+  workspaceMode?: BusinessWorkspaceMode;
 }): MbiteOsSidebarSection[] {
-  const { role, isLiteTier = false } = params;
-  return MBITE_OS_SIDEBAR_SECTIONS.map((section) => ({
-    ...section,
-    items: section.items.filter((item) => {
-      if (isLiteTier && item.requiresPro) return false;
-      if (!role) return item.id === 'cashier';
-      return canAccessModule(role, item.id).allowed;
-    }),
-  })).filter((section) => section.items.length > 0);
+  const { role, isLiteTier = false, workspaceMode = 'pos_and_b2b' } = params;
+  return MBITE_OS_SIDEBAR_SECTIONS.filter((section) => {
+    if (workspaceMode === 'b2b_invoicing_only' && section.id === 'point_of_sale') {
+      return false;
+    }
+    return true;
+  })
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => {
+        if (workspaceMode === 'retail_pos_only' && item.id === 'invoices_hub') return false;
+        if (isLiteTier && item.requiresPro) return false;
+        if (!role) return item.id === 'cashier';
+        return canAccessModule(role, item.id).allowed;
+      }),
+    }))
+    .filter((section) => section.items.length > 0);
 }
 
 export function getMbiteOsBreadcrumb(activeModule: ActiveModule, currentRoute?: string): {
@@ -172,6 +187,8 @@ export function getMbiteOsBreadcrumb(activeModule: ActiveModule, currentRoute?: 
       return { section: 'Workspace', page: 'Business & Branches' };
     case 'storefront_settings':
       return { section: 'Inventory & Catalog', page: 'Mbite Storefront Sync' };
+    case 'invoices_hub':
+      return { section: 'Finance & Ledger', page: 'Invoices & Quotes' };
     case 'bookkeeping':
       return { section: 'Finance & Ledger', page: 'Bookkeeping & Expenses' };
     case 'bank_reconciliation':

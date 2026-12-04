@@ -1,2117 +1,2696 @@
-import React, { useState } from 'react';
-import { usePaySync } from '../context/PaySyncContext';
-import { TenantMerchant, BankRailHealth } from '../types/paysync';
-import { getCurrencySymbol } from '../utils/formatMoney';
-import { speakAlert } from '../utils/speech';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
-  AGENT_TIER_METADATA,
-  DEMO_STATUS_LABELS,
-  PAYOUT_STATUS_LABELS,
-  REVENUE_TYPE_LABELS,
-  SalesAgentTier,
-} from '../utils/salesAgentLogic';
-import {
-  mapMerchantSubscriptionRow,
-  computeSuperAdminPlatformOverview,
-} from '../utils/superAdminCommandLogic';
-import {
-  ShieldAlert,
-  Server,
-  Zap,
-  Building,
-  Users,
-  TrendingUp,
-  Activity,
   CheckCircle2,
+  CreditCard,
+  Globe,
+  ShieldCheck,
+  Wallet,
+  Building2,
+  Megaphone,
+  History,
   Plus,
-  Sliders,
-  X,
+  Copy,
+  Check,
   ExternalLink,
-  Cpu,
-  Lock,
-  Landmark,
-  Store,
-  Phone,
-  Clock,
-  Camera,
-  UserPlus,
+  AlertCircle,
+  Eye,
+  RotateCcw,
+  Sparkles,
   Search,
-  Tag,
-  Edit,
+  Clock,
+  Lock,
+  Unlock,
+  X,
+  Pencil,
   Trash2,
-  AlertTriangle,
-  RefreshCw,
+  Users,
+  ArrowUpRight,
+  SlidersHorizontal,
+  LifeBuoy,
+  Send,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
+import { usePaySync } from '../context/PaySyncContext';
 import {
-  DynamicPlanId,
-  PublishedSubscriptionPlan,
-  SuperAdminTierChangeInput,
-  DEFAULT_PUBLISHED_SUBSCRIPTION_PLANS,
-  updateDraftSubscriptionPlan,
-} from '../utils/pricingPublisherAndTierAdminLogic';
+  SupportChannelsConfig,
+  SupportTicketPriority,
+  SupportTicketStatus,
+  SupportSystemStatus,
+  computeSupportQueueKpis,
+} from '../utils/supportTicketingLogic';
+import {
+  PlatformBillingConfig,
+  PlatformPlanConfig,
+  PlatformPlanFeatures,
+  PLATFORM_FEATURE_LABELS,
+  DEFAULT_PLATFORM_BILLING_CONFIG,
+  StablecoinAsset,
+  StablecoinNetwork,
+  StablecoinWalletConfig,
+  NigeriaLocalRail,
+  SubscriptionPaymentSubmission,
+  calculateAnnualWith20PercentDiscount,
+  getAnnualMonthlyEquivalent,
+  validateStablecoinWalletAddress,
+  maskWalletAddress,
+  getBlockExplorerTxUrl,
+  buildPlatformPlanFeatureBullets,
+  computePricingPublishDiff,
+  resolveMerchantBillingRegion,
+} from '../utils/platformBillingConfigLogic';
+import { PaymentQrBox } from './PaymentQrBox';
+import type { SubscriptionTier, TenantMerchant } from '../types/paysync';
 
 export type SuperAdminCommandTab =
   | 'overview'
+  | 'pricing_publisher'
+  | 'wallets_rails'
+  | 'payment_queue'
   | 'merchants'
-  | 'agents_leads'
+  | 'announcements_audit'
   | 'commissions_payouts'
-  | 'pricing_publisher';
+  | 'support_tickets';
 
 interface SuperAdminModuleProps {
   initialTab?: SuperAdminCommandTab;
 }
 
+const STABLECOIN_NETWORKS: StablecoinNetwork[] = [
+  'TRC-20',
+  'Base',
+  'BEP-20',
+  'Polygon',
+  'Solana',
+  'ERC-20',
+];
+
+const FEATURE_KEYS: Array<keyof PlatformPlanFeatures> = [
+  'offlinePosAndShifts',
+  'fifoLandedCostAndAudit',
+  'b2bInvoicingAndWht',
+  'parsingInboxAndAccountantLinks',
+  'kitsSerialsAndExpiryGuardrails',
+  'tradeCreditKybAndRules',
+  'multiBranchSwitching',
+  'storefrontEscrowSync',
+];
+
+function formatDateTimeShort(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatDateOnly(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
 export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
-  initialTab = 'overview',
+  initialTab = 'pricing_publisher',
 }) => {
   const {
-    tenants,
-    currentTenant,
-    setCurrentTenant,
-    addTenant,
+    platformBillingConfig,
+    subscriptionPaymentQueue,
+    adminAuditLog,
+    publishPlatformBillingConfig,
+    updateReceivingPaymentConfig,
+    updatePlatformAnnouncement,
+    verifySubscriptionPayment,
+    rejectSubscriptionPayment,
+    superAdminExtendTenantTrial,
+    superAdminToggleTenantSuspension,
     superAdminChangeMerchantTier,
-    superAdminUpdateMerchantDetails,
-    superAdminDeleteMerchant,
-    publishedPlans,
-    publishSubscriptionPlans,
-    updateDraftPlanInMemory,
-    bankRails,
-    overrideBankRail,
-    webhookLogs,
-    simulateIncomingWebhook,
-    setActiveModule,
-    navigateTo,
+    appendAdminAuditLog,
+    tenants,
+    businesses,
     salesAgents,
-    agentLeadLogs,
     agentCommissions,
     approveBatchAgentPayouts,
-    registerNewSalesAgent,
-    setActiveAgentId,
-    branches,
     currentUser,
-    formatAmount,
-    activeCurrencyCode,
+    supportChannelsConfig,
+    supportTickets,
+    updateSupportChannelsConfig,
+    replyToSupportTicket,
+    updateSupportTicketMeta,
   } = usePaySync();
-  const currencySymbol = getCurrencySymbol(activeCurrencyCode);
 
-  const [activeTab, setActiveTab] = useState<SuperAdminCommandTab>(initialTab);
+  const normalizeInitialTab = (tab: SuperAdminCommandTab): SuperAdminCommandTab =>
+    tab === 'overview' ? 'pricing_publisher' : tab;
 
-  // Tab 2: Merchants & Subscriptions search & filter
-  const [searchQuery, setSearchQuery] = useState('');
-  const [tierFilter, setTierFilter] = useState('All');
+  const [activeTab, setActiveTab] = useState<SuperAdminCommandTab>(() =>
+    normalizeInitialTab(initialTab)
+  );
 
-  // Tab 3: Sales Agents & Field Leads search & filter
-  const [agentSearch, setAgentSearch] = useState('');
-  const [leadStatusFilter, setLeadStatusFilter] = useState('All');
-  const [showEnrollAgentModal, setShowEnrollAgentModal] = useState(false);
-  const [newAgentForm, setNewAgentForm] = useState({
-    fullName: '',
-    phoneNumber: '',
-    email: '',
-    referralCode: '',
-    tier: 'scout' as SalesAgentTier,
-    bankName: 'Moniepoint MFB',
-    accountNumber: '',
-    accountName: '',
-  });
+  useEffect(() => {
+    setActiveTab(normalizeInitialTab(initialTab));
+  }, [initialTab]);
 
-  // Tab 4: Agent Commissions & Payout Admin state
-  const [selectedCommissionIds, setSelectedCommissionIds] = useState<string[]>([]);
-  const [payoutAgentFilter, setPayoutAgentFilter] = useState<string>('all');
-  const [isProcessingBatch, setIsProcessingBatch] = useState(false);
-  const [batchSuccessCount, setBatchSuccessCount] = useState<number | null>(null);
+  // ---------------------------------------------------------------------------
+  // TAB 1: PRICING PUBLISHER DRAFT STATE
+  // ---------------------------------------------------------------------------
+  const [draftConfig, setDraftConfig] = useState<PlatformBillingConfig>(() =>
+    JSON.parse(JSON.stringify(platformBillingConfig))
+  );
+  const [showPublishConfirmModal, setShowPublishConfirmModal] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
 
-  // Provision Store Modal
-  const [provisionModalOpen, setProvisionModalOpen] = useState(false);
-  const [upgradeModalTenant, setUpgradeModalTenant] = useState<TenantMerchant | null>(null);
-  const [tierChangePackage, setTierChangePackage] = useState<
-    'FreeTrial' | 'Starter' | 'Growth' | 'Enterprise'
-  >('Growth');
-  const [tierChangeExtendDays, setTierChangeExtendDays] = useState<number>(30);
-  const [tierChangeStatus, setTierChangeStatus] = useState<TenantMerchant['status']>('Active');
+  // Sync draft when external updates happen (e.g., rails/announcement edited on other tabs)
+  useEffect(() => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      receivingPaymentConfig: platformBillingConfig.receivingPaymentConfig,
+      announcement: platformBillingConfig.announcement,
+    }));
+  }, [platformBillingConfig.receivingPaymentConfig, platformBillingConfig.announcement]);
 
-  // Edit Merchant Details Modal
-  const [editingMerchant, setEditingMerchant] = useState<TenantMerchant | null>(null);
-  const [editMerchantForm, setEditMerchantForm] = useState({
-    businessName: '',
-    ownerName: '',
-    ownerPhone: '',
-    location: '',
-    status: 'Active' as TenantMerchant['status'],
-    branchesCount: 1,
-    terminalsCount: 2,
-  });
+  const pendingPricingDiffs = useMemo(
+    () => computePricingPublishDiff(platformBillingConfig, draftConfig),
+    [platformBillingConfig, draftConfig]
+  );
 
-  // Delete / Suspend Merchant Confirmation Modal
-  const [deletingMerchant, setDeletingMerchant] = useState<TenantMerchant | null>(null);
+  const hasUnsavedPricingChanges = pendingPricingDiffs.length > 0;
 
-  // Dynamic Pricing Manager State (Draft plans before publishing to live)
-  const [draftPlans, setDraftPlans] = useState<PublishedSubscriptionPlan[]>(publishedPlans);
-  const [isPublishingPricing, setIsPublishingPricing] = useState(false);
-  const [publishSuccessBanner, setPublishSuccessBanner] = useState<string | null>(null);
+  const updateDraftPlan = (
+    planId: PlatformPlanConfig['id'],
+    updater: (plan: PlatformPlanConfig) => PlatformPlanConfig
+  ) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      plans: prev.plans.map((p) => (p.id === planId ? updater(p) : p)),
+    }));
+  };
 
-  // Sync draftPlans whenever publishedPlans changes externally
-  React.useEffect(() => {
-    setDraftPlans(publishedPlans);
-  }, [publishedPlans]);
+  const setRecommendedPlan = (planId: PlatformPlanConfig['id']) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      plans: prev.plans.map((p) => ({
+        ...p,
+        isRecommended: p.id === planId,
+      })),
+    }));
+  };
 
-  const [newStoreForm, setNewStoreForm] = useState({
-    businessName: '',
-    ownerName: '',
-    ownerPhone: '',
-    location: '',
-    state: 'Lagos',
-    subscriptionTier: 'Growth' as TenantMerchant['subscriptionTier'],
-    terminalsCount: 2,
-  });
+  const handleResetPricingDefaults = () => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      acceptStablecoinsInternationally:
+        DEFAULT_PLATFORM_BILLING_CONFIG.acceptStablecoinsInternationally,
+      trialPolicy: { ...DEFAULT_PLATFORM_BILLING_CONFIG.trialPolicy },
+      plans: JSON.parse(JSON.stringify(DEFAULT_PLATFORM_BILLING_CONFIG.plans)),
+    }));
+  };
 
-  const overviewMetrics = computeSuperAdminPlatformOverview({
-    tenants,
-    extraBranchCount: Math.max(0, branches.length - 3),
-    agents: salesAgents,
-    leads: agentLeadLogs,
-    commissions: agentCommissions,
-  });
+  const handleConfirmPublishPricing = async () => {
+    setIsPublishing(true);
+    try {
+      await publishPlatformBillingConfig(draftConfig);
+      setShowPublishConfirmModal(false);
+    } finally {
+      setIsPublishing(false);
+    }
+  };
 
-  const merchantRows = tenants
-    .map((t, idx) => ({
-      raw: t,
-      row: mapMerchantSubscriptionRow(t, idx),
-    }))
-    .filter(({ row }) => {
-      const matchesSearch =
-        row.businessName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        row.ownerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        row.location.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesTier =
-        tierFilter === 'All' ||
-        row.tierDisplayName.toLowerCase() === tierFilter.toLowerCase() ||
-        row.tierKey === tierFilter;
-      return matchesSearch && matchesTier;
+  // ---------------------------------------------------------------------------
+  // TAB 2: RECEIVING PAYMENT WALLETS & BILLING RAILS STATE
+  // ---------------------------------------------------------------------------
+  const [ngDraft, setNgDraft] = useState(() => ({
+    ...platformBillingConfig.receivingPaymentConfig.nigeriaLocal,
+  }));
+  const [usdCardDraft, setUsdCardDraft] = useState<boolean>(
+    platformBillingConfig.receivingPaymentConfig.international.usdCardEnabled
+  );
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showWalletModal, setShowWalletModal] = useState(false);
+  const [editingWalletId, setEditingWalletId] = useState<string | null>(null);
+  const [walletAsset, setWalletAsset] = useState<StablecoinAsset>('USDT');
+  const [walletNetwork, setWalletNetwork] = useState<StablecoinNetwork>('TRC-20');
+  const [walletAddress, setWalletAddress] = useState('');
+  const [walletMemo, setWalletMemo] = useState('');
+  const [walletActive, setWalletActive] = useState(true);
+  const [walletFormError, setWalletFormError] = useState<string | null>(null);
+  const [pendingWalletSaveConfirm, setPendingWalletSaveConfirm] = useState<{
+    title: string;
+    detail: string;
+    onConfirm: () => void;
+  } | null>(null);
+
+  // Checkout Preview Drawer state
+  const [showCheckoutPreview, setShowCheckoutPreview] = useState(false);
+  const [previewRegion, setPreviewRegion] = useState<'nigeria' | 'international'>('international');
+  const [previewPlanId, setPreviewPlanId] = useState<PlatformPlanConfig['id']>('growth');
+  const [previewCycle, setPreviewCycle] = useState<'monthly' | 'annual'>('monthly');
+  const [previewIntlMethod, setPreviewIntlMethod] = useState<'card' | 'stablecoin'>('stablecoin');
+  const [previewSelectedWalletId, setPreviewSelectedWalletId] = useState<string>('');
+
+  useEffect(() => {
+    setNgDraft({ ...platformBillingConfig.receivingPaymentConfig.nigeriaLocal });
+    setUsdCardDraft(platformBillingConfig.receivingPaymentConfig.international.usdCardEnabled);
+  }, [platformBillingConfig.receivingPaymentConfig]);
+
+  const activeStablecoinWallets = useMemo(
+    () =>
+      platformBillingConfig.receivingPaymentConfig.international.stablecoinWallets.filter(
+        (w) => w.active
+      ),
+    [platformBillingConfig.receivingPaymentConfig.international.stablecoinWallets]
+  );
+
+  useEffect(() => {
+    if (
+      activeStablecoinWallets.length > 0 &&
+      !activeStablecoinWallets.some((w) => w.id === previewSelectedWalletId)
+    ) {
+      setPreviewSelectedWalletId(activeStablecoinWallets[0].id);
+    }
+  }, [activeStablecoinWallets, previewSelectedWalletId]);
+
+  const copyText = (id: string, value: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(value).catch(() => {});
+    }
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
+  };
+
+  const openAddWalletModal = () => {
+    setEditingWalletId(null);
+    setWalletAsset('USDT');
+    setWalletNetwork('TRC-20');
+    setWalletAddress('');
+    setWalletMemo('');
+    setWalletActive(true);
+    setWalletFormError(null);
+    setShowWalletModal(true);
+  };
+
+  const openEditWalletModal = (w: StablecoinWalletConfig) => {
+    setEditingWalletId(w.id);
+    setWalletAsset(w.asset);
+    setWalletNetwork(w.network);
+    setWalletAddress(w.walletAddress);
+    setWalletMemo(w.memoOrTag || '');
+    setWalletActive(w.active);
+    setWalletFormError(null);
+    setShowWalletModal(true);
+  };
+
+  const handleSaveNigeriaRails = () => {
+    const prevNg = platformBillingConfig.receivingPaymentConfig.nigeriaLocal;
+    setPendingWalletSaveConfirm({
+      title: 'Confirm Nigeria Billing Rail Update',
+      detail: `Switch active NGN rail to "${ngDraft.activeRail.replace('_', ' ')}" and set bank account to ${ngDraft.bankName} · ${ngDraft.accountNumber} (${ngDraft.accountName}). This immediately updates checkout instructions for Nigerian merchants.`,
+      onConfirm: () => {
+        updateReceivingPaymentConfig(
+          {
+            ...platformBillingConfig.receivingPaymentConfig,
+            nigeriaLocal: { ...ngDraft },
+          },
+          'RAILS_UPDATED',
+          `${prevNg.activeRail} · ${prevNg.bankName} ${prevNg.accountNumber}`,
+          `${ngDraft.activeRail} · ${ngDraft.bankName} ${ngDraft.accountNumber}`
+        );
+        setPendingWalletSaveConfirm(null);
+      },
     });
+  };
 
-  const filteredAgents = salesAgents.filter(
-    (ag) =>
-      ag.fullName.toLowerCase().includes(agentSearch.toLowerCase()) ||
-      ag.referralCode.toLowerCase().includes(agentSearch.toLowerCase()) ||
-      ag.phoneNumber.includes(agentSearch)
-  );
-
-  const filteredLeads = agentLeadLogs.filter((lead) => {
-    const matchesStatus =
-      leadStatusFilter === 'All' || lead.demoStatus === leadStatusFilter;
-    const matchesSearch =
-      !agentSearch.trim() ||
-      lead.storeName.toLowerCase().includes(agentSearch.toLowerCase()) ||
-      lead.contactPerson.toLowerCase().includes(agentSearch.toLowerCase()) ||
-      lead.phoneNumber.includes(agentSearch);
-    return matchesStatus && matchesSearch;
-  });
-
-  const filteredCommissions =
-    payoutAgentFilter === 'all'
-      ? agentCommissions
-      : agentCommissions.filter((c) => c.agentId === payoutAgentFilter);
-
-  const payableCommissions = filteredCommissions.filter(
-    (c) => c.payoutStatus !== 'paid_out'
-  );
-
-  const toggleSelectCommission = (id: string) => {
-    setSelectedCommissionIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+  const handleToggleUsdCard = (enabled: boolean) => {
+    setUsdCardDraft(enabled);
+    updateReceivingPaymentConfig(
+      {
+        ...platformBillingConfig.receivingPaymentConfig,
+        international: {
+          ...platformBillingConfig.receivingPaymentConfig.international,
+          usdCardEnabled: enabled,
+        },
+      },
+      'RAILS_UPDATED',
+      `USD Card: ${platformBillingConfig.receivingPaymentConfig.international.usdCardEnabled ? 'Enabled' : 'Disabled'}`,
+      `USD Card: ${enabled ? 'Enabled' : 'Disabled'}`
     );
   };
 
-  const toggleSelectAllPayable = () => {
-    if (selectedCommissionIds.length === payableCommissions.length) {
-      setSelectedCommissionIds([]);
-    } else {
-      setSelectedCommissionIds(payableCommissions.map((c) => c.id));
-    }
-  };
-
-  const handleBatchApproveAndPay = async () => {
-    const targetIds =
-      selectedCommissionIds.length > 0
-        ? selectedCommissionIds
-        : payableCommissions.map((c) => c.id);
-    if (targetIds.length === 0) return;
-
-    setIsProcessingBatch(true);
-    try {
-      const count = await approveBatchAgentPayouts(targetIds);
-      setBatchSuccessCount(count);
-      setSelectedCommissionIds([]);
-      setTimeout(() => setBatchSuccessCount(null), 4000);
-    } finally {
-      setIsProcessingBatch(false);
-    }
-  };
-
-  const handleSaveNewTenant = (e: React.FormEvent) => {
+  const handleSubmitWalletForm = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStoreForm.businessName) return;
+    const validation = validateStablecoinWalletAddress(walletNetwork, walletAddress);
+    if (!validation.valid) {
+      setWalletFormError(validation.error || 'Invalid public wallet address.');
+      return;
+    }
 
-    addTenant({
-      businessName: newStoreForm.businessName,
-      ownerName: newStoreForm.ownerName,
-      ownerPhone: newStoreForm.ownerPhone,
-      location: newStoreForm.location || `${newStoreForm.state}, Nigeria`,
-      state: newStoreForm.state,
-      subscriptionTier: newStoreForm.subscriptionTier,
-      terminalsCount: newStoreForm.terminalsCount,
+    const cleanAddress = walletAddress.trim();
+    const cleanMemo = walletMemo.trim() || undefined;
+    const nowIso = new Date().toISOString();
+    const actor = currentUser?.name || 'Platform Owner';
+    const existingList =
+      platformBillingConfig.receivingPaymentConfig.international.stablecoinWallets;
+    const prevWallet = editingWalletId
+      ? existingList.find((w) => w.id === editingWalletId)
+      : undefined;
+
+    setPendingWalletSaveConfirm({
+      title: editingWalletId
+        ? 'Confirm Receiving Wallet Change'
+        : 'Confirm New Receiving Wallet',
+      detail: `Double-check that ${cleanAddress} is your official public ${walletAsset} (${walletNetwork}) receiving address. All international merchant crypto checkouts on ${walletNetwork} will immediately display this address and QR code.`,
+      onConfirm: () => {
+        const updatedList: StablecoinWalletConfig[] = editingWalletId
+          ? existingList.map((w) =>
+              w.id === editingWalletId
+                ? {
+                    ...w,
+                    asset: walletAsset,
+                    network: walletNetwork,
+                    walletAddress: cleanAddress,
+                    memoOrTag: cleanMemo,
+                    active: walletActive,
+                    lastUpdatedAt: nowIso,
+                    updatedBy: actor,
+                  }
+                : w
+            )
+          : [
+              ...existingList,
+              {
+                id: `wal-${Date.now()}`,
+                asset: walletAsset,
+                network: walletNetwork,
+                walletAddress: cleanAddress,
+                memoOrTag: cleanMemo,
+                active: walletActive,
+                lastUpdatedAt: nowIso,
+                updatedBy: actor,
+              },
+            ];
+
+        updateReceivingPaymentConfig(
+          {
+            ...platformBillingConfig.receivingPaymentConfig,
+            international: {
+              ...platformBillingConfig.receivingPaymentConfig.international,
+              stablecoinWallets: updatedList,
+            },
+          },
+          'WALLET_UPDATED',
+          prevWallet
+            ? `${prevWallet.asset} (${prevWallet.network}): ${maskWalletAddress(prevWallet.walletAddress)}`
+            : 'New wallet slot',
+          `${walletAsset} (${walletNetwork}): ${maskWalletAddress(cleanAddress)} · ${walletActive ? 'Active' : 'Inactive'}`
+        );
+        setShowWalletModal(false);
+        setPendingWalletSaveConfirm(null);
+      },
     });
-
-    setProvisionModalOpen(false);
-    speakAlert(`New tenant ${newStoreForm.businessName} provisioned on MbiteOS.`);
   };
 
-  const handleEnrollNewAgent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newAgentForm.fullName.trim() || !newAgentForm.referralCode.trim()) return;
-    await registerNewSalesAgent({
-      fullName: newAgentForm.fullName.trim(),
-      phoneNumber: newAgentForm.phoneNumber.trim() || '08030009999',
-      email: newAgentForm.email.trim() || 'partner@mbiteos.com',
-      referralCode: newAgentForm.referralCode.trim().toUpperCase(),
-      tier: newAgentForm.tier,
-      bankName: newAgentForm.bankName,
-      accountNumber: newAgentForm.accountNumber.trim() || '8140928371',
-      accountName: newAgentForm.accountName.trim().toUpperCase() || newAgentForm.fullName.trim().toUpperCase(),
-    });
-    setShowEnrollAgentModal(false);
-    setNewAgentForm({
-      fullName: '',
-      phoneNumber: '',
-      email: '',
-      referralCode: '',
-      tier: 'scout',
-      bankName: 'Moniepoint MFB',
-      accountNumber: '',
-      accountName: '',
+  const handleToggleWalletActive = (wallet: StablecoinWalletConfig) => {
+    const nextActive = !wallet.active;
+    const updatedList =
+      platformBillingConfig.receivingPaymentConfig.international.stablecoinWallets.map((w) =>
+        w.id === wallet.id
+          ? {
+              ...w,
+              active: nextActive,
+              lastUpdatedAt: new Date().toISOString(),
+              updatedBy: currentUser?.name || 'Platform Owner',
+            }
+          : w
+      );
+
+    updateReceivingPaymentConfig(
+      {
+        ...platformBillingConfig.receivingPaymentConfig,
+        international: {
+          ...platformBillingConfig.receivingPaymentConfig.international,
+          stablecoinWallets: updatedList,
+        },
+      },
+      'WALLET_UPDATED',
+      `${wallet.asset} (${wallet.network}): ${wallet.active ? 'Active' : 'Paused'}`,
+      `${wallet.asset} (${wallet.network}): ${nextActive ? 'Active' : 'Paused'}`
+    );
+  };
+
+  const handleDeleteWallet = (wallet: StablecoinWalletConfig) => {
+    setPendingWalletSaveConfirm({
+      title: 'Remove Stablecoin Receiving Wallet?',
+      detail: `Remove ${wallet.asset} (${wallet.network}) · ${maskWalletAddress(wallet.walletAddress)} from checkout options? Existing verified payments remain untouched.`,
+      onConfirm: () => {
+        const updatedList =
+          platformBillingConfig.receivingPaymentConfig.international.stablecoinWallets.filter(
+            (w) => w.id !== wallet.id
+          );
+        updateReceivingPaymentConfig(
+          {
+            ...platformBillingConfig.receivingPaymentConfig,
+            international: {
+              ...platformBillingConfig.receivingPaymentConfig.international,
+              stablecoinWallets: updatedList,
+            },
+          },
+          'WALLET_UPDATED',
+          `${wallet.asset} (${wallet.network}): ${maskWalletAddress(wallet.walletAddress)}`,
+          'Removed'
+        );
+        setPendingWalletSaveConfirm(null);
+      },
     });
   };
 
-  const handleImpersonate = (tenant: TenantMerchant) => {
-    setCurrentTenant(tenant);
-    speakAlert(`Impersonating ${tenant.businessName}. Switched to Cashier workspace.`);
-    setActiveModule('cashier');
+  // ---------------------------------------------------------------------------
+  // TAB 3: PAYMENT QUEUE STATE
+  // ---------------------------------------------------------------------------
+  const [queueFilter, setQueueFilter] = useState<'all' | 'pending' | 'verified' | 'rejected'>('all');
+  const [queueSearch, setQueueSearch] = useState('');
+  const [rejectModalItem, setRejectModalItem] = useState<SubscriptionPaymentSubmission | null>(
+    null
+  );
+  const [rejectReason, setRejectReason] = useState('');
+
+  const filteredQueue = useMemo(() => {
+    const q = queueSearch.trim().toLowerCase();
+    return subscriptionPaymentQueue.filter((item) => {
+      if (queueFilter !== 'all' && item.status !== queueFilter) return false;
+      if (!q) return true;
+      return (
+        item.businessName.toLowerCase().includes(q) ||
+        item.txHashOrRef.toLowerCase().includes(q) ||
+        item.planName.toLowerCase().includes(q) ||
+        item.senderNameOrEmail.toLowerCase().includes(q)
+      );
+    });
+  }, [subscriptionPaymentQueue, queueFilter, queueSearch]);
+
+  const queueKpis = useMemo(() => {
+    const verifiedNgn = subscriptionPaymentQueue
+      .filter((s) => s.status === 'verified' && s.currency === 'NGN')
+      .reduce((acc, s) => acc + s.amount, 0);
+    const tenantNgnMrr = tenants
+      .filter((t) => t.status === 'Active')
+      .reduce((acc, t) => {
+        const plan = platformBillingConfig.plans.find((p) => p.tierKey === t.subscriptionTier);
+        return acc + (plan ? plan.monthlyPriceNgn : 0);
+      }, 0);
+
+    const verifiedUsd = subscriptionPaymentQueue
+      .filter((s) => s.status === 'verified' && s.currency === 'USD')
+      .reduce((acc, s) => acc + s.amount, 0);
+
+    const pendingCount = subscriptionPaymentQueue.filter((s) => s.status === 'pending').length;
+
+    const nowMs = Date.now();
+    const expiringSoonCount = tenants.filter((t) => {
+      if (t.status !== 'Trial' || !t.renewalDate) return false;
+      const diffMs = new Date(t.renewalDate).getTime() - nowMs;
+      return diffMs >= 0 && diffMs <= 72 * 3600 * 1000;
+    }).length;
+
+    return {
+      monthlyNgn: tenantNgnMrr + verifiedNgn,
+      monthlyUsd: verifiedUsd,
+      pendingCount,
+      expiringSoonCount,
+    };
+  }, [subscriptionPaymentQueue, tenants, platformBillingConfig.plans]);
+
+  // ---------------------------------------------------------------------------
+  // TAB 4: TENANT DIRECTORY STATE
+  // ---------------------------------------------------------------------------
+  const [tenantSearch, setTenantSearch] = useState('');
+  const [compPlanTenant, setCompPlanTenant] = useState<TenantMerchant | null>(null);
+  const [compSelectedTier, setCompSelectedTier] = useState<SubscriptionTier>('Growth');
+  const [compBillingCycle, setCompBillingCycle] = useState<'Monthly' | 'Annual'>('Monthly');
+  const [supportViewTenant, setSupportViewTenant] = useState<TenantMerchant | null>(null);
+
+  const enrichedTenants = useMemo(() => {
+    const q = tenantSearch.trim().toLowerCase();
+    return tenants
+      .map((tenant) => {
+        const matchedBiz = businesses.find(
+          (b) =>
+            b.id === tenant.id ||
+            b.name.toLowerCase() === tenant.businessName.toLowerCase()
+        );
+        const countryCode = matchedBiz?.countryCode || tenant.countryCode || 'NG';
+        const region = resolveMerchantBillingRegion(countryCode);
+        const workspaceMode = matchedBiz?.workspaceMode || 'full_trade_os';
+        return {
+          tenant,
+          countryCode,
+          region,
+          workspaceMode,
+          currencyCode: matchedBiz?.currencyCode || (region === 'nigeria' ? 'NGN' : 'USD'),
+          vertical: matchedBiz?.businessType || 'general_retail',
+        };
+      })
+      .filter((row) => {
+        if (!q) return true;
+        return (
+          row.tenant.businessName.toLowerCase().includes(q) ||
+          row.tenant.ownerName.toLowerCase().includes(q) ||
+          row.tenant.subscriptionTier.toLowerCase().includes(q) ||
+          row.countryCode.toLowerCase().includes(q)
+        );
+      });
+  }, [tenants, businesses, tenantSearch]);
+
+  const handleApplyCompPlan = () => {
+    if (!compPlanTenant) return;
+    superAdminChangeMerchantTier(compPlanTenant.id, {
+      targetPackage: compSelectedTier,
+      status: 'Active',
+      extendDays: compBillingCycle === 'Annual' ? 365 : 30,
+    });
+    appendAdminAuditLog({
+      actionType: 'TENANT_PLAN_UPDATED',
+      summary: `Updated ${compPlanTenant.businessName} to ${compSelectedTier} (${compBillingCycle}).`,
+      beforeSummary: `${compPlanTenant.subscriptionTier} (${compPlanTenant.status})`,
+      afterSummary: `${compSelectedTier} (Active · ${compBillingCycle})`,
+    });
+    setCompPlanTenant(null);
   };
 
-  const handleToggleRailStatus = (rail: BankRailHealth) => {
-    const nextStatus =
-      rail.status === 'optimal' || rail.status === 'instant' || rail.status === 'fast'
-        ? 'delay'
-        : rail.status === 'delay' || rail.status === 'degraded'
-        ? 'failure'
-        : 'instant';
-    overrideBankRail(rail.id, {
-      status: nextStatus as any,
-      uptime: nextStatus === 'instant' ? 99.8 : nextStatus === 'delay' ? 84.5 : 0.0,
-      successRate: nextStatus === 'instant' ? 99.8 : nextStatus === 'delay' ? 84.5 : 0.0,
+  // ---------------------------------------------------------------------------
+  // TAB 5: ANNOUNCEMENT BANNER DRAFT STATE
+  // ---------------------------------------------------------------------------
+  const [announcementDraft, setAnnouncementDraft] = useState(() => ({
+    ...platformBillingConfig.announcement,
+  }));
+
+  useEffect(() => {
+    setAnnouncementDraft({ ...platformBillingConfig.announcement });
+  }, [platformBillingConfig.announcement]);
+
+  // ---------------------------------------------------------------------------
+  // TAB 7: SUPPORT & TICKETING QUEUE STATE
+  // ---------------------------------------------------------------------------
+  const [channelSettingsOpen, setChannelSettingsOpen] = useState(false);
+  const [supportChannelDraft, setSupportChannelDraft] = useState<SupportChannelsConfig>(() => ({
+    ...supportChannelsConfig,
+  }));
+  useEffect(() => {
+    setSupportChannelDraft({ ...supportChannelsConfig });
+  }, [supportChannelsConfig]);
+
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<'all' | SupportTicketStatus>('all');
+  const [ticketSourceFilter, setTicketSourceFilter] = useState<'all' | 'homepage' | 'in_app_merchant'>('all');
+  const [ticketSearch, setTicketSearch] = useState('');
+  const [activeSupportTicketId, setActiveSupportTicketId] = useState<string | null>(null);
+  const [adminReplyText, setAdminReplyText] = useState('');
+
+  const supportKpis = useMemo(() => computeSupportQueueKpis(supportTickets), [supportTickets]);
+
+  const filteredSupportTickets = useMemo(() => {
+    const q = ticketSearch.trim().toLowerCase();
+    return supportTickets.filter((t) => {
+      if (ticketStatusFilter !== 'all' && t.status !== ticketStatusFilter) return false;
+      if (ticketSourceFilter !== 'all' && t.source !== ticketSourceFilter) return false;
+      if (!q) return true;
+      return (
+        t.ticketCode.toLowerCase().includes(q) ||
+        t.requesterName.toLowerCase().includes(q) ||
+        t.requesterEmail.toLowerCase().includes(q) ||
+        (t.companyName || '').toLowerCase().includes(q) ||
+        t.subject.toLowerCase().includes(q)
+      );
     });
-  };
+  }, [supportTickets, ticketStatusFilter, ticketSourceFilter, ticketSearch]);
+
+  const activeSupportTicket = useMemo(
+    () => supportTickets.find((t) => t.id === activeSupportTicketId) || null,
+    [supportTickets, activeSupportTicketId]
+  );
+
+  // ---------------------------------------------------------------------------
+  // TAB NAVIGATION ITEMS
+  // ---------------------------------------------------------------------------
+  const pendingQueueBadge = subscriptionPaymentQueue.filter((s) => s.status === 'pending').length;
+
+  const tabs: Array<{
+    id: SuperAdminCommandTab;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    badge?: number;
+  }> = [
+    { id: 'pricing_publisher', label: 'Pricing Publisher', icon: SlidersHorizontal },
+    { id: 'wallets_rails', label: 'Wallets & Billing Rails', icon: Wallet },
+    {
+      id: 'payment_queue',
+      label: 'Payment Queue',
+      icon: CreditCard,
+      badge: pendingQueueBadge > 0 ? pendingQueueBadge : undefined,
+    },
+    { id: 'merchants', label: 'Tenant Directory', icon: Building2 },
+    {
+      id: 'support_tickets',
+      label: 'Support & Tickets',
+      icon: LifeBuoy,
+      badge: supportKpis.openCount > 0 ? supportKpis.openCount : undefined,
+    },
+    { id: 'announcements_audit', label: 'Announcements & Audit', icon: Megaphone },
+    { id: 'commissions_payouts', label: 'Partner Agents', icon: Users },
+  ];
+
+  // Preview modal derived plan & wallet
+  const previewPlan =
+    platformBillingConfig.plans.find((p) => p.id === previewPlanId) ||
+    platformBillingConfig.plans[1];
+  const previewWallet =
+    activeStablecoinWallets.find((w) => w.id === previewSelectedWalletId) ||
+    activeStablecoinWallets[0];
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6 bg-[#F8FAFC] text-slate-900">
-      {/* Super Admin Top Command Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 bg-[#0F172A] text-white p-6 rounded-2xl border border-slate-800 shadow-lg">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold uppercase tracking-wider border border-amber-500/30">
-              Consolidated SaaS Super Admin &amp; Agent Command Tower
-            </span>
-            <span className="text-xs font-mono text-emerald-400">
-              Role: {currentUser?.role || 'paysyncos_internal_admin'}
-            </span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-            MbiteOS Platform HQ &amp; Field Partner Settlement Center
-          </h1>
-          <p className="text-xs text-slate-300 max-w-2xl">
-            Monitor platform MRR, manage multi-branch merchant subscriptions, audit field sales agent store leads, and execute weekly Naira commission payouts.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setShowEnrollAgentModal(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
-          >
-            <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
-            <span>+ Enroll Sales Agent</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setProvisionModalOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>+ Provision Merchant Store</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 4 Consolidated Super Admin Navigation Tabs */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] p-1.5 flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setActiveTab('overview')}
-          className={`px-4 py-2.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-            activeTab === 'overview'
-              ? 'bg-[#0F172A] text-white'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-          }`}
-        >
-          <Activity className="w-3.5 h-3.5 text-emerald-400" />
-          <span>1. Platform Overview</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('merchants')}
-          className={`px-4 py-2.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-            activeTab === 'merchants'
-              ? 'bg-[#0F172A] text-white'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-          }`}
-        >
-          <Building className="w-3.5 h-3.5 text-blue-400" />
-          <span>2. Merchants &amp; Subscriptions</span>
-          <span className="px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-600 font-mono text-[10px]">
-            {tenants.length}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('agents_leads')}
-          className={`px-4 py-2.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-            activeTab === 'agents_leads'
-              ? 'bg-[#0F172A] text-white'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5 text-amber-400" />
-          <span>3. Sales Agents &amp; Field Leads</span>
-          <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-700 font-mono text-[10px]">
-            {salesAgents.length} Reps • {agentLeadLogs.length} Leads
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('commissions_payouts');
-            if (typeof window !== 'undefined') window.history.pushState(null, '', '/app/admin');
-          }}
-          className={`px-4 py-2.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-            activeTab === 'commissions_payouts'
-              ? 'bg-[#0F172A] text-white'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-          }`}
-        >
-          <Landmark className="w-3.5 h-3.5 text-emerald-400" />
-          <span>4. Agent Commissions &amp; Payout Admin</span>
-          <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-700 font-mono text-[10px]">
-            {payableCommissions.length} Payable
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('pricing_publisher');
-            if (typeof window !== 'undefined') window.history.pushState(null, '', '/app/admin/pricing-manager');
-          }}
-          className={`px-4 py-2.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-            activeTab === 'pricing_publisher'
-              ? 'bg-[#0F172A] text-white'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-          }`}
-        >
-          <Tag className="w-3.5 h-3.5 text-purple-400" />
-          <span>5. Dynamic Pricing Publisher</span>
-          <span className="px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-700 font-mono text-[10px]">
-            {draftPlans.length} Plans
-          </span>
-        </button>
-      </div>
-
-      {/* ===================================================================== */}
-      {/* TAB 1: PLATFORM OVERVIEW                                              */}
-      {/* ===================================================================== */}
-      {activeTab === 'overview' && (
-        <div className="space-y-6">
-          {/* Top 4 Platform Telemetry Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Total Platform MRR ({currencySymbol})
-              </div>
-              <div className="text-2xl font-mono font-black text-slate-900 tabular-nums mt-1.5">
-                {formatAmount(overviewMetrics.totalMrrNaira)}
-              </div>
-              <div className="text-[11px] text-emerald-700 font-semibold mt-1">
-                Lite ({formatAmount(6500)}), Pro ({formatAmount(15000)}) &amp; Enterprise ({formatAmount(45000)})
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Active Merchant Organizations
-              </div>
-              <div className="text-2xl font-mono font-black text-slate-900 tabular-nums mt-1.5">
-                {overviewMetrics.activeOrganizationsCount}
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                +18 new retail chains onboarded this month
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Total Active Branch Count
-              </div>
-              <div className="text-2xl font-mono font-black text-blue-700 tabular-nums mt-1.5">
-                {overviewMetrics.totalBranchesCount}
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                Isolated branch ledgers &amp; physical POS counters
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                System Health &amp; Pending Agent Payouts
-              </div>
-              <div className="text-2xl font-mono font-black text-emerald-700 tabular-nums mt-1.5">
-                99.98% Uptime
-              </div>
-              <div className="text-[11px] font-mono text-[#2563EB] mt-1">
-                Friday Payout Queue: <strong>{formatAmount(overviewMetrics.payableCommissionsNaira)}</strong>
-              </div>
-            </div>
-          </div>
-
-          {/* System Health Telemetry & Quick Command Cards */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Interbank Switch & System Health Telemetry */}
-            <div className="lg:col-span-2 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-              <div className="p-4 border-b border-[#E2E8F0] flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">
-                    System Health Telemetry &amp; Banking Rail Uptime
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Live health across Moniepoint, OPay, GTCO Squad, and offline PWA sync clusters.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => simulateIncomingWebhook()}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                >
-                  Run Telemetry Ping
-                </button>
-              </div>
-              <div className="divide-y divide-[#E2E8F0] text-xs">
-                {bankRails.map((rail) => (
-                  <div
-                    key={rail.id}
-                    className="p-3.5 flex items-center justify-between gap-4 hover:bg-slate-50"
-                  >
-                    <div>
-                      <div className="font-bold text-slate-900">{rail.bankName || rail.rail}</div>
-                      <div className="text-[11px] text-slate-500">{rail.note}</div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono font-bold text-slate-800">
-                        {rail.uptime.toFixed(1)}% uptime
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleRailStatus(rail)}
-                        className={`px-2.5 py-1 rounded font-mono text-[10px] font-bold uppercase border cursor-pointer ${
-                          rail.status === 'instant' || rail.status === 'optimal' || rail.status === 'fast'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : rail.status === 'delay' || rail.status === 'degraded'
-                            ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : 'bg-rose-50 text-rose-700 border-rose-200'
-                        }`}
-                      >
-                        {rail.status}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Quick Navigation to Consolidated Tabs */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 space-y-4">
-              <h2 className="text-sm font-bold text-slate-900">
-                Super Admin Command Shortcuts
-              </h2>
-              <div className="space-y-2.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('merchants')}
-                  className="w-full p-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-left flex items-center justify-between cursor-pointer"
-                >
-                  <div>
-                    <div className="font-bold text-slate-900">Merchants &amp; Subscriptions</div>
-                    <div className="text-[11px] text-slate-500">
-                      Inspect Lite, Pro &amp; Enterprise stores ({tenants.length} active)
-                    </div>
-                  </div>
-                  <ExternalLink className="w-4 h-4 text-slate-400" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('agents_leads')}
-                  className="w-full p-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-left flex items-center justify-between cursor-pointer"
-                >
-                  <div>
-                    <div className="font-bold text-slate-900">Sales Agents &amp; Field Leads</div>
-                    <div className="text-[11px] text-slate-500">
-                      {salesAgents.length} field reps • {agentLeadLogs.length} store visits logged
-                    </div>
-                  </div>
-                  <ExternalLink className="w-4 h-4 text-slate-400" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('commissions_payouts')}
-                  className="w-full p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/70 text-left flex items-center justify-between cursor-pointer"
-                >
-                  <div>
-                    <div className="font-bold text-emerald-950">
-                      Agent Commissions &amp; Payout Admin
-                    </div>
-                    <div className="text-[11px] text-emerald-800 font-mono">
-                      {payableCommissions.length} pending ({formatAmount(overviewMetrics.payableCommissionsNaira)})
-                    </div>
-                  </div>
-                  <Landmark className="w-4 h-4 text-emerald-700" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 2: MERCHANTS & SUBSCRIPTIONS                                      */}
-      {/* ===================================================================== */}
-      {activeTab === 'merchants' && (
-        <div className="bg-white rounded-xl border border-[#E2E8F0] shadow-xs overflow-hidden">
-          <div className="p-4 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search store name, owner, or city..."
-                  className="pl-8 pr-3 py-1.5 bg-white border border-[#E2E8F0] rounded-lg text-xs min-w-[240px]"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-500 font-semibold">Tier:</span>
-                <select
-                  aria-label="Filter Merchants by Subscription Tier"
-                  value={tierFilter}
-                  onChange={(e) => setTierFilter(e.target.value)}
-                  className="px-2.5 py-1.5 bg-white border border-[#E2E8F0] rounded-lg text-xs font-bold"
-                >
-                  <option value="All">All Tiers</option>
-                  <option value="Lite">Lite Plan ({formatAmount(6500)}/mo)</option>
-                  <option value="Pro">Pro Plan ({formatAmount(15000)}/mo)</option>
-                  <option value="Enterprise">Enterprise Plan ({formatAmount(45000)}/mo)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="text-xs text-slate-500">
-              Showing <strong className="text-slate-900">{merchantRows.length}</strong> merchant organizations
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-50 text-slate-500 uppercase font-semibold text-[10px] tracking-wider border-b border-[#E2E8F0]">
-                  <th className="py-3 px-4">Store / Organization</th>
-                  <th className="py-3 px-4">Owner Contact</th>
-                  <th className="py-3 px-4 text-center">Subscription Tier</th>
-                  <th className="py-3 px-4 text-center">Branch Count</th>
-                  <th className="py-3 px-4 text-center">Renewal Date</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-right">Monthly GMV ({currencySymbol})</th>
-                  <th className="py-3 px-4 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {merchantRows.map(({ raw, row }) => (
-                  <tr key={row.id} className="hover:bg-slate-50/80 transition">
-                    <td className="py-3.5 px-4">
-                      <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                        <span>{row.businessName}</span>
-                        {currentTenant.id === row.id && (
-                          <span className="px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[9px] font-mono font-bold">
-                            ACTIVE
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-500">{row.location}</div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-800">{row.ownerName}</div>
-                      <div className="text-[11px] text-slate-500 font-mono">{row.ownerPhone}</div>
-                    </td>
-                    <td className="py-3.5 px-4 text-center">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded font-mono text-[11px] font-bold border ${
-                          row.tierDisplayName === 'Enterprise'
-                            ? 'bg-purple-50 text-purple-800 border-purple-200'
-                            : row.tierDisplayName === 'Pro'
-                            ? 'bg-blue-50 text-blue-800 border-blue-200'
-                            : 'bg-slate-100 text-slate-800 border-slate-300'
-                        }`}
-                      >
-                        {row.tierDisplayName} ({formatAmount(row.monthlyPriceNaira)}/mo)
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-900">
-                      {row.branchesCount} {row.branchesCount === 1 ? 'Branch' : 'Branches'}
-                    </td>
-                    <td className="py-3.5 px-4 text-center font-mono text-slate-700">
-                      {row.renewalDate}
-                    </td>
-                    <td className="py-3.5 px-4 text-center">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
-                          row.status === 'Active'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : row.status === 'Trial'
-                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                            : 'bg-rose-50 text-rose-700 border border-rose-200'
-                        }`}
-                      >
-                        {row.status}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
-                      {formatAmount(row.monthlyGmv)}
-                    </td>
-                    <td className="py-3.5 px-4 text-center">
-                      <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => handleImpersonate(raw)}
-                          className="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded text-[10px] font-bold transition cursor-pointer"
-                        >
-                          Inspect Store
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUpgradeModalTenant(raw);
-                            setTierChangePackage(
-                              raw.isFreeTrialPlan
-                                ? 'FreeTrial'
-                                : (raw.subscriptionTier as any)
-                            );
-                            setTierChangeStatus(raw.status);
-                            setTierChangeExtendDays(30);
-                          }}
-                          className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded text-[10px] font-bold border border-blue-200 cursor-pointer"
-                        >
-                          Change Tier
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingMerchant(raw);
-                            setEditMerchantForm({
-                              businessName: raw.businessName,
-                              ownerName: raw.ownerName,
-                              ownerPhone: raw.ownerPhone,
-                              location: raw.location,
-                              status: raw.status,
-                              branchesCount: raw.branchesCount || 1,
-                              terminalsCount: raw.terminalsCount || 2,
-                            });
-                          }}
-                          className="px-2 py-1 bg-white hover:bg-slate-50 text-slate-700 rounded text-[10px] font-semibold border border-[#E2E8F0] cursor-pointer"
-                          title="Edit Business Name, Phone, and Details"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingMerchant(raw)}
-                          className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded text-[10px] font-bold border border-rose-200 cursor-pointer"
-                          title="Suspend or Delete Merchant Organization"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 3: SALES AGENTS & FIELD LEADS                                     */}
-      {/* ===================================================================== */}
-      {activeTab === 'agents_leads' && (
-        <div className="space-y-6">
-          {/* Search & Filter Bar */}
-          <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={agentSearch}
-                  onChange={(e) => setAgentSearch(e.target.value)}
-                  placeholder="Filter by agent name, referral code, or store lead..."
-                  className="pl-8 pr-3 py-1.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-xs min-w-[260px]"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-500 font-semibold">Lead Demo Status:</span>
-                <select
-                  aria-label="Filter Field Leads by Demo Status"
-                  value={leadStatusFilter}
-                  onChange={(e) => setLeadStatusFilter(e.target.value)}
-                  className="px-2.5 py-1.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-xs font-bold"
-                >
-                  <option value="All">All Field Leads ({agentLeadLogs.length})</option>
-                  <option value="visited">Visited Store</option>
-                  <option value="demo_completed">Demo Completed</option>
-                  <option value="csv_collected">CSV Catalog Collected</option>
-                  <option value="converted_paid">Converted (Paid SaaS)</option>
-                  <option value="rejected">Not Interested</option>
-                </select>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowEnrollAgentModal(true)}
-              className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
-            >
-              <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
-              <span>+ Register New Sales Agent</span>
-            </button>
-          </div>
-
-          {/* Section 3A: All Field Sales Agents Directory */}
-          <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-            <div className="p-4 border-b border-[#E2E8F0] flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  Registered Field Sales Agents &amp; Referral Partners ({filteredAgents.length})
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Scouts, Closers, and Channel Partners with unique referral attribution codes.
-                </p>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-[#E2E8F0] text-[10px] font-bold uppercase text-slate-500">
-                    <th className="py-3 px-4">Field Rep Name &amp; Contact</th>
-                    <th className="py-3 px-4">Unique Referral Code</th>
-                    <th className="py-3 px-4">Partner Tier</th>
-                    <th className="py-3 px-4 text-right">Converted Stores</th>
-                    <th className="py-3 px-4 text-right">Field Leads Logged</th>
-                    <th className="py-3 px-4">Settlement Bank Account</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8F0]">
-                  {filteredAgents.map((ag) => {
-                    const agLeads = agentLeadLogs.filter((l) => l.agentId === ag.id);
-                    const agCommissions = agentCommissions.filter((c) => c.agentId === ag.id);
-                    const convertedStores = new Set([
-                      ...agLeads
-                        .filter((l) => l.demoStatus === 'converted_paid')
-                        .map((l) => l.storeName),
-                      ...agCommissions.map((c) => c.storeName || c.orgId || 'Merchant Store'),
-                    ]).size;
-                    const tierMeta = AGENT_TIER_METADATA[ag.tier];
-
-                    return (
-                      <tr key={ag.id} className="hover:bg-slate-50/80">
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-slate-900">{ag.fullName}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">
-                            {ag.phoneNumber} • {ag.email}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="px-2.5 py-1 rounded bg-slate-900 text-white font-mono text-xs font-bold">
-                            {ag.referralCode}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[11px] font-bold">
-                            {tierMeta.label}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900">
-                          {convertedStores} Stores
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-mono text-slate-700">
-                          {agLeads.length} Visits
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="font-semibold text-slate-800">{ag.bankName}</div>
-                          <div className="text-[11px] font-mono text-slate-500">
-                            {ag.accountNumber} • {ag.accountName}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPayoutAgentFilter(ag.id);
-                                setActiveTab('commissions_payouts');
-                              }}
-                              className="px-2.5 py-1 rounded border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-800 font-bold text-[11px] cursor-pointer"
-                            >
-                              View Payouts
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveAgentId(ag.id);
-                                navigateTo('/app/agent/dashboard', 'agent_portal');
-                              }}
-                              className="px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold text-[11px] cursor-pointer"
-                            >
-                              Open Rep View
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Section 3B: Live Field Lead Logs Submitted by Agents */}
-          <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-            <div className="p-4 border-b border-[#E2E8F0] flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  Live Field Store Lead Logs ({filteredLeads.length})
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Real-time store scouting reports, manager contacts, demo statuses, and storefront photos logged by field reps.
-                </p>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-[#E2E8F0] text-[10px] font-bold uppercase text-slate-500">
-                    <th className="py-3 px-4">Store Name &amp; Vertical</th>
-                    <th className="py-3 px-4">Manager Contact &amp; Phone</th>
-                    <th className="py-3 px-4">Scouting Field Rep</th>
-                    <th className="py-3 px-4">Demo Status</th>
-                    <th className="py-3 px-4">Field Notes</th>
-                    <th className="py-3 px-4 text-center">Storefront Photo</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8F0]">
-                  {filteredLeads.map((lead) => {
-                    const rep = salesAgents.find((a) => a.id === lead.agentId);
-                    const statusMeta = DEMO_STATUS_LABELS[lead.demoStatus];
-                    return (
-                      <tr key={lead.id} className="hover:bg-slate-50/80">
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-slate-900">{lead.storeName}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {lead.businessType.replace(/_/g, ' ').toUpperCase()} • {lead.address}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="font-semibold text-slate-800">{lead.contactPerson}</div>
-                          <div className="text-[11px] font-mono text-slate-500">
-                            {lead.phoneNumber}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-slate-900">
-                            {rep?.fullName || 'Field Agent'}
-                          </div>
-                          <div className="text-[10px] font-mono text-blue-700">
-                            {rep?.referralCode || 'AGENT-LEKKI-04'}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`inline-flex px-2.5 py-0.5 rounded font-mono text-[10px] font-bold border ${statusMeta.tone}`}
-                          >
-                            {statusMeta.label}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 max-w-xs text-slate-600">
-                          {lead.notes || 'Store demo completed on site.'}
-                        </td>
-                        <td className="py-3.5 px-4 text-center">
-                          {lead.storePhotoUrl ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[10px] font-bold">
-                              <Camera className="w-3 h-3" /> Verified Photo
-                            </span>
-                          ) : (
-                            <span className="text-[10px] font-mono text-slate-400">
-                              GPS Logged
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* TAB 4: AGENT COMMISSIONS & PAYOUT ADMIN                               */}
-      {/* ===================================================================== */}
-      {activeTab === 'commissions_payouts' && (
-        <div className="space-y-5">
-          {batchSuccessCount !== null && (
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 flex items-center justify-between text-xs font-bold">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>
-                  Batch Settlement Completed: {batchSuccessCount} agent commission record(s) marked as PAID OUT with bank payout timestamps.
+    <div className="min-h-full bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA] pb-12">
+      {/* TOP PLATFORM COMMAND HEADER */}
+      <div className="border-b border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-0">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5">
+            <div>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
+                  MbiteOS Super Admin
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1 text-[11px] font-medium text-[#047857] dark:text-[#34D399]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+                  Synced with Landing Page & Merchant Billing
                 </span>
               </div>
-              <span className="font-mono text-[11px] text-emerald-700">Status: PAID OUT</span>
-            </div>
-          )}
-
-          <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-            <div className="p-5 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Centralized Agent Commission Ledger &amp; Weekly Batch Payouts
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Review agent bank details, verify 7-day active shift retention holds, and approve weekly partner settlements.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <select
-                  aria-label="Filter Commissions by Sales Agent"
-                  value={payoutAgentFilter}
-                  onChange={(e) => setPayoutAgentFilter(e.target.value)}
-                  className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs font-bold text-slate-800"
-                >
-                  <option value="all">All Sales Agents ({agentCommissions.length})</option>
-                  {salesAgents.map((ag) => (
-                    <option key={ag.id} value={ag.id}>
-                      {ag.fullName} ({ag.referralCode})
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={toggleSelectAllPayable}
-                  className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
-                >
-                  {selectedCommissionIds.length === payableCommissions.length &&
-                  payableCommissions.length > 0
-                    ? 'Deselect All'
-                    : `Select All Payable (${payableCommissions.length})`}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isProcessingBatch || payableCommissions.length === 0}
-                  onClick={handleBatchApproveAndPay}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-bold transition cursor-pointer shadow-xs"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>
-                    {isProcessingBatch
-                      ? 'Settling Payouts...'
-                      : `Approve & Mark Selected Payouts as Paid (${
-                          selectedCommissionIds.length > 0
-                            ? selectedCommissionIds.length
-                            : payableCommissions.length
-                        })`}
-                  </span>
-                </button>
-              </div>
+              <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#09090B] dark:text-[#FAFAFA]">
+                Platform Billing, Wallets & Operator Console
+              </h1>
+              <p className="mt-1 text-sm text-[#52525B] dark:text-[#A1A1AA]">
+                Manage NGN & USD commercial plans, stablecoin receiving wallets, incoming payment
+                verifications, and merchant workspaces.
+              </p>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-[#E2E8F0] text-[10px] font-bold uppercase text-slate-500">
-                    <th className="py-3 px-4 w-10">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all payable commissions"
-                        checked={
-                          payableCommissions.length > 0 &&
-                          selectedCommissionIds.length === payableCommissions.length
-                        }
-                        onChange={toggleSelectAllPayable}
-                        className="rounded border-slate-300"
-                      />
-                    </th>
-                    <th className="py-3 px-4">Sales Agent &amp; Referral Code</th>
-                    <th className="py-3 px-4">Converted Store &amp; Plan</th>
-                    <th className="py-3 px-4">Revenue Type</th>
-                    <th className="py-3 px-4 text-right">Gross Paid ({currencySymbol})</th>
-                    <th className="py-3 px-4 text-right">Commission Earned ({currencySymbol})</th>
-                    <th className="py-3 px-4">Agent Bank Details</th>
-                    <th className="py-3 px-4">Payout Status</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8F0]">
-                  {filteredCommissions.map((comm) => {
-                    const agent = salesAgents.find((a) => a.id === comm.agentId);
-                    const statusBadge = PAYOUT_STATUS_LABELS[comm.payoutStatus];
-                    const isPayable = comm.payoutStatus !== 'paid_out';
-                    const isSelected = selectedCommissionIds.includes(comm.id);
-
-                    return (
-                      <tr
-                        key={comm.id}
-                        className={`hover:bg-slate-50/80 ${
-                          isSelected ? 'bg-emerald-50/40' : ''
-                        }`}
-                      >
-                        <td className="py-3.5 px-4">
-                          <input
-                            type="checkbox"
-                            aria-label={`Select commission for ${comm.storeName || 'store'}`}
-                            disabled={!isPayable}
-                            checked={isSelected}
-                            onChange={() => toggleSelectCommission(comm.id)}
-                            className="rounded border-slate-300 disabled:opacity-40"
-                          />
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-slate-900">
-                            {agent?.fullName || 'Field Agent'}
-                          </div>
-                          <div className="text-[11px] font-mono text-blue-600 font-bold">
-                            {agent?.referralCode || 'AGENT-LEKKI-04'}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-slate-900">{comm.storeName || 'Converted Merchant'}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {comm.subscriptionTier}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="font-mono text-[11px] font-semibold text-slate-700">
-                            {REVENUE_TYPE_LABELS[comm.revenueType]}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-mono text-slate-600 tabular-nums">
-                          {formatAmount(comm.grossAmount)}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-mono font-black text-slate-900 tabular-nums">
-                          {formatAmount(comm.commissionEarned)}
-                          <span className="block text-[10px] font-normal text-slate-400">
-                            ({comm.commissionPercentage}% rate)
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          {agent ? (
-                            <div className="text-[11px]">
-                              <div className="font-bold text-slate-800">{agent.bankName}</div>
-                              <div className="font-mono text-slate-600">
-                                {agent.accountNumber} • {agent.accountName}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`inline-flex px-2.5 py-0.5 rounded font-mono text-[10px] font-bold border ${statusBadge.badgeClass}`}
-                          >
-                            {statusBadge.label}
-                          </span>
-                          {comm.paidAt && (
-                            <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                              Paid {new Date(comm.paidAt).toLocaleDateString()}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          {isPayable ? (
-                            <button
-                              type="button"
-                              onClick={() => approveBatchAgentPayouts([comm.id])}
-                              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
-                            >
-                              Mark Paid
-                            </button>
-                          ) : (
-                            <span className="text-[11px] font-mono text-emerald-700 font-bold">
-                              ✓ Settled
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs">
+                <div className="text-[10px] uppercase tracking-wider text-[#71717A]">
+                  Last Live Sync
+                </div>
+                <div className="font-mono font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                  {formatDateTimeShort(platformBillingConfig.lastPublishedAt)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCheckoutPreview(true)}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] px-3.5 py-2.5 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] hover:bg-[#F7F7F5] dark:hover:bg-[#27272A] transition-colors"
+              >
+                <Eye className="w-4 h-4 text-[#2563EB]" />
+                Preview Checkout Modal
+              </button>
             </div>
           </div>
+
+          {/* HORIZONTAL TABS */}
+          <nav
+            aria-label="Super Admin sections"
+            className="flex items-center gap-1 overflow-x-auto -mb-px"
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-3 text-xs font-semibold transition-colors ${
+                    isActive
+                      ? 'border-[#09090B] dark:border-[#FAFAFA] text-[#09090B] dark:text-[#FAFAFA]'
+                      : 'border-transparent text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-[#FAFAFA]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span className="inline-flex items-center justify-center rounded-md bg-[#2563EB] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
-      )}
+      </div>
 
-      {/* ===================================================================== */}
-      {/* TAB 5: DYNAMIC TIER PLAN PUBLISHING TOOL (/app/admin/pricing-manager) */}
-      {/* ===================================================================== */}
-      {activeTab === 'pricing_publisher' && (
-        <div className="space-y-6">
-          {publishSuccessBanner && (
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 flex items-center justify-between text-xs font-bold shadow-xs">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>{publishSuccessBanner}</span>
-              </div>
-              <span className="font-mono text-[11px] text-emerald-700 uppercase">
-                Status: Live Synchronized
-              </span>
-            </div>
-          )}
-
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs overflow-hidden">
-            <div className="p-5 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white">
+      {/* MAIN CONTENT CONTAINER */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+        {/* ================================================================= */}
+        {/* TAB 1: DUAL-CURRENCY PRICING PUBLISHER                            */}
+        {/* ================================================================= */}
+        {activeTab === 'pricing_publisher' && (
+          <div className="space-y-6">
+            {/* Publisher Sticky Action Header */}
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px] font-mono font-bold uppercase tracking-wider border border-purple-500/30">
-                    Live Supabase / Database Publisher
-                  </span>
-                  <span className="text-[11px] font-mono text-emerald-400">
-                    Auto-Sync Active (Landing + Billing)
-                  </span>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h2 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Plan & Pricing Publisher
+                  </h2>
+                  {hasUnsavedPricingChanges ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-[#2563EB]/30 bg-[#2563EB]/10 px-2.5 py-0.5 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" />
+                      Unsaved Changes ({pendingPricingDiffs.length})
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-0.5 text-xs font-semibold text-[#047857] dark:text-[#34D399]">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Live Pricing Sync Active
+                    </span>
+                  )}
                 </div>
-                <h2 className="text-base sm:text-lg font-black tracking-tight text-white mt-1">
-                  Dynamic Tier Plan Publishing Tool
-                </h2>
-                <p className="text-xs text-slate-300 max-w-2xl mt-0.5">
-                  Update public plan prices, cashier/branch limits, and feature flags without touching source code. Clicking <strong>Publish Tier Updates</strong> immediately synchronizes the public landing page and in-app upgrade modals.
+                <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  All three commercial tiers publish directly to the Public Landing Page and
+                  in-app Plan & Billing screen. Every new workspace starts with a full-featured
+                  free trial automatically.
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => setDraftPlans(DEFAULT_PUBLISHED_SUBSCRIPTION_PLANS)}
-                  className="px-3 py-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition cursor-pointer"
+                  onClick={handleResetPricingDefaults}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] px-3.5 py-2 text-xs font-semibold text-[#52525B] dark:text-[#D4D4D8] hover:text-[#09090B] dark:hover:text-white transition-colors"
                 >
+                  <RotateCcw className="w-3.5 h-3.5" />
                   Reset Defaults
                 </button>
                 <button
                   type="button"
-                  disabled={isPublishingPricing}
-                  onClick={async () => {
-                    setIsPublishingPricing(true);
-                    try {
-                      await publishSubscriptionPlans(draftPlans);
-                      setPublishSuccessBanner(
-                        'Published Tier Updates! Public landing page and merchant billing reflect new prices immediately.'
-                      );
-                      setTimeout(() => setPublishSuccessBanner(null), 5000);
-                    } finally {
-                      setIsPublishingPricing(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold shadow-md shadow-purple-500/20 transition cursor-pointer"
+                  onClick={() => setShowPublishConfirmModal(true)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-white dark:text-[#09090B] hover:bg-[#27272A] dark:hover:bg-[#E4E4E7] transition-colors"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isPublishingPricing ? 'animate-spin' : ''}`} />
-                  <span>{isPublishingPricing ? 'Publishing Updates...' : 'Publish Tier Updates to Live'}</span>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Publish Live Updates
                 </button>
               </div>
             </div>
 
-            <div className="p-5 space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {draftPlans.map((plan) => {
-                  const isTrial = plan.id === 'free_trial';
-                  return (
-                    <div
-                      key={plan.id}
-                      className={`p-5 rounded-xl border transition-all ${
-                        plan.popular
-                          ? 'border-purple-300 bg-purple-50/20 shadow-xs'
-                          : 'border-[#E2E8F0] bg-[#F8FAFC]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0] mb-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-black uppercase tracking-wider px-2 py-0.5 rounded bg-slate-900 text-white">
-                            {plan.id.toUpperCase()}
+            {/* Global Trial & Geo-Billing Policy Bar */}
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4 sm:p-5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-2">
+                    <Globe className="w-4 h-4 text-[#2563EB]" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                      Global Trial & Geo-Billing Policy
+                    </div>
+                    <div className="mt-0.5 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        Nigeria: NGN (₦)
+                      </span>{' '}
+                      ·{' '}
+                      <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                        All Other Countries: USD ($) + USDT / USDC
+                      </span>{' '}
+                      (pegged 1:1 to USD)
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <label className="block">
+                    <span className="block text-[11px] font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                      Free Trial Length (days)
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={90}
+                      value={draftConfig.trialPolicy.trialDays}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          trialPolicy: {
+                            ...prev.trialPolicy,
+                            trialDays: Math.max(1, Number(e.target.value) || 14),
+                          },
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2.5 py-1.5 font-mono text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="block text-[11px] font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                      Overdue Grace (days)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={30}
+                      value={draftConfig.trialPolicy.gracePeriodDays}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          trialPolicy: {
+                            ...prev.trialPolicy,
+                            gracePeriodDays: Math.max(0, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2.5 py-1.5 font-mono text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="flex items-center gap-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 cursor-pointer self-end">
+                    <input
+                      type="checkbox"
+                      checked={draftConfig.acceptStablecoinsInternationally}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          acceptStablecoinsInternationally: e.target.checked,
+                        }))
+                      }
+                      className="h-3.5 w-3.5 rounded accent-[#2563EB]"
+                    />
+                    <span className="text-[11px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                      USDT / USDC Intl
+                    </span>
+                  </label>
+
+                  <label className="flex items-center gap-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 cursor-pointer self-end">
+                    <input
+                      type="checkbox"
+                      checked={!draftConfig.trialPolicy.requireCardUpfront}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          trialPolicy: {
+                            ...prev.trialPolicy,
+                            requireCardUpfront: !e.target.checked,
+                          },
+                        }))
+                      }
+                      className="h-3.5 w-3.5 rounded accent-[#10B981]"
+                    />
+                    <span className="text-[11px] font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                      No Card Upfront
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* 3-Column Commercial Plan Editor Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              {draftConfig.plans.map((plan) => {
+                const liveBullets = buildPlatformPlanFeatureBullets(plan);
+                const annualNgnMonthlyEq = getAnnualMonthlyEquivalent(plan.annualPriceNgn);
+                const annualUsdMonthlyEq = getAnnualMonthlyEquivalent(plan.annualPriceUsd);
+
+                return (
+                  <div
+                    key={plan.id}
+                    className={`rounded-xl border bg-white dark:bg-[#111113] flex flex-col overflow-hidden ${
+                      plan.isRecommended
+                        ? 'border-[#2563EB] ring-1 ring-[#2563EB]/25'
+                        : 'border-[#E4E4E7] dark:border-[#27272A]'
+                    }`}
+                  >
+                    {/* Card Header */}
+                    <div className="p-4 border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5]/60 dark:bg-[#18181B]/60">
+                      <div className="flex items-center justify-between gap-2 mb-2.5">
+                        <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                          {plan.tierKey} Tier
+                        </span>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={plan.isRecommended}
+                            onChange={() => setRecommendedPlan(plan.id)}
+                            className="h-3.5 w-3.5 rounded accent-[#2563EB]"
+                          />
+                          <span
+                            className={
+                              plan.isRecommended
+                                ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                                : 'text-[#71717A]'
+                            }
+                          >
+                            Recommended
                           </span>
-                          <span className="text-xs font-bold text-slate-900">
-                            {plan.planName}
-                          </span>
-                        </div>
-                        {plan.popular && (
-                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-mono text-[10px] font-bold border border-emerald-300">
-                            RECOMMENDED
-                          </span>
-                        )}
+                        </label>
                       </div>
 
-                      <div className="space-y-3.5 text-xs">
-                        <div>
-                          <label className="block font-bold text-slate-700 mb-1">
-                            Plan Name
-                          </label>
-                          <input
-                            type="text"
-                            value={plan.planName}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setDraftPlans((prev) =>
-                                updateDraftSubscriptionPlan(prev, plan.id, { planName: val })
-                              );
-                            }}
-                            className="w-full px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-bold"
-                          />
+                      <input
+                        type="text"
+                        value={plan.name}
+                        onChange={(e) =>
+                          updateDraftPlan(plan.id, (p) => ({ ...p, name: e.target.value }))
+                        }
+                        aria-label={`${plan.tierKey} plan name`}
+                        className="w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] px-3 py-1.5 text-sm font-bold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                      />
+
+                      <textarea
+                        rows={2}
+                        value={plan.description}
+                        onChange={(e) =>
+                          updateDraftPlan(plan.id, (p) => ({ ...p, description: e.target.value }))
+                        }
+                        aria-label={`${plan.tierKey} description`}
+                        className="mt-2 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] px-2.5 py-1.5 text-xs text-[#52525B] dark:text-[#A1A1AA] focus:border-[#2563EB] focus:outline-none resize-none"
+                      />
+                    </div>
+
+                    {/* Dual Currency Pricing Inputs */}
+                    <div className="p-4 space-y-4 flex-1">
+                      <div>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                            Dual-Currency Pricing
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDraftPlan(plan.id, (p) => ({
+                                ...p,
+                                annualPriceNgn: calculateAnnualWith20PercentDiscount(
+                                  p.monthlyPriceNgn
+                                ),
+                                annualPriceUsd: calculateAnnualWith20PercentDiscount(
+                                  p.monthlyPriceUsd
+                                ),
+                              }))
+                            }
+                            className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+                          >
+                            Apply 20% Annual Discount
+                          </button>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <label className="block font-bold text-slate-700 mb-1">
-                              Monthly Price ({activeCurrencyCode} {currencySymbol})
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {/* NGN Box */}
+                          <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-2.5 space-y-2">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                              Nigeria Local (₦)
+                            </div>
+                            <label className="block">
+                              <span className="text-[10px] text-[#71717A]">Monthly (NGN)</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={plan.monthlyPriceNgn}
+                                onChange={(e) =>
+                                  updateDraftPlan(plan.id, (p) => ({
+                                    ...p,
+                                    monthlyPriceNgn: Math.max(0, Number(e.target.value) || 0),
+                                  }))
+                                }
+                                className="mt-0.5 w-full rounded border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] px-2 py-1 font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                              />
                             </label>
-                            <input
-                              type="number"
-                              min={0}
-                              step={500}
-                              value={plan.monthlyPriceNgn}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setDraftPlans((prev) =>
-                                  updateDraftSubscriptionPlan(prev, plan.id, {
-                                    monthlyPriceNgn: val,
-                                    annualPriceNgn: val * 10,
-                                  })
-                                );
-                              }}
-                              className="w-full px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono font-bold"
-                            />
+                            <label className="block">
+                              <span className="text-[10px] text-[#71717A]">
+                                Annual (₦{annualNgnMonthlyEq.toLocaleString('en-US')}/mo)
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={plan.annualPriceNgn}
+                                onChange={(e) =>
+                                  updateDraftPlan(plan.id, (p) => ({
+                                    ...p,
+                                    annualPriceNgn: Math.max(0, Number(e.target.value) || 0),
+                                  }))
+                                }
+                                className="mt-0.5 w-full rounded border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] px-2 py-1 font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                              />
+                            </label>
                           </div>
-                          <div>
-                            <label className="block font-bold text-slate-700 mb-1">
-                              Annual Price ({activeCurrencyCode} {currencySymbol})
+
+                          {/* USD Box */}
+                          <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-2.5 space-y-2">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                              International ($)
+                            </div>
+                            <label className="block">
+                              <span className="text-[10px] text-[#71717A]">Monthly (USD)</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={plan.monthlyPriceUsd}
+                                onChange={(e) =>
+                                  updateDraftPlan(plan.id, (p) => ({
+                                    ...p,
+                                    monthlyPriceUsd: Math.max(0, Number(e.target.value) || 0),
+                                  }))
+                                }
+                                className="mt-0.5 w-full rounded border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] px-2 py-1 font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                              />
                             </label>
-                            <input
-                              type="number"
-                              min={0}
-                              step={5000}
-                              value={plan.annualPriceNgn}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setDraftPlans((prev) =>
-                                  updateDraftSubscriptionPlan(prev, plan.id, {
-                                    annualPriceNgn: val,
-                                  })
-                                );
-                              }}
-                              className="w-full px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono"
-                            />
+                            <label className="block">
+                              <span className="text-[10px] text-[#71717A]">
+                                Annual (${annualUsdMonthlyEq.toLocaleString('en-US')}/mo)
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={plan.annualPriceUsd}
+                                onChange={(e) =>
+                                  updateDraftPlan(plan.id, (p) => ({
+                                    ...p,
+                                    annualPriceUsd: Math.max(0, Number(e.target.value) || 0),
+                                  }))
+                                }
+                                className="mt-0.5 w-full rounded border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] px-2 py-1 font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                              />
+                            </label>
                           </div>
                         </div>
+                      </div>
 
-                        <div>
-                          <label className="block font-bold text-slate-700 mb-1">
-                            Plan Description (Public & In-App)
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={plan.description}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setDraftPlans((prev) =>
-                                updateDraftSubscriptionPlan(prev, plan.id, { description: val })
-                              );
-                            }}
-                            className="w-full px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white text-xs"
-                          />
+                      {/* Quotas with Explicit Unlimited Checkboxes */}
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA] mb-2">
+                          Usage Limits & Quotas
                         </div>
-
-                        <div className="grid grid-cols-3 gap-2 text-xs">
-                          <div>
-                            <label className="block font-bold text-slate-700 mb-1">
-                              Max Branches
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              value={plan.maxBranchesAllowed}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setDraftPlans((prev) =>
-                                  updateDraftSubscriptionPlan(prev, plan.id, {
-                                    maxBranchesAllowed: val,
-                                  })
-                                );
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-bold text-slate-700 mb-1">
-                              Max Cashiers
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              value={plan.maxCashierLogins}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setDraftPlans((prev) =>
-                                  updateDraftSubscriptionPlan(prev, plan.id, {
-                                    maxCashierLogins: val,
-                                  })
-                                );
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block font-bold text-slate-700 mb-1">
-                              Max SKUs
-                            </label>
-                            <input
-                              type="number"
-                              min={50}
-                              value={plan.maxSkus}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setDraftPlans((prev) =>
-                                  updateDraftSubscriptionPlan(prev, plan.id, {
-                                    maxSkus: val,
-                                  })
-                                );
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono"
-                            />
-                          </div>
+                        <div className="space-y-2">
+                          {[
+                            {
+                              label: 'Max Branches',
+                              value: plan.maxBranches,
+                              unlimited: plan.unlimitedBranches,
+                              onValue: (v: number) =>
+                                updateDraftPlan(plan.id, (p) => ({ ...p, maxBranches: v })),
+                              onUnlimited: (u: boolean) =>
+                                updateDraftPlan(plan.id, (p) => ({ ...p, unlimitedBranches: u })),
+                            },
+                            {
+                              label: 'Max Cashiers / Staff',
+                              value: plan.maxCashiers,
+                              unlimited: plan.unlimitedCashiers,
+                              onValue: (v: number) =>
+                                updateDraftPlan(plan.id, (p) => ({ ...p, maxCashiers: v })),
+                              onUnlimited: (u: boolean) =>
+                                updateDraftPlan(plan.id, (p) => ({ ...p, unlimitedCashiers: u })),
+                            },
+                            {
+                              label: 'Max Catalog SKUs',
+                              value: plan.maxSkus,
+                              unlimited: plan.unlimitedSkus,
+                              onValue: (v: number) =>
+                                updateDraftPlan(plan.id, (p) => ({ ...p, maxSkus: v })),
+                              onUnlimited: (u: boolean) =>
+                                updateDraftPlan(plan.id, (p) => ({ ...p, unlimitedSkus: u })),
+                            },
+                          ].map((quota) => (
+                            <div
+                              key={quota.label}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] px-2.5 py-1.5"
+                            >
+                              <span className="text-xs font-medium text-[#52525B] dark:text-[#D4D4D8]">
+                                {quota.label}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {quota.unlimited ? (
+                                  <span className="font-mono text-xs font-semibold text-[#10B981]">
+                                    Unlimited
+                                  </span>
+                                ) : (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={quota.value}
+                                    onChange={(e) =>
+                                      quota.onValue(Math.max(1, Number(e.target.value) || 1))
+                                    }
+                                    className="w-20 rounded border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2 py-0.5 text-right font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                                  />
+                                )}
+                                <label className="inline-flex items-center gap-1 cursor-pointer text-[11px] text-[#71717A]">
+                                  <input
+                                    type="checkbox"
+                                    checked={quota.unlimited}
+                                    onChange={(e) => quota.onUnlimited(e.target.checked)}
+                                    className="h-3.5 w-3.5 rounded accent-[#2563EB]"
+                                  />
+                                  <span>Unlimited</span>
+                                </label>
+                              </div>
+                            </div>
+                          ))}
                         </div>
+                      </div>
 
-                        {/* Toggleable Feature Flags */}
-                        <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
-                          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                            Toggleable Feature Guardrails
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <label className="flex items-center gap-2 p-2 rounded-lg bg-white border border-[#E2E8F0] cursor-pointer hover:bg-slate-50">
+                      {/* v1.0 Plain-English Feature Toggles */}
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA] mb-2">
+                          Included Capabilities
+                        </div>
+                        <div className="space-y-1.5">
+                          {FEATURE_KEYS.map((featKey) => (
+                            <label
+                              key={featKey}
+                              className="flex items-start gap-2 text-xs text-[#27272A] dark:text-[#D4D4D8] cursor-pointer py-0.5"
+                            >
                               <input
                                 type="checkbox"
-                                checked={plan.featureFlags.has_expiry_guardrails}
-                                onChange={(e) => {
-                                  const checked = e.target.checked;
-                                  setDraftPlans((prev) =>
-                                    updateDraftSubscriptionPlan(prev, plan.id, {
-                                      featureFlags: { has_expiry_guardrails: checked },
-                                    })
-                                  );
-                                }}
-                                className="rounded border-slate-300 text-purple-600"
+                                checked={plan.features[featKey]}
+                                onChange={(e) =>
+                                  updateDraftPlan(plan.id, (p) => ({
+                                    ...p,
+                                    features: {
+                                      ...p.features,
+                                      [featKey]: e.target.checked,
+                                    },
+                                  }))
+                                }
+                                className="mt-0.5 h-3.5 w-3.5 rounded accent-[#09090B] dark:accent-[#2563EB]"
                               />
-                              <span className="text-[11px] font-semibold text-slate-800">
-                                Expiry Guardrails
+                              <span className="leading-snug">
+                                {PLATFORM_FEATURE_LABELS[featKey]}
                               </span>
                             </label>
-
-                            <label className="flex items-center gap-2 p-2 rounded-lg bg-white border border-[#E2E8F0] cursor-pointer hover:bg-slate-50">
-                              <input
-                                type="checkbox"
-                                checked={plan.featureFlags.has_imei_tracking}
-                                onChange={(e) => {
-                                  const checked = e.target.checked;
-                                  setDraftPlans((prev) =>
-                                    updateDraftSubscriptionPlan(prev, plan.id, {
-                                      featureFlags: { has_imei_tracking: checked },
-                                    })
-                                  );
-                                }}
-                                className="rounded border-slate-300 text-purple-600"
-                              />
-                              <span className="text-[11px] font-semibold text-slate-800">
-                                15-Digit IMEI Tracking
-                              </span>
-                            </label>
-
-                            <label className="flex items-center gap-2 p-2 rounded-lg bg-white border border-[#E2E8F0] cursor-pointer hover:bg-slate-50">
-                              <input
-                                type="checkbox"
-                                checked={plan.featureFlags.has_ai_sentinel}
-                                onChange={(e) => {
-                                  const checked = e.target.checked;
-                                  setDraftPlans((prev) =>
-                                    updateDraftSubscriptionPlan(prev, plan.id, {
-                                      featureFlags: { has_ai_sentinel: checked },
-                                    })
-                                  );
-                                }}
-                                className="rounded border-slate-300 text-purple-600"
-                              />
-                              <span className="text-[11px] font-semibold text-slate-800">
-                                AI Sentinel Watchtower
-                              </span>
-                            </label>
-
-                            <label className="flex items-center gap-2 p-2 rounded-lg bg-white border border-[#E2E8F0] cursor-pointer hover:bg-slate-50">
-                              <input
-                                type="checkbox"
-                                checked={plan.featureFlags.has_multi_branch}
-                                onChange={(e) => {
-                                  const checked = e.target.checked;
-                                  setDraftPlans((prev) =>
-                                    updateDraftSubscriptionPlan(prev, plan.id, {
-                                      featureFlags: { has_multi_branch: checked },
-                                    })
-                                  );
-                                }}
-                                className="rounded border-slate-300 text-purple-600"
-                              />
-                              <span className="text-[11px] font-semibold text-slate-800">
-                                Multi-Branch Switching
-                              </span>
-                            </label>
-                          </div>
-                        </div>
-
-                        {/* Live Feature Preview */}
-                        <div className="pt-2 border-t border-[#E2E8F0]">
-                          <div className="text-[10px] font-mono text-slate-400 uppercase font-bold mb-1">
-                            Live Synced Features Preview:
-                          </div>
-                          <ul className="space-y-1">
-                            {plan.featuresList.map((f, i) => (
-                              <li
-                                key={i}
-                                className="flex items-center gap-1.5 text-[11px] text-slate-600"
-                              >
-                                <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
-                                <span>{f}</span>
-                              </li>
-                            ))}
-                          </ul>
+                          ))}
                         </div>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+
+                    {/* Live Public Card Preview Footer */}
+                    <div className="border-t border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                          Live Public Card Preview
+                        </span>
+                        <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                          ₦{plan.monthlyPriceNgn.toLocaleString('en-US')} / ${plan.monthlyPriceUsd}
+                        </span>
+                      </div>
+                      <ul className="space-y-1">
+                        {liveBullets.slice(0, 5).map((bullet) => (
+                          <li
+                            key={bullet}
+                            className="flex items-start gap-1.5 text-[11px] text-[#52525B] dark:text-[#A1A1AA]"
+                          >
+                            <Check className="w-3 h-3 text-[#10B981] shrink-0 mt-0.5" />
+                            <span>{bullet}</span>
+                          </li>
+                        ))}
+                        {liveBullets.length > 5 && (
+                          <li className="text-[11px] font-medium text-[#71717A] pl-4">
+                            +{liveBullets.length - 5} more included capabilities
+                          </li>
+                        )}
+                      </ul>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Modal: Enroll New Field Sales Agent */}
-      {showEnrollAgentModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#E2E8F0] max-w-md w-full p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+        {/* ================================================================= */}
+        {/* TAB 2: RECEIVING PAYMENT WALLETS & BILLING RAILS                  */}
+        {/* ================================================================= */}
+        {activeTab === 'wallets_rails' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* LEFT COLUMN: NIGERIA BILLING RAILS (NGN) */}
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#52525B] dark:text-[#A1A1AA]">
+                    NGN · Local Billing
+                  </span>
+                  <h2 className="mt-2 text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Nigeria Billing Rails (NGN ₦)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                    Automatically shown to workspaces registered in Nigeria (NG).
+                  </p>
+                </div>
+              </div>
+
+              {/* Active Rail Selector */}
               <div>
-                <span className="text-[10px] font-mono font-bold uppercase text-blue-600">
-                  Partner Network Onboarding
+                <span className="block text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] mb-2">
+                  Primary NGN Payment Rail
                 </span>
-                <h3 className="text-base font-bold text-slate-900">
-                  Enroll New Field Sales Agent
-                </h3>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'paystack', label: 'Paystack' },
+                      { id: 'monnify', label: 'Monnify' },
+                      { id: 'bank_transfer', label: 'Direct Bank' },
+                    ] as Array<{ id: NigeriaLocalRail; label: string }>
+                  ).map((rail) => {
+                    const selected = ngDraft.activeRail === rail.id;
+                    return (
+                      <button
+                        key={rail.id}
+                        type="button"
+                        onClick={() => setNgDraft((prev) => ({ ...prev, activeRail: rail.id }))}
+                        className={`rounded-lg border px-3 py-2.5 text-xs font-semibold transition-colors ${
+                          selected
+                            ? 'border-[#09090B] dark:border-[#FAFAFA] bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B]'
+                            : 'border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white'
+                        }`}
+                      >
+                        {rail.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowEnrollAgentModal(false)}
-                className="text-slate-400 hover:text-slate-700 text-xs font-bold cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
 
-            <form onSubmit={handleEnrollNewAgent} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={newAgentForm.fullName}
-                  onChange={(e) =>
-                    setNewAgentForm({ ...newAgentForm, fullName: e.target.value })
-                  }
-                  placeholder="e.g. Chinedu Eze"
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0]"
-                />
-              </div>
+              {/* NGN Receiving Bank Account */}
+              <div className="space-y-3 pt-2 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                <div className="text-xs font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Official NGN Receiving Bank Account
+                </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Referral Code *
+                <label className="block">
+                  <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                    Bank Name
+                  </span>
+                  <input
+                    type="text"
+                    value={ngDraft.bankName}
+                    onChange={(e) => setNgDraft((prev) => ({ ...prev, bankName: e.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-sm text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                      Account Number (NUBAN)
+                    </span>
+                    <input
+                      type="text"
+                      value={ngDraft.accountNumber}
+                      onChange={(e) =>
+                        setNgDraft((prev) => ({
+                          ...prev,
+                          accountNumber: e.target.value.replace(/[^0-9]/g, '').slice(0, 10),
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 font-mono text-sm font-semibold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                    />
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={newAgentForm.referralCode}
-                    onChange={(e) =>
-                      setNewAgentForm({
-                        ...newAgentForm,
-                        referralCode: e.target.value.toUpperCase(),
-                      })
-                    }
-                    placeholder="AGENT-VI-08"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-mono uppercase"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Partner Tier</label>
-                  <select
-                    value={newAgentForm.tier}
-                    onChange={(e) =>
-                      setNewAgentForm({
-                        ...newAgentForm,
-                        tier: e.target.value as SalesAgentTier,
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-semibold"
-                  >
-                    <option value="scout">Scout (50% Month 1)</option>
-                    <option value="closer">Closer (50% M1 + 15% M2)</option>
-                    <option value="channel_partner">Channel Partner (20% Recurring)</option>
-                  </select>
-                </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Phone Number *</label>
-                  <input
-                    type="tel"
-                    required
-                    value={newAgentForm.phoneNumber}
-                    onChange={(e) =>
-                      setNewAgentForm({ ...newAgentForm, phoneNumber: e.target.value })
-                    }
-                    placeholder="0803 000 0000"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Email Address</label>
-                  <input
-                    type="email"
-                    value={newAgentForm.email}
-                    onChange={(e) =>
-                      setNewAgentForm({ ...newAgentForm, email: e.target.value })
-                    }
-                    placeholder="rep@mbiteos.com"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Bank Name</label>
-                  <input
-                    type="text"
-                    value={newAgentForm.bankName}
-                    onChange={(e) =>
-                      setNewAgentForm({ ...newAgentForm, bankName: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0]"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    10-Digit NUBAN
+                  <label className="block">
+                    <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                      Account Name
+                    </span>
+                    <input
+                      type="text"
+                      value={ngDraft.accountName}
+                      onChange={(e) =>
+                        setNgDraft((prev) => ({ ...prev, accountName: e.target.value }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-sm text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                    />
                   </label>
-                  <input
-                    type="text"
-                    maxLength={10}
-                    value={newAgentForm.accountNumber}
-                    onChange={(e) =>
-                      setNewAgentForm({
-                        ...newAgentForm,
-                        accountNumber: e.target.value.replace(/\D/g, ''),
-                      })
-                    }
-                    placeholder="8140928371"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-mono"
-                  />
                 </div>
+
+                <label className="flex items-center justify-between rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2.5 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                      Auto-verify instant gateway transfers
+                    </div>
+                    <div className="text-[11px] text-[#71717A]">
+                      Direct manual transfers still enter the Payment Queue for review.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={ngDraft.autoVerifyWebhooks}
+                    onChange={(e) =>
+                      setNgDraft((prev) => ({ ...prev, autoVerifyWebhooks: e.target.checked }))
+                    }
+                    className="h-4 w-4 rounded accent-[#10B981]"
+                  />
+                </label>
               </div>
 
-              <div className="pt-2 flex justify-end gap-2">
+              <div className="flex justify-end pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowEnrollAgentModal(false)}
-                  className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-slate-600 font-bold cursor-pointer"
+                  onClick={handleSaveNigeriaRails}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-white dark:text-[#09090B] hover:bg-[#27272A] dark:hover:bg-[#E4E4E7] transition-colors"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
-                >
-                  Save &amp; Activate Rep Code
+                  Save Nigeria Billing Rails
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            </div>
 
-      {/* Modal: Provision New Merchant Store */}
-      {provisionModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 border border-[#E2E8F0] shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
+            {/* RIGHT COLUMN: INTERNATIONAL USD CARD + STABLECOIN WALLETS */}
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#52525B] dark:text-[#A1A1AA]">
+                    USD · International Billing
+                  </span>
+                  <h2 className="mt-2 text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    USD Card & Stablecoin Receiving Wallets
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                    Shown automatically to all non-Nigeria workspaces. Active wallets appear live
+                    inside merchant checkout.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={openAddWalletModal}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-3 py-2 text-xs font-semibold text-white dark:text-[#09090B] hover:bg-[#27272A] dark:hover:bg-[#E4E4E7] shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Wallet
+                </button>
+              </div>
+
+              {/* USD Card Toggle */}
+              <label className="flex items-center justify-between rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3.5 py-3 cursor-pointer">
+                <div className="flex items-center gap-3">
+                  <CreditCard className="w-4 h-4 text-[#2563EB]" />
+                  <div>
+                    <div className="text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                      International USD Card Payments (Stripe)
+                    </div>
+                    <div className="text-[11px] text-[#71717A]">
+                      Visa, Mastercard & American Express billed in USD.
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={usdCardDraft}
+                  onChange={(e) => handleToggleUsdCard(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#2563EB]"
+                />
+              </label>
+
+              {/* Calm Security Notice Banner */}
+              <div className="flex items-start gap-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3.5 py-2.5 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-[#09090B] dark:text-[#FAFAFA]">
+                    Public receiving addresses only.
+                  </strong>{' '}
+                  Never enter private keys or seed phrases. Every wallet edit requires
+                  confirmation and is recorded in the Admin Audit Log.
+                </span>
+              </div>
+
+              {/* Stablecoin Wallets List */}
+              <div className="space-y-2.5">
+                {platformBillingConfig.receivingPaymentConfig.international.stablecoinWallets.map(
+                  (wallet) => (
+                    <div
+                      key={wallet.id}
+                      className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                            {wallet.asset}
+                          </span>
+                          <span className="rounded border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#111113] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#52525B] dark:text-[#A1A1AA]">
+                            {wallet.network}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              wallet.active
+                                ? 'bg-[#10B981]/10 text-[#047857] dark:text-[#34D399]'
+                                : 'bg-[#E4E4E7] dark:bg-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                wallet.active ? 'bg-[#10B981]' : 'bg-[#71717A]'
+                              }`}
+                            />
+                            {wallet.active ? 'Active in Checkout' : 'Paused'}
+                          </span>
+                        </div>
+
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <code className="font-mono text-xs text-[#27272A] dark:text-[#D4D4D8] truncate">
+                            {maskWalletAddress(wallet.walletAddress)}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => copyText(wallet.id, wallet.walletAddress)}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563EB] hover:underline shrink-0"
+                          >
+                            {copiedId === wallet.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-[#10B981]" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                Copy
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="mt-1 text-[10px] text-[#71717A]">
+                          Updated {formatDateTimeShort(wallet.lastUpdatedAt)} by {wallet.updatedBy}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleWalletActive(wallet)}
+                          className="rounded-md border border-[#E4E4E7] dark:border-[#27272A] px-2.5 py-1.5 text-[11px] font-semibold text-[#09090B] dark:text-[#FAFAFA] hover:bg-[#F7F7F5] dark:hover:bg-[#27272A]"
+                        >
+                          {wallet.active ? 'Pause' : 'Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditWalletModal(wallet)}
+                          aria-label={`Edit ${wallet.asset} ${wallet.network} wallet`}
+                          className="rounded-md border border-[#E4E4E7] dark:border-[#27272A] p-1.5 text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteWallet(wallet)}
+                          aria-label={`Delete ${wallet.asset} ${wallet.network} wallet`}
+                          className="rounded-md border border-[#E4E4E7] dark:border-[#27272A] p-1.5 text-[#E11D48] hover:bg-[#E11D48]/10"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                )}
+
+                {platformBillingConfig.receivingPaymentConfig.international.stablecoinWallets
+                  .length === 0 && (
+                  <div className="rounded-lg border border-dashed border-[#E4E4E7] dark:border-[#27272A] p-6 text-center text-xs text-[#71717A]">
+                    No receiving wallets configured yet. Click <strong>Add Wallet</strong> to add
+                    USDT or USDC settlement addresses.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 3: SUBSCRIPTION & PAYMENT QUEUE                               */}
+        {/* ================================================================= */}
+        {activeTab === 'payment_queue' && (
+          <div className="space-y-6">
+            {/* 4-Card KPI Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Monthly Revenue — NGN
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  ₦{queueKpis.monthlyNgn.toLocaleString('en-US')}
+                </div>
+                <div className="mt-1 text-[11px] text-[#10B981] font-medium">
+                  Active Nigeria workspaces + verified NGN
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Monthly Revenue — USD / Stablecoin
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  ${queueKpis.monthlyUsd.toLocaleString('en-US')}
+                </div>
+                <div className="mt-1 text-[11px] text-[#2563EB] font-medium">
+                  Verified USD Card, USDT & USDC receipts
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Pending Manual / Crypto Verifications
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold text-[#2563EB]">
+                  {queueKpis.pendingCount}
+                </div>
+                <div className="mt-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                  Awaiting TxHash or NGN bank confirmation
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Trials Expiring in 72h
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold text-[#E11D48]">
+                  {queueKpis.expiringSoonCount}
+                </div>
+                <div className="mt-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                  Extend or follow up in Tenant Directory
+                </div>
+              </div>
+            </div>
+
+            {/* Verification Queue Table */}
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] overflow-hidden">
+              <div className="p-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(['all', 'pending', 'verified', 'rejected'] as const).map((statusKey) => (
+                    <button
+                      key={statusKey}
+                      type="button"
+                      onClick={() => setQueueFilter(statusKey)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize transition-colors ${
+                        queueFilter === statusKey
+                          ? 'bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B]'
+                          : 'bg-[#F7F7F5] dark:bg-[#18181B] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white'
+                      }`}
+                    >
+                      {statusKey}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={queueSearch}
+                    onChange={(e) => setQueueSearch(e.target.value)}
+                    placeholder="Search business, TxHash, or email..."
+                    className="w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] pl-8 pr-3 py-1.5 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                      <th className="py-3 px-4">Business & Submitter</th>
+                      <th className="py-3 px-4">Plan & Cycle</th>
+                      <th className="py-3 px-4">Amount & Rail</th>
+                      <th className="py-3 px-4">TxHash / Reference</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A] text-xs">
+                    {filteredQueue.map((item) => {
+                      const isCrypto =
+                        item.paymentRail === 'usdt_crypto' || item.paymentRail === 'usdc_crypto';
+                      const explorerUrl = isCrypto
+                        ? getBlockExplorerTxUrl(item.network, item.txHashOrRef)
+                        : null;
+
+                      return (
+                        <tr
+                          key={item.id}
+                          className="hover:bg-[#F7F7F5]/60 dark:hover:bg-[#18181B]/60"
+                        >
+                          <td className="py-3.5 px-4">
+                            <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                              {item.businessName}
+                            </div>
+                            <div className="text-[11px] text-[#71717A]">
+                              {item.countryCode} · {item.senderNameOrEmail}
+                            </div>
+                            <div className="text-[10px] text-[#71717A]">
+                              {formatDateTimeShort(item.submittedAt)}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                              {item.planName}
+                            </div>
+                            <div className="text-[11px] capitalize text-[#71717A]">
+                              {item.billingCycle}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="font-mono font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                              {item.currency === 'NGN'
+                                ? `₦${item.amount.toLocaleString('en-US')}`
+                                : `$${item.amount.toLocaleString('en-US')}`}
+                            </div>
+                            <div className="text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                              {isCrypto
+                                ? `${item.stablecoinAsset} · ${item.network}`
+                                : item.paymentRail === 'ngn_bank_transfer'
+                                ? 'NGN Bank Transfer'
+                                : item.paymentRail === 'usd_card'
+                                ? 'USD Card'
+                                : 'NGN Paystack'}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-1.5">
+                              <code className="rounded bg-[#F7F7F5] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] px-2 py-0.5 font-mono text-[11px] text-[#09090B] dark:text-[#FAFAFA]">
+                                {item.txHashOrRef.length > 22
+                                  ? `${item.txHashOrRef.slice(0, 10)}···${item.txHashOrRef.slice(-8)}`
+                                  : item.txHashOrRef}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => copyText(item.id, item.txHashOrRef)}
+                                title="Copy reference"
+                                className="p-1 text-[#71717A] hover:text-[#09090B] dark:hover:text-white"
+                              >
+                                {copiedId === item.id ? (
+                                  <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              {explorerUrl && (
+                                <a
+                                  href={explorerUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Inspect on block explorer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:underline"
+                                >
+                                  Explorer
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            {item.status === 'pending' && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[#2563EB]/30 bg-[#2563EB]/10 px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA]">
+                                <Clock className="w-3 h-3" />
+                                Pending Review
+                              </span>
+                            )}
+                            {item.status === 'verified' && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 text-[11px] font-semibold text-[#047857] dark:text-[#34D399]">
+                                <CheckCircle2 className="w-3 h-3" />
+                                Verified & Active
+                              </span>
+                            )}
+                            {item.status === 'rejected' && (
+                              <div>
+                                <span className="inline-flex items-center gap-1 rounded-md border border-[#E11D48]/30 bg-[#E11D48]/10 px-2 py-0.5 text-[11px] font-semibold text-[#E11D48]">
+                                  <AlertCircle className="w-3 h-3" />
+                                  Rejected
+                                </span>
+                                {item.rejectionReason && (
+                                  <div className="mt-1 text-[10px] text-[#E11D48] max-w-[200px]">
+                                    {item.rejectionReason}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            {item.status === 'pending' ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => verifySubscriptionPayment(item.id)}
+                                  className="rounded-lg bg-[#10B981] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#059669] transition-colors"
+                                >
+                                  Verify & Activate
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRejectModalItem(item);
+                                    setRejectReason('');
+                                  }}
+                                  className="rounded-lg border border-[#E11D48]/40 px-2.5 py-1.5 text-[11px] font-semibold text-[#E11D48] hover:bg-[#E11D48]/10 transition-colors"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-[#71717A]">
+                                {item.reviewedBy ? `By ${item.reviewedBy}` : 'Reviewed'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+
+                    {filteredQueue.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="py-10 text-center text-xs text-[#71717A]"
+                        >
+                          No payment submissions match this filter.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 4: TENANT DIRECTORY & LIFECYCLE MANAGEMENT                    */}
+        {/* ================================================================= */}
+        {activeTab === 'merchants' && (
+          <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] overflow-hidden">
+            <div className="p-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Provision New Merchant Store
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Instant multi-tenant store setup with isolated branch inventory
+                <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  Tenant Directory & Lifecycle Controls
+                </h2>
+                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  Extend trials, comp plans, inspect workspaces read-only, or soft-suspend
+                  overdue accounts without deleting merchant records.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={tenantSearch}
+                  onChange={(e) => setTenantSearch(e.target.value)}
+                  placeholder="Search business, owner, or country..."
+                  className="w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] pl-8 pr-3 py-1.5 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                    <th className="py-3 px-4">Business Name</th>
+                    <th className="py-3 px-4">Country & Billing Rail</th>
+                    <th className="py-3 px-4">Workspace Mode</th>
+                    <th className="py-3 px-4">Plan & Status</th>
+                    <th className="py-3 px-4">Branches / Cashiers</th>
+                    <th className="py-3 px-4">Trial / Renewal</th>
+                    <th className="py-3 px-4 text-right">Controls</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A] text-xs">
+                  {enrichedTenants.map(({ tenant, countryCode, region, workspaceMode }) => (
+                    <tr
+                      key={tenant.id}
+                      className="hover:bg-[#F7F7F5]/60 dark:hover:bg-[#18181B]/60"
+                    >
+                      <td className="py-3.5 px-4">
+                        <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          {tenant.businessName}
+                        </div>
+                        <div className="text-[11px] text-[#71717A]">{tenant.ownerName}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-mono font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          {countryCode} · {region === 'nigeria' ? 'NGN (₦)' : 'USD ($) + Crypto'}
+                        </div>
+                        <div className="text-[11px] text-[#71717A]">
+                          {region === 'nigeria' ? 'Paystack / NGN Bank' : 'USD Card / USDT / USDC'}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className="rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2 py-0.5 text-[11px] font-medium text-[#27272A] dark:text-[#D4D4D8]">
+                          {workspaceMode === 'b2b_invoicing_only'
+                            ? 'B2B Invoicing Only'
+                            : workspaceMode === 'retail_pos_only'
+                            ? 'Retail POS Only'
+                            : 'Full TradeOS'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          {tenant.subscriptionTier}
+                        </div>
+                        <span
+                          className={`mt-0.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            tenant.status === 'Active'
+                              ? 'bg-[#10B981]/10 text-[#047857] dark:text-[#34D399]'
+                              : tenant.status === 'Suspended' || tenant.status === 'Past Due'
+                              ? 'bg-[#E11D48]/10 text-[#E11D48]'
+                              : 'bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                          }`}
+                        >
+                          {tenant.status}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-[#09090B] dark:text-[#FAFAFA]">
+                        {tenant.branchesCount || 1} / {tenant.terminalsCount || 1}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                        {formatDateOnly(tenant.renewalDate || tenant.joinedDate)}
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                          <button
+                            type="button"
+                            onClick={() => superAdminExtendTenantTrial(tenant.id, 7)}
+                            className="rounded-md border border-[#E4E4E7] dark:border-[#27272A] px-2 py-1 text-[11px] font-semibold text-[#09090B] dark:text-[#FAFAFA] hover:bg-[#F7F7F5] dark:hover:bg-[#27272A]"
+                            title="Extend trial by 7 days"
+                          >
+                            +7d
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => superAdminExtendTenantTrial(tenant.id, 14)}
+                            className="rounded-md border border-[#E4E4E7] dark:border-[#27272A] px-2 py-1 text-[11px] font-semibold text-[#09090B] dark:text-[#FAFAFA] hover:bg-[#F7F7F5] dark:hover:bg-[#27272A]"
+                            title="Extend trial by 14 days"
+                          >
+                            +14d
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCompPlanTenant(tenant);
+                              setCompSelectedTier(tenant.subscriptionTier);
+                              setCompBillingCycle('Monthly');
+                            }}
+                            className="rounded-md border border-[#2563EB]/40 px-2 py-1 text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10"
+                          >
+                            Plan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => superAdminToggleTenantSuspension(tenant.id)}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold ${
+                              tenant.status === 'Suspended'
+                                ? 'border-[#10B981]/40 text-[#047857] dark:text-[#34D399] hover:bg-[#10B981]/10'
+                                : 'border-[#E11D48]/40 text-[#E11D48] hover:bg-[#E11D48]/10'
+                            }`}
+                          >
+                            {tenant.status === 'Suspended' ? (
+                              <>
+                                <Unlock className="w-3 h-3" />
+                                Restore
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="w-3 h-3" />
+                                Suspend
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSupportViewTenant(tenant)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E4E4E7] dark:border-[#27272A] px-2 py-1 text-[11px] font-semibold text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white"
+                            title="Open Read-Only Support View"
+                          >
+                            <Eye className="w-3 h-3" />
+                            Inspect
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 5: PLATFORM ANNOUNCEMENTS & IMMUTABLE ADMIN AUDIT LOG         */}
+        {/* ================================================================= */}
+        {activeTab === 'announcements_audit' && (
+          <div className="space-y-6">
+            {/* Global Merchant Announcement Banner Card */}
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Global Merchant Announcement Banner
+                  </h2>
+                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                    Publish maintenance windows, regulatory tax updates, or release notes across
+                    merchant dashboards.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={announcementDraft.enabled}
+                    onChange={(e) =>
+                      setAnnouncementDraft((prev) => ({ ...prev, enabled: e.target.checked }))
+                    }
+                    className="h-4 w-4 rounded accent-[#10B981]"
+                  />
+                  <span className="text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                    {announcementDraft.enabled ? 'Visible to Merchants' : 'Hidden'}
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <label className="block">
+                  <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                    Notice Title
+                  </span>
+                  <input
+                    type="text"
+                    value={announcementDraft.title}
+                    onChange={(e) =>
+                      setAnnouncementDraft((prev) => ({ ...prev, title: e.target.value }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                  />
+                </label>
+
+                <label className="block md:col-span-2">
+                  <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                    Notice Tone
+                  </span>
+                  <div className="mt-1 flex items-center gap-2">
+                    {(['info', 'success', 'alert'] as const).map((tone) => (
+                      <button
+                        key={tone}
+                        type="button"
+                        onClick={() => setAnnouncementDraft((prev) => ({ ...prev, tone }))}
+                        className={`rounded-lg border px-3 py-2 text-xs font-semibold capitalize ${
+                          announcementDraft.tone === tone
+                            ? 'border-[#09090B] dark:border-[#FAFAFA] bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B]'
+                            : 'border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] text-[#52525B] dark:text-[#A1A1AA]'
+                        }`}
+                      >
+                        {tone === 'info'
+                          ? 'Info (Cobalt)'
+                          : tone === 'success'
+                          ? 'Release (Mint)'
+                          : 'Urgent (Crimson)'}
+                      </button>
+                    ))}
+                  </div>
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                  Message
+                </span>
+                <textarea
+                  rows={2}
+                  value={announcementDraft.message}
+                  onChange={(e) =>
+                    setAnnouncementDraft((prev) => ({ ...prev, message: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                />
+              </label>
+
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[11px] text-[#71717A]">
+                  Last updated {formatDateTimeShort(platformBillingConfig.announcement.updatedAt)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updatePlatformAnnouncement(announcementDraft)}
+                  className="rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-white dark:text-[#09090B] hover:bg-[#27272A] dark:hover:bg-[#E4E4E7]"
+                >
+                  Save Announcement
+                </button>
+              </div>
+            </div>
+
+            {/* Immutable Admin Audit Log */}
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] overflow-hidden">
+              <div className="p-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <History className="w-4 h-4 text-[#2563EB]" />
+                  <div>
+                    <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Immutable Admin Audit Log
+                    </h2>
+                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      Chronological record of every price publish, wallet edit, payment approval,
+                      and tenant action.
+                    </p>
+                  </div>
+                </div>
+                <span className="font-mono text-xs font-semibold text-[#71717A]">
+                  {adminAuditLog.length} entries
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                      <th className="py-3 px-4">Timestamp</th>
+                      <th className="py-3 px-4">Admin User</th>
+                      <th className="py-3 px-4">Action Type</th>
+                      <th className="py-3 px-4">Summary & Before → After</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A] text-xs">
+                    {adminAuditLog.map((entry) => (
+                      <tr key={entry.id}>
+                        <td className="py-3 px-4 font-mono text-[11px] text-[#52525B] dark:text-[#A1A1AA] whitespace-nowrap">
+                          {formatDateTimeShort(entry.timestamp)}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-[#09090B] dark:text-[#FAFAFA] whitespace-nowrap">
+                          {entry.adminUser}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className="rounded border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#27272A] dark:text-[#D4D4D8]">
+                            {entry.actionType.replace(/_/g, ' ')}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-[#09090B] dark:text-[#FAFAFA]">
+                            {entry.summary}
+                          </div>
+                          {(entry.beforeSummary || entry.afterSummary) && (
+                            <div className="mt-1 font-mono text-[11px] text-[#71717A]">
+                              <span>{entry.beforeSummary || '—'}</span>
+                              <span className="mx-1.5 text-[#2563EB]">→</span>
+                              <span className="text-[#09090B] dark:text-[#D4D4D8]">
+                                {entry.afterSummary || '—'}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 6: PARTNER AGENTS & PAYOUTS                                   */}
+        {/* ================================================================= */}
+        {activeTab === 'commissions_payouts' && (
+          <div className="space-y-5">
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  Sales Partner Directory & Commission Payouts
+                </h2>
+                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  Track verified referral partners and settle approved commission batches.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setProvisionModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600"
+                onClick={() => approveBatchAgentPayouts()}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-white dark:text-[#09090B] hover:bg-[#27272A] dark:hover:bg-[#E4E4E7]"
+              >
+                Approve Pending Payouts
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#E4E4E7] dark:border-[#27272A] text-xs font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Active Field Partners ({salesAgents.length})
+                </div>
+                <div className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+                  {salesAgents.map((agent) => (
+                    <div key={agent.id} className="p-4 flex items-center justify-between text-xs">
+                      <div>
+                        <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          {agent.fullName}
+                        </div>
+                        <div className="text-[11px] text-[#71717A]">
+                          Code: <span className="font-mono font-semibold">{agent.referralCode}</span>{' '}
+                          · {agent.bankName}
+                        </div>
+                      </div>
+                      <span className="rounded border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2 py-0.5 font-mono text-[11px] font-semibold">
+                        {agent.tier}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#E4E4E7] dark:border-[#27272A] text-xs font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Recent Commissions ({agentCommissions.length})
+                </div>
+                <div className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+                  {agentCommissions.slice(0, 8).map((comm) => (
+                    <div key={comm.id} className="p-4 flex items-center justify-between text-xs">
+                      <div>
+                        <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          {comm.storeName}
+                        </div>
+                        <div className="text-[11px] text-[#71717A]">
+                          {comm.subscriptionTier} · {comm.revenueType}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-mono font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                          ₦{comm.commissionEarned.toLocaleString('en-US')}
+                        </div>
+                        <span
+                          className={`text-[10px] font-semibold capitalize ${
+                            comm.payoutStatus === 'paid_out' ? 'text-[#10B981]' : 'text-[#2563EB]'
+                          }`}
+                        >
+                          {comm.payoutStatus.replace(/_/g, ' ')}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 7: SUPPORT & TICKETING QUEUE                                  */}
+        {/* ================================================================= */}
+        {activeTab === 'support_tickets' && (
+          <div className="space-y-6">
+            {/* Top 4-Card KPI Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Open Tickets
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  {supportKpis.openCount}
+                </div>
+                <div className="mt-1 text-[11px] text-[#2563EB] font-medium">
+                  Open &amp; in-progress requests
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Urgent / Billing Issues
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold text-[#E11D48]">
+                  {supportKpis.urgentOrBillingCount}
+                </div>
+                <div className="mt-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                  Priority onboarding &amp; payment help
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Waiting on Customer
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  {supportKpis.waitingOnCustomerCount}
+                </div>
+                <div className="mt-1 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                  Awaiting follow-up reply
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                  Resolved (7d)
+                </div>
+                <div className="mt-2 font-mono text-2xl font-bold text-[#10B981]">
+                  {supportKpis.resolved7dCount}
+                </div>
+                <div className="mt-1 text-[11px] text-[#10B981] font-medium">
+                  Closed within past 7 days
+                </div>
+              </div>
+            </div>
+
+            {/* Collapsible Channel Settings Bar */}
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] overflow-hidden">
+              <button
+                type="button"
+                data-testid="toggle-support-channel-settings-btn"
+                onClick={() => setChannelSettingsOpen((o) => !o)}
+                className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F7F7F5]/60 dark:hover:bg-[#18181B]/60 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="text-sm font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Support Channel Settings
+                  </span>
+                  <span className="font-mono text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                    {supportChannelsConfig.supportEmail} · {supportChannelsConfig.whatsappSupportNumber} ·{' '}
+                    {supportChannelsConfig.statusIndicator}
+                  </span>
+                </div>
+                {channelSettingsOpen ? (
+                  <ChevronUp className="w-4 h-4 text-[#71717A] shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-[#71717A] shrink-0" />
+                )}
+              </button>
+
+              {channelSettingsOpen && (
+                <div className="p-5 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <label className="block">
+                      <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                        Support Email
+                      </span>
+                      <input
+                        type="email"
+                        value={supportChannelDraft.supportEmail}
+                        onChange={(e) =>
+                          setSupportChannelDraft((prev) => ({
+                            ...prev,
+                            supportEmail: e.target.value,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 font-mono text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                        WhatsApp Support Number
+                      </span>
+                      <input
+                        type="text"
+                        value={supportChannelDraft.whatsappSupportNumber}
+                        onChange={(e) =>
+                          setSupportChannelDraft((prev) => ({
+                            ...prev,
+                            whatsappSupportNumber: e.target.value,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 font-mono text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                        SLA Response Text
+                      </span>
+                      <input
+                        type="text"
+                        value={supportChannelDraft.responseSlaLabel}
+                        onChange={(e) =>
+                          setSupportChannelDraft((prev) => ({
+                            ...prev,
+                            responseSlaLabel: e.target.value,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={supportChannelDraft.whatsappEnabled}
+                          onChange={(e) =>
+                            setSupportChannelDraft((prev) => ({
+                              ...prev,
+                              whatsappEnabled: e.target.checked,
+                            }))
+                          }
+                          className="h-4 w-4 rounded accent-[#10B981]"
+                        />
+                        <span>Show WhatsApp Priority Desk publicly &amp; in-app</span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-medium">
+                        <span className="text-[#52525B] dark:text-[#A1A1AA]">System Status:</span>
+                        <select
+                          value={supportChannelDraft.statusIndicator}
+                          onChange={(e) =>
+                            setSupportChannelDraft((prev) => ({
+                              ...prev,
+                              statusIndicator: e.target.value as SupportSystemStatus,
+                            }))
+                          }
+                          className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2.5 py-1.5 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]"
+                        >
+                          <option value="All Systems Operational">All Systems Operational</option>
+                          <option value="Scheduled Maintenance">Scheduled Maintenance</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="save-support-channel-settings-btn"
+                      onClick={() => updateSupportChannelsConfig(supportChannelDraft)}
+                      className="rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-white dark:text-[#09090B] hover:opacity-90 cursor-pointer shrink-0"
+                    >
+                      Save Support Channel Settings
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Filterable Ticket Queue Table */}
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] overflow-hidden">
+              <div className="p-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {(['all', 'Open', 'In Progress', 'Waiting on Reply', 'Resolved'] as const).map(
+                    (st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setTicketStatusFilter(st)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                          ticketStatusFilter === st
+                            ? 'bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B]'
+                            : 'bg-[#F7F7F5] dark:bg-[#18181B] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white'
+                        }`}
+                      >
+                        {st === 'all' ? 'All' : st}
+                      </button>
+                    )
+                  )}
+
+                  <select
+                    aria-label="Filter by ticket source"
+                    value={ticketSourceFilter}
+                    onChange={(e) =>
+                      setTicketSourceFilter(
+                        e.target.value as 'all' | 'homepage' | 'in_app_merchant'
+                      )
+                    }
+                    className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2.5 py-1.5 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]"
+                  >
+                    <option value="all">All Sources</option>
+                    <option value="homepage">Homepage</option>
+                    <option value="in_app_merchant">In-App Merchant</option>
+                  </select>
+                </div>
+
+                <div className="relative w-full lg:w-72">
+                  <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={ticketSearch}
+                    onChange={(e) => setTicketSearch(e.target.value)}
+                    placeholder="Search Ticket ID, email, business..."
+                    className="w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] pl-8 pr-3 py-1.5 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
+                      <th className="py-3 px-4">Ticket ID &amp; Source</th>
+                      <th className="py-3 px-4">Requester &amp; Business</th>
+                      <th className="py-3 px-4">Subject &amp; Category</th>
+                      <th className="py-3 px-4">Priority</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A] text-xs">
+                    {filteredSupportTickets.map((t) => (
+                      <tr
+                        key={t.id}
+                        data-testid={`support-ticket-row-${t.ticketCode}`}
+                        onClick={() => {
+                          setActiveSupportTicketId(t.id);
+                          setAdminReplyText('');
+                        }}
+                        className="hover:bg-[#F7F7F5]/70 dark:hover:bg-[#18181B]/70 cursor-pointer"
+                      >
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="font-mono font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                            {t.ticketCode}
+                          </div>
+                          <div className="mt-0.5 font-mono text-[10px] font-semibold uppercase text-[#52525B] dark:text-[#A1A1AA]">
+                            {t.source === 'homepage' ? 'HOMEPAGE LEAD' : 'ACTIVE MERCHANT'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                            {t.requesterName}
+                          </div>
+                          <div className="text-[11px] text-[#71717A]">
+                            {t.requesterEmail}
+                            {t.companyName ? ` · ${t.companyName}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 max-w-xs">
+                          <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA] truncate">
+                            {t.subject}
+                          </div>
+                          <div className="text-[11px] text-[#71717A]">
+                            {t.category} · {t.messages.length} msg
+                            {t.messages.length === 1 ? '' : 's'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span
+                            className={`font-mono text-[11px] font-bold ${
+                              t.priority === 'Urgent'
+                                ? 'text-[#E11D48]'
+                                : t.priority === 'High'
+                                ? 'text-[#2563EB]'
+                                : 'text-[#52525B] dark:text-[#A1A1AA]'
+                            }`}
+                          >
+                            {t.priority}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span
+                            className={`font-mono text-[11px] font-semibold ${
+                              t.status === 'Resolved'
+                                ? 'text-[#10B981]'
+                                : t.status === 'Waiting on Reply'
+                                ? 'text-[#2563EB]'
+                                : 'text-[#09090B] dark:text-[#FAFAFA]'
+                            }`}
+                          >
+                            {t.status}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-mono text-[11px] text-[#71717A] whitespace-nowrap">
+                          {formatDateTimeShort(t.updatedAt)}
+                        </td>
+                      </tr>
+                    ))}
+
+                    {filteredSupportTickets.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="py-10 text-center text-xs text-[#71717A]">
+                          No support tickets match the selected filters.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ================================================================= */}
+      {/* DRAWER: SUPPORT TICKET THREAD INSPECTOR & ADMIN REPLY COMPOSER    */}
+      {/* ================================================================= */}
+      {activeSupportTicket && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Support Ticket ${activeSupportTicket.ticketCode}`}
+          data-testid="superadmin-ticket-inspector"
+          className="fixed inset-0 z-50 bg-black/50 flex justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setActiveSupportTicketId(null);
+          }}
+        >
+          <div className="w-full max-w-xl bg-white dark:bg-[#111113] border-l border-[#E4E4E7] dark:border-[#27272A] h-full flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-start justify-between gap-3 shrink-0">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    {activeSupportTicket.ticketCode}
+                  </span>
+                  <span className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                    {activeSupportTicket.source === 'homepage'
+                      ? 'HOMEPAGE LEAD'
+                      : 'ACTIVE MERCHANT'}
+                  </span>
+                </div>
+                <h3 className="mt-1 text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  {activeSupportTicket.subject}
+                </h3>
+                <p className="text-xs text-[#71717A]">
+                  {activeSupportTicket.requesterName} · {activeSupportTicket.requesterEmail}
+                  {activeSupportTicket.requesterPhone
+                    ? ` · ${activeSupportTicket.requesterPhone}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveSupportTicketId(null)}
+                className="p-1.5 text-[#71717A] hover:text-[#09090B] dark:hover:text-white cursor-pointer"
+                aria-label="Close ticket inspector"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveNewTenant} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Store / Supermarket Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newStoreForm.businessName}
-                  onChange={(e) =>
-                    setNewStoreForm({ ...newStoreForm, businessName: e.target.value })
-                  }
-                  placeholder="e.g. Surulere Mega Mart"
-                  className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg"
-                />
-              </div>
-
+            {/* Status & Priority Controls + Diagnostics */}
+            <div className="px-5 py-3.5 border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] space-y-3 shrink-0">
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Proprietor Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newStoreForm.ownerName}
-                    onChange={(e) =>
-                      setNewStoreForm({ ...newStoreForm, ownerName: e.target.value })
-                    }
-                    placeholder="Alhaji Musa"
-                    className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    WhatsApp Phone *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newStoreForm.ownerPhone}
-                    onChange={(e) =>
-                      setNewStoreForm({ ...newStoreForm, ownerPhone: e.target.value })
-                    }
-                    placeholder="0803..."
-                    className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Subscription Plan
-                  </label>
+                <label className="block">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-[#71717A]">
+                    Ticket Status
+                  </span>
                   <select
-                    value={newStoreForm.subscriptionTier}
+                    data-testid="superadmin-ticket-status-select"
+                    value={activeSupportTicket.status}
                     onChange={(e) =>
-                      setNewStoreForm({
-                        ...newStoreForm,
-                        subscriptionTier: e.target.value as any,
+                      updateSupportTicketMeta({
+                        ticketId: activeSupportTicket.id,
+                        status: e.target.value as SupportTicketStatus,
                       })
                     }
-                    className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg bg-white"
+                    className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] px-2.5 py-1.5 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]"
                   >
-                    <option value="Starter">Lite Plan ({formatAmount(6500)}/mo)</option>
-                    <option value="Growth">Pro Plan ({formatAmount(15000)}/mo)</option>
-                    <option value="Enterprise">Enterprise ({formatAmount(45000)}/mo)</option>
+                    <option value="Open">Open</option>
+                    <option value="In Progress">In Progress</option>
+                    <option value="Waiting on Reply">Waiting on Reply</option>
+                    <option value="Resolved">Resolved</option>
                   </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    POS Terminals
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={25}
-                    value={newStoreForm.terminalsCount}
+                </label>
+
+                <label className="block">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-[#71717A]">
+                    Priority
+                  </span>
+                  <select
+                    data-testid="superadmin-ticket-priority-select"
+                    value={activeSupportTicket.priority}
                     onChange={(e) =>
-                      setNewStoreForm({
-                        ...newStoreForm,
-                        terminalsCount: Number(e.target.value),
+                      updateSupportTicketMeta({
+                        ticketId: activeSupportTicket.id,
+                        priority: e.target.value as SupportTicketPriority,
                       })
                     }
-                    className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-[#E2E8F0]">
-                <button
-                  type="button"
-                  onClick={() => setProvisionModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-slate-600 font-semibold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
-                >
-                  Activate Store License
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Change Merchant Tier & Extend Subscription */}
-      {upgradeModalTenant && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 border border-[#E2E8F0] shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-              <div>
-                <span className="text-[10px] font-mono font-bold uppercase text-purple-600">
-                  Super Admin Tier Override
-                </span>
-                <h3 className="text-base font-bold text-slate-900">
-                  Change Tier &amp; Extend Subscription
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setUpgradeModalTenant(null)}
-                className="text-slate-400 hover:text-slate-700 text-xs font-bold cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] text-xs">
-              <div className="font-bold text-slate-900">{upgradeModalTenant.businessName}</div>
-              <div className="text-[11px] text-slate-500">
-                Current Package: <strong className="text-slate-800">{upgradeModalTenant.subscriptionTier}</strong> • Status: {upgradeModalTenant.status}
-              </div>
-            </div>
-
-            <div className="space-y-3.5 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Target Subscription Tier
-                </label>
-                <select
-                  aria-label="Select Target Subscription Tier"
-                  value={tierChangePackage}
-                  onChange={(e) => setTierChangePackage(e.target.value as any)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-bold bg-white"
-                >
-                  <option value="FreeTrial">Free Trial (14 Days Trial Access)</option>
-                  <option value="Starter">Lite Plan ({formatAmount(6500)}/mo - 1 Branch, 2 Cashiers)</option>
-                  <option value="Growth">Pro Plan ({formatAmount(15000)}/mo - Multi-Branch, AI Sentinel)</option>
-                  <option value="Enterprise">Enterprise Plan ({formatAmount(45000)}/mo - Unlimited Multi-Branch)</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Extend Subscription (Days)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={365}
-                    value={tierChangeExtendDays}
-                    onChange={(e) => setTierChangeExtendDays(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-mono font-bold"
-                  />
-                  <span className="text-[10px] text-slate-400">e.g. +30 days grace period</span>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Merchant Status
-                  </label>
-                  <select
-                    aria-label="Select Merchant Status"
-                    value={tierChangeStatus}
-                    onChange={(e) => setTierChangeStatus(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-bold bg-white"
+                    className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] px-2.5 py-1.5 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]"
                   >
-                    <option value="Active">Active (Healthy)</option>
-                    <option value="Trial">Trial (Evaluating)</option>
-                    <option value="Past Due">Past Due (Grace)</option>
-                    <option value="Suspended">Suspended</option>
+                    <option value="Normal">Normal</option>
+                    <option value="High">High</option>
+                    <option value="Urgent">Urgent</option>
                   </select>
+                </label>
+              </div>
+
+              {activeSupportTicket.diagnosticContext && (
+                <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-3 text-[11px] space-y-1">
+                  <div className="font-bold text-[#09090B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
+                    <span>Workspace Diagnostics</span>
+                  </div>
+                  <div className="text-[#52525B] dark:text-[#A1A1AA] font-mono">
+                    {activeSupportTicket.diagnosticContext.businessName} ·{' '}
+                    {activeSupportTicket.diagnosticContext.planName} ·{' '}
+                    {activeSupportTicket.diagnosticContext.workspaceMode} ·{' '}
+                    {activeSupportTicket.diagnosticContext.countryCode} ·{' '}
+                    {activeSupportTicket.diagnosticContext.branchCount} branch(es) ·{' '}
+                    {activeSupportTicket.diagnosticContext.pendingSyncCount} pending sync
+                  </div>
                 </div>
-              </div>
-
-              <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setUpgradeModalTenant(null)}
-                  className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-slate-600 font-bold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    superAdminChangeMerchantTier(upgradeModalTenant.id, {
-                      targetPackage: tierChangePackage,
-                      extendDays: tierChangeExtendDays,
-                      status: tierChangeStatus,
-                    });
-                    setUpgradeModalTenant(null);
-                  }}
-                  className="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold cursor-pointer"
-                >
-                  Apply Tier Update
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Edit Merchant Organization Details */}
-      {editingMerchant && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 border border-[#E2E8F0] shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-              <div>
-                <span className="text-[10px] font-mono font-bold uppercase text-blue-600">
-                  Merchant Account Administration
-                </span>
-                <h3 className="text-base font-bold text-slate-900">
-                  Edit Merchant Organization Details
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingMerchant(null)}
-                className="text-slate-400 hover:text-slate-700 text-xs font-bold cursor-pointer"
-              >
-                ✕
-              </button>
+              )}
             </div>
 
+            {/* Thread Timeline */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              {activeSupportTicket.messages.map((msg) => {
+                const isAdmin = msg.senderRole === 'admin';
+                return (
+                  <div
+                    key={msg.id}
+                    className={`rounded-xl border p-3.5 text-xs space-y-1.5 ${
+                      isAdmin
+                        ? 'border-[#2563EB]/30 bg-[#2563EB]/[0.06]'
+                        : 'border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                        {msg.senderName}
+                      </span>
+                      <span className="font-mono text-[10px] text-[#71717A]">
+                        {formatDateTimeShort(msg.createdAt)}
+                      </span>
+                    </div>
+                    <p className="text-[#27272A] dark:text-[#D4D4D8] leading-relaxed whitespace-pre-wrap">
+                      {msg.body}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Admin Reply Composer */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                superAdminUpdateMerchantDetails(editingMerchant.id, editMerchantForm);
-                setEditingMerchant(null);
+                if (!adminReplyText.trim()) return;
+                replyToSupportTicket({
+                  ticketId: activeSupportTicket.id,
+                  senderRole: 'admin',
+                  senderName: currentUser?.name || 'MbiteOS Support',
+                  body: adminReplyText.trim(),
+                });
+                setAdminReplyText('');
               }}
-              className="space-y-3.5 text-xs"
+              className="p-4 border-t border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] space-y-2.5 shrink-0"
             >
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Business / Store Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editMerchantForm.businessName}
-                  onChange={(e) =>
-                    setEditMerchantForm({ ...editMerchantForm, businessName: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-bold"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Owner / Contact Person *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editMerchantForm.ownerName}
-                    onChange={(e) =>
-                      setEditMerchantForm({ ...editMerchantForm, ownerName: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0]"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Phone Number *
-                  </label>
-                  <input
-                    type="tel"
-                    required
-                    value={editMerchantForm.ownerPhone}
-                    onChange={(e) =>
-                      setEditMerchantForm({ ...editMerchantForm, ownerPhone: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Location / City *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editMerchantForm.location}
-                    onChange={(e) =>
-                      setEditMerchantForm({ ...editMerchantForm, location: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0]"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Account Status
-                  </label>
-                  <select
-                    aria-label="Select Account Status"
-                    value={editMerchantForm.status}
-                    onChange={(e) =>
-                      setEditMerchantForm({
-                        ...editMerchantForm,
-                        status: e.target.value as TenantMerchant['status'],
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-bold bg-white"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Trial">Trial</option>
-                    <option value="Past Due">Past Due</option>
-                    <option value="Suspended">Suspended</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Allocated Branches
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={50}
-                    value={editMerchantForm.branchesCount}
-                    onChange={(e) =>
-                      setEditMerchantForm({
-                        ...editMerchantForm,
-                        branchesCount: Number(e.target.value),
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    POS Terminals
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={50}
-                    value={editMerchantForm.terminalsCount}
-                    onChange={(e) =>
-                      setEditMerchantForm({
-                        ...editMerchantForm,
-                        terminalsCount: Number(e.target.value),
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingMerchant(null)}
-                  className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-slate-600 font-bold cursor-pointer"
-                >
-                  Cancel
-                </button>
+              <textarea
+                rows={3}
+                required
+                data-testid="superadmin-ticket-reply-input"
+                value={adminReplyText}
+                onChange={(e) => setAdminReplyText(e.target.value)}
+                placeholder="Write a reply visible in the merchant portal & homepage tracker..."
+                className="w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[#71717A]">
+                  Replying updates thread &amp; records to Admin Audit Log.
+                </span>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
+                  data-testid="superadmin-ticket-reply-submit"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-bold text-white dark:text-[#09090B] hover:opacity-90 cursor-pointer"
                 >
-                  Save Changes
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Send Reply</span>
                 </button>
               </div>
             </form>
@@ -2119,60 +2698,663 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
         </div>
       )}
 
-      {/* Modal: Deactivate / Delete Merchant Organization */}
-      {deletingMerchant && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 border border-rose-200 shadow-xl space-y-4">
-            <div className="flex items-center gap-3 border-b border-[#E2E8F0] pb-3 text-rose-600">
-              <AlertTriangle className="w-6 h-6 shrink-0" />
+      {/* ================================================================= */}
+      {/* MODAL: PUBLISH LIVE PRICING DIFF CONFIRMATION                     */}
+      {/* ================================================================= */}
+      {showPublishConfirmModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                Confirm Live Pricing Publish
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPublishConfirmModal(false)}
+                className="p-1 text-[#71717A] hover:text-[#09090B] dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 max-h-[60vh] overflow-y-auto">
+              <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                Publishing immediately updates the Public Landing Page and every merchant&apos;s
+                Plan & Billing screen. Review exact changes below:
+              </p>
+              {pendingPricingDiffs.length > 0 ? (
+                <ul className="space-y-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3.5">
+                  {pendingPricingDiffs.map((diff) => (
+                    <li
+                      key={diff}
+                      className="flex items-start gap-2 font-mono text-[11px] text-[#09090B] dark:text-[#FAFAFA]"
+                    >
+                      <span className="text-[#2563EB] font-bold">•</span>
+                      <span>{diff}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3.5 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  No numeric price or limit differences detected — re-syncing current commercial
+                  plans to live platform.
+                </div>
+              )}
+            </div>
+            <div className="px-5 py-3.5 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPublishConfirmModal(false)}
+                className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] px-3.5 py-2 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isPublishing}
+                onClick={handleConfirmPublishPricing}
+                className="rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-white dark:text-[#09090B] hover:bg-[#27272A] dark:hover:bg-[#E4E4E7] disabled:opacity-50"
+              >
+                {isPublishing ? 'Publishing…' : 'Confirm & Publish Live'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL: ADD / EDIT STABLECOIN RECEIVING WALLET                     */}
+      {/* ================================================================= */}
+      {showWalletModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                {editingWalletId ? 'Edit Receiving Wallet' : 'Add Stablecoin Receiving Wallet'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowWalletModal(false)}
+                className="p-1 text-[#71717A] hover:text-[#09090B] dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitWalletForm} className="p-5 space-y-4">
+              <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
+                Public receiving addresses only. Never enter private keys or seed phrases.
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                    Asset
+                  </span>
+                  <select
+                    value={walletAsset}
+                    onChange={(e) => setWalletAsset(e.target.value as StablecoinAsset)}
+                    className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]"
+                  >
+                    <option value="USDT">USDT</option>
+                    <option value="USDC">USDC</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                    Network
+                  </span>
+                  <select
+                    value={walletNetwork}
+                    onChange={(e) => {
+                      setWalletNetwork(e.target.value as StablecoinNetwork);
+                      setWalletFormError(null);
+                    }}
+                    className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]"
+                  >
+                    {STABLECOIN_NETWORKS.map((net) => (
+                      <option key={net} value={net}>
+                        {net}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                  Public Receiving Wallet Address
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={walletAddress}
+                  onChange={(e) => {
+                    setWalletAddress(e.target.value);
+                    setWalletFormError(null);
+                  }}
+                  placeholder={
+                    walletNetwork === 'TRC-20'
+                      ? 'T...'
+                      : walletNetwork === 'Solana'
+                      ? 'Solana Base58 public address'
+                      : '0x...'
+                  }
+                  className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 font-mono text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                  Memo / Tag (optional)
+                </span>
+                <input
+                  type="text"
+                  value={walletMemo}
+                  onChange={(e) => setWalletMemo(e.target.value)}
+                  placeholder="Optional reference tag"
+                  className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                />
+              </label>
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={walletActive}
+                  onChange={(e) => setWalletActive(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#10B981]"
+                />
+                <span>Active immediately in international checkout</span>
+              </label>
+
+              {walletFormError && (
+                <div className="rounded-lg border border-[#E11D48]/30 bg-[#E11D48]/10 px-3 py-2 text-xs text-[#E11D48]">
+                  {walletFormError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowWalletModal(false)}
+                  className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] px-3.5 py-2 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-white dark:text-[#09090B]"
+                >
+                  Continue to Confirm
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL: MANDATORY WALLET / RAIL CHANGE CONFIRMATION                */}
+      {/* ================================================================= */}
+      {pendingWalletSaveConfirm && (
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
               <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Delete Merchant Organization?
+                <h3 className="text-sm font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  {pendingWalletSaveConfirm.title}
                 </h3>
-                <p className="text-xs text-rose-600">
-                  Permanent removal from MbiteOS Cloud Directory
+                <p className="mt-1.5 text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                  {pendingWalletSaveConfirm.detail}
                 </p>
               </div>
             </div>
-
-            <div className="p-3 bg-rose-50/50 rounded-xl border border-rose-100 text-xs space-y-1">
-              <div className="font-bold text-slate-900">{deletingMerchant.businessName}</div>
-              <div className="text-slate-600">
-                Proprietor: {deletingMerchant.ownerName} ({deletingMerchant.ownerPhone})
-              </div>
-              <div className="text-[11px] text-rose-700 font-medium">
-                This will unregister this store, purge local caching, and unlink associated POS terminals. If this store is temporarily delinquent, consider setting Status to <strong>Suspended</strong> instead.
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-end gap-2">
+            <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setDeletingMerchant(null)}
-                className="px-4 py-2 rounded-lg border border-[#E2E8F0] text-slate-700 font-bold cursor-pointer"
+                onClick={() => setPendingWalletSaveConfirm(null)}
+                className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] px-3.5 py-2 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={pendingWalletSaveConfirm.onConfirm}
+                className="rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-white dark:text-[#09090B]"
+              >
+                Confirm & Save to Audit Log
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL: REJECT PAYMENT WITH REASON                                 */}
+      {/* ================================================================= */}
+      {rejectModalItem && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 shadow-xl space-y-4">
+            <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+              Reject Payment Submission
+            </h3>
+            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+              Provide a clear reason for <strong>{rejectModalItem.businessName}</strong> (Ref:{' '}
+              <span className="font-mono">{rejectModalItem.txHashOrRef.slice(0, 18)}</span>):
+            </p>
+            <textarea
+              rows={3}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="e.g. Amount received did not match invoice total, or wrong network selected."
+              className="w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#E11D48] focus:outline-none"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectModalItem(null)}
+                className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] px-3.5 py-2 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  superAdminUpdateMerchantDetails(deletingMerchant.id, { status: 'Suspended' });
-                  setDeletingMerchant(null);
+                  rejectSubscriptionPayment(rejectModalItem.id, rejectReason);
+                  setRejectModalItem(null);
                 }}
-                className="px-3 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold cursor-pointer text-xs"
+                className="rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white hover:bg-[#BE123C]"
               >
-                Suspend Only
+                Confirm Rejection
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL: UPGRADE / COMP TENANT PLAN                                 */}
+      {/* ================================================================= */}
+      {compPlanTenant && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 shadow-xl space-y-4">
+            <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+              Upgrade or Comp Plan — {compPlanTenant.businessName}
+            </h3>
+            <div className="space-y-3">
+              <label className="block">
+                <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                  Commercial Tier
+                </span>
+                <select
+                  value={compSelectedTier}
+                  onChange={(e) => setCompSelectedTier(e.target.value as SubscriptionTier)}
+                  className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]"
+                >
+                  {platformBillingConfig.plans.map((p) => (
+                    <option key={p.id} value={p.tierKey}>
+                      {p.name} (₦{p.monthlyPriceNgn.toLocaleString('en-US')} / ${p.monthlyPriceUsd})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                  Billing Cycle
+                </span>
+                <select
+                  value={compBillingCycle}
+                  onChange={(e) => setCompBillingCycle(e.target.value as 'Monthly' | 'Annual')}
+                  className="mt-1 w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]"
+                >
+                  <option value="Monthly">Monthly</option>
+                  <option value="Annual">Annual</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCompPlanTenant(null)}
+                className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] px-3.5 py-2 text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]"
+              >
+                Cancel
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  superAdminDeleteMerchant(deletingMerchant.id);
-                  setDeletingMerchant(null);
-                }}
-                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer text-xs"
+                onClick={handleApplyCompPlan}
+                className="rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] px-4 py-2 text-xs font-semibold text-white dark:text-[#09090B]"
               >
-                Confirm Delete
+                Activate Plan
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* DRAWER: READ-ONLY SUPPORT VIEW FOR A TENANT                       */}
+      {/* ================================================================= */}
+      {supportViewTenant && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex justify-end">
+          <div className="w-full max-w-md bg-white dark:bg-[#111113] border-l border-[#E4E4E7] dark:border-[#27272A] h-full flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+              <div>
+                <span className="inline-flex items-center gap-1 rounded bg-[#2563EB]/10 px-2 py-0.5 text-[10px] font-bold uppercase text-[#2563EB]">
+                  Read-Only Support View
+                </span>
+                <h3 className="mt-1 text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  {supportViewTenant.businessName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSupportViewTenant(null)}
+                className="p-1 text-[#71717A] hover:text-[#09090B] dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 overflow-y-auto flex-1 text-xs">
+              <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3.5 space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-[#71717A]">Owner</span>
+                  <span className="font-semibold">{supportViewTenant.ownerName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#71717A]">Plan Tier</span>
+                  <span className="font-semibold">{supportViewTenant.subscriptionTier}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#71717A]">Status</span>
+                  <span className="font-semibold">{supportViewTenant.status}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#71717A]">Branches / Terminals</span>
+                  <span className="font-mono font-semibold">
+                    {supportViewTenant.branchesCount || 1} / {supportViewTenant.terminalsCount || 1}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#71717A]">Trial / Renewal Date</span>
+                  <span className="font-mono">
+                    {formatDateOnly(supportViewTenant.renewalDate || supportViewTenant.joinedDate)}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA] mb-2">
+                  Recent Subscription Payments
+                </div>
+                <div className="space-y-2">
+                  {subscriptionPaymentQueue
+                    .filter(
+                      (s) =>
+                        s.businessId === supportViewTenant.id ||
+                        s.businessName.toLowerCase() ===
+                          supportViewTenant.businessName.toLowerCase()
+                    )
+                    .map((sub) => (
+                      <div
+                        key={sub.id}
+                        className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] p-3 flex items-center justify-between"
+                      >
+                        <div>
+                          <div className="font-semibold">{sub.planName}</div>
+                          <div className="font-mono text-[10px] text-[#71717A]">
+                            {sub.txHashOrRef.slice(0, 20)}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-mono font-bold">
+                            {sub.currency === 'NGN'
+                              ? `₦${sub.amount.toLocaleString('en-US')}`
+                              : `$${sub.amount.toLocaleString('en-US')}`}
+                          </div>
+                          <div className="text-[10px] capitalize text-[#71717A]">{sub.status}</div>
+                        </div>
+                      </div>
+                    ))}
+                  {subscriptionPaymentQueue.filter(
+                    (s) =>
+                      s.businessId === supportViewTenant.id ||
+                      s.businessName.toLowerCase() ===
+                        supportViewTenant.businessName.toLowerCase()
+                  ).length === 0 && (
+                    <div className="text-[#71717A] py-3">
+                      No manual or stablecoin payment proofs submitted yet.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* DRAWER: LIVE CHECKOUT EXPERIENCE PREVIEW (NGN vs USD / CRYPTO)    */}
+      {/* ================================================================= */}
+      {showCheckoutPreview && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex justify-end">
+          <div className="w-full max-w-lg bg-white dark:bg-[#111113] border-l border-[#E4E4E7] dark:border-[#27272A] h-full flex flex-col">
+            <div className="px-5 py-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  Live Merchant Checkout Preview
+                </h3>
+                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  Verify what Nigerian and International merchants see right now.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCheckoutPreview(false)}
+                className="p-1 text-[#71717A] hover:text-[#09090B] dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              {/* Region & Plan Selector */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewRegion('nigeria')}
+                  className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                    previewRegion === 'nigeria'
+                      ? 'border-[#09090B] dark:border-[#FAFAFA] bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B]'
+                      : 'border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] text-[#52525B] dark:text-[#A1A1AA]'
+                  }`}
+                >
+                  Nigerian Merchant (NGN ₦)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewRegion('international')}
+                  className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                    previewRegion === 'international'
+                      ? 'border-[#09090B] dark:border-[#FAFAFA] bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B]'
+                      : 'border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] text-[#52525B] dark:text-[#A1A1AA]'
+                  }`}
+                >
+                  International (USD $ / Crypto)
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={previewPlanId}
+                  onChange={(e) => setPreviewPlanId(e.target.value as PlatformPlanConfig['id'])}
+                  className="flex-1 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-1.5 text-xs font-semibold"
+                >
+                  {platformBillingConfig.plans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="inline-flex rounded-lg border border-[#E4E4E7] dark:border-[#27272A] p-0.5 bg-[#F7F7F5] dark:bg-[#18181B]">
+                  {(['monthly', 'annual'] as const).map((cyc) => (
+                    <button
+                      key={cyc}
+                      type="button"
+                      onClick={() => setPreviewCycle(cyc)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize ${
+                        previewCycle === cyc
+                          ? 'bg-white dark:bg-[#111113] text-[#09090B] dark:text-[#FAFAFA] shadow-sm'
+                          : 'text-[#71717A]'
+                      }`}
+                    >
+                      {cyc}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Amount Summary Box */}
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-4 flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                    {previewPlan.name}
+                  </div>
+                  <div className="text-[11px] capitalize text-[#71717A]">
+                    {previewCycle} subscription
+                  </div>
+                </div>
+                <div className="font-mono text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  {previewRegion === 'nigeria'
+                    ? `₦${(previewCycle === 'annual'
+                        ? previewPlan.annualPriceNgn
+                        : previewPlan.monthlyPriceNgn
+                      ).toLocaleString('en-US')}`
+                    : `$${(previewCycle === 'annual'
+                        ? previewPlan.annualPriceUsd
+                        : previewPlan.monthlyPriceUsd
+                      ).toLocaleString('en-US')}`}
+                </div>
+              </div>
+
+              {/* Region Specific Checkout Body */}
+              {previewRegion === 'nigeria' ? (
+                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-4 space-y-3 text-xs">
+                  <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                    Active Rail:{' '}
+                    <span className="uppercase font-mono">
+                      {platformBillingConfig.receivingPaymentConfig.nigeriaLocal.activeRail.replace(
+                        '_',
+                        ' '
+                      )}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3 space-y-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-[#71717A]">Bank</span>
+                      <span className="font-semibold">
+                        {platformBillingConfig.receivingPaymentConfig.nigeriaLocal.bankName}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#71717A]">Account Number</span>
+                      <span className="font-mono font-bold">
+                        {platformBillingConfig.receivingPaymentConfig.nigeriaLocal.accountNumber}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#71717A]">Account Name</span>
+                      <span className="font-semibold">
+                        {platformBillingConfig.receivingPaymentConfig.nigeriaLocal.accountName}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewIntlMethod('card')}
+                      disabled={
+                        !platformBillingConfig.receivingPaymentConfig.international.usdCardEnabled
+                      }
+                      className={`rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-40 ${
+                        previewIntlMethod === 'card'
+                          ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB]'
+                          : 'border-[#E4E4E7] dark:border-[#27272A]'
+                      }`}
+                    >
+                      USD Card (Stripe)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewIntlMethod('stablecoin')}
+                      className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                        previewIntlMethod === 'stablecoin'
+                          ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB]'
+                          : 'border-[#E4E4E7] dark:border-[#27272A]'
+                      }`}
+                    >
+                      USDT / USDC (1:1 USD)
+                    </button>
+                  </div>
+
+                  {previewIntlMethod === 'card' ? (
+                    <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-4 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      Merchant completes instant checkout in USD via Stripe Card.
+                    </div>
+                  ) : previewWallet ? (
+                    <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-4 space-y-4">
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeStablecoinWallets.map((w) => (
+                          <button
+                            key={w.id}
+                            type="button"
+                            onClick={() => setPreviewSelectedWalletId(w.id)}
+                            className={`rounded-md border px-2.5 py-1 font-mono text-[11px] font-semibold ${
+                              previewWallet.id === w.id
+                                ? 'border-[#09090B] dark:border-[#FAFAFA] bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B]'
+                                : 'border-[#E4E4E7] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
+                            }`}
+                          >
+                            {w.asset} · {w.network}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-col items-center">
+                        <PaymentQrBox
+                          value={previewWallet.walletAddress}
+                          label={`${previewWallet.asset} on ${previewWallet.network}`}
+                        />
+                      </div>
+
+                      <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3 text-xs">
+                        <div className="text-[10px] uppercase tracking-wider text-[#71717A]">
+                          Send Exact Amount ({previewWallet.asset} · {previewWallet.network})
+                        </div>
+                        <div className="mt-1 font-mono text-xs break-all text-[#09090B] dark:text-[#FAFAFA]">
+                          {previewWallet.walletAddress}
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-[#E11D48]/30 bg-[#E11D48]/10 px-3 py-2 text-[11px] text-[#E11D48]">
+                        Send only <strong>{previewWallet.asset}</strong> over the{' '}
+                        <strong>{previewWallet.network}</strong> network. Sending over another
+                        network may result in permanent loss.
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#27272A] p-6 text-center text-xs text-[#71717A]">
+                      No active stablecoin wallets are enabled. Activate at least one wallet in
+                      Wallets & Billing Rails.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -1,0 +1,49 @@
+User-agent: Googlebot
+Allow: /
+Disallow: /app/
+Disallow: /audit/
+Disallow: /admin/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /app/
+Disallow: /audit/
+Disallow: /admin/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /app/
+Disallow: /audit/
+Disallow: /admin/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /app/
+Disallow: /audit/
+Disallow: /admin/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /app/
+Disallow: /audit/
+Disallow: /admin/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /app/
+Disallow: /audit/
+Disallow: /admin/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /app/
+Disallow: /audit/
+Disallow: /admin/
+
+User-agent: *
+Allow: /
+Disallow: /app/
+Disallow: /audit/
+Disallow: /admin/
+
+Sitemap: https://mbiteos.com/sitemap.xml

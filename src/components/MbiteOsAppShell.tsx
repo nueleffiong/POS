@@ -28,8 +28,10 @@ import {
   ChevronRight,
   Clock,
   CreditCard,
+  FileText,
   Globe,
   Landmark,
+  LifeBuoy,
   LogIn,
   LogOut,
   Menu,
@@ -51,6 +53,7 @@ import {
 } from 'lucide-react';
 import { getBusinessTypeLabel } from '../utils/businessIsolationLogic';
 import { SampleDataBanner } from './GettingStartedCard';
+import { SupportHubDrawer } from './SupportHubDrawer';
 
 interface MbiteOsAppShellProps {
   children: React.ReactNode;
@@ -71,6 +74,8 @@ const getNavIcon = (item: MbiteOsNavItem) => {
       return <Building2 className="w-4 h-4 shrink-0" />;
     case 'storefront_settings':
       return <Store className="w-4 h-4 shrink-0" />;
+    case 'invoices_hub':
+      return <FileText className="w-4 h-4 shrink-0" />;
     case 'bookkeeping':
       return <BookOpen className="w-4 h-4 shrink-0" />;
     case 'bank_reconciliation':
@@ -124,8 +129,12 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     formatAmount,
     cashierAnomalies,
     startBusinessOnboarding,
+    workspaceMode,
+    platformBillingConfig,
   } = usePaySync();
   const { t, isRtl } = useI18n();
+  const [dismissedAnnouncementAt, setDismissedAnnouncementAt] = useState<string | null>(null);
+  const [merchantSupportOpen, setMerchantSupportOpen] = useState(false);
 
   const getSectionLabel = (sectionId: string, fallback: string): string => {
     const map: Record<string, TranslationKey> = {
@@ -185,8 +194,13 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     canAccessModule(currentUser!.role, 'ai_sentinel').allowed;
 
   const sidebarSections = useMemo(
-    () => getMbiteOsSidebarSections({ role: currentUser?.role, isLiteTier }),
-    [currentUser?.role, isLiteTier]
+    () =>
+      getMbiteOsSidebarSections({
+        role: currentUser?.role,
+        isLiteTier,
+        workspaceMode,
+      }),
+    [currentUser?.role, isLiteTier, workspaceMode]
   );
 
   const visibleSecondaryItems = useMemo(
@@ -583,7 +597,27 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
       </nav>
 
       {/* Bottom Active User & RBAC Role Switcher */}
-      <div className="p-3 border-t border-[#E4E4E7] shrink-0 relative">
+      <div className="p-3 border-t border-[#E4E4E7] shrink-0 relative space-y-2">
+        <button
+          type="button"
+          data-testid="sidebar-help-support-btn"
+          onClick={() => {
+            setMobileDrawerOpen(false);
+            setMerchantSupportOpen(true);
+          }}
+          className={`w-full flex items-center ${
+            collapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2'
+          } rounded-xl border border-[#E4E4E7] bg-white/70 hover:bg-white hover:border-[#2563EB] text-xs font-semibold text-[#09090B] transition-colors cursor-pointer`}
+          title="Help & Support"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <LifeBuoy className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+            {!collapsed && <span className="truncate">Help &amp; Support</span>}
+          </span>
+          {!collapsed && (
+            <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" aria-hidden="true" />
+          )}
+        </button>
         {isAuthenticated && currentUser ? (
           <>
             <button
@@ -858,8 +892,8 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               </button>
             )}
 
-            {/* Primary Obsidian CTA: Open Register ↗ (hidden when already on POS Register) */}
-            {activeModule !== 'cashier' && (
+            {/* Primary Obsidian CTA: Open Register ↗ (hidden when already on POS Register or in B2B Invoicing Only mode) */}
+            {activeModule !== 'cashier' && workspaceMode !== 'b2b_invoicing_only' && (
               <button
                 type="button"
                 data-testid="topbar-open-register-btn"
@@ -872,6 +906,38 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
             )}
           </div>
         </header>
+
+        {/* Optional Global Platform Announcement Banner (Controlled by Super Admin) */}
+        {platformBillingConfig.announcement.enabled &&
+          dismissedAnnouncementAt !== platformBillingConfig.announcement.updatedAt && (
+            <div
+              role="status"
+              className={`border-b px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs ${
+                platformBillingConfig.announcement.tone === 'alert'
+                  ? 'bg-[#E11D48]/10 border-[#E11D48]/25 text-[#BE123C]'
+                  : platformBillingConfig.announcement.tone === 'success'
+                  ? 'bg-[#10B981]/10 border-[#10B981]/25 text-[#047857]'
+                  : 'bg-[#2563EB]/10 border-[#2563EB]/25 text-[#1D4ED8]'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-bold shrink-0">
+                  {platformBillingConfig.announcement.title}:
+                </span>
+                <span className="truncate">{platformBillingConfig.announcement.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setDismissedAnnouncementAt(platformBillingConfig.announcement.updatedAt)
+                }
+                aria-label="Dismiss announcement"
+                className="p-1 rounded hover:bg-black/5 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
         {/* Main Active Content Surface */}
         <main className={`flex-1 w-full min-w-0 overflow-x-clip ${activeModule === 'cashier' ? 'pb-0' : 'pb-24'}`}>
@@ -965,6 +1031,14 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
       <OfflineSyncModal
         isOpen={offlineSyncModalOpen}
         onClose={() => setOfflineSyncModalOpen(false)}
+      />
+
+      {/* In-App Merchant Support Hub Slide-Over Drawer */}
+      <SupportHubDrawer
+        isOpen={merchantSupportOpen}
+        onClose={() => setMerchantSupportOpen(false)}
+        mode="in_app_merchant"
+        initialTab="open"
       />
     </div>
   );

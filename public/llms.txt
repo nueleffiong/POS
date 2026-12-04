@@ -1,0 +1,41 @@
+# MbiteOS
+
+> MbiteOS is an offline-first TradeOS built for global retail, wholesale, and high-ticket trade businesses. It unifies counter POS, FIFO landed-cost inventory, cashier bank and POS terminal reconciliation, B2B milestone invoicing, and audit-ready bookkeeping in one multi-branch workspace.
+
+## Workspace Modes
+- **Full TradeOS (POS + B2B Invoices):** Unified counter cash register, held carts, inventory, quotes, waybills, milestone invoices, and bookkeeping on one shared ledger.
+- **B2B Invoicing & Trade Only:** Clean workspace for solar engineers, hardware contractors, and wholesale billers focused on Invoices & Quotes, waybill bundling, WHT, customer statements, and books without cash register clutter.
+- **Counter POS & Retail Only:** Streamlined barcode checkout, blind shift cash counts, stock control, and bookkeeping for counter-first stores.
+
+## Flagship & Supported Industries
+- **Solar & Energy:** Bundled inverter and battery kits with automatic component stock deduction, serial number capture at checkout, 50/30/20 milestone invoices, warranty receipts, and signed waybills.
+- **Wholesale & FMCG:** Automatic carton-to-unit breaking, separate retail and wholesale price tiers, trade credit KYB vetting with credit limits, and FIFO margin tracking across supplier price changes.
+- **Liquor & Drinks:** Automatic 18+/21+ ID verification prompts, blind mobile bottle stocktakes to stop shrinkage, crate-to-bottle pricing, and Dark Mode for night shifts.
+- **Hardware & Building:** Decimal quantity sales (meters, kilograms, lengths), paid stock held at the yard across partial truck pickups, multi-waybill invoice consolidation, Withholding Tax (WHT), and contract retention holdbacks.
+- **Additional Out-of-the-Box Verticals:** Supermarkets & Grocery, Pharmacies (batch/expiry tracking & prescription controls), Phones & Gadgets (IMEI & warranty receipts), Fashion & Boutiques, and General Retail.
+
+## Core Platform Capabilities
+- **Counter POS, Hardware & Cashier Bank/POS Binding:** Works 100% offline with held carts, partial returns, store credit, blind shift X/Z reports, 80mm thermal and A4 PDF receipts, USB/Bluetooth/camera barcode scanning, Stripe Terminal / Tap-to-Pay, and cashier-to-bank/POS terminal shift binding (Moniepoint, OPay, bank POS, Stripe, M-Pesa).
+- **FIFO Inventory, Kits & Landed Costs:** Multi-currency supplier Purchase Orders with freight and customs landed-cost allocation, bundled product kits, immutable before-to-after stock ledger, inter-branch transfers, damaged-goods quarantine, and blind mobile stocktakes.
+- **Dedicated B2B Invoicing & Statements:** Formal quotes, recurring billing schedules, milestone invoicing, multi-waybill consolidation, WHT deductions, contract retention, Credit & Debit Notes, automated overdue reminders, client read receipts, hosted payment links, customer aging statements, and IRN/QR/UBL-ready e-invoicing PDFs.
+- **Audit-Ready Bookkeeping & Parsing Inbox:** Human-approved Parsing Inbox for off-counter WhatsApp expenses, receipt photos, and voice notes; per-account and per-cashier bank reconciliation; Turnover vs. True Net Margin tracking; weekly Audit Tray; time-limited read-only Accountant Links; and direct Xero & QuickBooks exports.
+- **Configurable Business Rules & Retention:** Per-business discount presets, wholesale discount locks, configurable 4-digit Manager Override PINs, return windows, stockout protection, auto-applying BOGO and minimum-spend campaigns, sellable/reloadable gift cards, loyalty tiers, and customer privacy controls.
+
+## Global Localization & Compliance
+- Configured for 195+ countries and 160+ currencies with automatic VAT, GST, or Sales Tax defaults, paper formats, and phone dial codes.
+- Full interface support for 5 languages including English, Français, العربية (with full RTL layout), Español, and Português.
+- Per-business bank-grade data isolation across branches, staff roles, and financial ledgers.
+
+## Mbite Storefront & AI Escrow
+- Standalone social-commerce wedge for WhatsApp, Instagram, and cross-border sellers featuring 60-second escrow payment links, 4-digit customer delivery PIN fund release, and the AI Mediation Dispute Shield.
+- Includes 1-click inventory synchronization directly with MbiteOS stock and bookkeeping ledgers.
+
+## Canonical Links
+- [MbiteOS Homepage](https://mbiteos.com/)
+- [Industries & High-Friction Verticals](https://mbiteos.com/#industries)
+- [Core Platform Capabilities](https://mbiteos.com/#platform)
+- [B2B Invoicing, Milestones & WHT](https://mbiteos.com/#b2b-invoicing)
+- [Platform Comparison](https://mbiteos.com/#compare)
+- [Mbite Storefront & AI Escrow](https://mbiteos.com/#escrow)
+- [Global Pricing](https://mbiteos.com/#pricing)
+- [Frequently Asked Questions](https://mbiteos.com/#faq)
