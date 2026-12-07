@@ -5,6 +5,7 @@ import { TranslationKey } from '../i18n/translations';
 import { ActiveModule } from '../types/paysync';
 import { canAccessModule } from '../utils/rbacLogic';
 import { getTierFeatureEntitlements } from '../utils/routeAndTierGuardLogic';
+import { isHrPayrollEnabledForTier } from '../utils/platformBillingConfigLogic';
 import {
   MBITE_OS_RETAIL_BADGE,
   MBITE_OS_SECONDARY_ITEMS,
@@ -21,6 +22,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Briefcase,
   Building2,
   Check,
   ChevronDown,
@@ -88,6 +90,8 @@ const getNavIcon = (item: MbiteOsNavItem) => {
       return <Users className="w-4 h-4 shrink-0" />;
     case 'team_roles':
       return <Users className="w-4 h-4 shrink-0" />;
+    case 'hr_payroll':
+      return <Briefcase className="w-4 h-4 shrink-0" />;
     case 'hardware_hub':
       return <Printer className="w-4 h-4 shrink-0" />;
     default:
@@ -159,6 +163,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
       branches_hub: 'nav.item.branches_hub',
       campaigns_hub: 'nav.item.campaigns_hub',
       team_roles: 'nav.item.team_roles',
+      hr_payroll: 'nav.item.hr_payroll',
       hardware_hub: 'nav.item.hardware_hub',
       ai_sentinel: 'nav.item.ai_sentinel',
       regional_setup: 'nav.item.regional_setup',
@@ -193,14 +198,17 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     Boolean(currentUser) &&
     canAccessModule(currentUser!.role, 'ai_sentinel').allowed;
 
+  const hrPayrollEnabled = isHrPayrollEnabledForTier(platformBillingConfig, subscription.tier);
+
   const sidebarSections = useMemo(
     () =>
       getMbiteOsSidebarSections({
         role: currentUser?.role,
         isLiteTier,
         workspaceMode,
+        hrPayrollEnabled,
       }),
-    [currentUser?.role, isLiteTier, workspaceMode]
+    [currentUser?.role, isLiteTier, workspaceMode, hrPayrollEnabled]
   );
 
   const visibleSecondaryItems = useMemo(
@@ -230,6 +238,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (typeof e.key !== 'string') return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setQuickSearchOpen((prev) => !prev);

@@ -1,98 +1,130 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Copy, Check, AlertCircle } from 'lucide-react';
+import { QrErrorCorrectionLevel, tryBuildQrMatrix } from '../utils/posRewardsAndPromosLogic';
 
 interface PaymentQrBoxProps {
   value: string;
   size?: number;
   label?: string;
+  errorCorrectionLevel?: QrErrorCorrectionLevel;
+  quietZoneModules?: number;
+  fallbackTitle?: string;
+  className?: string;
 }
 
 /**
- * Deterministic high-contrast black-on-white QR code SVG for wallet addresses & payment links.
- * Always remains strictly black-on-white even in Dark Mode per print/scan contrast rules.
+ * Genuine, phone-scannable ISO/IEC 18004 QR code renderer for wallet addresses,
+ * gift cards, and payment links.
+ * Strictly renders #09090B modules on a #FFFFFF canvas with an explicit quiet zone
+ * in both Light Mode and Dark Mode, plus a copyable fallback notice if generation fails.
  */
-export const PaymentQrBox: React.FC<PaymentQrBoxProps> = ({ value, size = 152, label }) => {
-  const modules = useMemo(() => {
-    const gridCount = 21;
-    const grid: boolean[][] = Array.from({ length: gridCount }, () =>
-      Array.from({ length: gridCount }, () => false)
-    );
+export const PaymentQrBox: React.FC<PaymentQrBoxProps> = ({
+  value,
+  size = 152,
+  label,
+  errorCorrectionLevel = 'M',
+  quietZoneModules = 4,
+  fallbackTitle = 'QR Code Unavailable',
+  className = '',
+}) => {
+  const [copiedFallback, setCopiedFallback] = useState(false);
 
-    const drawFinder = (r0: number, c0: number) => {
-      for (let r = 0; r < 7; r++) {
-        for (let c = 0; c < 7; c++) {
-          const isOuter = r === 0 || r === 6 || c === 0 || c === 6;
-          const isInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-          grid[r0 + r][c0 + c] = isOuter || isInner;
+  const qrData = useMemo(() => {
+    const res = tryBuildQrMatrix(value, errorCorrectionLevel);
+    if (!res.ok) {
+      return { ok: false as const, error: res.error };
+    }
+    const q = Math.max(2, quietZoneModules);
+    const viewBoxSize = res.size + q * 2;
+    const segments: string[] = [];
+    for (let r = 0; r < res.size; r++) {
+      for (let c = 0; c < res.size; c++) {
+        if (res.matrix[r][c]) {
+          segments.push(`M${c + q} ${r + q}h1v1h-1z`);
         }
       }
+    }
+    return {
+      ok: true as const,
+      viewBoxSize,
+      pathData: segments.join(''),
+      moduleCount: res.size,
     };
+  }, [value, errorCorrectionLevel, quietZoneModules]);
 
-    drawFinder(0, 0);
-    drawFinder(0, gridCount - 7);
-    drawFinder(gridCount - 7, 0);
+  const cleanValue = (value || '').trim();
 
-    // Timing patterns
-    for (let i = 8; i < gridCount - 8; i++) {
-      grid[6][i] = i % 2 === 0;
-      grid[i][6] = i % 2 === 0;
+  const handleCopyFallback = () => {
+    if (!cleanValue) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(cleanValue).catch(() => undefined);
     }
+    setCopiedFallback(true);
+    setTimeout(() => setCopiedFallback(false), 1800);
+  };
 
-    // Deterministic data fill hashed from wallet address / payload
-    const seed = value || 'mbiteos';
-    let h = 2166136261;
-    for (let i = 0; i < seed.length; i++) {
-      h ^= seed.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-
-    for (let r = 0; r < gridCount; r++) {
-      for (let c = 0; c < gridCount; c++) {
-        const inTopLeft = r < 8 && c < 8;
-        const inTopRight = r < 8 && c >= gridCount - 8;
-        const inBottomLeft = r >= gridCount - 8 && c < 8;
-        const onTiming = r === 6 || c === 6;
-        if (inTopLeft || inTopRight || inBottomLeft || onTiming) continue;
-
-        h ^= (r * 31 + c * 17 + seed.charCodeAt((r + c) % seed.length)) & 0xff;
-        h = Math.imul(h, 16777619);
-        grid[r][c] = ((h >>> 0) % 100) < 48;
-      }
-    }
-
-    return grid;
-  }, [value]);
-
-  const cellSize = 10;
-  const viewBoxSize = modules.length * cellSize;
+  if (!qrData.ok) {
+    return (
+      <div
+        data-testid="qr-fallback-notice"
+        className={`inline-flex flex-col items-center rounded-xl border border-[#E4E4E7] bg-white p-4 text-center text-[#09090B] max-w-[260px] ${className}`}
+      >
+        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#E11D48]">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>{fallbackTitle}</span>
+        </div>
+        <p className="mt-1 text-[10px] text-[#52525B]">
+          Enter or copy the code below manually:
+        </p>
+        {cleanValue && (
+          <div className="mt-2 w-full rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] px-2.5 py-1.5 font-mono text-[11px] font-bold break-all text-[#09090B] select-all">
+            {cleanValue}
+          </div>
+        )}
+        {cleanValue && (
+          <button
+            type="button"
+            onClick={handleCopyFallback}
+            className="mt-2 inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#09090B] hover:bg-[#F7F7F5] cursor-pointer"
+          >
+            {copiedFallback ? (
+              <>
+                <Check className="w-3 h-3 text-[#10B981]" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3" />
+                <span>Copy Code / Address</span>
+              </>
+            )}
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="inline-flex flex-col items-center rounded-xl border border-[#E4E4E7] bg-white p-3 text-[#09090B]">
+    <div
+      data-testid="scannable-qr-box"
+      className={`inline-flex flex-col items-center rounded-xl border border-[#E4E4E7] bg-white p-3 text-[#09090B] ${className}`}
+    >
       <svg
         width={size}
         height={size}
-        viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
+        viewBox={`0 0 ${qrData.viewBoxSize} ${qrData.viewBoxSize}`}
+        shapeRendering="crispEdges"
         role="img"
-        aria-label={label || 'Wallet payment QR code'}
-        className="block"
+        aria-label={label || `QR code for ${cleanValue}`}
+        className="block bg-white"
       >
-        <rect width={viewBoxSize} height={viewBoxSize} fill="#FFFFFF" />
-        {modules.map((row, r) =>
-          row.map((filled, c) =>
-            filled ? (
-              <rect
-                key={`${r}-${c}`}
-                x={c * cellSize}
-                y={r * cellSize}
-                width={cellSize}
-                height={cellSize}
-                fill="#09090B"
-              />
-            ) : null
-          )
-        )}
+        <rect width={qrData.viewBoxSize} height={qrData.viewBoxSize} fill="#FFFFFF" />
+        <path d={qrData.pathData} fill="#09090B" />
       </svg>
       {label && (
-        <span className="mt-2 font-mono text-[10px] font-medium text-[#52525B]">{label}</span>
+        <span className="mt-2 font-mono text-[10px] font-medium text-[#52525B] text-center">
+          {label}
+        </span>
       )}
     </div>
   );

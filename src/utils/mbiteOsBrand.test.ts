@@ -177,3 +177,26 @@ test('Workspace Mode filter hides POS Register Terminal and Held Carts when work
   assert.equal(retailPosLabels.includes('Invoices & Quotes'), false);
 });
 
+test('HR & Payroll sidebar item obeys Super Admin hrPayrollEnabled flag and strict Owner/Admin RBAC', () => {
+  const ownerEnabled = getMbiteOsSidebarSections({
+    role: 'owner',
+    isLiteTier: true,
+    hrPayrollEnabled: true,
+  });
+  assert.ok(ownerEnabled.flatMap((s) => s.items).some((i) => i.id === 'hr_payroll'));
+
+  const ownerDisabled = getMbiteOsSidebarSections({
+    role: 'owner',
+    isLiteTier: false,
+    hrPayrollEnabled: false,
+  });
+  assert.equal(ownerDisabled.flatMap((s) => s.items).some((i) => i.id === 'hr_payroll'), false);
+
+  const managerAttempt = getMbiteOsSidebarSections({
+    role: 'manager',
+    isLiteTier: false,
+    hrPayrollEnabled: true,
+  });
+  assert.equal(managerAttempt.flatMap((s) => s.items).some((i) => i.id === 'hr_payroll'), false);
+});
+

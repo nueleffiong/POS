@@ -94,6 +94,7 @@ const FEATURE_KEYS: Array<keyof PlatformPlanFeatures> = [
   'tradeCreditKybAndRules',
   'multiBranchSwitching',
   'storefrontEscrowSync',
+  'hrPayrollEnabled',
 ];
 
 function formatDateTimeShort(iso?: string): string {
@@ -3328,15 +3329,36 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                       <div className="flex flex-col items-center">
                         <PaymentQrBox
                           value={previewWallet.walletAddress}
+                          errorCorrectionLevel="M"
+                          fallbackTitle="Wallet QR Unavailable"
                           label={`${previewWallet.asset} on ${previewWallet.network}`}
                         />
                       </div>
 
                       <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3 text-xs">
-                        <div className="text-[10px] uppercase tracking-wider text-[#71717A]">
-                          Send Exact Amount ({previewWallet.asset} · {previewWallet.network})
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] uppercase tracking-wider text-[#71717A]">
+                            Send Exact Amount ({previewWallet.asset} · {previewWallet.network})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copyText('preview-wallet', previewWallet.walletAddress)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                          >
+                            {copiedId === 'preview-wallet' ? (
+                              <>
+                                <Check className="w-3 h-3 text-[#10B981]" />
+                                <span className="text-[#10B981]">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copy Address</span>
+                              </>
+                            )}
+                          </button>
                         </div>
-                        <div className="mt-1 font-mono text-xs break-all text-[#09090B] dark:text-[#FAFAFA]">
+                        <div className="mt-1 font-mono text-xs break-all text-[#09090B] dark:text-[#FAFAFA] select-all">
                           {previewWallet.walletAddress}
                         </div>
                       </div>

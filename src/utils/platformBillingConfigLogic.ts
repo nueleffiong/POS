@@ -23,6 +23,7 @@ export interface PlatformPlanFeatures {
   tradeCreditKybAndRules: boolean;
   multiBranchSwitching: boolean;
   storefrontEscrowSync: boolean;
+  hrPayrollEnabled: boolean;
 }
 
 export const PLATFORM_FEATURE_LABELS: Record<keyof PlatformPlanFeatures, string> = {
@@ -34,6 +35,7 @@ export const PLATFORM_FEATURE_LABELS: Record<keyof PlatformPlanFeatures, string>
   tradeCreditKybAndRules: 'Trade Credit KYB & Staff Roles & 4-Digit Manager PIN',
   multiBranchSwitching: 'Multi-Branch Switching & Consolidated P&L',
   storefrontEscrowSync: '1-Click Mbite Storefront & AI Escrow Sync',
+  hrPayrollEnabled: 'HR & Payroll (Salaries, Allowances, Advances & Payslips)',
 };
 
 export interface PlatformPlanConfig {
@@ -221,6 +223,7 @@ export const DEFAULT_PLATFORM_BILLING_CONFIG: PlatformBillingConfig = {
         tradeCreditKybAndRules: false,
         multiBranchSwitching: false,
         storefrontEscrowSync: false,
+        hrPayrollEnabled: false,
       },
       updatedAtIso: '2026-12-01T00:00:00.000Z',
     },
@@ -251,6 +254,7 @@ export const DEFAULT_PLATFORM_BILLING_CONFIG: PlatformBillingConfig = {
         tradeCreditKybAndRules: true,
         multiBranchSwitching: true,
         storefrontEscrowSync: true,
+        hrPayrollEnabled: true,
       },
       updatedAtIso: '2026-12-01T00:00:00.000Z',
     },
@@ -281,6 +285,7 @@ export const DEFAULT_PLATFORM_BILLING_CONFIG: PlatformBillingConfig = {
         tradeCreditKybAndRules: true,
         multiBranchSwitching: true,
         storefrontEscrowSync: true,
+        hrPayrollEnabled: true,
       },
       updatedAtIso: '2026-12-01T00:00:00.000Z',
     },
@@ -520,6 +525,7 @@ export function buildPlatformPlanFeatureBullets(plan: PlatformPlanConfig): strin
     'tradeCreditKybAndRules',
     'multiBranchSwitching',
     'storefrontEscrowSync',
+    'hrPayrollEnabled',
   ];
 
   for (const key of orderedKeys) {
@@ -529,6 +535,17 @@ export function buildPlatformPlanFeatureBullets(plan: PlatformPlanConfig): strin
   }
 
   return bullets;
+}
+
+export function isHrPayrollEnabledForTier(
+  config: PlatformBillingConfig | null | undefined,
+  tier: SubscriptionTier | string | undefined
+): boolean {
+  const matchedPlan = config?.plans?.find((p) => p.tierKey === tier);
+  if (matchedPlan && typeof matchedPlan.features?.hrPayrollEnabled === 'boolean') {
+    return matchedPlan.features.hrPayrollEnabled;
+  }
+  return tier === 'Growth' || tier === 'Enterprise';
 }
 
 export function computePricingPublishDiff(

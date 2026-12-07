@@ -46,12 +46,18 @@ import {
   Pencil,
   Truck,
   Gift,
+  FlaskConical,
 } from 'lucide-react';
 import { useThermalPrinter, ThermalPaperWidth } from '../services/thermalPrinterEngine';
 import { usePaySync } from '../context/PaySyncContext';
 import { useI18n } from '../context/I18nContext';
-import { buildQrMatrixGrid } from '../utils/posRewardsAndPromosLogic';
+import { PaymentQrBox } from './PaymentQrBox';
 import { buildGiftCardWhatsAppShareUrl } from '../utils/autopilotAndRewardsLogic';
+import {
+  getReceiptPrintPageCssRule,
+  ReceiptPrintPaperFormat,
+  triggerIsolatedDomPrint,
+} from '../utils/printIsolation';
 
 interface ThermalReceiptModalProps {
   order: Order | null;
@@ -98,7 +104,15 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     plainSummary: string;
   } | null>(null);
   const [copiedWaReceipt, setCopiedWaReceipt] = useState(false);
-  const [expandedQrGiftCardCode, setExpandedQrGiftCardCode] = useState<string | null>(null);
+  const [copiedGiftCardCode, setCopiedGiftCardCode] = useState<string | null>(null);
+  const [expandedQrGiftCardCode, setExpandedQrGiftCardCode] = useState<string | null>(
+    () => order?.soldGiftCardCodes?.[0]?.code ?? null
+  );
+  const [printFormat, setPrintFormat] = useState<ReceiptPrintPaperFormat>(
+    () => printerConfig.paperWidth || '80mm'
+  );
+  const printableReceiptRef = React.useRef<HTMLDivElement | null>(null);
+  const printableTestReceiptRef = React.useRef<HTMLDivElement | null>(null);
 
   // Post-checkout inline customer editor draft
   const [editDraft, setEditDraft] = useState({
@@ -113,6 +127,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
 
   useEffect(() => {
     if (!order) return;
+    setExpandedQrGiftCardCode(order.soldGiftCardCodes?.[0]?.code ?? null);
     const current = resolveOrderCustomerDetails(order);
     setWhatsappPhone(current.phone || '');
     setCustomerEmail(current.email || '');
@@ -161,13 +176,45 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
   const storeName = currentTenant?.businessName || 'MbiteOS Retail & Hospitality';
   const branchName = activeBranch?.name || 'Main Store Outlet';
 
+  const handleSelectPrintFormat = (fmt: ReceiptPrintPaperFormat) => {
+    setPrintFormat(fmt);
+    if (fmt === '58mm' || fmt === '80mm') {
+      updatePrinterConfig({ paperWidth: fmt as ThermalPaperWidth });
+    }
+  };
+
   const handlePrint = async () => {
-    const res = await printOrderReceipt(order, {
-      triggerBrowserPrintFallback: true,
+    if (printFormat !== 'A4') {
+      const res = await printOrderReceipt(order, {
+        triggerBrowserPrintFallback: false,
+      });
+      setPrintStatusMsg(
+        `✓ Sent receipt to ${printFormat} printer (${res.byteBuffer.length} ESC/POS bytes)`
+      );
+    } else {
+      setPrintStatusMsg('✓ Sent A4 receipt to system print dialog');
+    }
+
+    triggerIsolatedDomPrint({
+      sourceElement: printableReceiptRef.current,
+      pageCssRule: getReceiptPrintPageCssRule(printFormat),
+      contentWidthCss:
+        printFormat === '58mm' ? '58mm' : printFormat === 'A4' ? '100%' : '80mm',
+      contentPaddingCss:
+        printFormat === '58mm' ? '4mm' : printFormat === 'A4' ? '0' : '6mm',
     });
-    setPrintStatusMsg(
-      `✓ Dispatched ${res.byteBuffer.length} ESC/POS bytes (${res.chunksCount} pkt) • ${printerConfig.paperWidth}`
-    );
+  };
+
+  const handleTestPrint = () => {
+    triggerIsolatedDomPrint({
+      sourceElement: printableTestReceiptRef.current,
+      pageCssRule: getReceiptPrintPageCssRule(printFormat),
+      contentWidthCss:
+        printFormat === '58mm' ? '58mm' : printFormat === 'A4' ? '100%' : '80mm',
+      contentPaddingCss:
+        printFormat === '58mm' ? '4mm' : printFormat === 'A4' ? '0' : '6mm',
+    });
+    setPrintStatusMsg(`✓ Test print dispatched for ${printFormat} paper format`);
   };
 
   const handleKickDrawer = async () => {
@@ -213,6 +260,9 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
         receiptLanguage,
         uiLanguage,
         loyaltyEnabled: activeBusinessRules.loyalty.enabled,
+        logoDataUrl: activeBusiness.logoDataUrl,
+        showLogoOnReceipt: activeBusiness.showLogoOnReceipt !== false,
+        receiptFooterNote: activeBusiness.receiptFooterNote,
       });
       setPrintStatusMsg(`✓ Immutable PDF receipt generated & downloaded: ${filename} (${secureDigest.referenceId})`);
     } catch (err: any) {
@@ -258,6 +308,9 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
       shiftId: 'SHIFT-01',
       businessVertical,
       loyaltyEnabled: activeBusinessRules.loyalty.enabled,
+      logoDataUrl: activeBusiness.logoDataUrl,
+      showLogoOnReceipt: activeBusiness.showLogoOnReceipt !== false,
+      receiptFooterNote: activeBusiness.receiptFooterNote,
     });
     setWhatsappDispatchedUrl(secureWa.whatsappUrl);
     setPrintStatusMsg(
@@ -283,6 +336,9 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
       shiftId: 'SHIFT-01',
       businessVertical,
       loyaltyEnabled: activeBusinessRules.loyalty.enabled,
+      logoDataUrl: activeBusiness.logoDataUrl,
+      showLogoOnReceipt: activeBusiness.showLogoOnReceipt !== false,
+      receiptFooterNote: activeBusiness.receiptFooterNote,
     });
     setEmailDispatchedHtml({
       subject: emailResult.subject,
@@ -314,37 +370,38 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     }
   );
 
-  const is58mm = printerConfig.paperWidth === '58mm';
+  const is58mm = printFormat === '58mm';
+  const isA4 = printFormat === 'A4';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090B]/50">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[94vh] flex flex-col overflow-hidden border border-[#E4E4E7]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090B]/55 backdrop-blur-xs print:hidden">
+      <div className="bg-white dark:bg-[#111113] rounded-2xl shadow-2xl max-w-lg w-full max-h-[94vh] flex flex-col overflow-hidden border border-[#E4E4E7] dark:border-[#27272A]">
         {/* Modal Header */}
         <div className="px-5 py-3.5 bg-[#09090B] text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-[#10B981]" />
             <div>
               <span className="font-mono font-bold text-xs tracking-wider uppercase block">
-                MBITEOS {printerConfig.paperWidth.toUpperCase()} RECEIPT UNLOCKED
+                {printFormat.toUpperCase()} RECEIPT READY
               </span>
               <span className="font-mono text-[10px] text-zinc-400">
-                {subscription.tier === 'Starter' ? 'Lite Plan Digital-First Engine' : printerState.deviceName} ·{' '}
+                {subscription.tier === 'Starter' ? 'Digital & System Print' : printerState.deviceName} ·{' '}
                 {order.receiptNumber}
               </span>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {/* Quick 80mm / 58mm Switcher */}
-            <div className="flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 font-mono text-[10px]">
-              {(['80mm', '58mm'] as ThermalPaperWidth[]).map((w) => (
+            {/* 58mm / 80mm / A4 Paper Format Switcher */}
+            <div className="flex items-center bg-zinc-900 border border-zinc-700 rounded-lg p-0.5 font-mono text-[10px]">
+              {(['58mm', '80mm', 'A4'] as ReceiptPrintPaperFormat[]).map((w) => (
                 <button
                   key={w}
                   type="button"
-                  onClick={() => updatePrinterConfig({ paperWidth: w })}
+                  onClick={() => handleSelectPrintFormat(w)}
                   className={`px-2 py-0.5 rounded font-bold cursor-pointer transition ${
-                    printerConfig.paperWidth === w
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-400 hover:text-white'
+                    printFormat === w
+                      ? 'bg-[#10B981] text-white'
+                      : 'text-zinc-400 hover:text-white'
                   }`}
                 >
                   {w}
@@ -354,7 +411,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
             <button
               type="button"
               onClick={onClose}
-              className="text-slate-400 hover:text-white transition-colors p-1 rounded-md cursor-pointer"
+              className="text-zinc-400 hover:text-white transition-colors p-1 rounded-md cursor-pointer"
               aria-label="Close receipt modal"
             >
               <X className="w-5 h-5" />
@@ -471,6 +528,17 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
               >
                 <Printer className="w-3.5 h-3.5 text-zinc-600" />
                 <span>{t('receipt.print')}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="receipt-test-print-btn"
+                onClick={handleTestPrint}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
+                title="Print a quick test slip to verify printer alignment"
+              >
+                <FlaskConical className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Test Print</span>
               </button>
             </div>
           </div>
@@ -665,19 +733,43 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
           )}
         </div>
 
-        {/* Receipt Body (Stylized 80mm or 58mm ESC/POS Thermal Slip) */}
-        <div className="p-5 overflow-y-auto bg-[#F8FAFC] flex justify-center">
+        {/* Receipt Body (Stylized 58mm / 80mm / A4 Receipt) */}
+        <div className="p-5 overflow-y-auto bg-[#F7F7F5] dark:bg-[#09090B] flex justify-center">
           <div
             id="thermal-receipt-printable"
+            ref={printableReceiptRef}
             dir={receiptLabels.isRtlReceipt ? 'rtl' : 'ltr'}
             className={`w-full ${
-              is58mm ? 'max-w-[265px] p-3.5 text-[11px]' : 'max-w-[365px] p-5 text-xs'
-            } bg-white shadow-xs border border-[#E2E8F0] text-slate-800 ${
+              is58mm
+                ? 'max-w-[265px] p-3.5 text-[11px]'
+                : isA4
+                ? 'max-w-[440px] p-6 text-xs'
+                : 'max-w-[365px] p-5 text-xs'
+            } bg-white shadow-xs border border-[#E4E4E7] text-[#09090B] ${
               receiptLabels.isBilingualEnAr || receiptLabels.isRtlReceipt ? 'font-arabic' : 'font-mono'
             } leading-relaxed transition-all`}
           >
             {/* Store Branding & Localized / Bilingual Header */}
             <div className="text-center pb-3.5 border-b border-dashed border-slate-400">
+              {activeBusiness.showLogoOnReceipt !== false && activeBusiness.logoDataUrl && (
+                <img
+                  src={activeBusiness.logoDataUrl}
+                  alt={`${storeName} logo`}
+                  data-testid="thermal-receipt-store-logo"
+                  className="mbite-receipt-logo"
+                  style={{
+                    maxHeight: '44px',
+                    width: 'auto',
+                    maxWidth: '160px',
+                    objectFit: 'contain',
+                    display: 'block',
+                    margin: '0 auto 6px',
+                  }}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                />
+              )}
               <div
                 data-testid="thermal-receipt-doc-header"
                 className="inline-block px-2.5 py-0.5 mb-1.5 rounded bg-[#09090B] text-white text-[10px] font-bold tracking-wide"
@@ -696,8 +788,8 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
               </p>
               <p dir="ltr" className="text-[10px] text-slate-500 mt-0.5 font-mono">
                 {activeBusiness.taxIdLabel || activeGlobalCountry.taxIdLabel}:{' '}
-                {activeBusiness.taxRegistrationNumber || 'On File'} • ESC/POS{' '}
-                {printerConfig.paperWidth.toUpperCase()} ({is58mm ? '32c' : '48c'})
+                {activeBusiness.taxRegistrationNumber || 'On File'} •{' '}
+                {printFormat.toUpperCase()} ({is58mm ? '32c' : isA4 ? 'A4' : '48c'})
               </p>
               {isPartOrCredit && (
                 <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#2563EB] text-white font-bold text-[10px] uppercase tracking-wider">
@@ -1078,7 +1170,6 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                       )
                     : null;
                   const isQrExpanded = expandedQrGiftCardCode === gcCode;
-                  const qrGrid = isQrExpanded ? buildQrMatrixGrid(gcCode) : null;
 
                   return (
                     <div
@@ -1134,32 +1225,43 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                         </button>
                       </div>
 
-                      {isQrExpanded && qrGrid && (
-                        <div className="pt-2 border-t border-[#E4E4E7] flex flex-col items-center gap-1.5">
-                          <svg
-                            viewBox="0 0 21 21"
-                            className="w-28 h-28 bg-white p-1.5 rounded-lg border border-[#E4E4E7]"
-                            shapeRendering="crispEdges"
-                            aria-label={`QR Code for ${gcCode}`}
-                          >
-                            {qrGrid.map((row, rIdx) =>
-                              row.map((filled, cIdx) =>
-                                filled ? (
-                                  <rect
-                                    key={`${rIdx}-${cIdx}`}
-                                    x={cIdx}
-                                    y={rIdx}
-                                    width={1}
-                                    height={1}
-                                    fill="#09090B"
-                                  />
-                                ) : null
-                              )
-                            )}
-                          </svg>
-                          <span className="text-[9.5px] font-mono text-zinc-500">
-                            Scan at counter to redeem {gcCode}
-                          </span>
+                      {isQrExpanded && (
+                        <div className="pt-2.5 border-t border-[#E4E4E7] flex flex-col items-center gap-2">
+                          <PaymentQrBox
+                            value={gcCode}
+                            size={132}
+                            errorCorrectionLevel="Q"
+                            fallbackTitle="Gift Card QR Unavailable"
+                            label="Scan at counter to redeem"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-extrabold text-[#09090B] select-all">
+                              {gcCode}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                                  navigator.clipboard.writeText(gcCode).catch(() => undefined);
+                                }
+                                setCopiedGiftCardCode(gcCode);
+                                setTimeout(() => setCopiedGiftCardCode(null), 1600);
+                              }}
+                              className="px-1.5 py-0.5 rounded border border-[#E4E4E7] bg-white text-[9.5px] font-semibold text-[#09090B] hover:bg-zinc-100 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              {copiedGiftCardCode === gcCode ? (
+                                <>
+                                  <Check className="w-2.5 h-2.5 text-[#10B981]" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-2.5 h-2.5" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1203,10 +1305,10 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
             </div>
 
             {/* Anti-Tamper Security Audit Trail */}
-            <div className="mt-3 p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-left space-y-1">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-800 uppercase">
-                <Lock className="w-3 h-3 text-indigo-600 shrink-0" />
-                <span>Anti-Tamper Digital Audit Trail</span>
+            <div className="mt-3 p-2.5 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7] text-left space-y-1">
+              <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#09090B] uppercase">
+                <Lock className="w-3 h-3 text-[#2563EB] shrink-0" />
+                <span>Verified Receipt Reference</span>
               </div>
               <div className="text-[9.5px] font-mono text-slate-700 break-all leading-tight">
                 REF: <span className="font-bold text-slate-900">{secureDigest.referenceId}</span>
@@ -1230,6 +1332,11 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                   SYNC TOKEN: {order.syncTokenShort || order.offlineReference || 'TXL-LOCAL'} (OFFLINE VERIFIED)
                 </div>
               )}
+              {activeBusiness.receiptFooterNote?.trim() && (
+                <div className="text-[10px] text-zinc-600 pt-1 leading-snug px-2">
+                  {activeBusiness.receiptFooterNote.trim()}
+                </div>
+              )}
               <div className="text-[10px] font-semibold text-zinc-700 pt-1">
                 *** THANK YOU FOR SHOPPING WITH US ***
               </div>
@@ -1241,12 +1348,12 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
         </div>
 
         {/* Modal Footer Controls */}
-        <div className="px-5 py-3.5 bg-white border-t border-[#E4E4E7] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-5 py-3.5 bg-white dark:bg-[#111113] border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={handleKickDrawer}
-            className="px-3 py-2 text-xs font-bold text-[#09090B] bg-[#F7F7F5] hover:bg-zinc-200/70 rounded-xl border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-            title="Send RJ11 Cash Drawer Kick Pulse (0x1B 0x70 0x00 0x19 0xFA)"
+            className="px-3 py-2 text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] bg-[#F7F7F5] dark:bg-[#18181B] hover:bg-zinc-200/70 dark:hover:bg-zinc-800 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            title="Open cash drawer"
           >
             <Zap className="w-3.5 h-3.5 text-[#2563EB]" />
             <span>Kick Drawer</span>
@@ -1255,19 +1362,84 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={handleTestPrint}
+              className="px-3 py-2 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] bg-white dark:bg-[#18181B] hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] transition-colors cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <FlaskConical className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Test Print</span>
+            </button>
+            <button
+              type="button"
               onClick={onClose}
-              className="px-3.5 py-2 text-xs font-semibold text-zinc-700 hover:bg-[#F7F7F5] rounded-xl border border-[#E4E4E7] transition-colors cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-[#F7F7F5] dark:hover:bg-[#18181B] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] transition-colors cursor-pointer"
             >
               Close
             </button>
             <button
               type="button"
               onClick={handlePrint}
-              className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#09090B] hover:bg-zinc-800 rounded-xl transition-colors cursor-pointer tactile-btn-shadow"
+              className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white dark:text-[#09090B] bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 rounded-xl transition-colors cursor-pointer tactile-btn-shadow"
             >
               <Printer className="w-4 h-4" />
-              <span>Print Receipt ({printerConfig.paperWidth})</span>
+              <span>Print Receipt ({printFormat})</span>
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Hidden Printable Test Calibration Slip */}
+      <div
+        ref={printableTestReceiptRef}
+        className="hidden bg-white text-[#09090B] font-mono text-xs p-3"
+      >
+        <div className="text-center border-b border-dashed border-zinc-400 pb-2">
+          {activeBusiness.showLogoOnReceipt !== false && activeBusiness.logoDataUrl && (
+            <img
+              src={activeBusiness.logoDataUrl}
+              alt={`${storeName} logo`}
+              className="mbite-receipt-logo"
+              style={{
+                maxHeight: '44px',
+                width: 'auto',
+                maxWidth: '160px',
+                objectFit: 'contain',
+                display: 'block',
+                margin: '0 auto 6px',
+              }}
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
+          )}
+          <div className="font-extrabold text-sm uppercase">{storeName}</div>
+          <div className="text-[10px] text-zinc-600">{branchName}</div>
+          <div className="mt-1 inline-block px-2 py-0.5 bg-[#09090B] text-white text-[10px] font-bold">
+            PRINTER TEST SLIP ({printFormat.toUpperCase()})
+          </div>
+        </div>
+        <div className="py-2 space-y-1 border-b border-dashed border-zinc-400 text-[11px]">
+          <div className="flex justify-between">
+            <span>Paper Width:</span>
+            <span className="font-bold">{printFormat.toUpperCase()}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Alignment Check:</span>
+            <span className="font-bold">OK</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Sample Line Total:</span>
+            <span className="font-bold">{formatAmt(12500)}</span>
+          </div>
+        </div>
+        <div className="py-2.5 flex flex-col items-center gap-1.5">
+          <PaymentQrBox
+            value={`MBITE-TEST-${printFormat.toUpperCase()}`}
+            size={84}
+            errorCorrectionLevel="M"
+            label="QR Scan Check"
+          />
+          <div className="text-[10px] text-center text-zinc-600">
+            Verify text crispness, borders, and QR scan above.
           </div>
         </div>
       </div>

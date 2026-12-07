@@ -21,21 +21,34 @@ import {
  * Draws a crisp black-on-white QR verification code directly onto a jsPDF document.
  */
 function drawPdfQrCode(doc: jsPDF, payload: string, x: number, y: number, sizeMm: number): void {
-  const matrix = buildQrMatrixGrid(payload);
-  const count = matrix.length || 21;
-  const cell = sizeMm / count;
+  const matrix = buildQrMatrixGrid(payload, 'M');
+  if (!matrix.length) {
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(212, 212, 216);
+    doc.setLineWidth(0.25);
+    doc.rect(x - 1.5, y - 1.5, sizeMm + 3, sizeMm + 3, 'FD');
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(6);
+    doc.setTextColor(9, 9, 11);
+    doc.text(payload.slice(0, 18) || 'QR N/A', x + sizeMm / 2, y + sizeMm / 2, { align: 'center' });
+    return;
+  }
+  const count = matrix.length;
+  const quiet = 2; // 2mm quiet zone around real modules
+  const innerSize = Math.max(4, sizeMm - quiet * 2);
+  const cell = innerSize / count;
 
   // Crisp white quiet zone & hairline border
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(212, 212, 216);
   doc.setLineWidth(0.25);
-  doc.rect(x - 1.5, y - 1.5, sizeMm + 3, sizeMm + 3, 'FD');
+  doc.rect(x, y, sizeMm, sizeMm, 'FD');
 
   doc.setFillColor(9, 9, 11);
   for (let r = 0; r < count; r++) {
     for (let c = 0; c < count; c++) {
       if (matrix[r]?.[c]) {
-        doc.rect(x + c * cell, y + r * cell, cell + 0.05, cell + 0.05, 'F');
+        doc.rect(x + quiet + c * cell, y + quiet + r * cell, cell + 0.04, cell + 0.04, 'F');
       }
     }
   }

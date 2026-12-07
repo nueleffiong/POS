@@ -38,23 +38,34 @@ interface ClientHostedInvoicePreviewProps {
 }
 
 const QrCodeSvg: React.FC<{ payload: string; size?: number }> = ({ payload, size = 96 }) => {
-  const matrix = useMemo(() => buildQrMatrixGrid(payload), [payload]);
-  const n = matrix.length || 21;
+  const matrix = useMemo(() => buildQrMatrixGrid(payload, 'M'), [payload]);
+  if (!matrix.length) {
+    return (
+      <div className="px-2.5 py-2 rounded-lg border border-[#E4E4E7] bg-white text-[#09090B] font-mono text-[9px] shrink-0 max-w-[110px] break-all">
+        {payload || 'QR unavailable'}
+      </div>
+    );
+  }
+  const q = 3;
+  const viewBoxSize = matrix.length + q * 2;
+  const pathData = matrix
+    .map((row, r) =>
+      row.map((cell, c) => (cell ? `M${c + q} ${r + q}h1v1h-1z` : '')).join('')
+    )
+    .join('');
+
   return (
     <svg
       width={size}
       height={size}
-      viewBox={`0 0 ${n} ${n}`}
-      className="bg-white p-1.5 border border-[#E4E4E7] rounded-lg shrink-0"
+      viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
+      shapeRendering="crispEdges"
+      className="bg-white p-1 border border-[#E4E4E7] rounded-lg shrink-0"
       role="img"
       aria-label="Invoice fiscal verification QR code"
     >
-      <rect width={n} height={n} fill="#FFFFFF" />
-      {matrix.map((row, r) =>
-        row.map((cell, c) =>
-          cell ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#09090B" /> : null
-        )
-      )}
+      <rect width={viewBoxSize} height={viewBoxSize} fill="#FFFFFF" />
+      <path d={pathData} fill="#09090B" />
     </svg>
   );
 };
@@ -230,11 +241,14 @@ export const ClientHostedInvoicePreview: React.FC<ClientHostedInvoicePreviewProp
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-6 border-b border-[#E4E4E7]">
           <div className="space-y-1.5">
             <div className="flex items-center gap-3">
-              {business?.logoDataUrl ? (
+              {business?.showLogoOnReceipt !== false && business?.logoDataUrl ? (
                 <img
                   src={business.logoDataUrl}
                   alt={business.name}
-                  className="w-10 h-10 rounded-lg object-cover border border-[#E4E4E7]"
+                  className="mbite-receipt-logo h-11 w-auto max-w-[140px] rounded-lg object-contain border border-[#E4E4E7] p-0.5 bg-white"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
                 />
               ) : (
                 <div className="w-10 h-10 rounded-lg bg-[#09090B] text-white font-bold text-sm flex items-center justify-center">

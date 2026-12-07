@@ -63,12 +63,14 @@ describe('Route Guards, Subscription Entitlements & Clean UI Labels', () => {
     assert.equal(lite.maxCashierLogins, 2);
     assert.equal(lite.maxSkus, 300);
     assert.equal(lite.allowAiSentinel, false);
+    assert.equal(lite.allowHrPayroll, false);
     assert.equal(lite.allowMultiBranchSwitching, false);
     assert.equal(lite.allowAdvancedMultiVerticalGuardrails, false);
 
     const pro = getTierFeatureEntitlements('Growth');
     assert.equal(pro.monthlyPriceNaira, 15000);
     assert.equal(pro.allowAiSentinel, true);
+    assert.equal(pro.allowHrPayroll, true);
     assert.equal(pro.allowMultiBranchSwitching, true);
     assert.equal(pro.allowAdvancedMultiVerticalGuardrails, true);
   });

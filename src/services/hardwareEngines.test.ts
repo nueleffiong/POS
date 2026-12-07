@@ -4,6 +4,7 @@ import {
   sanitizeScannedBarcode,
   detectBarcodeSymbology,
   evaluateHidKeystrokeStream,
+  shouldDedupeScan,
 } from './barcodeScannerEngine';
 import {
   getLineCharWidth,
@@ -147,4 +148,11 @@ test('buildEscPosReceiptBuffer and buildCashDrawerKickCommand generate exact ESC
   assert.ok(plainTextPreview.includes('358920104829104'));
   assert.ok(plainTextPreview.includes('8093829104'));
   assert.ok(plainTextPreview.includes('2,607 pts'));
+});
+
+test('shouldDedupeScan ignores identical codes within 1,500ms window', () => {
+  assert.equal(shouldDedupeScan('6151234567890', 10_000, '6151234567890', 10_800), true);
+  assert.equal(shouldDedupeScan('6151234567890', 10_000, '6151234567890', 11_499), true);
+  assert.equal(shouldDedupeScan('6151234567890', 10_000, '6151234567890', 11_500), false);
+  assert.equal(shouldDedupeScan('6151234567890', 10_000, '6159999999999', 10_200), false);
 });

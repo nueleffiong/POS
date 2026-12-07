@@ -13,7 +13,8 @@ export type RbacPermission =
   | 'supervisor_void_discount_override'
   | 'manage_branch_inventory'
   | 'manage_global_settings'
-  | 'access_ai_copilot_cfo';
+  | 'access_ai_copilot_cfo'
+  | 'manage_hr_payroll';
 
 export interface RoleConfig {
   role: StaffRole;
@@ -83,6 +84,19 @@ export const ROLE_CONFIGURATIONS: Record<StaffRole, RoleConfig> = {
     summary: 'Specialized warehouse and branch inventory management with supplier invoice intake.',
     permissions: ['view_catalog', 'manage_branch_inventory'],
   },
+  hr_payroll: {
+    role: 'hr_payroll',
+    title: 'People Operations Coordinator',
+    badge: 'People Ops',
+    badgeBg: 'bg-[#2563EB]/10 border-[#2563EB]/25 text-[#2563EB]',
+    badgeText: 'text-[#2563EB]',
+    description: 'Staff onboarding roster, branch assignments, and shift schedule coordination (salary & payroll runs are Owner/Admin only).',
+    summary: 'Branch directory and shift visibility. Salary figures, compensation edits, and payroll runs remain restricted strictly to Owner and Admin.',
+    permissions: [
+      'view_all_cashier_shifts',
+      'manage_staff_roles',
+    ],
+  },
   owner: {
     role: 'owner',
     title: 'Business Owner / Merchant Admin',
@@ -105,6 +119,7 @@ export const ROLE_CONFIGURATIONS: Record<StaffRole, RoleConfig> = {
       'manage_branch_inventory',
       'manage_global_settings',
       'access_ai_copilot_cfo',
+      'manage_hr_payroll',
     ],
   },
   sales_agent: {
@@ -139,6 +154,7 @@ export const ROLE_CONFIGURATIONS: Record<StaffRole, RoleConfig> = {
       'manage_branch_inventory',
       'manage_global_settings',
       'access_ai_copilot_cfo',
+      'manage_hr_payroll',
     ],
   },
 };
@@ -312,6 +328,18 @@ export function canAccessRoute(
     };
   }
 
+  // HR & Payroll requires strictly Owner or MbiteOS Admin role
+  if (route === '/workspace/hr-payroll') {
+    if (role === 'owner' || role === 'paysyncos_internal_admin') {
+      return { allowed: true, redirectTo: route };
+    }
+    return {
+      allowed: false,
+      redirectTo: '/app/pos',
+      reason: 'HR & Payroll access is strictly restricted to Owner and Admin roles.',
+    };
+  }
+
   // Team Roles & Staff Management require Owner or Branch Manager
   if (route === '/app/dashboard/settings/team-roles') {
     if (
@@ -436,6 +464,29 @@ export function canAccessModule(
     };
   }
 
+  // HR & Payroll is restricted strictly to Owner and MbiteOS Admin roles
+  if (module === 'hr_payroll') {
+    if (role === 'owner' || role === 'paysyncos_internal_admin') {
+      return { allowed: true, fallbackModule: module };
+    }
+    return {
+      allowed: false,
+      fallbackModule: role === 'hr_payroll' ? 'team_roles' : 'owner',
+      reason: 'HR & Payroll is strictly restricted to Owner and Admin roles.',
+    };
+  }
+
+  if (role === 'hr_payroll') {
+    if (module === 'team_roles' || module === 'branches_hub') {
+      return { allowed: true, fallbackModule: module };
+    }
+    return {
+      allowed: false,
+      fallbackModule: 'team_roles',
+      reason: 'HR & Payroll salary runs are restricted to Owner and Admin roles.',
+    };
+  }
+
   // Standard Owner has access to all merchant modules (excluding Super Admin and Sales Agent Portal)
   return { allowed: true, fallbackModule: module };
 }
@@ -476,6 +527,9 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
   if (role === 'stock_manager') {
     return ['inventory', 'suppliers_restock', 'hardware_hub', 'cashier', 'landing'];
   }
+  if (role === 'hr_payroll') {
+    return ['team_roles', 'shifts_hub', 'branches_hub', 'cashier', 'landing'];
+  }
   if (role === 'paysyncos_internal_admin') {
     return [
       'cashier',
@@ -494,6 +548,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'bookkeeping',
       'owner',
       'team_roles',
+      'hr_payroll',
       'billing',
       'agent_portal',
       'admin_agents',
@@ -521,6 +576,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     'owner',
     'regional_setup',
     'team_roles',
+    'hr_payroll',
     'billing',
     'copilot',
     'landing',

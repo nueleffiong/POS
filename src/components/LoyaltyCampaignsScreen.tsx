@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { triggerIsolatedDomPrint } from '../utils/printIsolation';
 import {
   Award,
   Check,
@@ -13,6 +14,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Printer,
   QrCode,
   Receipt,
   History,
@@ -28,16 +30,14 @@ import {
   X,
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
+import { PaymentQrBox } from './PaymentQrBox';
 import {
   buildGiftCardWhatsAppShareUrl,
   computeTotalCustomerSpend,
   deduplicateCampaignsByName,
   evaluateCampaignBudgetHealth,
 } from '../utils/autopilotAndRewardsLogic';
-import {
-  buildQrMatrixGrid,
-  getNormalizedGiftCardStatus,
-} from '../utils/posRewardsAndPromosLogic';
+import { getNormalizedGiftCardStatus } from '../utils/posRewardsAndPromosLogic';
 import {
   buildGiftCardPreviewCode,
   evaluateCustomerLoyaltyTier,
@@ -54,6 +54,7 @@ import { getCurrencySymbol } from '../utils/formatMoney';
 type CrmTab = 'customers' | 'campaigns' | 'gift_cards';
 
 export const LoyaltyCampaignsScreen: React.FC = () => {
+  const giftCardPrintableRef = useRef<HTMLDivElement | null>(null);
   const {
     loyaltyCampaigns,
     createLoyaltyCampaign,
@@ -1192,54 +1193,60 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
                           </span>
                         </div>
 
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <div
-                              className={`font-mono font-black text-base tracking-wider ${
-                                isActive ? 'text-white' : 'text-zinc-700'
-                              } ${isRedeemed ? 'line-through' : ''}`}
-                            >
-                              {gc.code}
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <div
+                                className={`font-mono font-black text-base tracking-wider truncate select-all ${
+                                  isActive ? 'text-white' : 'text-zinc-700'
+                                } ${isRedeemed ? 'line-through' : ''}`}
+                              >
+                                {gc.code}
+                              </div>
                             </div>
-                            <button
-                              type="button"
-                              aria-label={`View QR code for ${gc.code}`}
-                              data-testid={`crm-giftcard-qr-${gc.code}`}
-                              onClick={() => setQrPreviewGiftCardId(gc.id)}
-                              className={`p-1.5 rounded-lg border transition cursor-pointer ${
-                                isActive
-                                  ? 'bg-white/10 border-white/15 text-white hover:bg-white/20'
-                                  : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
-                              }`}
-                              title="Show QR Code"
-                            >
-                              <QrCode className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
 
-                          <div className="mt-1 text-[11px] text-zinc-400 flex items-center justify-between gap-2">
-                            <span className="truncate">
-                              {gc.recipientName || 'Bearer Gift Card'}
-                              {gc.recipientPhone ? ` · ${gc.recipientPhone}` : ''}
-                            </span>
-                            {gc.expiresAt && (
-                              <span className="font-mono text-[10px] shrink-0">
-                                Exp: {new Date(gc.expiresAt).toLocaleDateString()}
+                            <div className="mt-1 text-[11px] text-zinc-400 flex items-center justify-between gap-2">
+                              <span className="truncate">
+                                {gc.recipientName || 'Bearer Gift Card'}
+                                {gc.recipientPhone ? ` · ${gc.recipientPhone}` : ''}
                               </span>
+                            </div>
+                            {gc.expiresAt && (
+                              <div className="font-mono text-[10px] text-zinc-400 mt-0.5">
+                                Exp: {new Date(gc.expiresAt).toLocaleDateString()}
+                              </div>
                             )}
+
+                            <div className="mt-2.5">
+                              <div className="text-[11px] text-zinc-400">Available Balance</div>
+                              <div
+                                data-testid={`crm-giftcard-balance-${gc.code}`}
+                                className={`text-lg font-mono font-black tabular-nums ${
+                                  isActive ? 'text-[#10B981]' : 'text-zinc-500'
+                                }`}
+                              >
+                                {formatAmount(gc.currentBalance)}
+                              </div>
+                            </div>
                           </div>
 
-                          <div className="mt-2.5 flex items-baseline justify-between">
-                            <span className="text-[11px] text-zinc-400">Available Balance</span>
-                            <span
-                              data-testid={`crm-giftcard-balance-${gc.code}`}
-                              className={`text-lg font-mono font-black tabular-nums ${
-                                isActive ? 'text-[#10B981]' : 'text-zinc-500'
-                              }`}
-                            >
-                              {formatAmount(gc.currentBalance)}
-                            </span>
-                          </div>
+                          <button
+                            type="button"
+                            aria-label={`View QR code for ${gc.code}`}
+                            data-testid={`crm-giftcard-qr-${gc.code}`}
+                            onClick={() => setQrPreviewGiftCardId(gc.id)}
+                            title="Enlarge & Print QR Gift Card"
+                            className="shrink-0 rounded-xl bg-white p-1 border border-[#E4E4E7] hover:border-[#2563EB] transition cursor-pointer"
+                          >
+                            <PaymentQrBox
+                              value={gc.code}
+                              size={68}
+                              errorCorrectionLevel="Q"
+                              quietZoneModules={3}
+                              fallbackTitle="QR Unavailable"
+                              className="!border-0 !p-0.5"
+                            />
+                          </button>
                         </div>
                       </div>
 
@@ -2751,79 +2758,107 @@ export const LoyaltyCampaignsScreen: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL: COMPACT QR CODE PREVIEW FOR GIFT CARD */}
-      {qrPreviewGiftCard && (() => {
-        const grid = buildQrMatrixGrid(qrPreviewGiftCard.code);
-        return (
+      {/* MODAL: SCANNABLE & PRINTABLE QR CODE PREVIEW FOR GIFT CARD */}
+      {qrPreviewGiftCard && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="crm-giftcard-qr-modal"
+          className="fixed inset-0 z-50 bg-[#09090B]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setQrPreviewGiftCardId(null);
+          }}
+        >
           <div
-            role="dialog"
-            aria-modal="true"
-            data-testid="crm-giftcard-qr-modal"
-            className="fixed inset-0 z-50 bg-[#09090B]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setQrPreviewGiftCardId(null);
-            }}
+            ref={giftCardPrintableRef}
+            className="bg-white rounded-2xl border border-[#E4E4E7] max-w-sm w-full p-6 shadow-2xl text-center space-y-4"
           >
-            <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-xs w-full p-6 shadow-2xl text-center space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
-                  {storeName} GIFT CARD
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setQrPreviewGiftCardId(null)}
-                  className="p-1 text-zinc-400 hover:text-[#09090B] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="inline-block p-3 bg-white rounded-2xl border border-[#E4E4E7] shadow-xs">
-                <svg
-                  viewBox={`0 0 ${grid.length} ${grid.length}`}
-                  className="w-44 h-44 mx-auto"
-                  aria-label={`QR code for ${qrPreviewGiftCard.code}`}
-                >
-                  <rect width={grid.length} height={grid.length} fill="#FFFFFF" />
-                  {grid.map((row, rIdx) =>
-                    row.map((filled, cIdx) =>
-                      filled ? (
-                        <rect
-                          key={`${rIdx}-${cIdx}`}
-                          x={cIdx}
-                          y={rIdx}
-                          width={1}
-                          height={1}
-                          fill="#09090B"
-                        />
-                      ) : null
-                    )
-                  )}
-                </svg>
-              </div>
-              <div>
-                <div className="font-mono text-base font-black text-[#09090B] tracking-wider">
-                  {qrPreviewGiftCard.code}
-                </div>
-                <div className="font-mono text-sm font-bold text-[#10B981] mt-0.5">
-                  Balance: {formatAmount(qrPreviewGiftCard.currentBalance)}
-                </div>
-                {qrPreviewGiftCard.recipientName && (
-                  <div className="text-xs text-zinc-500 mt-0.5">
-                    {qrPreviewGiftCard.recipientName}
-                  </div>
-                )}
-              </div>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
+                {storeName} GIFT CARD
+              </span>
               <button
                 type="button"
                 onClick={() => setQrPreviewGiftCardId(null)}
-                className="w-full py-2 rounded-xl bg-[#09090B] text-white text-xs font-bold cursor-pointer"
+                className="p-1 text-zinc-400 hover:text-[#09090B] cursor-pointer print:hidden"
+                aria-label="Close gift card QR preview"
               >
-                Close Preview
+                <X className="w-4 h-4" />
               </button>
             </div>
+
+            <div className="flex justify-center">
+              <PaymentQrBox
+                value={qrPreviewGiftCard.code}
+                size={180}
+                errorCorrectionLevel="Q"
+                fallbackTitle="Gift Card QR Unavailable"
+                label={`Scan at POS counter · EC Level Q`}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="font-mono text-base font-black text-[#09090B] tracking-wider select-all">
+                {qrPreviewGiftCard.code}
+              </div>
+              <div className="font-mono text-sm font-bold text-[#10B981]">
+                Balance: {formatAmount(qrPreviewGiftCard.currentBalance)}
+              </div>
+              {qrPreviewGiftCard.recipientName && (
+                <div className="text-xs text-zinc-500">
+                  {qrPreviewGiftCard.recipientName}
+                </div>
+              )}
+              <p className="text-[11px] text-zinc-500 pt-1">
+                No camera? Cashiers can enter <span className="font-mono font-semibold text-[#09090B]">{qrPreviewGiftCard.code}</span> manually in POS Gift Cards.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1 print:hidden">
+              <button
+                type="button"
+                onClick={() => handleCopyGiftCode(qrPreviewGiftCard.id, qrPreviewGiftCard.code)}
+                className="py-2 px-3 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {copiedCardId === qrPreviewGiftCard.id ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy Code</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                data-testid="crm-giftcard-print-btn"
+                onClick={() => {
+                  triggerIsolatedDomPrint({
+                    sourceElement: giftCardPrintableRef.current,
+                    pageCssRule: '@page { size: 80mm auto; margin: 4mm; }',
+                    contentWidthCss: '76mm',
+                  });
+                }}
+                className="py-2 px-3 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Print Card</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setQrPreviewGiftCardId(null)}
+              className="w-full py-2 rounded-xl bg-[#09090B] text-white text-xs font-bold cursor-pointer print:hidden"
+            >
+              Close Preview
+            </button>
           </div>
-        );
-      })()}
+        </div>
+      )}
     </div>
   );
 };

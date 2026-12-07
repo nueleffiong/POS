@@ -71,12 +71,32 @@ const DEFAULT_SCANNER_CONFIG: ScannerConfig = {
   supportedSymbologies: ALL_SUPPORTED_SYMBOLOGIES,
 };
 
+export const SCAN_DEDUPE_WINDOW_MS = 1500;
+
 /**
  * Strips non-printable ASCII control characters (0x00-0x1F, 0x7F) and trims whitespace.
  */
 export function sanitizeScannedBarcode(raw: string): string {
   if (!raw) return '';
   return raw.replace(/[\x00-\x1F\x7F]+/g, '').trim();
+}
+
+/**
+ * Returns true if the same barcode was already processed within `windowMs` (default 1,500ms).
+ */
+export function shouldDedupeScan(
+  lastCode: string | null | undefined,
+  lastTimestampMs: number | null | undefined,
+  nextCode: string,
+  nowMs: number = Date.now(),
+  windowMs: number = SCAN_DEDUPE_WINDOW_MS
+): boolean {
+  const cleanNext = sanitizeScannedBarcode(nextCode);
+  const cleanPrev = sanitizeScannedBarcode(lastCode || '');
+  if (!cleanNext || !cleanPrev || lastTimestampMs === null || lastTimestampMs === undefined) {
+    return false;
+  }
+  return cleanNext === cleanPrev && nowMs - lastTimestampMs >= 0 && nowMs - lastTimestampMs < windowMs;
 }
 
 /**
@@ -240,20 +260,20 @@ export function playHardwareScannerBeep(
     gain.connect(ctx.destination);
 
     if (variant === 'confirm') {
-      // Crisp 1800Hz, 80ms confirmation beep
+      // Subtle confirmation tone
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(1800, ctx.currentTime);
-      gain.gain.setValueAtTime(0.22, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
+      osc.frequency.setValueAtTime(1180, ctx.currentTime);
+      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.065);
       osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.08);
+      osc.stop(ctx.currentTime + 0.065);
     } else {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(340, ctx.currentTime);
-      gain.gain.setValueAtTime(0.25, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
       osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.18);
+      osc.stop(ctx.currentTime + 0.16);
     }
   } catch {
     // Ignore audio context autoplay restrictions
@@ -360,6 +380,37 @@ class UniversalBarcodeScannerStore {
     playHardwareScannerBeep('confirm', this.config.soundEnabled);
     this.notify();
     this.scanSubscribers.forEach((cb) => cb(event));
+  }
+
+  /**
+   * Records a decoded camera / uploaded-image / manual scan in history without re-firing
+   * global subscriber callbacks (preventing duplicate cart additions when modal `onScan` already runs).
+   */
+  public recordExternalScan(
+    code: string,
+    sourceMode: ScannerInputMode = 'camera',
+    playSound = false
+  ): ScanDiagnosticEvent {
+    const clean = sanitizeScannedBarcode(code);
+    const event: ScanDiagnosticEvent = {
+      code: clean,
+      symbology: detectBarcodeSymbology(clean),
+      sourceMode,
+      timestamp: Date.now(),
+      keystrokeIntervalsMs: [],
+      averageIntervalMs: 0,
+      maxIntervalMs: 0,
+      totalDurationMs: 0,
+      suffixDetected: 'CameraFrame',
+      isHardwareSpeedConfirmed: true,
+    };
+    this.lastScanEvent = event;
+    this.scanHistory = [event, ...this.scanHistory.slice(0, 19)];
+    if (playSound) {
+      playHardwareScannerBeep('confirm', true);
+    }
+    this.notify();
+    return event;
   }
 
   /**
@@ -586,8 +637,11 @@ export function useUniversalScanner(options: UseUniversalScannerOptions = {}) {
     if (!enabled || typeof window === 'undefined') return;
 
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      // Ignore pure modifier keys
-      if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) {
+      // Ignore synthetic/autofill keydown events without a string key, and ignore pure modifier keys
+      if (
+        typeof e.key !== 'string' ||
+        ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)
+      ) {
         return;
       }
 
@@ -617,7 +671,7 @@ export function useUniversalScanner(options: UseUniversalScannerOptions = {}) {
             e.stopPropagation();
 
             // If characters were typed into an active input during the ultra-fast burst, clean them out
-            const activeEl = document.activeElement as HTMLInputElement | null;
+            const activeEl = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
             if (
               activeEl &&
               (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') &&
@@ -625,7 +679,21 @@ export function useUniversalScanner(options: UseUniversalScannerOptions = {}) {
               activeEl.value.endsWith(evalResult.code)
             ) {
               const cleanedVal = activeEl.value.slice(0, activeEl.value.length - evalResult.code.length);
-              activeEl.value = cleanedVal;
+              try {
+                const proto =
+                  activeEl.tagName === 'TEXTAREA'
+                    ? window.HTMLTextAreaElement.prototype
+                    : window.HTMLInputElement.prototype;
+                const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                if (setter) {
+                  setter.call(activeEl, cleanedVal);
+                  activeEl.dispatchEvent(new Event('input', { bubbles: true }));
+                } else {
+                  activeEl.value = cleanedVal;
+                }
+              } catch {
+                activeEl.value = cleanedVal;
+              }
             }
 
             const scanEvent: ScanDiagnosticEvent = {

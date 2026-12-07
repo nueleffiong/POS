@@ -312,9 +312,28 @@ test('gift card sale cart item, liability summary, QR matrix, and pharmacy categ
   assert.equal(summary.totalRedeemedAmount, 11000);
   assert.equal(summary.soldViaPosAmount, 5000);
 
-  const qr = buildQrMatrixGrid(code);
+  const qr = buildQrMatrixGrid(code, 'Q');
   assert.equal(qr.length, 21);
   assert.equal(qr[0].length, 21);
+
+  // Verify genuine 7x7 top-left finder pattern + 3x3 dark center
+  for (let c = 0; c < 7; c++) {
+    assert.equal(qr[0][c], true);
+    assert.equal(qr[6][c], true);
+  }
+  assert.equal(qr[1][1], false);
+  assert.equal(qr[3][3], true);
+
+  // Verify distinct wallet addresses encode valid larger QR matrices
+  const tronQr = buildQrMatrixGrid('TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE', 'M');
+  const evmQr = buildQrMatrixGrid('0x71C7656EC7ab88b098defB751B7401B5f6d8976F', 'M');
+  assert.equal(tronQr.length >= 25, true);
+  assert.equal(evmQr.length >= 25, true);
+  assert.notDeepEqual(tronQr, evmQr);
+
+  // Verify clean empty/invalid fallback
+  const emptyQr = buildQrMatrixGrid('   ');
+  assert.equal(emptyQr.length, 0);
 
   assert.equal(
     normalizePharmacyProductCategory('augumenti 625mg', 'Food & Grains', 'pharmacy'),

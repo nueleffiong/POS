@@ -1,11 +1,15 @@
+import JsBarcode from 'jsbarcode';
+import QRCode from 'qrcode';
 import { BusinessVerticalType, Product } from '../types/paysync';
 
-export type BarcodeStandardFormat = 'EAN-13' | 'CODE-128';
+export type BarcodeStandardFormat = 'EAN-13' | 'CODE-128' | 'QR';
 
 export type LabelPresetId =
   | 'thermal_40x30'
   | 'thermal_50x25'
   | 'thermal_38x25'
+  | 'thermal_58mm'
+  | 'thermal_80mm'
   | 'a4_3x8_24up'
   | 'a4_4x10_40up';
 
@@ -89,6 +93,32 @@ export const LABEL_PAPER_PRESETS: Record<LabelPresetId, LabelPaperPreset> = {
     labelsPerSheet: 1,
     pageCssRule: '@page { size: 38mm 25mm; margin: 0; }',
     description: 'Compact high-density barcode tag for cosmetics, accessories, and small packs',
+  },
+  thermal_58mm: {
+    id: 'thermal_58mm',
+    title: '58mm Thermal Receipt/Label Roll (Compact POS Roll)',
+    shortTitle: '58mm Thermal Roll',
+    category: 'thermal_roll',
+    widthMm: 54,
+    heightMm: 35,
+    columns: 1,
+    rowsPerSheet: 1,
+    labelsPerSheet: 1,
+    pageCssRule: '@page { size: 58mm auto; margin: 0; }',
+    description: 'Prints shelf & gift card labels on standard 58mm Bluetooth/USB thermal printers',
+  },
+  thermal_80mm: {
+    id: 'thermal_80mm',
+    title: '80mm Thermal Receipt/Label Roll (Standard POS Roll)',
+    shortTitle: '80mm Thermal Roll',
+    category: 'thermal_roll',
+    widthMm: 76,
+    heightMm: 45,
+    columns: 1,
+    rowsPerSheet: 1,
+    labelsPerSheet: 1,
+    pageCssRule: '@page { size: 80mm auto; margin: 0; }',
+    description: 'Prints wide shelf tags & QR labels on standard 80mm POS thermal printers',
   },
   a4_3x8_24up: {
     id: 'a4_3x8_24up',
@@ -291,80 +321,13 @@ export function generateVerticalCode128(options: {
   return `${vPrefix}-${middleToken}-${numSuffix}`;
 }
 
-// Official EAN-13 Left-Odd (L), Left-Even (G), and Right (R) 7-module bit patterns
-const EAN13_L_CODES = [
-  '0001101',
-  '0011001',
-  '0010011',
-  '0111101',
-  '0100011',
-  '0110001',
-  '0101111',
-  '0111011',
-  '0110111',
-  '0001011',
-];
-
-const EAN13_G_CODES = [
-  '0100111',
-  '0110011',
-  '0011011',
-  '0100001',
-  '0011101',
-  '0111001',
-  '0000101',
-  '0010001',
-  '0001001',
-  '0010111',
-];
-
-const EAN13_R_CODES = [
-  '1110010',
-  '1100110',
-  '1101100',
-  '1000010',
-  '1011100',
-  '1001110',
-  '1010000',
-  '1000100',
-  '1001000',
-  '1110100',
-];
-
-const EAN13_PARITY_TABLE = [
-  'LLLLLL',
-  'LLGLGG',
-  'LLGGLG',
-  'LLGGGL',
-  'LGLLGG',
-  'LGGLLG',
-  'LGGGLL',
-  'LGLGLG',
-  'LGLGGL',
-  'LGGLGL',
-];
-
-// Code-128 Set B 11-module patterns for ASCII 32..126 + Start B (104) + Stop (106)
-const CODE128_PATTERNS: string[] = [
-  '11011001100', '11001101100', '11001100110', '10010011000', '10010001100', '10001001100',
-  '10011001000', '10011000100', '10001100100', '11001001000', '11001000100', '11000100100',
-  '10110011100', '10011011100', '10011001110', '10111001100', '10011101100', '10011100110',
-  '11001110010', '11001011100', '11001001110', '11011100100', '11001110100', '11101101110',
-  '11101001100', '11100101100', '11100100110', '11101100100', '11100110100', '11100110010',
-  '11011011000', '11011000110', '11000110110', '10100011000', '10001011000', '10001000110',
-  '10110001000', '10001101000', '10001100010', '11010001000', '11000101000', '11000100010',
-  '10110111000', '10110001110', '10001101110', '10111011000', '10111000110', '10001110110',
-  '11101110110', '11010001110', '11000101110', '11011101000', '11011100010', '11011101110',
-  '11101011000', '11101000110', '11100010110', '11101101000', '11101100010', '11100011010',
-  '11101111010', '11001000010', '11110001010', '10100110000', '10100001100', '10010110000',
-  '10010000110', '10000101100', '10000100110', '10110010000', '10110000100', '10011010000',
-  '10011000010', '10000110100', '10000110010', '11000010010', '11001010000', '11110111010',
-  '11000010100', '10001111010', '10100111100', '10010111100', '10010011110', '10111100100',
-  '10011110100', '10011110010', '11110100100', '11110010100', '11110010010', '11011011110',
-  '11011110110', '11110110110', '10101111000', '10100011110', '10001011110', '10111101000',
-  '10111100010', '11110101000', '11110100010', '10111011110', '10111101110', '11101011110',
-  '11110101110', '11010000100', '11010010000', '11010011100', '1100011101011',
-];
+interface JsBarcodeEncodingChunk {
+  data: string;
+  text?: string;
+  options?: {
+    height?: number;
+  };
+}
 
 function bitStringToRects(bits: string, guardMask?: boolean[]): { bars: SvgBarRect[]; totalWidth: number } {
   const bars: SvgBarRect[] = [];
@@ -389,8 +352,8 @@ function bitStringToRects(bits: string, guardMask?: boolean[]): { bars: SvgBarRe
 }
 
 /**
- * Encodes an EAN-13 or Code-128 barcode string into crisp SVG vector bar coordinates
- * with quiet zones and checksum protection so laser & camera scanners read on the first pass.
+ * Encodes an EAN-13 or Code-128 barcode string using `jsbarcode` into crisp SVG vector
+ * bar coordinates with quiet zones and checksum protection.
  */
 export function encodeBarcodeToSvgBars(
   rawCode: string,
@@ -408,45 +371,32 @@ export function encodeBarcodeToSvgBars(
     const check = computeEan13ChecksumDigit(twelve);
     const ean13 = `${twelve}${check}`;
 
-    const firstDigit = parseInt(ean13[0], 10);
-    const parityPattern = EAN13_PARITY_TABLE[firstDigit] || 'LLLLLL';
+    const target: { encodings?: JsBarcodeEncodingChunk[] } = {};
+    JsBarcode(target, ean13, {
+      format: 'EAN13',
+      displayValue: false,
+      margin: 0,
+      width: 2,
+      height: 100,
+    });
 
     const quietZone = '000000000';
     let bits = quietZone;
     const guardMask: boolean[] = new Array(quietZone.length).fill(false);
 
-    // Start guard: 101
-    bits += '101';
-    guardMask.push(true, true, true);
-
-    // Left 6 digits (indices 1..6)
-    for (let i = 1; i <= 6; i++) {
-      const digit = parseInt(ean13[i], 10);
-      const parity = parityPattern[i - 1];
-      const pattern = parity === 'G' ? EAN13_G_CODES[digit] : EAN13_L_CODES[digit];
-      bits += pattern;
-      for (let k = 0; k < 7; k++) guardMask.push(false);
+    for (const chunk of target.encodings || []) {
+      const chunkBits = String(chunk.data || '');
+      const isGuardChunk = Number(chunk.options?.height || 100) > 100;
+      bits += chunkBits;
+      for (let i = 0; i < chunkBits.length; i++) {
+        guardMask.push(isGuardChunk);
+      }
     }
 
-    // Center guard: 01010
-    bits += '01010';
-    guardMask.push(true, true, true, true, true);
-
-    // Right 6 digits (indices 7..12)
-    for (let i = 7; i <= 12; i++) {
-      const digit = parseInt(ean13[i], 10);
-      const pattern = EAN13_R_CODES[digit];
-      bits += pattern;
-      for (let k = 0; k < 7; k++) guardMask.push(false);
-    }
-
-    // End guard: 101
-    bits += '101';
-    guardMask.push(true, true, true);
-
-    // Trailing quiet zone
     bits += quietZone;
-    for (let k = 0; k < quietZone.length; k++) guardMask.push(false);
+    for (let i = 0; i < quietZone.length; i++) {
+      guardMask.push(false);
+    }
 
     const { bars, totalWidth } = bitStringToRects(bits, guardMask);
     return {
@@ -457,29 +407,22 @@ export function encodeBarcodeToSvgBars(
     };
   }
 
-  // Default / Alphanumeric: Code-128 Set B encoding
+  // Alphanumeric / Default: Code-128 via JsBarcode
   const cleanCode128 =
-    trimmed.replace(/[^\x20-\x7E]/g, '').slice(0, 28) || 'PAYSYNC-001';
+    trimmed.replace(/[^\x20-\x7E]/g, '').slice(0, 32) || 'MBITE-001';
+
+  const target: { encodings?: JsBarcodeEncodingChunk[] } = {};
+  JsBarcode(target, cleanCode128, {
+    format: 'CODE128',
+    displayValue: false,
+    margin: 0,
+    width: 2,
+    height: 100,
+  });
 
   const quietZone = '0000000000';
-  let bits = quietZone;
-
-  // Start Code B = value 104
-  let checksum = 104;
-  bits += CODE128_PATTERNS[104];
-
-  for (let i = 0; i < cleanCode128.length; i++) {
-    const ascii = cleanCode128.charCodeAt(i);
-    const val = Math.max(0, Math.min(94, ascii - 32));
-    checksum += val * (i + 1);
-    bits += CODE128_PATTERNS[val];
-  }
-
-  const checkSymbol = checksum % 103;
-  bits += CODE128_PATTERNS[checkSymbol];
-  // Stop pattern (index 106)
-  bits += CODE128_PATTERNS[106];
-  bits += quietZone;
+  const encodedBits = (target.encodings || []).map((chunk) => String(chunk.data || '')).join('');
+  const bits = `${quietZone}${encodedBits}${quietZone}`;
 
   const { bars, totalWidth } = bitStringToRects(bits);
   return {
@@ -488,6 +431,22 @@ export function encodeBarcodeToSvgBars(
     normalizedCode: cleanCode128,
     formatUsed: 'CODE-128',
   };
+}
+
+/**
+ * Generates an authentic QR matrix grid from `qrcode` for synchronous SVG / vector rendering.
+ */
+export function encodeQrMatrix(rawValue: string): { size: number; modules: boolean[] } {
+  const payload = (rawValue || '').trim() || 'MBITE-001';
+  const qr = QRCode.create(payload, { errorCorrectionLevel: 'M' });
+  const size = qr.modules.size;
+  const modules: boolean[] = [];
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      modules.push(Boolean(qr.modules.get(r, c)));
+    }
+  }
+  return { size, modules };
 }
 
 /**
@@ -606,6 +565,7 @@ export function generatePrintReadySvgSheet(options: {
   storeHeader: string;
   metadataConfig: StickerMetadataConfig;
   activeVertical?: BusinessVerticalType;
+  currencyCode?: string;
 }): string {
   const preset = LABEL_PAPER_PRESETS[options.presetId] || LABEL_PAPER_PRESETS.thermal_40x30;
   const pages = expandBatchStickerPages(options.queue, options.presetId, 120);
@@ -620,6 +580,7 @@ export function generatePrintReadySvgSheet(options: {
 
   const sheetW = cols * cardW + (cols - 1) * gap + 16;
   const sheetH = rows * cardH + (rows - 1) * gap + 16;
+  const currencyLabel = options.currencyCode || 'NGN';
 
   const escapeXml = (str: string) =>
     str
@@ -639,47 +600,70 @@ export function generatePrintReadySvgSheet(options: {
         item.barcodeFormat === 'CODE-128'
           ? item.product.sku || item.product.barcode
           : item.product.barcode || item.product.sku;
-      const encoded = encodeBarcodeToSvgBars(codeToEncode, item.barcodeFormat);
       const tagline = formatVerticalStickerTagline(item.product, options.activeVertical);
-      const priceText = `NGN ${Number(item.product.price || 0).toLocaleString('en-NG')}`;
+      const priceText = `${currencyLabel} ${Number(item.product.price || 0).toLocaleString('en-NG')}`;
 
       const barAreaW = cardW - 20;
       const barAreaH = Math.max(22, Math.round(cardH * 0.28));
-      const scaleX = barAreaW / Math.max(1, encoded.totalWidth);
 
-      const rectsXml = encoded.bars
-        .map(
-          (b) =>
-            `<rect x="${(10 + b.x * scaleX).toFixed(2)}" y="${Math.round(cardH * 0.46)}" width="${Math.max(0.8, b.width * scaleX).toFixed(2)}" height="${barAreaH}" fill="#000000" />`
-        )
-        .join('');
+      let graphicXml = '';
+      let displayCodeText = codeToEncode;
+
+      if (item.barcodeFormat === 'QR') {
+        const qr = encodeQrMatrix(codeToEncode);
+        const qrDim = Math.min(barAreaH + 6, Math.round(cardW * 0.34));
+        const modSize = qrDim / qr.size;
+        const qrX = (cardW - qrDim) / 2;
+        const qrY = Math.round(cardH * 0.43);
+        const qrRects: string[] = [];
+        for (let r = 0; r < qr.size; r++) {
+          for (let c = 0; c < qr.size; c++) {
+            if (qr.modules[r * qr.size + c]) {
+              qrRects.push(
+                `<rect x="${(qrX + c * modSize).toFixed(2)}" y="${(qrY + r * modSize).toFixed(2)}" width="${modSize.toFixed(2)}" height="${modSize.toFixed(2)}" fill="#000000" />`
+              );
+            }
+          }
+        }
+        graphicXml = qrRects.join('');
+      } else {
+        const encoded = encodeBarcodeToSvgBars(codeToEncode, item.barcodeFormat);
+        displayCodeText = encoded.normalizedCode;
+        const scaleX = barAreaW / Math.max(1, encoded.totalWidth);
+        graphicXml = encoded.bars
+          .map(
+            (b) =>
+              `<rect x="${(10 + b.x * scaleX).toFixed(2)}" y="${Math.round(cardH * 0.46)}" width="${Math.max(0.8, b.width * scaleX).toFixed(2)}" height="${barAreaH}" fill="#000000" />`
+          )
+          .join('');
+      }
 
       return `<g transform="translate(${x}, ${y})">
-        <rect x="0" y="0" width="${cardW}" height="${cardH}" rx="4" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1" />
+        <rect x="0" y="0" width="${cardW}" height="${cardH}" rx="4" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1" />
         ${
           options.metadataConfig.showStoreHeader
-            ? `<text x="${cardW / 2}" y="13" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="7" font-weight="700" fill="#475569">${escapeXml(options.storeHeader.toUpperCase().slice(0, 32))}</text>`
+            ? `<text x="${cardW / 2}" y="13" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="7" font-weight="700" fill="#52525B">${escapeXml(options.storeHeader.toUpperCase().slice(0, 32))}</text>`
             : ''
         }
         ${
           options.metadataConfig.showProductName
-            ? `<text x="${cardW / 2}" y="25" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="8.5" font-weight="800" fill="#0F172A">${escapeXml(item.product.name.slice(0, 28))}</text>`
+            ? `<text x="${cardW / 2}" y="25" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="8.5" font-weight="800" fill="#09090B">${escapeXml(item.product.name.slice(0, 28))}</text>`
             : ''
         }
         ${
           options.metadataConfig.showSellingPrice
-            ? `<text x="${cardW / 2}" y="39" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="800" fill="#0F172A">${escapeXml(priceText)}</text>`
+            ? `<text x="${cardW / 2}" y="39" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="800" fill="#09090B">${escapeXml(priceText)}</text>`
             : ''
         }
-        ${options.metadataConfig.showBarcodeGraphic ? rectsXml : ''}
+        ${options.metadataConfig.showBarcodeGraphic ? graphicXml : ''}
         ${
           options.metadataConfig.showBarcodeGraphic
-            ? `<text x="${cardW / 2}" y="${Math.round(cardH * 0.46) + barAreaH + 10}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.5" font-weight="700" fill="#0F172A">${escapeXml(encoded.normalizedCode)}</text>`
+            ? `<text x="${cardW / 2}" y="${Math.round(cardH * 0.46) + barAreaH + 10}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.5" font-weight="700" fill="#09090B">${escapeXml(displayCodeText)}</text>`
             : ''
         }
         ${
           options.metadataConfig.showVerticalTagline
-            ? `<text x="${cardW / 2}" y="${cardH - 5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="6.5" font-weight="600" fill="#475569">${escapeXml(tagline.slice(0, 36))}</text>`
+            ? `<text x="${cardW / 2}" y="${cardH - 5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="6.5" font-weight="600" fill="#52525B">${escapeXml(tagline.slice(0, 36))}</text>`
             : ''
         }
       </g>`;
@@ -688,7 +672,7 @@ export function generatePrintReadySvgSheet(options: {
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${sheetW} ${sheetH}" width="${sheetW}" height="${sheetH}">
-  <rect width="100%" height="100%" fill="#F8FAFC" />
+  <rect width="100%" height="100%" fill="#F7F7F5" />
   ${labelGroups}
 </svg>`;
 }

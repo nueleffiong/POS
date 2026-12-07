@@ -11,6 +11,7 @@ export interface TierEntitlements {
   maxCashierLogins: number;
   maxSkus: number;
   allowAiSentinel: boolean;
+  allowHrPayroll: boolean;
   allowMultiBranchSwitching: boolean;
   allowAdvancedMultiVerticalGuardrails: boolean; // Expiry lockouts, IMEI capture, Recipe BOM depletion
   upgradeBadgeText?: string;
@@ -25,6 +26,7 @@ export const TIER_ENTITLEMENTS: Record<SubscriptionTier, TierEntitlements> = {
     maxCashierLogins: 2,
     maxSkus: 300,
     allowAiSentinel: false,
+    allowHrPayroll: false,
     allowMultiBranchSwitching: false,
     allowAdvancedMultiVerticalGuardrails: false,
     upgradeBadgeText: 'Pro Plan Required',
@@ -37,6 +39,7 @@ export const TIER_ENTITLEMENTS: Record<SubscriptionTier, TierEntitlements> = {
     maxCashierLogins: 15,
     maxSkus: 10000,
     allowAiSentinel: true,
+    allowHrPayroll: true,
     allowMultiBranchSwitching: true,
     allowAdvancedMultiVerticalGuardrails: true,
   },
@@ -48,6 +51,7 @@ export const TIER_ENTITLEMENTS: Record<SubscriptionTier, TierEntitlements> = {
     maxCashierLogins: 999,
     maxSkus: 999999,
     allowAiSentinel: true,
+    allowHrPayroll: true,
     allowMultiBranchSwitching: true,
     allowAdvancedMultiVerticalGuardrails: true,
   },

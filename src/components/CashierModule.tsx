@@ -1062,6 +1062,22 @@ export const CashierModule: React.FC = () => {
         setIsCameraScannerOpen(false);
       }
     } else {
+      const matchedGiftCard = activeBusinessRules.giftCards.enabled
+        ? giftCards.find((gc) => gc.code.toUpperCase() === cleanCode.toUpperCase())
+        : undefined;
+      if (matchedGiftCard) {
+        playScannerBeep('success');
+        setRewardsDrawerTab('giftcard');
+        setIsRewardsDrawerOpen(true);
+        handleApplyGiftCardLookup(matchedGiftCard.code);
+        setBarcodeFeedback(
+          `✓ Gift Card Scanned: ${matchedGiftCard.code} (Balance: ${formatAmount(matchedGiftCard.currentBalance)})`
+        );
+        setBarcodeInput('');
+        setTimeout(() => setBarcodeFeedback(null), 4000);
+        return;
+      }
+
       playScannerBeep('error');
       setBarcodeFeedback(`❌ Barcode not found in inventory: ${cleanCode}`);
       setTimeout(() => setBarcodeFeedback(null), 3500);
@@ -3995,7 +4011,7 @@ export const CashierModule: React.FC = () => {
         continuousMode={continuousScanMode}
         onToggleContinuous={(enabled) => setContinuousScanMode(enabled)}
         sampleProducts={products}
-        title="MbiteOS Camera Barcode Scanner"
+        title="Scan Barcode or QR Code"
         mode="product"
       />
 
@@ -4020,7 +4036,7 @@ export const CashierModule: React.FC = () => {
           setIsImeiCameraScannerOpen(false);
         }}
         continuousMode={false}
-        title="Scan 15-Digit IMEI / Serial Barcode"
+        title="Scan Barcode or QR Code"
         mode="imei"
       />
 

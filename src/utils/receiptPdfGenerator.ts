@@ -19,6 +19,7 @@ import {
   buildReceiptDocumentLabels,
 } from '../i18n/translations';
 import { formatMoney, formatPdfMoney } from './formatMoney';
+import { buildQrMatrixGrid } from './posRewardsAndPromosLogic';
 import { formatCardPaymentStamp } from '../services/stripeTerminalAdapter';
 import {
   formatDeviceSerialLines,
@@ -58,6 +59,9 @@ export interface ReceiptPdfContext {
   receiptLanguage?: ReceiptLanguage;
   uiLanguage?: UiLanguage;
   loyaltyEnabled?: boolean;
+  logoDataUrl?: string;
+  showLogoOnReceipt?: boolean;
+  receiptFooterNote?: string;
 }
 
 export interface QuotePdfContext {
@@ -272,11 +276,29 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   doc.rect(leftMargin, y, contentWidth, 3, 'F');
   y += 8;
 
-  // 2. Header: Store Name, Localized/Bilingual Document Title & Status Badge
+  // 2. Header: Optional Store Logo + Store Name, Localized/Bilingual Document Title & Status Badge
+  let headerTextLeft = leftMargin;
+  const shouldDrawLogo =
+    ctx.showLogoOnReceipt !== false &&
+    typeof ctx.logoDataUrl === 'string' &&
+    ctx.logoDataUrl.startsWith('data:image/');
+  if (shouldDrawLogo && ctx.logoDataUrl) {
+    try {
+      const mimeMatch = /^data:image\/(png|jpeg|jpg|webp)/i.exec(ctx.logoDataUrl);
+      if (mimeMatch) {
+        const format = mimeMatch[1].toUpperCase() === 'JPG' ? 'JPEG' : mimeMatch[1].toUpperCase();
+        doc.addImage(ctx.logoDataUrl, format, leftMargin, y - 4, 13, 13);
+        headerTextLeft = leftMargin + 16;
+      }
+    } catch {
+      headerTextLeft = leftMargin;
+    }
+  }
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
   doc.setTextColor(9, 9, 11);
-  doc.text(ctx.storeName.toUpperCase(), leftMargin, y);
+  doc.text(ctx.storeName.toUpperCase(), headerTextLeft, y);
 
   // Payment Status Badge + Official Receipt Header top right
   const isPartOrCredit =
@@ -303,7 +325,7 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
   const branchLine = `${ctx.branchName || 'Main Store Branch'}${ctx.branchAddress ? ` - ${ctx.branchAddress}` : ''}`;
-  doc.text(branchLine, leftMargin, y);
+  doc.text(branchLine, headerTextLeft, y);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(isPartOrCredit ? 37 : 16, isPartOrCredit ? 99 : 185, isPartOrCredit ? 235 : 129);
@@ -324,7 +346,7 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
     ctx.tinNumber ? `${taxIdLabel}: ${ctx.tinNumber}` : '',
     `Currency: ${currency}`,
   ].filter(Boolean);
-  doc.text(contactParts.join(' | '), leftMargin, y);
+  doc.text(contactParts.join(' | '), headerTextLeft, y);
   y += 7;
 
   // 3. Metadata Grid
@@ -773,6 +795,50 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
     y += rxBoxHeight + 4;
   }
 
+  // 5C. Issued / Reloaded Gift Card Scannable QR Voucher Block
+  if (order.soldGiftCardCodes && order.soldGiftCardCodes.length > 0) {
+    const primaryGc = order.soldGiftCardCodes[0];
+    const qrMatrix = buildQrMatrixGrid(primaryGc.code, 'Q');
+    const gcBoxHeight = 26;
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(228, 228, 231);
+    doc.roundedRect(leftMargin, y, contentWidth, gcBoxHeight, 1.5, 1.5, 'FD');
+
+    if (qrMatrix.length > 0) {
+      const qrBoxSize = 20;
+      const quiet = 1.5;
+      const cell = (qrBoxSize - quiet * 2) / qrMatrix.length;
+      const qx = leftMargin + 3;
+      const qy = y + 3;
+      doc.setFillColor(255, 255, 255);
+      doc.rect(qx, qy, qrBoxSize, qrBoxSize, 'F');
+      doc.setFillColor(9, 9, 11);
+      for (let r = 0; r < qrMatrix.length; r++) {
+        for (let c = 0; c < qrMatrix.length; c++) {
+          if (qrMatrix[r]?.[c]) {
+            doc.rect(qx + quiet + c * cell, qy + quiet + r * cell, cell + 0.04, cell + 0.04, 'F');
+          }
+        }
+      }
+    }
+
+    const textX = qrMatrix.length > 0 ? leftMargin + 27 : leftMargin + 4;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(37, 99, 235);
+    doc.text('GIFT CARD DIGITAL / PRINTED PASS', textX, y + 7);
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(9, 9, 11);
+    doc.text(order.soldGiftCardCodes.map((g) => g.code).join(' · '), textX, y + 13);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(82, 82, 91);
+    doc.text('Scan QR or enter card code manually at POS counter to redeem.', textX, y + 19);
+
+    y += gcBoxHeight + 4;
+  }
+
   // 6. Anti-Tamper Security Footer Box
   doc.setFillColor(241, 245, 249);
   doc.setDrawColor(203, 213, 225);
@@ -795,6 +861,17 @@ export function generateReceiptPdf(ctx: ReceiptPdfContext): jsPDF {
   doc.text(digest.securityDisclaimer, leftMargin + 3, y + 18.5, {
     maxWidth: contentWidth - 6,
   });
+
+  if (ctx.receiptFooterNote?.trim()) {
+    y += 27;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(82, 82, 91);
+    doc.text(ctx.receiptFooterNote.trim(), pageWidth / 2, y, {
+      align: 'center',
+      maxWidth: contentWidth - 10,
+    });
+  }
 
   return doc;
 }

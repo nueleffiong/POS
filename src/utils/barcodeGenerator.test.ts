@@ -6,6 +6,7 @@ import {
   generateStoreEan13Barcode,
   generateVerticalCode128,
   encodeBarcodeToSvgBars,
+  encodeQrMatrix,
   formatVerticalStickerTagline,
   matchStockQuantitiesForQueue,
   expandBatchStickerPages,
@@ -138,5 +139,25 @@ describe('Auto-Barcode Generator & Label Studio Engine', () => {
     assert.ok(svg.includes('URBANVIBE BOUTIQUE - LEKKI'));
     assert.ok(svg.includes('NGN 18,500'));
     assert.ok(svg.includes('SIZE: XL | COLOR: NAVY'));
+  });
+
+  it('generates real QR matrix labels and supports 58mm and 80mm thermal presets', () => {
+    const qr = encodeQrMatrix('MBT-GC-8841');
+    assert.ok(qr.size >= 21);
+    assert.equal(qr.modules.length, qr.size * qr.size);
+    assert.ok(qr.modules.some(Boolean));
+
+    assert.equal(LABEL_PAPER_PRESETS.thermal_58mm.pageCssRule.includes('58mm'), true);
+    assert.equal(LABEL_PAPER_PRESETS.thermal_80mm.pageCssRule.includes('80mm'), true);
+
+    const qrSvg = generatePrintReadySvgSheet({
+      queue: [{ product: sampleProduct, quantity: 1, barcodeFormat: 'QR' }],
+      presetId: 'thermal_58mm',
+      storeHeader: 'MBITEOS STORE',
+      metadataConfig: DEFAULT_STICKER_METADATA_CONFIG,
+      activeVertical: 'boutique',
+    });
+    assert.ok(qrSvg.includes('<svg'));
+    assert.ok(qrSvg.includes('2040112345674'));
   });
 });

@@ -132,6 +132,7 @@ export type AppRoute =
   | '/finance/invoices'
   | '/finance/reconciliation'
   | '/workspace/branches'
+  | '/workspace/hr-payroll'
   | '/inventory/suppliers'
   | `/invoice/${string}`;
 
@@ -159,6 +160,7 @@ export type ActiveModule =
   | 'public_storefront'
   | 'regional_setup'
   | 'team_roles'
+  | 'hr_payroll'
   | 'billing'
   | 'copilot'
   | 'agent_portal'
@@ -226,6 +228,8 @@ export interface BusinessEntity {
   loyaltyConfig?: BusinessLoyaltyConfig;
   // Per-business Rules & Policies Engine configuration
   rules?: BusinessRulesConfig;
+  // Per-business Payment Rail Processing Fee Rules
+  paymentRailFeeRules?: Partial<Record<PaymentRailFeeKey, ProcessingFeeRule>>;
 }
 
 export type DiscountStackingPolicy =
@@ -303,6 +307,25 @@ export interface BusinessLoyaltyConfig {
   maxCartRedemptionPercent: number; // default 50
 }
 
+export type ProcessingFeeMode =
+  | 'none'
+  | 'percentage'
+  | 'flat'
+  | 'percentage_plus_flat';
+
+export type PaymentRailFeeKey =
+  | 'card_pos'
+  | 'bank_transfer'
+  | 'cash'
+  | 'stablecoin_usd';
+
+export interface ProcessingFeeRule {
+  mode: ProcessingFeeMode;
+  percentageRate: number;
+  flatFeeAmount: number;
+  feeCap?: number | null;
+}
+
 export interface BankAccount {
   id: string;
   businessId: string;
@@ -314,6 +337,7 @@ export interface BankAccount {
   currencyCode: string;
   isDefaultForTransfers: boolean;
   active: boolean;
+  feeRule?: ProcessingFeeRule;
 }
 
 export type POSTerminalProvider =
@@ -334,6 +358,7 @@ export interface POSTerminal {
   settlementBankAccountId: string;
   defaultCashierId?: string;
   active: boolean;
+  feeRule?: ProcessingFeeRule;
 }
 
 export interface POSReceiptReconciliationMeta {
@@ -604,6 +629,7 @@ export type StaffRole =
   | 'supervisor'
   | 'manager'
   | 'stock_manager'
+  | 'hr_payroll'
   | 'owner'
   | 'sales_agent'
   | 'paysyncos_internal_admin';
@@ -976,6 +1002,7 @@ export interface Order {
   senderName?: string;
   senderBank?: string;
   posFee: number;
+  manualPosFeeOverride?: number;
   netSettlement: number;
   cogsAmount: number;
   grossProfit: number;
@@ -1188,6 +1215,7 @@ export interface LedgerEntry {
   debit: number; // money out
   credit: number; // money in
   netBalance: number;
+  feeSource?: 'configured_rule' | 'manual_entry' | 'reconciled_entry';
 }
 
 export interface OperatingExpense {
@@ -1203,6 +1231,7 @@ export interface OperatingExpense {
     | 'Diesel / Generator Fuel'
     | 'NEPA / Power Utility'
     | 'Cashier & Staff Wages'
+    | 'Payroll & Staff Salaries'
     | 'Store Rent & Plaza Levies'
     | 'Shop Maintenance & Repairs'
     | 'Packaging & Nylon Bags'
@@ -1220,6 +1249,8 @@ export interface OperatingExpense {
   recordedBy: string;
   beneficiary?: string;
   receiptNumber?: string;
+  status?: 'paid' | 'pending' | string;
+  linkedPayrollRunId?: string;
 }
 
 export interface CustomerDebt {
@@ -1941,3 +1972,90 @@ export interface CustomerStatementSummary {
   };
   lines: CustomerStatementLine[];
 }
+
+export type PayCadence = 'monthly' | 'bi_weekly';
+
+export interface PayrollLineAdjustmentItem {
+  id: string;
+  label: string;
+  amount: number;
+}
+
+export interface StaffCompensationProfile {
+  staffId: string;
+  businessId: string;
+  branchId: string;
+  jobTitle: string;
+  payCadence: PayCadence;
+  basePay: number;
+  allowanceItems: PayrollLineAdjustmentItem[];
+  fixedAllowance: number;
+  defaultTaxOrDeduction: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  updatedAt: number;
+}
+
+export interface StaffAdvanceOrDeduction {
+  id: string;
+  businessId: string;
+  branchId: string;
+  staffId: string;
+  staffName: string;
+  kind: 'advance' | 'deduction';
+  label: string;
+  amount: number;
+  recordedDate: string; // YYYY-MM-DD
+  status: 'pending' | 'applied';
+  appliedPayrollRunId?: string;
+  createdBy: string;
+  createdAt: number;
+}
+
+export type PayrollRunStatus = 'draft' | 'approved' | 'paid';
+
+export interface PayrollRunItem {
+  staffId: string;
+  staffName: string;
+  role: StaffRole;
+  jobTitle: string;
+  branchId: string;
+  payCadence: PayCadence;
+  basePay: number;
+  allowanceItems: PayrollLineAdjustmentItem[];
+  allowanceAmount: number;
+  deductionItems: PayrollLineAdjustmentItem[];
+  deductionAmount: number;
+  appliedAdvanceIds: string[];
+  netPay: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  bankDetailsSummary: string;
+  notes?: string;
+}
+
+export interface PayrollRun {
+  id: string;
+  businessId: string;
+  branchId: string; // 'all' or specific branch ID
+  payPeriodLabel: string;
+  payPeriodStart: string; // YYYY-MM-DD
+  payPeriodEnd: string; // YYYY-MM-DD
+  status: PayrollRunStatus;
+  items: PayrollRunItem[];
+  totalBasePay: number;
+  totalAllowances: number;
+  totalDeductions: number;
+  totalNetPay: number;
+  accountPaidFrom?: string;
+  paymentReference?: string;
+  paidAt?: number;
+  approvedBy?: string;
+  approvedAt?: number;
+  syncedExpenseId?: string;
+  createdAt: number;
+}
+
+

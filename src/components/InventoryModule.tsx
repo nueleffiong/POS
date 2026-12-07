@@ -322,12 +322,15 @@ export const InventoryModule: React.FC = () => {
     scope: 'inventory',
     enabled: true,
     onScan: (scannedCode, event) => {
-      if (productModalOpen) {
+      if (productModalOpen || cameraScannerOpen) {
         setProductForm((prev) => ({
           ...prev,
           barcode: scannedCode,
           sku: prev.sku || scannedCode,
         }));
+        if (cameraScannerOpen) {
+          setCameraScannerOpen(false);
+        }
         setCsvImportFeedback(
           `✓ Hardware Scanner populated Barcode/SKU "${scannedCode}" (${event.symbology}) in Product Form.`
         );
@@ -2926,11 +2929,10 @@ export const InventoryModule: React.FC = () => {
         onClose={() => setCameraScannerOpen(false)}
         onScan={(scannedCode) => {
           setProductForm((prev) => ({ ...prev, barcode: scannedCode }));
-          playScannerBeep('success');
           setCameraScannerOpen(false);
         }}
         sampleProducts={products}
-        title="Scan Manufacturer Packaging Barcode"
+        title="Scan Barcode or QR Code"
       />
 
       {/* Module 11: Barcode Label Studio & Price Tag Sticker Generator Modal */}

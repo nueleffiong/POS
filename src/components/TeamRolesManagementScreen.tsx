@@ -964,18 +964,18 @@ export const TeamRolesManagementScreen: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Assigned RBAC Security Role *
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => setFormRole('cashier')}
                     className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                       formRole === 'cashier'
-                        ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/20'
-                        : 'border-slate-200 hover:border-slate-300'
+                        ? 'border-[#10B981] bg-[#10B981]/10 ring-2 ring-[#10B981]/20'
+                        : 'border-[#E4E4E7] hover:border-zinc-300'
                     }`}
                   >
-                    <div className="font-bold text-xs text-slate-900">Cashier</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">Floor till checkout only</div>
+                    <div className="font-bold text-xs text-[#09090B]">Cashier</div>
+                    <div className="text-[10px] text-zinc-500 mt-0.5">Floor till checkout</div>
                   </button>
 
                   <button
@@ -983,12 +983,12 @@ export const TeamRolesManagementScreen: React.FC = () => {
                     onClick={() => setFormRole('supervisor')}
                     className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                       formRole === 'supervisor'
-                        ? 'border-indigo-500 bg-indigo-50/50 ring-2 ring-indigo-500/20'
-                        : 'border-slate-200 hover:border-slate-300'
+                        ? 'border-[#2563EB] bg-[#2563EB]/10 ring-2 ring-[#2563EB]/20'
+                        : 'border-[#E4E4E7] hover:border-zinc-300'
                     }`}
                   >
-                    <div className="font-bold text-xs text-slate-900">Supervisor</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">PIN overrides & audits</div>
+                    <div className="font-bold text-xs text-[#09090B]">Supervisor</div>
+                    <div className="text-[10px] text-zinc-500 mt-0.5">PIN overrides &amp; audits</div>
                   </button>
 
                   <button
@@ -996,12 +996,25 @@ export const TeamRolesManagementScreen: React.FC = () => {
                     onClick={() => setFormRole('manager')}
                     className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                       formRole === 'manager'
-                        ? 'border-blue-500 bg-blue-50/50 ring-2 ring-blue-500/20'
-                        : 'border-slate-200 hover:border-slate-300'
+                        ? 'border-[#2563EB] bg-[#2563EB]/10 ring-2 ring-[#2563EB]/20'
+                        : 'border-[#E4E4E7] hover:border-zinc-300'
                     }`}
                   >
-                    <div className="font-bold text-xs text-slate-900">Branch Manager</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">Inventory & staff schedule</div>
+                    <div className="font-bold text-xs text-[#09090B]">Branch Manager</div>
+                    <div className="text-[10px] text-zinc-500 mt-0.5">Inventory &amp; shifts</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setFormRole('hr_payroll')}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      formRole === 'hr_payroll'
+                        ? 'border-[#2563EB] bg-[#2563EB]/10 ring-2 ring-[#2563EB]/20'
+                        : 'border-[#E4E4E7] hover:border-zinc-300'
+                    }`}
+                  >
+                    <div className="font-bold text-xs text-[#09090B]">HR &amp; Payroll</div>
+                    <div className="text-[10px] text-zinc-500 mt-0.5">Salaries, leave &amp; pay</div>
                   </button>
                 </div>
               </div>

@@ -2093,6 +2093,21 @@ export const STAFF_ROLE_TEMPLATES: Record<StaffRole, StaffRoleDefinition> = {
     requiresPin: false,
     canOverrideSupervisor: false,
   },
+  hr_payroll: {
+    role: 'hr_payroll',
+    title: 'HR & Payroll Manager',
+    description: 'Manage staff compensation profiles, shift attendance, leave approvals, monthly/bi-weekly payroll runs, and printable payslips.',
+    badgeBg: 'bg-[#2563EB]/10 border-[#2563EB]/25 text-[#2563EB]',
+    badgeText: 'HR & Payroll',
+    permissions: [
+      'Configure salary cadence, allowances & payout bank details',
+      'Review staff shift attendance & approve/reject leave',
+      'Run multi-branch payroll & print employee payslips',
+      'Sync paid payroll runs into Bookkeeping Staff Wages',
+    ],
+    requiresPin: false,
+    canOverrideSupervisor: false,
+  },
   owner: {
     role: 'owner',
     title: 'Business Owner (Admin)',
@@ -2231,6 +2246,18 @@ export const INITIAL_STAFF: StaffMember[] = [
     status: 'active',
     lastActive: 'Active now (Executive Portal)',
     shiftSchedule: 'Executive',
+  },
+  {
+    id: 'stf-8',
+    name: 'Kemi Adeyemi',
+    role: 'hr_payroll',
+    branchId: 'ikeja',
+    phone: '0805-221-8891',
+    email: 'kemi.adeyemi@settleflow.ng',
+    pin: '6677',
+    status: 'active',
+    lastActive: 'Active now (HR Desk)',
+    shiftSchedule: 'HR & Payroll (08:30 - 17:00)',
   },
 ];
 

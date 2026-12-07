@@ -117,6 +117,13 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
         section: 'workspace',
       },
       {
+        id: 'hr_payroll',
+        label: 'HR & Payroll',
+        route: '/workspace/hr-payroll',
+        section: 'workspace',
+        requiresPro: true,
+      },
+      {
         id: 'hardware_hub',
         label: 'Hardware & Receipts',
         route: '/app/dashboard/settings/hardware',
@@ -145,8 +152,9 @@ export function getMbiteOsSidebarSections(params: {
   role: StaffRole | null | undefined;
   isLiteTier?: boolean;
   workspaceMode?: BusinessWorkspaceMode;
+  hrPayrollEnabled?: boolean;
 }): MbiteOsSidebarSection[] {
-  const { role, isLiteTier = false, workspaceMode = 'pos_and_b2b' } = params;
+  const { role, isLiteTier = false, workspaceMode = 'pos_and_b2b', hrPayrollEnabled } = params;
   return MBITE_OS_SIDEBAR_SECTIONS.filter((section) => {
     if (workspaceMode === 'b2b_invoicing_only' && section.id === 'point_of_sale') {
       return false;
@@ -157,7 +165,11 @@ export function getMbiteOsSidebarSections(params: {
       ...section,
       items: section.items.filter((item) => {
         if (workspaceMode === 'retail_pos_only' && item.id === 'invoices_hub') return false;
-        if (isLiteTier && item.requiresPro) return false;
+        if (item.id === 'hr_payroll' && typeof hrPayrollEnabled === 'boolean') {
+          if (!hrPayrollEnabled) return false;
+        } else if (isLiteTier && item.requiresPro) {
+          return false;
+        }
         if (!role) return item.id === 'cashier';
         return canAccessModule(role, item.id).allowed;
       }),
@@ -200,6 +212,8 @@ export function getMbiteOsBreadcrumb(activeModule: ActiveModule, currentRoute?: 
       return { section: 'Workspace', page: 'Customers CRM & Loyalty' };
     case 'team_roles':
       return { section: 'Workspace', page: 'Staff & RBAC Roles' };
+    case 'hr_payroll':
+      return { section: 'Workspace', page: 'HR & Payroll' };
     case 'hardware_hub':
       return { section: 'Workspace', page: 'Hardware & Receipts' };
     case 'regional_setup':

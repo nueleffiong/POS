@@ -11,6 +11,7 @@ import { SaaSBillingModule } from './components/SaaSBillingModule';
 import { SuperAdminModule } from './components/SuperAdminModule';
 import { RegionalPaymentSetupScreen } from './components/RegionalPaymentSetupScreen';
 import { TeamRolesManagementScreen } from './components/TeamRolesManagementScreen';
+import { HrPayrollModule } from './components/HrPayrollModule';
 import { MerchantBankAccountsScreen } from './components/MerchantBankAccountsScreen';
 import { BankReconciliationAgentScreen } from './components/BankReconciliationAgentScreen';
 import { SalesAndShiftHistoryModule } from './components/SalesAndShiftHistoryModule';
@@ -41,6 +42,7 @@ import {
   evaluateProtectedRouteGuard,
   getTierFeatureEntitlements,
 } from './utils/routeAndTierGuardLogic';
+import { isHrPayrollEnabledForTier } from './utils/platformBillingConfigLogic';
 import { Lock, ShieldAlert, ArrowLeft, Sparkles } from 'lucide-react';
 import { initAnalytics, trackPageView } from './lib/analytics';
 
@@ -108,6 +110,7 @@ function AppContent() {
     bankAccounts,
     markInvoiceViewedByClient,
     recordB2BInvoicePayment,
+    platformBillingConfig,
   } = usePaySync();
 
   React.useEffect(() => {
@@ -423,6 +426,49 @@ function AppContent() {
               </div>
             </div>
           </div>
+        ) : activeModule === 'hr_payroll' &&
+          !isHrPayrollEnabledForTier(platformBillingConfig, subscription.tier) ? (
+          <div className="max-w-xl mx-auto px-4 py-16">
+            <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-8 text-center space-y-4 spatial-card">
+              <div className="w-12 h-12 rounded-xl bg-[#2563EB]/[0.08] border border-[#2563EB]/25 text-[#2563EB] flex items-center justify-center mx-auto">
+                <Lock className="w-6 h-6" />
+              </div>
+              <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#2563EB]">
+                PLAN RESTRICTION · HR &amp; PAYROLL DISABLED
+              </div>
+              <h1 className="text-xl font-bold tracking-tight text-[#09090B] dark:text-[#FAFAFA]">
+                Upgrade Plan to Unlock HR &amp; Payroll
+              </h1>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                HR &amp; Payroll is not enabled on your current plan (<strong>{subscription.tier}</strong>). Upgrade to a plan with HR &amp; Payroll enabled to manage employee salaries, allowances, salary advances, printable payslips, and automatic Bookkeeping expense sync.
+              </p>
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSubscriptionState({
+                      tier: 'Growth',
+                      status: 'active',
+                      monthlyPrice: 15000,
+                      branchesIncluded: 3,
+                      terminalsIncluded: 5,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 text-white dark:text-[#09090B] text-xs font-bold transition cursor-pointer tactile-btn-shadow"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Instant Upgrade to Pro Plan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/app/billing', 'billing')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] hover:bg-[#F7F7F5] dark:hover:bg-zinc-900 text-[#09090B] dark:text-[#FAFAFA] text-xs font-bold transition cursor-pointer"
+                >
+                  <span>View Billing &amp; Plans</span>
+                </button>
+              </div>
+            </div>
+          </div>
         ) : (
           <>
             {activeModule === 'cashier' && <CashierModule />}
@@ -443,6 +489,7 @@ function AppContent() {
             {activeModule === 'owner' && <OwnerModule />}
             {activeModule === 'regional_setup' && <RegionalPaymentSetupScreen />}
             {activeModule === 'team_roles' && <TeamRolesManagementScreen />}
+            {activeModule === 'hr_payroll' && <HrPayrollModule />}
             {activeModule === 'billing' && <SaaSBillingModule />}
             {activeModule === 'agent_portal' && <SalesAgentPortalScreen />}
             {activeModule === 'admin_agents' && (

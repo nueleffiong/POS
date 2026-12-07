@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Printer,
@@ -16,6 +16,7 @@ import {
   Barcode as BarcodeIcon,
   Sliders,
   Eye,
+  FlaskConical,
 } from 'lucide-react';
 import { BusinessVerticalType, Product } from '../types/paysync';
 import { usePaySync } from '../context/PaySyncContext';
@@ -23,6 +24,7 @@ import {
   BarcodeStandardFormat,
   DEFAULT_STICKER_METADATA_CONFIG,
   encodeBarcodeToSvgBars,
+  encodeQrMatrix,
   expandBatchStickerPages,
   formatVerticalStickerTagline,
   generatePrintReadySvgSheet,
@@ -34,6 +36,7 @@ import {
   StickerBatchQueueItem,
   StickerMetadataConfig,
 } from '../utils/barcodeGenerator';
+import { triggerIsolatedDomPrint } from '../utils/printIsolation';
 
 interface PrintBarcodeLabelModalProps {
   isOpen: boolean;
@@ -51,12 +54,12 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
   onClose,
   product,
   allProducts = [],
-  storeName = 'URBANVIBE BOUTIQUE - LEKKI',
+  storeName = 'MBITEOS RETAIL OUTLET',
   activeBranchId = 'all',
   activeVertical = 'supermarket',
   onAutoAssignBarcode,
 }) => {
-  const { formatAmount } = usePaySync();
+  const { formatAmount, activeCurrencyCode } = usePaySync();
   const [selectedPresetId, setSelectedPresetId] = useState<LabelPresetId>('thermal_40x30');
   const [metadataConfig, setMetadataConfig] = useState<StickerMetadataConfig>(
     DEFAULT_STICKER_METADATA_CONFIG
@@ -66,6 +69,10 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
   const [skuSearchQuery, setSkuSearchQuery] = useState<string>('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [previewStickerIndex, setPreviewStickerIndex] = useState<number>(0);
+  const [printFeedback, setPrintFeedback] = useState<string | null>(null);
+
+  const printableBatchRef = useRef<HTMLDivElement | null>(null);
+  const printableTestRef = useRef<HTMLDivElement | null>(null);
 
   const catalogList = useMemo(() => {
     if (allProducts && allProducts.length > 0) return allProducts;
@@ -78,9 +85,10 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setPrintFeedback(null);
     if (product) {
       const defaultFormat: BarcodeStandardFormat =
-        product.barcode && /^\d{12,13}$/.test(product.barcode.trim()) ? 'EAN-13' : 'EAN-13';
+        product.barcode && /^\d{12,13}$/.test(product.barcode.trim()) ? 'EAN-13' : 'CODE-128';
       setBatchQueue([
         {
           product,
@@ -93,7 +101,9 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
       const initialSlice = catalogList.slice(0, 3).map((p) => ({
         product: p,
         quantity: 2,
-        barcodeFormat: 'EAN-13' as BarcodeStandardFormat,
+        barcodeFormat: (p.barcode && /^\d{12,13}$/.test(p.barcode.trim())
+          ? 'EAN-13'
+          : 'CODE-128') as BarcodeStandardFormat,
       }));
       setBatchQueue(initialSlice);
       setPreviewStickerIndex(0);
@@ -137,12 +147,14 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
       if (exists) {
         return prev.filter((i) => i.product.id !== targetProd.id);
       }
+      const defaultFmt: BarcodeStandardFormat =
+        targetProd.barcode && /^\d{12,13}$/.test(targetProd.barcode.trim()) ? 'EAN-13' : 'CODE-128';
       return [
         ...prev,
         {
           product: targetProd,
           quantity: 1,
-          barcodeFormat: 'EAN-13',
+          barcodeFormat: defaultFmt,
         },
       ];
     });
@@ -184,7 +196,9 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
             existing || {
               product: p,
               quantity: 1,
-              barcodeFormat: 'EAN-13' as BarcodeStandardFormat,
+              barcodeFormat: (p.barcode && /^\d{12,13}$/.test(p.barcode.trim())
+                ? 'EAN-13'
+                : 'CODE-128') as BarcodeStandardFormat,
             }
           );
         })
@@ -225,7 +239,7 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
           item.product.id === targetItem.product.id
             ? {
                 ...item,
-                barcodeFormat: 'CODE-128',
+                barcodeFormat: mode,
                 product: { ...item.product, sku: generatedC128, barcode: generatedC128 },
               }
             : item
@@ -236,49 +250,31 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
   };
 
   const handleCopyCode = (code: string) => {
-    navigator.clipboard.writeText(code);
+    navigator.clipboard?.writeText(code).catch(() => undefined);
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
   const handleDirectPrint = () => {
-    // Inject dynamic @page rule for exact millimeter thermal roll or A4 sheet feed
-    const styleId = 'paysync-barcode-studio-print-style';
-    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
-    if (!styleEl) {
-      styleEl = document.createElement('style');
-      styleEl.id = styleId;
-      document.head.appendChild(styleEl);
+    const printed = triggerIsolatedDomPrint({
+      sourceElement: printableBatchRef.current,
+      pageCssRule: activePreset.pageCssRule,
+      contentWidthCss: activePreset.category === 'a4_sheet' ? '100%' : `${activePreset.widthMm}mm`,
+    });
+    if (printed) {
+      setPrintFeedback(`Sent ${totalStickerCount} label(s) to printer (${activePreset.shortTitle}).`);
     }
+  };
 
-    styleEl.textContent = `
-      @media print {
-        ${activePreset.pageCssRule}
-        body * {
-          visibility: hidden !important;
-        }
-        #paysync-printable-sticker-area,
-        #paysync-printable-sticker-area * {
-          visibility: visible !important;
-        }
-        #paysync-printable-sticker-area {
-          position: fixed !important;
-          left: 0 !important;
-          top: 0 !important;
-          width: 100% !important;
-          background: #FFFFFF !important;
-          margin: 0 !important;
-          padding: 0 !important;
-          z-index: 999999 !important;
-        }
-        .paysync-print-page-break {
-          page-break-after: always !important;
-          break-after: page !important;
-        }
-      }
-    `;
-
-    window.print();
+  const handleTestPrint = () => {
+    const printed = triggerIsolatedDomPrint({
+      sourceElement: printableTestRef.current,
+      pageCssRule: activePreset.pageCssRule,
+      contentWidthCss: activePreset.category === 'a4_sheet' ? '100%' : `${activePreset.widthMm}mm`,
+    });
+    if (printed) {
+      setPrintFeedback(`Test print sent for ${activePreset.shortTitle}. Check alignment and contrast.`);
+    }
   };
 
   const handleDownloadSvgSheet = () => {
@@ -288,13 +284,14 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
       storeHeader: customStoreHeader,
       metadataConfig,
       activeVertical,
+      currencyCode: activeCurrencyCode || 'NGN',
     });
 
     const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `MbiteOS_Stickers_${selectedPresetId}_${Date.now()}.svg`;
+    link.download = `MbiteOS_Labels_${selectedPresetId}_${Date.now()}.svg`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -308,15 +305,16 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
   ) => {
     const rawCode =
       item.barcodeFormat === 'CODE-128'
-        ? item.product.sku || item.product.barcode || 'BTQ-NVY-XL-084'
+        ? item.product.sku || item.product.barcode || 'MBT-SKU-001'
         : item.product.barcode || item.product.sku || '2040112345674';
 
-    const encoded = encodeBarcodeToSvgBars(rawCode, item.barcodeFormat);
+    const isQr = item.barcodeFormat === 'QR';
+    const encoded1D = !isQr ? encodeBarcodeToSvgBars(rawCode, item.barcodeFormat) : null;
+    const encodedQr = isQr ? encodeQrMatrix(rawCode) : null;
     const verticalTagline = formatVerticalStickerTagline(item.product, activeVertical);
 
-    // Millimeter-accurate aspect scaling for screen preview
     const scaleFactor =
-      activePreset.category === 'thermal_roll' && isScalePreview ? 5.6 : 3.4;
+      activePreset.category === 'thermal_roll' && isScalePreview ? 5.2 : 3.4;
     const widthPx = Math.round(activePreset.widthMm * scaleFactor);
     const heightPx = Math.round(activePreset.heightMm * scaleFactor);
     const isCompact = activePreset.heightMm <= 26 || activePreset.widthMm <= 40;
@@ -332,19 +330,19 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                 height: `${activePreset.heightMm}mm`,
               }
         }
-        className="bg-white text-[#0F172A] border border-[#E2E8F0] rounded-sm p-2 flex flex-col justify-between items-center text-center shadow-2xs select-none overflow-hidden"
+        className="bg-white text-[#09090B] border border-[#E4E4E7] rounded-sm p-2 flex flex-col justify-between items-center text-center shadow-2xs select-none overflow-hidden"
       >
-        {/* 1. Store / Branch Name Header */}
+        {/* Store / Branch Name Header */}
         {metadataConfig.showStoreHeader && (
-          <div className="w-full border-b border-[#E2E8F0] pb-0.5 truncate font-extrabold uppercase tracking-wider text-[8px] text-slate-600">
+          <div className="w-full border-b border-[#E4E4E7] pb-0.5 truncate font-extrabold uppercase tracking-wider text-[8px] text-zinc-600">
             {customStoreHeader}
           </div>
         )}
 
-        {/* 2. Product Name */}
+        {/* Product Name */}
         {metadataConfig.showProductName && (
           <div
-            className={`w-full font-extrabold text-[#0F172A] leading-tight line-clamp-1 ${
+            className={`w-full font-extrabold text-[#09090B] leading-tight line-clamp-1 ${
               isCompact ? 'text-[10px]' : 'text-[11px]'
             } mt-0.5`}
           >
@@ -352,10 +350,10 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
           </div>
         )}
 
-        {/* 3. Bold Selling Price in NGN (JetBrains Mono) */}
+        {/* Selling Price */}
         {metadataConfig.showSellingPrice && (
           <div
-            className={`font-mono font-black text-[#0F172A] tabular-nums tracking-tight bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-0.5 rounded-xs w-full ${
+            className={`font-mono font-black text-[#09090B] tabular-nums tracking-tight bg-[#F7F7F5] border border-[#E4E4E7] px-2 py-0.5 rounded-xs w-full ${
               isCompact ? 'text-xs' : 'text-sm'
             } my-0.5`}
           >
@@ -363,36 +361,67 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
           </div>
         )}
 
-        {/* 4. High-Contrast Vector Barcode Graphic + Human-Readable Code */}
+        {/* Real 1D Barcode (JsBarcode) or 2D QR Code (qrcode) + Human Code */}
         {metadataConfig.showBarcodeGraphic && (
           <div className="w-full flex flex-col items-center my-0.5">
-            <svg
-              className={`w-full ${isCompact ? 'h-7' : 'h-9'}`}
-              viewBox={`0 0 ${encoded.totalWidth} 44`}
-              preserveAspectRatio="none"
-              shapeRendering="crispEdges"
-            >
-              <rect x="0" y="0" width={encoded.totalWidth} height="44" fill="#FFFFFF" />
-              {encoded.bars.map((bar, barIdx) => (
+            {isQr && encodedQr ? (
+              <svg
+                className={isCompact ? 'w-11 h-11' : 'w-14 h-14'}
+                viewBox={`0 0 ${encodedQr.size + 2} ${encodedQr.size + 2}`}
+                shapeRendering="crispEdges"
+              >
                 <rect
-                  key={barIdx}
-                  x={bar.x}
+                  x="0"
                   y="0"
-                  width={bar.width}
-                  height={bar.isGuard ? 44 : 39}
-                  fill="#000000"
+                  width={encodedQr.size + 2}
+                  height={encodedQr.size + 2}
+                  fill="#FFFFFF"
                 />
-              ))}
-            </svg>
-            <div className="font-mono text-[9px] font-bold tracking-widest text-[#0F172A] leading-none mt-0.5">
-              {encoded.normalizedCode}
+                {encodedQr.modules.map((filled, cellIdx) => {
+                  if (!filled) return null;
+                  const row = Math.floor(cellIdx / encodedQr.size);
+                  const col = cellIdx % encodedQr.size;
+                  return (
+                    <rect
+                      key={cellIdx}
+                      x={col + 1}
+                      y={row + 1}
+                      width="1"
+                      height="1"
+                      fill="#09090B"
+                    />
+                  );
+                })}
+              </svg>
+            ) : encoded1D ? (
+              <svg
+                className={`w-full ${isCompact ? 'h-7' : 'h-9'}`}
+                viewBox={`0 0 ${encoded1D.totalWidth} 44`}
+                preserveAspectRatio="none"
+                shapeRendering="crispEdges"
+              >
+                <rect x="0" y="0" width={encoded1D.totalWidth} height="44" fill="#FFFFFF" />
+                {encoded1D.bars.map((bar, barIdx) => (
+                  <rect
+                    key={barIdx}
+                    x={bar.x}
+                    y="0"
+                    width={bar.width}
+                    height={bar.isGuard ? 44 : 39}
+                    fill="#09090B"
+                  />
+                ))}
+              </svg>
+            ) : null}
+            <div className="font-mono text-[9px] font-bold tracking-widest text-[#09090B] leading-none mt-0.5 truncate max-w-full">
+              {encoded1D ? encoded1D.normalizedCode : rawCode}
             </div>
           </div>
         )}
 
-        {/* 5. Vertical-Specific Tagline */}
+        {/* Vertical Tagline */}
         {metadataConfig.showVerticalTagline && (
-          <div className="w-full pt-0.5 border-t border-dashed border-slate-200 font-mono text-[8px] font-semibold text-slate-600 truncate">
+          <div className="w-full pt-0.5 border-t border-dashed border-[#E4E4E7] font-mono text-[8px] font-semibold text-zinc-600 truncate">
             {verticalTagline}
           </div>
         )}
@@ -404,54 +433,77 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
     flatStickers[Math.min(previewStickerIndex, Math.max(0, flatStickers.length - 1))] ||
     batchQueue[0];
 
+  const testBarcodeSample = encodeBarcodeToSvgBars('2040112345674', 'EAN-13');
+  const testQrSample = encodeQrMatrix('MBITEOS-LABEL-TEST');
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/75 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-6xl w-full max-h-[92vh] overflow-hidden border border-[#E2E8F0] flex flex-col">
-        {/* Top Studio Bar */}
-        <div className="px-5 py-3.5 bg-[#0F172A] text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Print Barcode and Price Labels"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#09090B]/60 backdrop-blur-xs print:hidden"
+    >
+      <div className="bg-white dark:bg-[#111113] text-[#09090B] dark:text-[#FAFAFA] rounded-2xl shadow-2xl max-w-6xl w-full max-h-[92vh] overflow-hidden border border-[#E4E4E7] dark:border-[#27272A] flex flex-col">
+        {/* Top Bar */}
+        <div className="px-5 py-3.5 bg-[#09090B] text-white flex items-center justify-between border-b border-[#27272A] shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shrink-0">
               <Tag className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="font-extrabold text-sm sm:text-base tracking-tight">
-                  Barcode Label Studio &amp; Price Tag Sticker Generator
+                  Barcode &amp; QR Label Printing
                 </h2>
-                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono text-[10px] font-bold">
-                  EAN-13 / CODE-128 VECTOR
+                <span className="px-2 py-0.5 rounded bg-[#10B981]/20 text-[#10B981] border border-[#10B981]/30 font-mono text-[10px] font-bold">
+                  EAN-13 / CODE-128 / QR
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">
-                Print adhesive thermal roll tags (40×30mm, 50×25mm, 38×25mm) or A4 die-cut sticker sheets (24-Up / 40-Up)
+              <p className="text-[11px] text-zinc-400">
+                Print product tags and shelf labels on 58mm, 80mm, die-cut thermal rolls, or A4 sheets
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition cursor-pointer"
+            aria-label="Close label printer"
+            className="text-zinc-400 hover:text-white p-1.5 rounded-lg hover:bg-zinc-800 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Main 2-Column Studio Body */}
-        <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#E2E8F0] bg-[#F8FAFC]">
-          {/* LEFT COLUMN (7 Cols): Batch SKU Queue, Preset Picker & Metadata Toggles */}
+        {/* Feedback Banner */}
+        {printFeedback && (
+          <div className="px-5 py-2 bg-[#10B981]/10 border-b border-[#10B981]/30 text-xs font-medium text-[#09090B] dark:text-[#FAFAFA] flex items-center justify-between">
+            <span>{printFeedback}</span>
+            <button
+              type="button"
+              onClick={() => setPrintFeedback(null)}
+              className="text-zinc-500 hover:text-[#09090B] dark:hover:text-white text-xs cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Main 2-Column Body */}
+        <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#E4E4E7] dark:divide-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B]">
+          {/* LEFT COLUMN (7 Cols): Batch Queue, Paper Format & Display Options */}
           <div className="lg:col-span-7 p-4 sm:p-5 space-y-5 overflow-y-auto">
-            {/* Section 1: Batch Selection & Quantity Controls */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#E2E8F0]">
+            {/* Section 1: Batch Queue */}
+            <div className="bg-white dark:bg-[#111113] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#E4E4E7] dark:border-[#27272A]">
                 <div>
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-blue-600" />
-                    <span>1. Batch SKU Queue &amp; Quantity Controls</span>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#09090B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>1. Label Queue &amp; Quantities</span>
                   </h3>
-                  <p className="text-[11px] text-slate-500">
-                    {batchQueue.length} SKU(s) queued ·{' '}
-                    <span className="font-mono font-bold text-[#0F172A]">
-                      {totalStickerCount} total stickers
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {batchQueue.length} item(s) selected ·{' '}
+                    <span className="font-mono font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      {totalStickerCount} total labels
                     </span>
                   </p>
                 </div>
@@ -461,42 +513,40 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                     type="button"
                     onClick={handleMatchCurrentStock}
                     disabled={batchQueue.length === 0}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
-                    title="Automatically set each queued SKU's sticker count to match its current stock quantity"
+                    className="px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-white text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
+                    title="Set each item's label count to match its current stock quantity"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Match Current Stock Quantity</span>
+                    <span>Match Current Stock</span>
                   </button>
                   {catalogList.length > 1 && (
                     <button
                       type="button"
                       onClick={handleSelectAllFiltered}
-                      className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 text-[11px] font-bold cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] hover:bg-zinc-200/70 dark:hover:bg-zinc-800 text-[#09090B] dark:text-[#FAFAFA] text-[11px] font-bold cursor-pointer"
                     >
                       {filteredCatalog.every((p) => isProductQueued(p.id))
                         ? 'Clear Queue'
-                        : 'Select Branch SKUs'}
+                        : 'Select Branch Items'}
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Search Bar to add/toggle more SKUs from branch inventory */}
               {catalogList.length > 1 && (
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={skuSearchQuery}
                     onChange={(e) => setSkuSearchQuery(e.target.value)}
-                    placeholder="Search branch SKUs by name, SKU code, or barcode to add to sticker batch..."
-                    className="w-full pl-8 pr-3 py-1.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-xs focus:outline-none focus:border-slate-400"
+                    placeholder="Search items by name, SKU, or barcode to add..."
+                    className="w-full pl-8 pr-3 py-1.5 bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] rounded-lg text-xs text-[#09090B] dark:text-[#FAFAFA] focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
               )}
 
-              {/* Active Queue Table */}
-              <div className="max-h-56 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-lg bg-white">
+              <div className="max-h-56 overflow-y-auto divide-y divide-[#E4E4E7] dark:divide-[#27272A] border border-[#E4E4E7] dark:border-[#27272A] rounded-lg bg-white dark:bg-[#111113]">
                 {batchQueue.map((item) => {
                   const branchStock =
                     activeBranchId !== 'all' && item.product.branchStock
@@ -510,60 +560,51 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                   return (
                     <div
                       key={item.product.id}
-                      className="p-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 hover:bg-[#F8FAFC] text-xs"
+                      className="p-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 hover:bg-[#F7F7F5] dark:hover:bg-[#18181B] text-xs"
                     >
                       <div className="flex items-start gap-2 min-w-0 flex-1">
                         <button
                           type="button"
                           onClick={() => toggleProductInQueue(item.product)}
-                          className="mt-0.5 text-blue-600 hover:text-blue-800 cursor-pointer shrink-0"
-                          title="Remove from batch queue"
+                          className="mt-0.5 text-[#2563EB] hover:opacity-80 cursor-pointer shrink-0"
+                          title="Remove from print queue"
                         >
                           <CheckSquare className="w-4 h-4" />
                         </button>
                         <div className="min-w-0 flex-1">
-                          <div className="font-bold text-[#0F172A] truncate">
+                          <div className="font-bold text-[#09090B] dark:text-[#FAFAFA] truncate">
                             {item.product.name}
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 font-mono mt-0.5">
-                            <span>Code: {activeCode}</span>
+                          <div className="flex flex-wrap items-center gap-2 text-[10px] text-zinc-500 dark:text-zinc-400 font-mono mt-0.5">
+                            <span>{activeCode}</span>
                             <span>·</span>
-                            <span className="text-emerald-700 font-bold">
+                            <span className="text-[#10B981] font-bold">
                               Stock: {branchStock}
                             </span>
                             <span>·</span>
-                            <span className="font-bold text-[#0F172A]">
+                            <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
                               {formatAmount(item.product.price)}
                             </span>
                           </div>
                         </div>
                       </div>
 
-                      {/* Format Toggle + Auto-Gen + Sticker Count Stepper */}
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <div className="inline-flex rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-[10px] font-mono font-bold">
-                          <button
-                            type="button"
-                            onClick={() => updateItemFormat(item.product.id, 'EAN-13')}
-                            className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                              item.barcodeFormat === 'EAN-13'
-                                ? 'bg-[#0F172A] text-white'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            EAN-13
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateItemFormat(item.product.id, 'CODE-128')}
-                            className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                              item.barcodeFormat === 'CODE-128'
-                                ? 'bg-[#0F172A] text-white'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            C-128
-                          </button>
+                        <div className="inline-flex rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] p-0.5 text-[10px] font-mono font-bold">
+                          {(['EAN-13', 'CODE-128', 'QR'] as BarcodeStandardFormat[]).map((fmt) => (
+                            <button
+                              key={fmt}
+                              type="button"
+                              onClick={() => updateItemFormat(item.product.id, fmt)}
+                              className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                                item.barcodeFormat === fmt
+                                  ? 'bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B]'
+                                  : 'text-zinc-600 dark:text-zinc-400 hover:text-[#09090B] dark:hover:text-white'
+                              }`}
+                            >
+                              {fmt === 'CODE-128' ? 'C-128' : fmt}
+                            </button>
+                          ))}
                         </div>
 
                         <button
@@ -571,8 +612,8 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                           onClick={() =>
                             handleRegenerateQueueItemCode(item, item.barcodeFormat)
                           }
-                          className="p-1.5 rounded-md border border-[#E2E8F0] bg-white hover:bg-blue-50 text-blue-600 cursor-pointer"
-                          title={`Auto-generate new ${item.barcodeFormat} code for ${item.product.name}`}
+                          className="p-1.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] hover:border-[#2563EB] text-[#2563EB] cursor-pointer"
+                          title={`Generate new ${item.barcodeFormat} code`}
                         >
                           <Sparkles className="w-3.5 h-3.5" />
                         </button>
@@ -580,23 +621,23 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                         <button
                           type="button"
                           onClick={() => handleCopyCode(activeCode)}
-                          className="p-1.5 rounded-md border border-[#E2E8F0] bg-white hover:bg-slate-100 text-slate-600 cursor-pointer"
-                          title="Copy barcode string"
+                          className="p-1.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                          title="Copy barcode"
                         >
                           {copiedCode === activeCode ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <Check className="w-3.5 h-3.5 text-[#10B981]" />
                           ) : (
                             <Copy className="w-3.5 h-3.5" />
                           )}
                         </button>
 
-                        <div className="flex items-center border border-[#E2E8F0] rounded-lg bg-[#F8FAFC]">
+                        <div className="flex items-center border border-[#E4E4E7] dark:border-[#27272A] rounded-lg bg-[#F7F7F5] dark:bg-[#09090B]">
                           <button
                             type="button"
                             onClick={() =>
                               updateItemQuantity(item.product.id, item.quantity - 1)
                             }
-                            className="p-1.5 text-slate-600 hover:text-[#0F172A] cursor-pointer"
+                            className="p-1.5 text-zinc-600 dark:text-zinc-300 hover:text-[#09090B] dark:hover:text-white cursor-pointer"
                           >
                             <Minus className="w-3 h-3" />
                           </button>
@@ -611,14 +652,14 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                                 parseInt(e.target.value, 10) || 1
                               )
                             }
-                            className="w-12 text-center bg-transparent font-mono font-bold text-xs text-[#0F172A] focus:outline-none"
+                            className="w-12 text-center bg-transparent font-mono font-bold text-xs text-[#09090B] dark:text-[#FAFAFA] focus:outline-none"
                           />
                           <button
                             type="button"
                             onClick={() =>
                               updateItemQuantity(item.product.id, item.quantity + 1)
                             }
-                            className="p-1.5 text-slate-600 hover:text-[#0F172A] cursor-pointer"
+                            className="p-1.5 text-zinc-600 dark:text-zinc-300 hover:text-[#09090B] dark:hover:text-white cursor-pointer"
                           >
                             <Plus className="w-3 h-3" />
                           </button>
@@ -628,7 +669,6 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                   );
                 })}
 
-                {/* Unselected branch catalog items for quick addition */}
                 {filteredCatalog
                   .filter((p) => !isProductQueued(p.id))
                   .slice(0, 8)
@@ -636,34 +676,34 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                     <div
                       key={p.id}
                       onClick={() => toggleProductInQueue(p)}
-                      className="p-2 flex items-center justify-between gap-2 bg-slate-50/60 hover:bg-blue-50/40 text-xs cursor-pointer transition"
+                      className="p-2 flex items-center justify-between gap-2 bg-[#F7F7F5]/60 dark:bg-[#09090B]/50 hover:bg-[#2563EB]/[0.06] text-xs cursor-pointer transition"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <Square className="w-4 h-4 text-slate-400 shrink-0" />
-                        <span className="font-semibold text-slate-700 truncate">
+                        <Square className="w-4 h-4 text-zinc-400 shrink-0" />
+                        <span className="font-semibold text-zinc-700 dark:text-zinc-200 truncate">
                           {p.name}
                         </span>
-                        <span className="font-mono text-[10px] text-slate-400">
+                        <span className="font-mono text-[10px] text-zinc-400">
                           ({p.sku})
                         </span>
                       </div>
-                      <span className="text-[10px] font-bold text-blue-600 shrink-0">
-                        + Add to Batch (Stock: {p.stock})
+                      <span className="text-[10px] font-bold text-[#2563EB] shrink-0">
+                        + Add (Stock: {p.stock})
                       </span>
                     </div>
                   ))}
               </div>
             </div>
 
-            {/* Section 2: Supported Label & Paper Presets */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 space-y-3">
+            {/* Section 2: Label & Paper Size Presets */}
+            <div className="bg-white dark:bg-[#111113] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
-                  <BarcodeIcon className="w-3.5 h-3.5 text-blue-600" />
-                  <span>2. Label &amp; Paper Size Presets</span>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#09090B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                  <BarcodeIcon className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>2. Paper Size (58mm, 80mm, Thermal Roll, or A4)</span>
                 </h3>
-                <span className="font-mono text-[10px] text-slate-500">
-                  {activePreset.pageCssRule}
+                <span className="font-mono text-[10px] text-zinc-500">
+                  {activePreset.category === 'thermal_roll' ? 'Roll Feed' : 'A4 Sheet'}
                 </span>
               </div>
 
@@ -678,8 +718,8 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                       onClick={() => setSelectedPresetId(presetKey)}
                       className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
                         isSelected
-                          ? 'border-[#0F172A] bg-[#0F172A] text-white shadow-xs'
-                          : 'border-[#E2E8F0] bg-[#F8FAFC] hover:bg-white text-[#0F172A]'
+                          ? 'border-[#09090B] dark:border-[#FAFAFA] bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] shadow-xs'
+                          : 'border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] hover:border-[#2563EB] text-[#09090B] dark:text-[#FAFAFA]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -687,8 +727,8 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                         <span
                           className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-bold ${
                             isSelected
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : 'bg-slate-200 text-slate-700'
+                              ? 'bg-[#10B981] text-white'
+                              : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
                           }`}
                         >
                           {preset.widthMm}×{preset.heightMm}mm
@@ -696,10 +736,12 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                       </div>
                       <p
                         className={`text-[10px] mt-1 leading-snug ${
-                          isSelected ? 'text-slate-300' : 'text-slate-500'
+                          isSelected
+                            ? 'text-zinc-300 dark:text-zinc-600'
+                            : 'text-zinc-500 dark:text-zinc-400'
                         }`}
                       >
-                        {preset.title}
+                        {preset.description}
                       </p>
                     </button>
                   );
@@ -707,20 +749,20 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
               </div>
             </div>
 
-            {/* Section 3: Customizable Sticker Metadata Toggles */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-4 space-y-3">
+            {/* Section 3: Label Details */}
+            <div className="bg-white dark:bg-[#111113] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
-                  <Sliders className="w-3.5 h-3.5 text-blue-600" />
-                  <span>3. Customizable Sticker Metadata Toggles</span>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#09090B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>3. Label Details</span>
                 </h3>
-                <span className="text-[10px] font-mono text-slate-500 uppercase">
-                  Vertical: {activeVertical.replace(/_/g, ' ')}
+                <span className="text-[10px] font-mono text-zinc-500 uppercase">
+                  {activeVertical.replace(/_/g, ' ')}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer">
+                <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={metadataConfig.showStoreHeader}
@@ -730,14 +772,14 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                         showStoreHeader: e.target.checked,
                       }))
                     }
-                    className="rounded border-slate-300 text-[#0F172A] focus:ring-0"
+                    className="rounded border-zinc-300 text-[#09090B] focus:ring-0"
                   />
-                  <span className="font-bold text-slate-800">
-                    Store / Branch Name Header
+                  <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Store / Branch Name
                   </span>
                 </label>
 
-                <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer">
+                <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={metadataConfig.showProductName}
@@ -747,14 +789,14 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                         showProductName: e.target.checked,
                       }))
                     }
-                    className="rounded border-slate-300 text-[#0F172A] focus:ring-0"
+                    className="rounded border-zinc-300 text-[#09090B] focus:ring-0"
                   />
-                  <span className="font-bold text-slate-800">
-                    Product Name (1–2 Line Truncation)
+                  <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Product Name
                   </span>
                 </label>
 
-                <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer">
+                <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={metadataConfig.showSellingPrice}
@@ -764,14 +806,14 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                         showSellingPrice: e.target.checked,
                       }))
                     }
-                    className="rounded border-slate-300 text-[#0F172A] focus:ring-0"
+                    className="rounded border-zinc-300 text-[#09090B] focus:ring-0"
                   />
-                  <span className="font-bold text-slate-800">
-                    Bold Selling Price in NGN (JetBrains Mono)
+                  <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Selling Price
                   </span>
                 </label>
 
-                <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer">
+                <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={metadataConfig.showBarcodeGraphic}
@@ -781,14 +823,14 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                         showBarcodeGraphic: e.target.checked,
                       }))
                     }
-                    className="rounded border-slate-300 text-[#0F172A] focus:ring-0"
+                    className="rounded border-zinc-300 text-[#09090B] focus:ring-0"
                   />
-                  <span className="font-bold text-slate-800">
-                    High-Contrast Barcode + Human Code
+                  <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Barcode / QR &amp; Number
                   </span>
                 </label>
 
-                <label className="sm:col-span-2 flex items-center justify-between gap-2.5 p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] cursor-pointer">
+                <label className="sm:col-span-2 flex items-center justify-between gap-2.5 p-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] cursor-pointer">
                   <div className="flex items-center gap-2.5">
                     <input
                       type="checkbox"
@@ -799,13 +841,13 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                           showVerticalTagline: e.target.checked,
                         }))
                       }
-                      className="rounded border-slate-300 text-[#0F172A] focus:ring-0"
+                      className="rounded border-zinc-300 text-[#09090B] focus:ring-0"
                     />
-                    <span className="font-bold text-slate-800">
-                      Vertical-Specific Tagline (Batch/Exp, Size/Color, or Warranty)
+                    <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Batch / Expiry, Size / Color, or Warranty Line
                     </span>
                   </div>
-                  <span className="font-mono text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded font-bold">
+                  <span className="font-mono text-[10px] text-[#10B981] bg-[#10B981]/10 border border-[#10B981]/30 px-2 py-0.5 rounded font-bold">
                     {activePreviewSticker
                       ? formatVerticalStickerTagline(
                           activePreviewSticker.product,
@@ -818,34 +860,34 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
 
               {metadataConfig.showStoreHeader && (
                 <div className="pt-1">
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Custom Store / Branch Sticker Header Text
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500 mb-1">
+                    Store Header Text
                   </label>
                   <input
                     type="text"
                     value={customStoreHeader}
                     onChange={(e) => setCustomStoreHeader(e.target.value)}
-                    placeholder="e.g. URBANVIBE BOUTIQUE - LEKKI"
-                    className="w-full px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs font-bold text-[#0F172A]"
+                    placeholder="e.g. MBITEOS FLAGSHIP STORE"
+                    className="w-full px-3 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA]"
                   />
                 </div>
               )}
             </div>
           </div>
 
-          {/* RIGHT COLUMN (5 Cols): Live Millimeter-Scaled WYSIWYG Preview Canvas */}
-          <div className="lg:col-span-5 p-4 sm:p-5 flex flex-col justify-between bg-slate-100/70 space-y-4">
+          {/* RIGHT COLUMN (5 Cols): Live Print Preview */}
+          <div className="lg:col-span-5 p-4 sm:p-5 flex flex-col justify-between bg-[#F7F7F5] dark:bg-[#09090B] space-y-4">
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
-                    <Eye className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Live WYSIWYG Scale Preview Canvas</span>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#09090B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                    <Eye className="w-3.5 h-3.5 text-[#10B981]" />
+                    <span>Live Label Preview</span>
                   </h3>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                     {activePreset.category === 'thermal_roll'
-                      ? `Single Thermal Sticker (${activePreset.widthMm}mm × ${activePreset.heightMm}mm) · ${pages.length} Roll Feed(s)`
-                      : `A4 Sheet Grid (${activePreset.columns} × ${activePreset.rowsPerSheet} = ${activePreset.labelsPerSheet}/sheet) · ${pages.length} Sheet(s)`}
+                      ? `${activePreset.shortTitle} (${activePreset.widthMm}mm × ${activePreset.heightMm}mm) · ${pages.length} label(s)`
+                      : `A4 Sheet (${activePreset.columns} × ${activePreset.rowsPerSheet} = ${activePreset.labelsPerSheet}/sheet) · ${pages.length} sheet(s)`}
                   </p>
                 </div>
 
@@ -856,11 +898,11 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                       onClick={() =>
                         setPreviewStickerIndex((i) => Math.max(0, i - 1))
                       }
-                      className="px-2 py-1 rounded border border-[#E2E8F0] bg-white hover:bg-slate-50 cursor-pointer"
+                      className="px-2 py-1 rounded border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] hover:bg-zinc-50 cursor-pointer"
                     >
                       ‹
                     </button>
-                    <span className="px-1.5 font-bold text-[#0F172A]">
+                    <span className="px-1.5 font-bold">
                       {previewStickerIndex + 1}/{flatStickers.length}
                     </span>
                     <button
@@ -870,7 +912,7 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                           Math.min(flatStickers.length - 1, i + 1)
                         )
                       }
-                      className="px-2 py-1 rounded border border-[#E2E8F0] bg-white hover:bg-slate-50 cursor-pointer"
+                      className="px-2 py-1 rounded border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] hover:bg-zinc-50 cursor-pointer"
                     >
                       ›
                     </button>
@@ -879,16 +921,16 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
               </div>
 
               {/* Preview Stage */}
-              <div className="min-h-[340px] max-h-[460px] overflow-auto rounded-xl border border-[#E2E8F0] bg-[#0F172A]/5 p-4 flex flex-col items-center justify-center">
+              <div className="min-h-[340px] max-h-[460px] overflow-auto rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-zinc-200/60 dark:bg-[#111113] p-4 flex flex-col items-center justify-center">
                 {flatStickers.length === 0 ? (
-                  <div className="text-center text-xs text-slate-500 py-12">
-                    Select at least one SKU on the left to preview its barcode sticker.
+                  <div className="text-center text-xs text-zinc-500 py-12">
+                    Select at least one item on the left to preview its label.
                   </div>
                 ) : activePreset.category === 'thermal_roll' ? (
                   <div className="flex flex-col items-center gap-3">
-                    <div className="text-[10px] font-mono text-slate-500 uppercase tracking-widest">
-                      ─── Thermal Roll Feed ({activePreset.widthMm}mm ×{' '}
-                      {activePreset.heightMm}mm) ───
+                    <div className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest">
+                      {activePreset.shortTitle} ({activePreset.widthMm}mm ×{' '}
+                      {activePreset.heightMm}mm)
                     </div>
                     {activePreviewSticker &&
                       renderSingleStickerCard(
@@ -896,19 +938,15 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                         previewStickerIndex,
                         true
                       )}
-                    <div className="text-[10px] font-mono text-slate-400">
-                      Page-Break After Each Sticker · Zero Wasted Tape
-                    </div>
                   </div>
                 ) : (
                   <div className="w-full space-y-2">
-                    <div className="text-[10px] font-mono text-slate-600 text-center uppercase font-bold">
-                      A4 Die-Cut Sheet Preview ({activePreset.columns} Columns ×{' '}
-                      {activePreset.rowsPerSheet} Rows · Showing Sheet 1 of{' '}
-                      {pages.length})
+                    <div className="text-[10px] font-mono text-zinc-600 dark:text-zinc-400 text-center uppercase font-bold">
+                      A4 Sheet Preview ({activePreset.columns} Columns ×{' '}
+                      {activePreset.rowsPerSheet} Rows · Sheet 1 of {pages.length})
                     </div>
                     <div
-                      className={`grid gap-1.5 bg-white p-3 rounded-lg border border-[#E2E8F0] shadow-xs mx-auto ${
+                      className={`grid gap-1.5 bg-white p-3 rounded-lg border border-[#E4E4E7] shadow-xs mx-auto ${
                         activePreset.columns === 4 ? 'grid-cols-4' : 'grid-cols-3'
                       }`}
                     >
@@ -919,8 +957,8 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
                       ))}
                     </div>
                     {(pages[0] || []).length > 12 && (
-                      <div className="text-center text-[10px] font-mono text-slate-500">
-                        + {(pages[0] || []).length - 12} more stickers on this A4 sheet
+                      <div className="text-center text-[10px] font-mono text-zinc-500">
+                        + {(pages[0] || []).length - 12} more labels on this A4 sheet
                       </div>
                     )}
                   </div>
@@ -928,19 +966,18 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
               </div>
             </div>
 
-            {/* Print Dispatch Spec Summary Box */}
-            <div className="bg-white rounded-xl border border-[#E2E8F0] p-3.5 space-y-2 text-xs">
+            <div className="bg-white dark:bg-[#111113] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] p-3.5 space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 font-semibold">Active Print Driver Rule:</span>
-                <code className="font-mono text-[10px] bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-0.5 rounded font-bold text-[#0F172A]">
-                  {activePreset.pageCssRule}
-                </code>
+                <span className="text-zinc-500 dark:text-zinc-400 font-semibold">Paper Format:</span>
+                <span className="font-mono font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  {activePreset.shortTitle}
+                </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 font-semibold">Total Batch Output:</span>
-                <span className="font-mono font-bold text-[#0F172A]">
-                  {totalStickerCount} Sticker(s) across {pages.length}{' '}
-                  {activePreset.category === 'thermal_roll' ? 'Thermal Label(s)' : 'A4 Sheet(s)'}
+                <span className="text-zinc-500 dark:text-zinc-400 font-semibold">Batch Output:</span>
+                <span className="font-mono font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  {totalStickerCount} label(s) · {pages.length}{' '}
+                  {activePreset.category === 'thermal_roll' ? 'roll label(s)' : 'A4 sheet(s)'}
                 </span>
               </div>
             </div>
@@ -948,48 +985,63 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
         </div>
 
         {/* Footer Dispatch Bar */}
-        <div className="px-5 py-3.5 bg-white border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3.5 bg-white dark:bg-[#111113] border-t border-[#E4E4E7] dark:border-[#27272A] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 border border-[#E2E8F0] rounded-xl text-xs font-bold text-slate-700 hover:bg-[#F8FAFC] transition cursor-pointer"
+            className="px-4 py-2 border border-[#E4E4E7] dark:border-[#27272A] rounded-xl text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-[#F7F7F5] dark:hover:bg-[#18181B] transition cursor-pointer"
           >
-            Close Studio
+            Close
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleDownloadSvgSheet}
-              disabled={batchQueue.length === 0}
-              className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 disabled:opacity-50 text-[#0F172A] text-xs font-bold flex items-center gap-2 transition cursor-pointer"
+              data-testid="label-test-print-btn"
+              onClick={handleTestPrint}
+              className="px-3.5 py-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 text-[#09090B] dark:text-[#FAFAFA] text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              title="Print one calibration test label to verify printer alignment"
             >
-              <Download className="w-4 h-4 text-blue-600" />
-              <span>Download Print-Ready SVG Sheet</span>
+              <FlaskConical className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Test Print</span>
             </button>
 
             <button
               type="button"
+              onClick={handleDownloadSvgSheet}
+              disabled={batchQueue.length === 0}
+              className="px-4 py-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] hover:bg-zinc-200/70 dark:hover:bg-zinc-800 disabled:opacity-50 text-[#09090B] dark:text-[#FAFAFA] text-xs font-bold flex items-center gap-2 transition cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-[#2563EB]" />
+              <span>Download SVG</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="label-direct-print-btn"
               onClick={handleDirectPrint}
               disabled={batchQueue.length === 0}
-              className="px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-extrabold flex items-center gap-2 shadow-sm transition cursor-pointer"
+              className="px-5 py-2.5 rounded-xl bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 disabled:opacity-50 text-white dark:text-[#09090B] text-xs font-extrabold flex items-center gap-2 shadow-sm transition cursor-pointer"
             >
-              <Printer className="w-4 h-4 text-emerald-400" />
+              <Printer className="w-4 h-4 text-[#10B981]" />
               <span>
-                Direct Thermal / System Print ({totalStickerCount}{' '}
-                {totalStickerCount === 1 ? 'Sticker' : 'Stickers'})
+                Print Labels ({totalStickerCount})
               </span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Hidden Printable Area for Dynamic @page Thermal Roll & A4 Sheet Output */}
-      <div id="paysync-printable-sticker-area" className="hidden print:block">
+      {/* Hidden Printable Batch Area */}
+      <div
+        id="paysync-printable-sticker-area"
+        ref={printableBatchRef}
+        className="hidden print:block"
+      >
         {pages.map((pageStickers, pageIndex) => (
           <div
             key={pageIndex}
-            className="paysync-print-page-break"
+            className="paysync-print-page-break mbite-print-page-break"
             style={
               activePreset.category === 'a4_sheet'
                 ? {
@@ -1007,6 +1059,75 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
             {pageStickers.map((item, idx) => renderSingleStickerCard(item, idx, false))}
           </div>
         ))}
+      </div>
+
+      {/* Hidden Printable Single Test Calibration Label */}
+      <div ref={printableTestRef} className="hidden">
+        <div
+          style={{
+            width: `${activePreset.widthMm}mm`,
+            minHeight: `${activePreset.heightMm}mm`,
+          }}
+          className="bg-white text-[#09090B] border border-[#09090B] p-2 flex flex-col justify-between items-center text-center"
+        >
+          <div className="w-full border-b border-[#E4E4E7] pb-0.5 font-mono font-bold text-[8px] uppercase">
+            {customStoreHeader} · TEST PRINT
+          </div>
+          <div className="font-bold text-[10px] mt-0.5">
+            Printer Calibration ({activePreset.shortTitle})
+          </div>
+          <div className="w-full flex items-center justify-center gap-2 my-1">
+            <svg
+              className="h-7 flex-1"
+              viewBox={`0 0 ${testBarcodeSample.totalWidth} 40`}
+              preserveAspectRatio="none"
+              shapeRendering="crispEdges"
+            >
+              <rect x="0" y="0" width={testBarcodeSample.totalWidth} height="40" fill="#FFFFFF" />
+              {testBarcodeSample.bars.map((bar, barIdx) => (
+                <rect
+                  key={barIdx}
+                  x={bar.x}
+                  y="0"
+                  width={bar.width}
+                  height={bar.isGuard ? 40 : 35}
+                  fill="#09090B"
+                />
+              ))}
+            </svg>
+            <svg
+              className="w-8 h-8 shrink-0"
+              viewBox={`0 0 ${testQrSample.size + 2} ${testQrSample.size + 2}`}
+              shapeRendering="crispEdges"
+            >
+              <rect
+                x="0"
+                y="0"
+                width={testQrSample.size + 2}
+                height={testQrSample.size + 2}
+                fill="#FFFFFF"
+              />
+              {testQrSample.modules.map((filled, cellIdx) => {
+                if (!filled) return null;
+                const row = Math.floor(cellIdx / testQrSample.size);
+                const col = cellIdx % testQrSample.size;
+                return (
+                  <rect
+                    key={cellIdx}
+                    x={col + 1}
+                    y={row + 1}
+                    width="1"
+                    height="1"
+                    fill="#09090B"
+                  />
+                );
+              })}
+            </svg>
+          </div>
+          <div className="font-mono text-[8px] font-bold">
+            {testBarcodeSample.normalizedCode} · ALIGNMENT OK
+          </div>
+        </div>
       </div>
     </div>
   );

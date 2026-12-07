@@ -88,7 +88,23 @@ import {
   RecurringInvoiceFrequency,
   RecurringSchedule,
   SignedWaybillRecord,
+  PaymentRailFeeKey,
+  ProcessingFeeRule,
+  PayCadence,
+  PayrollLineAdjustmentItem,
+  StaffCompensationProfile,
+  StaffAdvanceOrDeduction,
+  PayrollRun,
+  PayrollRunItem,
 } from '../types/paysync';
+import {
+  buildDefaultCompensationProfile,
+  buildDraftPayrollRun,
+  buildPayrollBookkeepingExpensePayload,
+  canManageHrPayroll,
+  recalculatePayrollRunTotals,
+  sumLineItems,
+} from '../utils/hrPayrollLogic';
 import {
   buildReceiptReconciliationMeta,
   resolveCashierDefaultSettlement,
@@ -344,6 +360,13 @@ import {
   generateRRN,
   formatNaira,
 } from '../utils/reconciliation';
+import {
+  CardAndBankFeeItem,
+  computeBookkeepingPnlSummary,
+  isCardAndBankFeeExpense,
+  resolveConfiguredOrderFee,
+  roundCurrency2,
+} from '../utils/bookkeepingFeesLogic';
 import { speakAlert } from '../utils/speech';
 import {
   cacheBranchProducts,
@@ -432,7 +455,7 @@ interface PaySyncContextType {
   logout: () => void;
   resetPassword: (emailOrPhone: string, newPassword: string) => boolean;
   loginWithDemoAccount: (
-    role: 'owner' | 'supervisor' | 'cashier' | 'paysyncos_internal_admin'
+    role: 'owner' | 'supervisor' | 'cashier' | 'hr_payroll' | 'sales_agent' | 'paysyncos_internal_admin'
   ) => void;
   firebaseIdToken: string | null;
   loginWithGooglePopup: () => Promise<boolean>;
@@ -1036,7 +1059,7 @@ interface PaySyncContextType {
   // Bookkeeping & P&L
   ledgerEntries: LedgerEntry[];
   expenses: OperatingExpense[];
-  recordExpense: (expense: Omit<OperatingExpense, 'id' | 'date'>) => void;
+  recordExpense: (expense: Omit<OperatingExpense, 'id' | 'date'>) => OperatingExpense;
   customerDebts: CustomerDebt[];
   addCustomerDebt: (debt: CustomerDebt) => void;
   recordDebtRepayment: (debtId: string, amount: number) => void;
@@ -1077,8 +1100,17 @@ interface PaySyncContextType {
     cogs: number;
     grossProfit: number;
     posFees: number;
+    cardAndBankFees: number;
     operatingExpenses: number;
     netProfit: number;
+    feeBreakdown: CardAndBankFeeItem[];
+    posFeeCount: number;
+    bankFeeCount: number;
+    posFeeSubtotal: number;
+    bankFeeSubtotal: number;
+    configuredRuleFeeCount: number;
+    manualOrReconciledFeeCount: number;
+    kpiSourceLabel: string;
   };
 
   // Terminals & Hardware
@@ -1420,6 +1452,56 @@ interface PaySyncContextType {
     promptCustomerDetailsOnPos?: boolean;
     showLogoOnReceipt?: boolean;
   }) => void;
+  updatePaymentRailFeeRule: (railKey: PaymentRailFeeKey, rule: ProcessingFeeRule) => void;
+  recordManualFeeAdjustment: (input: {
+    id?: string;
+    refId?: string;
+    description: string;
+    account: string;
+    amount: number;
+    date?: number;
+  }) => void;
+  deleteManualFeeAdjustment: (ledgerEntryId: string) => void;
+  updateOrderFeeOverride: (orderId: string, feeAmount: number | null) => void;
+  updateBankFeeExpenseAmount: (expenseId: string, amount: number) => void;
+
+  // HR Management & Payroll Module (V1 Core)
+  hrCompensationProfiles: StaffCompensationProfile[];
+  upsertStaffCompensationProfile: (
+    profile: Omit<StaffCompensationProfile, 'updatedAt'>
+  ) => boolean;
+  staffAdvancesAndDeductions: StaffAdvanceOrDeduction[];
+  recordStaffAdvanceOrDeduction: (input: {
+    staffId: string;
+    kind: 'advance' | 'deduction';
+    label: string;
+    amount: number;
+    recordedDate: string;
+  }) => StaffAdvanceOrDeduction | null;
+  deleteStaffAdvanceOrDeduction: (id: string) => boolean;
+  payrollRuns: PayrollRun[];
+  createOrRefreshPayrollRun: (params: {
+    branchId: string;
+    payPeriodLabel: string;
+    payPeriodStart: string;
+    payPeriodEnd: string;
+  }) => PayrollRun | null;
+  updatePayrollRunItem: (
+    runId: string,
+    staffId: string,
+    updates: Partial<
+      Pick<
+        PayrollRunItem,
+        'basePay' | 'allowanceItems' | 'deductionItems' | 'appliedAdvanceIds' | 'notes'
+      >
+    >
+  ) => void;
+  approvePayrollRun: (runId: string) => boolean;
+  markPayrollRunPaid: (
+    runId: string,
+    params: { accountPaidFrom: string; paymentReference: string; paidDate?: string }
+  ) => { ok: boolean; expenseId?: string; error?: string };
+  deletePayrollRun: (runId: string) => void;
 }
 
 const PaySyncContext = createContext<PaySyncContextType | undefined>(undefined);
@@ -1517,6 +1599,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (window.location.pathname === '/app/dashboard/settings/team-roles') {
         return 'team_roles';
       }
+      if (window.location.pathname === '/workspace/hr-payroll') {
+        return 'hr_payroll';
+      }
       if (window.location.pathname === '/onboarding') {
         return 'onboarding';
       }
@@ -1592,6 +1677,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             return {
               ...DEFAULT_PLATFORM_BILLING_CONFIG,
               ...parsed,
+              plans: parsed.plans.map((storedPlan: any) => {
+                const defaultPlan =
+                  DEFAULT_PLATFORM_BILLING_CONFIG.plans.find((p) => p.id === storedPlan.id) ||
+                  DEFAULT_PLATFORM_BILLING_CONFIG.plans[1];
+                return {
+                  ...defaultPlan,
+                  ...storedPlan,
+                  features: {
+                    ...defaultPlan.features,
+                    ...(storedPlan.features || {}),
+                  },
+                };
+              }),
               trialPolicy: {
                 ...DEFAULT_PLATFORM_BILLING_CONFIG.trialPolicy,
                 ...(parsed.trialPolicy || {}),
@@ -1891,6 +1989,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveModule('regional_setup');
     } else if (route === '/app/dashboard/settings/team-roles') {
       setActiveModule('team_roles');
+    } else if (route === '/workspace/hr-payroll') {
+      setActiveModule('hr_payroll');
     } else if (route === '/app/billing' || route === '/app/dashboard/settings/billing') {
       setActiveModule('billing');
     } else if (route === '/app/dashboard/admin/agents') {
@@ -1960,6 +2060,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/dashboard/settings/hardware',
           '/app/dashboard/settings/regional-setup',
           '/app/dashboard/settings/team-roles',
+          '/workspace/hr-payroll',
           '/app/dashboard/settings/storefront',
           '/app/dashboard/mbite',
           '/app/dashboard/mbite-storefront',
@@ -2017,6 +2118,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setActiveModule('regional_setup');
         } else if (path === '/app/dashboard/settings/team-roles') {
           setActiveModule('team_roles');
+        } else if (path === '/workspace/hr-payroll') {
+          setActiveModule('hr_payroll');
         } else if (path === '/app/billing' || path === '/app/dashboard/settings/billing') {
           setActiveModule('billing');
         } else if (path === '/app/dashboard/admin/agents') {
@@ -2173,8 +2276,54 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .catch(() => {});
   }, []);
 
-  // Multi-Business Isolation State
-  const [businesses, setBusinesses] = useState<BusinessEntity[]>(INITIAL_BUSINESSES);
+  // Multi-Business Isolation State (merged with persisted receipt branding & fee rules)
+  const [businesses, setBusinesses] = useState<BusinessEntity[]>(() => {
+    if (typeof window === 'undefined') return INITIAL_BUSINESSES;
+    try {
+      const savedRaw = localStorage.getItem('mbiteos_business_receipt_prefs_v1');
+      const savedFeeRaw = localStorage.getItem('mbiteos_business_payment_fee_rules_v1');
+      const savedMap = savedRaw
+        ? (JSON.parse(savedRaw) as Record<
+            string,
+            {
+              logoDataUrl?: string | null;
+              receiptFooterNote?: string;
+              promptCustomerDetailsOnPos?: boolean;
+              showLogoOnReceipt?: boolean;
+            }
+          >)
+        : null;
+      const savedFeeMap = savedFeeRaw
+        ? (JSON.parse(savedFeeRaw) as Record<
+            string,
+            Partial<Record<PaymentRailFeeKey, ProcessingFeeRule>>
+          >)
+        : null;
+      return INITIAL_BUSINESSES.map((b) => {
+        const prefs = savedMap && typeof savedMap === 'object' ? savedMap[b.id] : undefined;
+        const feeRules =
+          savedFeeMap && typeof savedFeeMap === 'object' ? savedFeeMap[b.id] : undefined;
+        return {
+          ...b,
+          ...(prefs?.logoDataUrl !== undefined
+            ? { logoDataUrl: prefs.logoDataUrl || undefined }
+            : {}),
+          ...(prefs?.receiptFooterNote !== undefined
+            ? { receiptFooterNote: prefs.receiptFooterNote }
+            : {}),
+          ...(prefs?.promptCustomerDetailsOnPos !== undefined
+            ? { promptCustomerDetailsOnPos: prefs.promptCustomerDetailsOnPos }
+            : {}),
+          ...(prefs?.showLogoOnReceipt !== undefined
+            ? { showLogoOnReceipt: prefs.showLogoOnReceipt }
+            : {}),
+          ...(feeRules ? { paymentRailFeeRules: feeRules } : {}),
+        };
+      });
+    } catch {
+      return INITIAL_BUSINESSES;
+    }
+  });
   const [activeBusinessId, setActiveBusinessIdState] = useState<string>(DEFAULT_BUSINESS_ID);
   const [onboardingPrefill, setOnboardingPrefill] = useState<{
     businessName?: string;
@@ -2976,7 +3125,34 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [storefrontLoyaltyHistory]);
 
   // Bookkeeping, Expenses, Debtors & Inventory Movements
-  const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>(INITIAL_LEDGER_ENTRIES);
+  const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem('mbiteos_ledger_entries_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return INITIAL_LEDGER_ENTRIES;
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(
+          'mbiteos_ledger_entries_v1',
+          JSON.stringify(ledgerEntries.slice(0, 250))
+        );
+      } catch {
+        // ignore
+      }
+    }
+  }, [ledgerEntries]);
+
   const [expenses, setExpenses] = useState<OperatingExpense[]>(INITIAL_OPERATING_EXPENSES);
   const [customerDebts, setCustomerDebts] = useState<CustomerDebt[]>(INITIAL_CUSTOMER_DEBTS);
   const [inventoryMovements, setInventoryMovements] = useState<InventoryMovement[]>([]);
@@ -4694,32 +4870,32 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, 0);
   const unclaimedTransfersCount = transfers.filter((t) => t.status === 'unclaimed').length;
 
-  // Auto-calculated P&L Metrics (exclude Gift Card Liability sales from merchandise revenue to avoid double-counting)
+  // Auto-calculated P&L Metrics with unified POS + bank fee attribution & 2-decimal rounding
   const giftCardLiabilitySummary = useMemo(
     () => computeGiftCardLiabilitySummary({ giftCards, orders }),
     [giftCards, orders]
   );
-  const grossRevenue = orders
-    .filter((o) => o.status !== 'voided' && o.refundStatus !== 'voided')
-    .reduce((sum, o) => sum + Math.max(0, o.totalAmount - (o.giftCardLiabilitySold || 0)), 0);
-  const totalCogs = orders
-    .filter((o) => o.status !== 'voided' && o.refundStatus !== 'voided')
-    .reduce((sum, o) => sum + (o.cogsAmount || 0), 0);
-  const grossProfit = grossRevenue - totalCogs;
-  const totalPosFees = orders
-    .filter((o) => o.status !== 'voided' && o.refundStatus !== 'voided')
-    .reduce((sum, o) => sum + o.posFee, 0);
-  const totalOperatingExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
-  const netProfit = grossProfit - totalPosFees - totalOperatingExpenses;
-
-  const pnlMetrics = {
-    grossRevenue,
-    cogs: totalCogs,
-    grossProfit,
-    posFees: totalPosFees,
-    operatingExpenses: totalOperatingExpenses,
-    netProfit,
-  };
+  const pnlMetrics = useMemo(
+    () =>
+      computeBookkeepingPnlSummary({
+        orders,
+        expenses,
+        ledgerEntries,
+        bankAccounts,
+        posTerminals,
+        paymentRailFeeRules: activeBusiness?.paymentRailFeeRules,
+        formatFlatFn: formatAmount,
+      }),
+    [
+      orders,
+      expenses,
+      ledgerEntries,
+      bankAccounts,
+      posTerminals,
+      activeBusiness?.paymentRailFeeRules,
+      activeCurrencyCode,
+    ]
+  );
 
   // Cart Operations
   const addToCart = (
@@ -5246,6 +5422,41 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     );
 
+    const resolvedReconMeta =
+      newOrder.reconciliationMeta ||
+      (() => {
+        const boundAccount =
+          (activeCashierShift?.assignedBankAccountId
+            ? bankAccounts.find((a) => a.id === activeCashierShift.assignedBankAccountId)
+            : undefined) ||
+          bankAccounts.find((a) => a.branchId === activeBranchId && a.isDefaultForTransfers && a.active) ||
+          bankAccounts.find((a) => a.active) ||
+          null;
+        const boundTerminal =
+          (activeCashierShift?.assignedPosTerminalId
+            ? posTerminals.find((t) => t.id === activeCashierShift.assignedPosTerminalId)
+            : undefined) ||
+          posTerminals.find((t) => t.branchId === activeBranchId && t.active) ||
+          null;
+        return buildReceiptReconciliationMeta({
+          paymentMethod: newOrder.paymentMethod,
+          bankAccount: boundAccount,
+          posTerminal: boundTerminal,
+          transferRef: newOrder.webhookReference || newOrder.rrn,
+        });
+      })();
+
+    const configuredFeeRes = resolveConfiguredOrderFee({
+      order: {
+        ...newOrder,
+        reconciliationMeta: resolvedReconMeta,
+      },
+      bankAccounts,
+      posTerminals,
+      paymentRailFeeRules: activeBusiness?.paymentRailFeeRules,
+      formatFlatFn: formatAmount,
+    });
+
     const finalizedOrder: Order = {
       ...newOrder,
       shiftId: newOrder.shiftId || shiftIdForTx,
@@ -5276,29 +5487,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       customerId: resolvedCustomerDetails.customerId || newOrder.customerId,
       customerName: resolvedCustomerDetails.fullName,
       customerPhone: resolvedCustomerDetails.phone || newOrder.customerPhone,
-      reconciliationMeta:
-        newOrder.reconciliationMeta ||
-        (() => {
-          const boundAccount =
-            (activeCashierShift?.assignedBankAccountId
-              ? bankAccounts.find((a) => a.id === activeCashierShift.assignedBankAccountId)
-              : undefined) ||
-            bankAccounts.find((a) => a.branchId === activeBranchId && a.isDefaultForTransfers && a.active) ||
-            bankAccounts.find((a) => a.active) ||
-            null;
-          const boundTerminal =
-            (activeCashierShift?.assignedPosTerminalId
-              ? posTerminals.find((t) => t.id === activeCashierShift.assignedPosTerminalId)
-              : undefined) ||
-            posTerminals.find((t) => t.branchId === activeBranchId && t.active) ||
-            null;
-          return buildReceiptReconciliationMeta({
-            paymentMethod: newOrder.paymentMethod,
-            bankAccount: boundAccount,
-            posTerminal: boundTerminal,
-            transferRef: newOrder.webhookReference || newOrder.rrn,
-          });
-        })(),
+      reconciliationMeta: resolvedReconMeta,
+      posFee: configuredFeeRes.feeAmount,
+      netSettlement: roundCurrency2(Math.max(0, newOrder.totalAmount - configuredFeeRes.feeAmount)),
       ...(isOffline
         ? {
             isOffline: true,
@@ -5436,6 +5627,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             debit: finalizedOrder.posFee,
             credit: 0,
             netBalance: 1350000 + finalizedOrder.totalAmount - finalizedOrder.posFee,
+            feeSource: configuredFeeRes.sourceKind,
           }
         : null;
 
@@ -6792,7 +6984,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setExpenses((prev) => [newExpense, ...prev]);
 
-    // Ledger double entry
+    // Ledger double entry (classify Bank/PSP fees as pos_fee so General Ledger filter matches Card & Bank Fees)
+    const isFeeEntry = isCardAndBankFeeExpense(newExpense);
     const entry: LedgerEntry = {
       id: `ledg-exp-${Date.now()}`,
       date: Date.now(),
@@ -6803,12 +6996,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           : ''
       }`,
       account: newExpense.accountPaidFrom,
-      type: 'expense',
-      debit: newExpense.amount,
+      type: isFeeEntry ? 'pos_fee' : 'expense',
+      debit: roundCurrency2(newExpense.amount),
       credit: 0,
-      netBalance: 1300000 - newExpense.amount,
+      netBalance: roundCurrency2(1300000 - newExpense.amount),
     };
     setLedgerEntries((prev) => [entry, ...prev]);
+    return newExpense;
   };
 
   // MANUAL DEBTOR CREATION & REPAYMENT
@@ -10350,8 +10544,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const subtotal = Math.floor(12 + Math.random() * 45) * 1000;
     const vatAmount = Number((subtotal * 0.075).toFixed(2));
     const totalAmount = subtotal + vatAmount;
-    const posFee = paymentMethod === 'cash' ? 0 : Math.min(1000, Number((totalAmount * 0.005).toFixed(2)));
-    const netSettlement = totalAmount - posFee;
+    const posFee = roundCurrency2(calculatePOSFee(paymentMethod, totalAmount));
+    const netSettlement = roundCurrency2(calculateNetSettlement(totalAmount, posFee));
 
     const simulatedOrder: Order = {
       id: `off-sim-${now}`,
@@ -10684,7 +10878,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const loginWithDemoAccount = (
-    role: 'owner' | 'supervisor' | 'cashier' | 'sales_agent' | 'paysyncos_internal_admin'
+    role: 'owner' | 'supervisor' | 'cashier' | 'hr_payroll' | 'sales_agent' | 'paysyncos_internal_admin'
   ) => {
     if (role === 'paysyncos_internal_admin') {
       setCurrentUser({
@@ -10730,6 +10924,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setIsAuthenticated(true);
       navigateTo('/app/dashboard', 'owner');
       speakAlert('Logged in as Store Owner: Chief Emeka Okafor');
+    } else if (role === 'hr_payroll') {
+      setCurrentUser({
+        id: 'stf-8',
+        name: 'Kemi Adeyemi',
+        role: 'hr_payroll',
+        email: 'kemi.adeyemi@settleflow.ng',
+        phone: '0805-221-8891',
+        storeName: activeBusiness.name,
+        branchId: activeBranch?.id || 'ikeja',
+        branchName: activeBranch?.name || 'Ikeja Supermarket (Main)',
+      });
+      setIsAuthenticated(true);
+      navigateTo('/workspace/hr-payroll', 'hr_payroll');
+      speakAlert('Logged in as HR & Payroll Manager: Kemi Adeyemi');
     } else if (role === 'supervisor') {
       setCurrentUser({
         id: 'stf-2',
@@ -12197,10 +12405,771 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showLogoOnReceipt?: boolean;
   }) => {
     setBusinesses((prev) =>
-      prev.map((b) => (b.id === activeBusinessId ? { ...b, ...updates } : b))
+      prev.map((b) =>
+        b.id === activeBusinessId
+          ? {
+              ...b,
+              ...updates,
+              logoDataUrl: 'logoDataUrl' in updates ? updates.logoDataUrl : b.logoDataUrl,
+            }
+          : b
+      )
     );
+    if (typeof window !== 'undefined') {
+      try {
+        const existingRaw = localStorage.getItem('mbiteos_business_receipt_prefs_v1');
+        const existingMap = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+        existingMap[activeBusinessId] = {
+          ...(typeof existingMap[activeBusinessId] === 'object' && existingMap[activeBusinessId]
+            ? existingMap[activeBusinessId]
+            : {}),
+          ...updates,
+          logoDataUrl: 'logoDataUrl' in updates ? updates.logoDataUrl ?? null : undefined,
+        };
+        localStorage.setItem('mbiteos_business_receipt_prefs_v1', JSON.stringify(existingMap));
+      } catch {
+        // ignore storage quota errors gracefully
+      }
+    }
     setSyncToast('Receipt branding & preferences saved.');
     setTimeout(() => setSyncToast(null), 3000);
+  };
+
+  const updatePaymentRailFeeRule = (
+    railKey: PaymentRailFeeKey,
+    rule: ProcessingFeeRule
+  ) => {
+    const normalizedRule: ProcessingFeeRule = {
+      mode: rule.mode,
+      percentageRate: roundCurrency2(Math.max(0, Number(rule.percentageRate) || 0)),
+      flatFeeAmount: roundCurrency2(Math.max(0, Number(rule.flatFeeAmount) || 0)),
+      feeCap:
+        rule.feeCap != null && Number.isFinite(Number(rule.feeCap)) && Number(rule.feeCap) > 0
+          ? roundCurrency2(Number(rule.feeCap))
+          : null,
+    };
+
+    setBusinesses((prev) =>
+      prev.map((b) =>
+        b.id === activeBusinessId
+          ? {
+              ...b,
+              paymentRailFeeRules: {
+                ...(b.paymentRailFeeRules || {}),
+                [railKey]: normalizedRule,
+              },
+            }
+          : b
+      )
+    );
+
+    if (typeof window !== 'undefined') {
+      try {
+        const existingRaw = localStorage.getItem('mbiteos_business_payment_fee_rules_v1');
+        const existingMap = existingRaw
+          ? (JSON.parse(existingRaw) as Record<
+              string,
+              Partial<Record<PaymentRailFeeKey, ProcessingFeeRule>>
+            >)
+          : {};
+        existingMap[activeBusinessId] = {
+          ...(existingMap[activeBusinessId] || {}),
+          [railKey]: normalizedRule,
+        };
+        localStorage.setItem(
+          'mbiteos_business_payment_fee_rules_v1',
+          JSON.stringify(existingMap)
+        );
+      } catch {
+        // ignore quota errors
+      }
+    }
+
+    setSyncToast('Payment rail processing fee rule saved and synced to Bookkeeping.');
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  const recordManualFeeAdjustment = (input: {
+    id?: string;
+    refId?: string;
+    description: string;
+    account: string;
+    amount: number;
+    date?: number;
+  }) => {
+    const cleanAmount = roundCurrency2(Math.max(0, Number(input.amount) || 0));
+    if (cleanAmount <= 0) return;
+
+    const cleanRef = (input.refId || '').trim() || `ADJ-FEE-${Date.now().toString().slice(-4)}`;
+    const cleanDesc = (input.description || '').trim() || 'Manual Card & Bank Fee Adjustment';
+    const cleanAcct = (input.account || '').trim() || 'Primary Bank Account';
+    const entryDate = input.date || Date.now();
+
+    setLedgerEntries((prev) => {
+      if (input.id && prev.some((e) => e.id === input.id)) {
+        return prev.map((e) =>
+          e.id === input.id
+            ? {
+                ...e,
+                refId: cleanRef,
+                description: cleanDesc,
+                account: cleanAcct,
+                debit: cleanAmount,
+                credit: 0,
+                type: 'pos_fee',
+                date: entryDate,
+                feeSource: 'manual_entry',
+              }
+            : e
+        );
+      }
+
+      const topBalance = prev.length > 0 ? prev[0].netBalance : 1300000;
+      const newEntry: LedgerEntry = {
+        id: `ledg-manual-fee-${Date.now()}`,
+        date: entryDate,
+        refId: cleanRef,
+        description: cleanDesc,
+        account: cleanAcct,
+        type: 'pos_fee',
+        debit: cleanAmount,
+        credit: 0,
+        netBalance: roundCurrency2(topBalance - cleanAmount),
+        feeSource: 'manual_entry',
+      };
+      return [newEntry, ...prev];
+    });
+
+    setSyncToast(
+      input.id
+        ? `Updated manual fee entry ${cleanRef} (${formatAmount(cleanAmount)}).`
+        : `Added manual fee entry ${cleanRef} (${formatAmount(cleanAmount)}) to Bookkeeping.`
+    );
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  const deleteManualFeeAdjustment = (ledgerEntryId: string) => {
+    setLedgerEntries((prev) => prev.filter((e) => e.id !== ledgerEntryId));
+    setSyncToast('Manual fee entry removed from General Ledger.');
+    setTimeout(() => setSyncToast(null), 3000);
+  };
+
+  const updateOrderFeeOverride = (orderId: string, feeAmount: number | null) => {
+    setOrders((prev) =>
+      prev.map((o) => {
+        if (o.id !== orderId) return o;
+        if (feeAmount === null) {
+          const recalculated = resolveConfiguredOrderFee({
+            order: { ...o, manualPosFeeOverride: undefined },
+            bankAccounts,
+            posTerminals,
+            paymentRailFeeRules: activeBusiness?.paymentRailFeeRules,
+            formatFlatFn: formatAmount,
+          });
+          return {
+            ...o,
+            manualPosFeeOverride: undefined,
+            posFee: recalculated.feeAmount,
+            netSettlement: roundCurrency2(Math.max(0, o.totalAmount - recalculated.feeAmount)),
+          };
+        }
+        const cleanFee = roundCurrency2(Math.max(0, feeAmount));
+        return {
+          ...o,
+          manualPosFeeOverride: cleanFee,
+          posFee: cleanFee,
+          netSettlement: roundCurrency2(Math.max(0, o.totalAmount - cleanFee)),
+        };
+      })
+    );
+    setSyncToast(
+      feeAmount === null
+        ? 'Restored order processing fee to configured rail rule.'
+        : `Updated order fee override to ${formatAmount(roundCurrency2(Math.max(0, feeAmount)))}.`
+    );
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  const updateBankFeeExpenseAmount = (expenseId: string, amount: number) => {
+    const cleanAmount = roundCurrency2(Math.max(0, amount));
+    setExpenses((prev) =>
+      prev.map((exp) => (exp.id === expenseId ? { ...exp, amount: cleanAmount } : exp))
+    );
+    setSyncToast(`Updated reconciled bank fee entry to ${formatAmount(cleanAmount)}.`);
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  // ============================================================================
+  // HR MANAGEMENT & PAYROLL (V1 CORE) + BOOKKEEPING EXPENSE SYNC
+  // ============================================================================
+  const [rawHrCompensationProfiles, setRawHrCompensationProfiles] = useState<
+    StaffCompensationProfile[]
+  >(() => {
+    const seedBanks: Record<string, { bankName: string; accountNumber: string }> = {
+      'stf-1': { bankName: 'Moniepoint MFB', accountNumber: '8093829104' },
+      'stf-2': { bankName: 'OPay Merchant', accountNumber: '7081123490' },
+      'stf-3': { bankName: 'Access Bank', accountNumber: '0048192831' },
+      'stf-4': { bankName: 'GTBank', accountNumber: '0123456789' },
+      'stf-5': { bankName: 'Zenith Bank', accountNumber: '2094817263' },
+      'stf-6': { bankName: 'UBA Corporate', accountNumber: '1029384756' },
+      'stf-7': { bankName: 'GTBank', accountNumber: '0192837465' },
+      'stf-8': { bankName: 'Access Bank', accountNumber: '0091827364' },
+    };
+    try {
+      const saved = localStorage.getItem('mbiteos_hr_comp_profiles_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((p: any) => {
+            const matchedStaff = INITIAL_STAFF.find((s) => s.id === p.staffId);
+            const fallback = matchedStaff
+              ? buildDefaultCompensationProfile(matchedStaff, p.businessId || DEFAULT_BUSINESS_ID)
+              : null;
+            const allowanceItems: PayrollLineAdjustmentItem[] = Array.isArray(p.allowanceItems)
+              ? p.allowanceItems
+              : fallback?.allowanceItems ||
+                (Number(p.fixedAllowance) > 0
+                  ? [{ id: `alw-${p.staffId}`, label: 'Monthly Allowance', amount: Number(p.fixedAllowance) }]
+                  : []);
+            return {
+              ...fallback,
+              ...p,
+              payCadence: p.payCadence === 'bi_weekly' ? 'bi_weekly' : 'monthly',
+              jobTitle: p.jobTitle || fallback?.jobTitle || 'Store Staff',
+              allowanceItems,
+              fixedAllowance: sumLineItems(allowanceItems),
+            } as StaffCompensationProfile;
+          });
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return INITIAL_STAFF.map((staff) => {
+      const base = buildDefaultCompensationProfile(staff, DEFAULT_BUSINESS_ID);
+      const bankSeed = seedBanks[staff.id];
+      return bankSeed ? { ...base, ...bankSeed } : base;
+    });
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'mbiteos_hr_comp_profiles_v1',
+        JSON.stringify(rawHrCompensationProfiles)
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [rawHrCompensationProfiles]);
+
+  const [rawStaffAdvancesAndDeductions, setRawStaffAdvancesAndDeductions] = useState<
+    StaffAdvanceOrDeduction[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem('mbiteos_hr_advances_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const monthPrefix = todayIso.slice(0, 7);
+    return [
+      {
+        id: 'adv-seed-1',
+        businessId: DEFAULT_BUSINESS_ID,
+        branchId: 'ikeja',
+        staffId: 'stf-1',
+        staffName: 'Blessing Okon',
+        kind: 'advance',
+        label: 'Mid-month medical advance',
+        amount: 12000,
+        recordedDate: `${monthPrefix}-10`,
+        status: 'pending',
+        createdBy: 'Chief Emeka Okafor',
+        createdAt: Date.now() - 86_400_000 * 2,
+      },
+      {
+        id: 'adv-seed-2',
+        businessId: DEFAULT_BUSINESS_ID,
+        branchId: 'alaba',
+        staffId: 'stf-2',
+        staffName: 'Chinedu Eze',
+        kind: 'deduction',
+        label: 'Till variance recovery agreement',
+        amount: 4500,
+        recordedDate: `${monthPrefix}-12`,
+        status: 'pending',
+        createdBy: 'Chief Emeka Okafor',
+        createdAt: Date.now() - 86_400_000,
+      },
+    ];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'mbiteos_hr_advances_v1',
+        JSON.stringify(rawStaffAdvancesAndDeductions)
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [rawStaffAdvancesAndDeductions]);
+
+  const [rawPayrollRuns, setRawPayrollRuns] = useState<PayrollRun[]>(() => {
+    try {
+      const saved = localStorage.getItem('mbiteos_payroll_runs_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((run: any) =>
+            recalculatePayrollRunTotals({
+              ...run,
+              items: Array.isArray(run.items)
+                ? run.items.map((item: any) => {
+                    const allowanceItems: PayrollLineAdjustmentItem[] = Array.isArray(item.allowanceItems)
+                      ? item.allowanceItems
+                      : Number(item.allowanceAmount) > 0
+                      ? [
+                          {
+                            id: `alw-mig-${item.staffId}`,
+                            label: 'Monthly Allowance',
+                            amount: Number(item.allowanceAmount),
+                          },
+                        ]
+                      : [];
+                    const deductionItems: PayrollLineAdjustmentItem[] = Array.isArray(item.deductionItems)
+                      ? item.deductionItems
+                      : Number(item.deductionAmount) > 0
+                      ? [
+                          {
+                            id: `ded-mig-${item.staffId}`,
+                            label: 'Deductions',
+                            amount: Number(item.deductionAmount),
+                          },
+                        ]
+                      : [];
+                    return {
+                      ...item,
+                      jobTitle: item.jobTitle || 'Store Staff',
+                      payCadence: item.payCadence === 'bi_weekly' ? 'bi_weekly' : 'monthly',
+                      allowanceItems,
+                      deductionItems,
+                      appliedAdvanceIds: Array.isArray(item.appliedAdvanceIds)
+                        ? item.appliedAdvanceIds
+                        : [],
+                      bankName: item.bankName || '',
+                      accountNumber: item.accountNumber || '',
+                      accountName: item.accountName || item.staffName || '',
+                    };
+                  })
+                : [],
+            })
+          );
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const lastDay = new Date(year, now.getMonth() + 1, 0).getDate();
+    const monthName = now.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    const seedBanks: Record<string, { bankName: string; accountNumber: string }> = {
+      'stf-1': { bankName: 'Moniepoint MFB', accountNumber: '8093829104' },
+      'stf-2': { bankName: 'OPay Merchant', accountNumber: '7081123490' },
+      'stf-3': { bankName: 'Access Bank', accountNumber: '0048192831' },
+      'stf-4': { bankName: 'GTBank', accountNumber: '0123456789' },
+      'stf-5': { bankName: 'Zenith Bank', accountNumber: '2094817263' },
+      'stf-6': { bankName: 'UBA Corporate', accountNumber: '1029384756' },
+      'stf-7': { bankName: 'GTBank', accountNumber: '0192837465' },
+      'stf-8': { bankName: 'Access Bank', accountNumber: '0091827364' },
+    };
+    const defaultProfiles = INITIAL_STAFF.map((staff) => {
+      const base = buildDefaultCompensationProfile(staff, DEFAULT_BUSINESS_ID);
+      const bankSeed = seedBanks[staff.id];
+      return bankSeed ? { ...base, ...bankSeed } : base;
+    });
+    const draftRun = buildDraftPayrollRun({
+      id: `payrun-seed-${year}-${month}`,
+      businessId: DEFAULT_BUSINESS_ID,
+      branchId: 'all',
+      payPeriodLabel: monthName,
+      payPeriodStart: `${year}-${month}-01`,
+      payPeriodEnd: `${year}-${month}-${String(lastDay).padStart(2, '0')}`,
+      staffMembers: INITIAL_STAFF,
+      compensationProfiles: defaultProfiles,
+      pendingAdvancesAndDeductions: [
+        {
+          id: 'adv-seed-1',
+          businessId: DEFAULT_BUSINESS_ID,
+          branchId: 'ikeja',
+          staffId: 'stf-1',
+          staffName: 'Blessing Okon',
+          kind: 'advance',
+          label: 'Mid-month medical advance',
+          amount: 12000,
+          recordedDate: `${year}-${month}-10`,
+          status: 'pending',
+          createdBy: 'Chief Emeka Okafor',
+          createdAt: Date.now() - 86_400_000 * 2,
+        },
+        {
+          id: 'adv-seed-2',
+          businessId: DEFAULT_BUSINESS_ID,
+          branchId: 'alaba',
+          staffId: 'stf-2',
+          staffName: 'Chinedu Eze',
+          kind: 'deduction',
+          label: 'Till variance recovery agreement',
+          amount: 4500,
+          recordedDate: `${year}-${month}-12`,
+          status: 'pending',
+          createdBy: 'Chief Emeka Okafor',
+          createdAt: Date.now() - 86_400_000,
+        },
+      ],
+    });
+    return [draftRun];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('mbiteos_payroll_runs_v1', JSON.stringify(rawPayrollRuns));
+    } catch {
+      // ignore quota errors
+    }
+  }, [rawPayrollRuns]);
+
+  const hrCompensationProfiles = useMemo(
+    () => scopeByBusinessId(rawHrCompensationProfiles, activeBusinessId),
+    [rawHrCompensationProfiles, activeBusinessId]
+  );
+
+  const staffAdvancesAndDeductions = useMemo(
+    () => scopeByBusinessId(rawStaffAdvancesAndDeductions, activeBusinessId),
+    [rawStaffAdvancesAndDeductions, activeBusinessId]
+  );
+
+  const payrollRuns = useMemo(
+    () => scopeByBusinessId(rawPayrollRuns, activeBusinessId),
+    [rawPayrollRuns, activeBusinessId]
+  );
+
+  const upsertStaffCompensationProfile = (
+    profile: Omit<StaffCompensationProfile, 'updatedAt'>
+  ): boolean => {
+    if (!canManageHrPayroll(currentUser?.role)) {
+      setSyncToast('Access denied: Strictly Owner or Admin can edit compensation.');
+      setTimeout(() => setSyncToast(null), 3500);
+      return false;
+    }
+    const cleanAllowances: PayrollLineAdjustmentItem[] = (profile.allowanceItems || [])
+      .filter((item) => item.label.trim() || Number(item.amount) > 0)
+      .map((item, index) => ({
+        id: item.id || `alw-${profile.staffId}-${index}-${Date.now()}`,
+        label: item.label.trim() || 'Monthly Allowance',
+        amount: roundCurrency2(Math.max(0, Number(item.amount) || 0)),
+      }));
+    const nextProfile: StaffCompensationProfile = {
+      ...profile,
+      businessId: profile.businessId || activeBusinessId,
+      jobTitle: (profile.jobTitle || '').trim() || 'Store Staff',
+      payCadence: profile.payCadence === 'bi_weekly' ? 'bi_weekly' : 'monthly',
+      basePay: roundCurrency2(Math.max(0, Number(profile.basePay) || 0)),
+      allowanceItems: cleanAllowances,
+      fixedAllowance: sumLineItems(cleanAllowances),
+      defaultTaxOrDeduction: roundCurrency2(Math.max(0, Number(profile.defaultTaxOrDeduction) || 0)),
+      updatedAt: Date.now(),
+    };
+    setRawHrCompensationProfiles((prev) => {
+      const idx = prev.findIndex(
+        (p) => p.staffId === nextProfile.staffId && p.businessId === nextProfile.businessId
+      );
+      if (idx >= 0) {
+        return prev.map((p, i) => (i === idx ? nextProfile : p));
+      }
+      return [nextProfile, ...prev];
+    });
+    setSyncToast('Saved staff compensation & payout bank profile.');
+    setTimeout(() => setSyncToast(null), 3000);
+    return true;
+  };
+
+  const recordStaffAdvanceOrDeduction = (input: {
+    staffId: string;
+    kind: 'advance' | 'deduction';
+    label: string;
+    amount: number;
+    recordedDate: string;
+  }): StaffAdvanceOrDeduction | null => {
+    if (!canManageHrPayroll(currentUser?.role)) {
+      setSyncToast('Access denied: Strictly Owner or Admin can record advances or deductions.');
+      setTimeout(() => setSyncToast(null), 3500);
+      return null;
+    }
+    const targetStaff = staffMembers.find((s) => s.id === input.staffId);
+    if (!targetStaff) return null;
+    const cleanAmount = roundCurrency2(Math.max(0, Number(input.amount) || 0));
+    if (cleanAmount <= 0) return null;
+
+    const created: StaffAdvanceOrDeduction = {
+      id: `adv-${Date.now()}`,
+      businessId: activeBusinessId,
+      branchId: targetStaff.branchId,
+      staffId: targetStaff.id,
+      staffName: targetStaff.name,
+      kind: input.kind,
+      label: input.label.trim() || (input.kind === 'advance' ? 'Salary Advance' : 'Payroll Deduction'),
+      amount: cleanAmount,
+      recordedDate: input.recordedDate || new Date().toISOString().slice(0, 10),
+      status: 'pending',
+      createdBy: currentUser?.name || 'Owner',
+      createdAt: Date.now(),
+    };
+    setRawStaffAdvancesAndDeductions((prev) => [created, ...prev]);
+
+    // Automatically carry into any open draft payroll run for this business
+    setRawPayrollRuns((prev) =>
+      prev.map((run) => {
+        if (run.businessId !== activeBusinessId || run.status !== 'draft') return run;
+        const hasStaff = run.items.some((item) => item.staffId === targetStaff.id);
+        if (!hasStaff) return run;
+        const nextItems = run.items.map((item) => {
+          if (item.staffId !== targetStaff.id) return item;
+          if (item.appliedAdvanceIds.includes(created.id)) return item;
+          return {
+            ...item,
+            deductionItems: [
+              ...item.deductionItems,
+              {
+                id: `adv-${created.id}`,
+                label: `${created.kind === 'advance' ? 'Salary Advance' : 'Deduction'}: ${created.label}`,
+                amount: created.amount,
+              },
+            ],
+            appliedAdvanceIds: [...item.appliedAdvanceIds, created.id],
+          };
+        });
+        return recalculatePayrollRunTotals({ ...run, items: nextItems });
+      })
+    );
+
+    setSyncToast(
+      `Recorded ${created.kind === 'advance' ? 'salary advance' : 'deduction'} (${formatAmount(cleanAmount)}) for ${targetStaff.name}.`
+    );
+    setTimeout(() => setSyncToast(null), 3500);
+    return created;
+  };
+
+  const deleteStaffAdvanceOrDeduction = (id: string): boolean => {
+    if (!canManageHrPayroll(currentUser?.role)) return false;
+    const target = rawStaffAdvancesAndDeductions.find((a) => a.id === id);
+    if (!target || target.status === 'applied') return false;
+    setRawStaffAdvancesAndDeductions((prev) => prev.filter((a) => a.id !== id));
+    setRawPayrollRuns((prev) =>
+      prev.map((run) => {
+        if (run.businessId !== activeBusinessId || run.status !== 'draft') return run;
+        const nextItems = run.items.map((item) => {
+          if (item.staffId !== target.staffId) return item;
+          return {
+            ...item,
+            deductionItems: item.deductionItems.filter((d) => d.id !== `adv-${id}`),
+            appliedAdvanceIds: item.appliedAdvanceIds.filter((advId) => advId !== id),
+          };
+        });
+        return recalculatePayrollRunTotals({ ...run, items: nextItems });
+      })
+    );
+    setSyncToast('Removed pending salary advance / deduction.');
+    setTimeout(() => setSyncToast(null), 3000);
+    return true;
+  };
+
+  const createOrRefreshPayrollRun = (params: {
+    branchId: string;
+    payPeriodLabel: string;
+    payPeriodStart: string;
+    payPeriodEnd: string;
+  }): PayrollRun | null => {
+    if (!canManageHrPayroll(currentUser?.role)) {
+      setSyncToast('Access denied: Strictly Owner or Admin can manage payroll runs.');
+      setTimeout(() => setSyncToast(null), 3500);
+      return null;
+    }
+    const existingEditable = rawPayrollRuns.find(
+      (r) =>
+        r.businessId === activeBusinessId &&
+        r.branchId === params.branchId &&
+        r.payPeriodStart === params.payPeriodStart &&
+        r.payPeriodEnd === params.payPeriodEnd &&
+        r.status !== 'paid'
+    );
+    const built = buildDraftPayrollRun({
+      id: existingEditable?.id,
+      businessId: activeBusinessId,
+      branchId: params.branchId,
+      payPeriodLabel: params.payPeriodLabel.trim() || `${params.payPeriodStart} to ${params.payPeriodEnd}`,
+      payPeriodStart: params.payPeriodStart,
+      payPeriodEnd: params.payPeriodEnd,
+      staffMembers,
+      compensationProfiles: hrCompensationProfiles,
+      pendingAdvancesAndDeductions: staffAdvancesAndDeductions,
+      existingRun: existingEditable || null,
+    });
+    setRawPayrollRuns((prev) => {
+      const idx = prev.findIndex((r) => r.id === built.id);
+      if (idx >= 0) {
+        return prev.map((r, i) => (i === idx ? built : r));
+      }
+      return [built, ...prev];
+    });
+    setSyncToast(
+      `Prepared payroll run (${built.payPeriodLabel}) · ${built.items.length} staff · ${formatAmount(built.totalNetPay)}.`
+    );
+    setTimeout(() => setSyncToast(null), 3500);
+    return built;
+  };
+
+  const updatePayrollRunItem = (
+    runId: string,
+    staffId: string,
+    updates: Partial<
+      Pick<
+        PayrollRunItem,
+        'basePay' | 'allowanceItems' | 'deductionItems' | 'appliedAdvanceIds' | 'notes'
+      >
+    >
+  ) => {
+    if (!canManageHrPayroll(currentUser?.role)) return;
+    setRawPayrollRuns((prev) =>
+      prev.map((run) => {
+        if (run.id !== runId || run.status === 'paid') return run;
+        const nextItems = run.items.map((item) =>
+          item.staffId === staffId
+            ? {
+                ...item,
+                ...(updates.basePay !== undefined
+                  ? { basePay: roundCurrency2(Math.max(0, Number(updates.basePay) || 0)) }
+                  : {}),
+                ...(updates.allowanceItems !== undefined
+                  ? { allowanceItems: updates.allowanceItems }
+                  : {}),
+                ...(updates.deductionItems !== undefined
+                  ? { deductionItems: updates.deductionItems }
+                  : {}),
+                ...(updates.appliedAdvanceIds !== undefined
+                  ? { appliedAdvanceIds: updates.appliedAdvanceIds }
+                  : {}),
+                ...(updates.notes !== undefined ? { notes: updates.notes } : {}),
+              }
+            : item
+        );
+        return recalculatePayrollRunTotals({ ...run, items: nextItems });
+      })
+    );
+  };
+
+  const approvePayrollRun = (runId: string): boolean => {
+    if (!canManageHrPayroll(currentUser?.role)) {
+      setSyncToast('Access denied: Strictly Owner or Admin can approve payroll.');
+      setTimeout(() => setSyncToast(null), 3500);
+      return false;
+    }
+    setRawPayrollRuns((prev) =>
+      prev.map((run) =>
+        run.id === runId && run.status === 'draft'
+          ? {
+              ...run,
+              status: 'approved',
+              approvedBy: currentUser?.name || 'Owner',
+              approvedAt: Date.now(),
+            }
+          : run
+      )
+    );
+    setSyncToast('Payroll run approved and ready for payout settlement.');
+    setTimeout(() => setSyncToast(null), 3000);
+    return true;
+  };
+
+  const markPayrollRunPaid = (
+    runId: string,
+    params: { accountPaidFrom: string; paymentReference: string; paidDate?: string }
+  ): { ok: boolean; expenseId?: string; error?: string } => {
+    if (!canManageHrPayroll(currentUser?.role)) {
+      return { ok: false, error: 'Strictly Owner or Admin can mark payroll as paid.' };
+    }
+    const target = rawPayrollRuns.find((r) => r.id === runId);
+    if (!target) {
+      return { ok: false, error: 'Payroll run not found.' };
+    }
+    const existingSynced = expenses.find((e) => e.linkedPayrollRunId === runId);
+    if ((target.status === 'paid' && target.syncedExpenseId) || existingSynced) {
+      return { ok: true, expenseId: target.syncedExpenseId || existingSynced?.id };
+    }
+
+    const paidTimestamp = params.paidDate
+      ? Date.parse(`${params.paidDate}T12:00:00Z`) || Date.now()
+      : Date.now();
+
+    const updatedRun: PayrollRun = {
+      ...target,
+      status: 'paid',
+      accountPaidFrom: params.accountPaidFrom || target.accountPaidFrom || 'Primary Bank Account',
+      paymentReference:
+        params.paymentReference.trim() || `PAY-${target.payPeriodStart.replace(/-/g, '')}`,
+      paidAt: paidTimestamp,
+      approvedBy: target.approvedBy || currentUser?.name || 'Owner',
+      approvedAt: target.approvedAt || Date.now(),
+    };
+
+    const expensePayload = buildPayrollBookkeepingExpensePayload({
+      run: updatedRun,
+      accountPaidFrom: updatedRun.accountPaidFrom || 'Primary Bank Account',
+      recordedBy: currentUser?.name || 'Owner',
+      currencyCode: activeCurrencyCode,
+      taxMode: activeBusiness.taxMode || activeGlobalCountry.defaultTaxMode,
+    });
+
+    const createdExpense = recordExpense(expensePayload);
+
+    const settledAdvanceIds = new Set(
+      updatedRun.items.flatMap((item) => item.appliedAdvanceIds || [])
+    );
+    if (settledAdvanceIds.size > 0) {
+      setRawStaffAdvancesAndDeductions((prev) =>
+        prev.map((adv) =>
+          settledAdvanceIds.has(adv.id)
+            ? { ...adv, status: 'applied', appliedPayrollRunId: runId }
+            : adv
+        )
+      );
+    }
+
+    setRawPayrollRuns((prev) =>
+      prev.map((r) =>
+        r.id === runId ? { ...updatedRun, syncedExpenseId: createdExpense.id } : r
+      )
+    );
+
+    setSyncToast(
+      `Payroll marked Paid (${formatAmount(updatedRun.totalNetPay)}) & synced to Bookkeeping & Expenses.`
+    );
+    setTimeout(() => setSyncToast(null), 4500);
+    return { ok: true, expenseId: createdExpense.id };
+  };
+
+  const deletePayrollRun = (runId: string) => {
+    if (!canManageHrPayroll(currentUser?.role)) return;
+    setRawPayrollRuns((prev) =>
+      prev.filter((r) => !(r.id === runId && r.status !== 'paid'))
+    );
   };
 
   return (
@@ -12585,6 +13554,22 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         togglePosTerminalActive,
         deletePosTerminal,
         updateBusinessReceiptPreferences,
+        updatePaymentRailFeeRule,
+        recordManualFeeAdjustment,
+        deleteManualFeeAdjustment,
+        updateOrderFeeOverride,
+        updateBankFeeExpenseAmount,
+        hrCompensationProfiles,
+        upsertStaffCompensationProfile,
+        staffAdvancesAndDeductions,
+        recordStaffAdvanceOrDeduction,
+        deleteStaffAdvanceOrDeduction,
+        payrollRuns,
+        createOrRefreshPayrollRun,
+        updatePayrollRunItem,
+        approvePayrollRun,
+        markPayrollRunPaid,
+        deletePayrollRun,
       }}
     >
       {children}

@@ -8,6 +8,7 @@ import {
   calculateAnnualWith20PercentDiscount,
   resolveMerchantBillingRegion,
   getBlockExplorerTxUrl,
+  isHrPayrollEnabledForTier,
 } from './platformBillingConfigLogic';
 
 describe('Platform Billing Config, Dual-Currency Publisher & Stablecoin Wallet Validation', () => {
@@ -67,7 +68,7 @@ describe('Platform Billing Config, Dual-Currency Publisher & Stablecoin Wallet V
     assert.ok(diffs.some((d) => d.includes('$49 → $55')));
   });
 
-  it('calculates 20% annual savings, geo-billing region, and explorer URLs cleanly', () => {
+  it('calculates 20% annual savings, geo-billing region, explorer URLs, and hrPayrollEnabled plan gating', () => {
     assert.equal(calculateAnnualWith20PercentDiscount(49), 470);
     assert.equal(calculateAnnualWith20PercentDiscount(38000), 364800);
     assert.equal(resolveMerchantBillingRegion('NG'), 'nigeria');
@@ -75,5 +76,19 @@ describe('Platform Billing Config, Dual-Currency Publisher & Stablecoin Wallet V
     assert.equal(resolveMerchantBillingRegion('GB'), 'international');
     assert.ok(getBlockExplorerTxUrl('TRC-20', 'abc123').includes('tronscan.org'));
     assert.ok(getBlockExplorerTxUrl('Base', '0xabc').includes('basescan.org'));
+
+    assert.equal(isHrPayrollEnabledForTier(DEFAULT_PLATFORM_BILLING_CONFIG, 'Starter'), false);
+    assert.equal(isHrPayrollEnabledForTier(DEFAULT_PLATFORM_BILLING_CONFIG, 'Growth'), true);
+    assert.equal(isHrPayrollEnabledForTier(DEFAULT_PLATFORM_BILLING_CONFIG, 'Enterprise'), true);
+
+    const toggledStarterOn = {
+      ...DEFAULT_PLATFORM_BILLING_CONFIG,
+      plans: DEFAULT_PLATFORM_BILLING_CONFIG.plans.map((p) =>
+        p.id === 'starter'
+          ? { ...p, features: { ...p.features, hrPayrollEnabled: true } }
+          : p
+      ),
+    };
+    assert.equal(isHrPayrollEnabledForTier(toggledStarterOn, 'Starter'), true);
   });
 });

@@ -8,6 +8,7 @@ import {
   LoyaltyCampaign,
   Order,
 } from '../types/paysync';
+import QRCode from 'qrcode';
 import { formatMoney } from './formatMoney';
 
 export const DEFAULT_BUSINESS_LOYALTY_CONFIG: BusinessLoyaltyConfig = {
@@ -656,47 +657,51 @@ export function computeGiftCardLiabilitySummary(params: {
   };
 }
 
+export type QrErrorCorrectionLevel = 'L' | 'M' | 'Q' | 'H';
+
+export type QrMatrixResult =
+  | { ok: true; matrix: boolean[][]; size: number }
+  | { ok: false; error: string };
+
 /**
- * Generates a deterministic 21x21 QR-style matrix SVG string for offline counter preview.
+ * Generates a real, phone-scannable ISO/IEC 18004 QR matrix using Reed-Solomon error correction.
  */
-export function buildQrMatrixGrid(code: string): boolean[][] {
-  const size = 21;
-  const grid: boolean[][] = Array.from({ length: size }, () => Array(size).fill(false));
-
-  const drawFinder = (r0: number, c0: number) => {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const onBorder = r === 0 || r === 6 || c === 0 || c === 6;
-        const inCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        grid[r0 + r][c0 + c] = onBorder || inCenter;
-      }
-    }
-  };
-  drawFinder(0, 0);
-  drawFinder(0, size - 7);
-  drawFinder(size - 7, 0);
-
-  let hash = 2166136261;
-  for (let i = 0; i < code.length; i++) {
-    hash ^= code.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
+export function tryBuildQrMatrix(
+  value: string,
+  errorCorrectionLevel: QrErrorCorrectionLevel = 'M'
+): QrMatrixResult {
+  const clean = typeof value === 'string' ? value.trim() : '';
+  if (!clean) {
+    return { ok: false, error: 'QR payload is empty.' };
   }
-
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      const inFinder =
-        (r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8);
-      if (inFinder) continue;
-      if (r === 6 || c === 6) {
-        grid[r][c] = (r + c) % 2 === 0;
-        continue;
-      }
-      hash ^= (r * 31 + c * 17) & 0xff;
-      hash = Math.imul(hash, 16777619);
-      grid[r][c] = ((hash >>> 0) % 3) !== 0;
+  try {
+    const qr = QRCode.create(clean, { errorCorrectionLevel });
+    const size = qr.modules.size;
+    if (!size || size <= 0) {
+      return { ok: false, error: 'QR matrix returned zero modules.' };
     }
+    const matrix: boolean[][] = Array.from({ length: size }, (_, r) =>
+      Array.from({ length: size }, (__, c) => Boolean(qr.modules.get(r, c)))
+    );
+    return { ok: true, matrix, size };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'QR generation failed.',
+    };
   }
-  return grid;
+}
+
+/**
+ * Generates a real, phone-scannable QR boolean matrix for UI SVGs and PDF generators.
+ * Returns [] if the input is empty or QR generation fails.
+ */
+export function buildQrMatrixGrid(
+  code: string,
+  errorCorrectionLevel: QrErrorCorrectionLevel = 'M'
+): boolean[][] {
+  const res = tryBuildQrMatrix(code, errorCorrectionLevel);
+  return res.ok ? res.matrix : [];
 }
 
 export function normalizePharmacyProductCategory(

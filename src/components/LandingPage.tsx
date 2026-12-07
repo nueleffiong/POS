@@ -140,6 +140,22 @@ function convertDemoAmount(usdAmount: number, currency: LandingCurrency): string
   return formatCurrencyInteger(rounded, currency);
 }
 
+function convertDemoBalance(usdAmount: number, currency: LandingCurrency): string {
+  const meta = CURRENCY_META[currency];
+  const raw = usdAmount * meta.rateFromUsd;
+  const amount =
+    currency === 'NGN'
+      ? Math.round(raw / 500) * 500
+      : currency === 'KES'
+      ? Math.round(raw / 50) * 50
+      : Math.round(raw);
+  const formatted = amount.toLocaleString('en-US', {
+    minimumFractionDigits: currency === 'NGN' || currency === 'KES' ? 0 : 2,
+    maximumFractionDigits: currency === 'NGN' || currency === 'KES' ? 0 : 2,
+  });
+  return `${meta.symbol}${meta.spaceAfter ? ' ' : ''}${formatted}`;
+}
+
 // ============================================================================
 // SHARED AEO FAQ ITEMS (SYNCED 1:1 WITH index.html FAQPage JSON-LD)
 // ============================================================================
@@ -195,6 +211,13 @@ const FAQ_ITEMS: Array<{ id: string; question: string; answer: string }> = [
     answer:
       'Mbite Storefront lets sellers create 60-second escrow payment links for WhatsApp, Instagram, and cross-border buyers. Funds stay protected until the buyer shares their 4-digit delivery PIN, backed by the AI Mediation Dispute Shield. With one-click inventory sync, every completed storefront order updates your MbiteOS stock and books automatically.',
   },
+  {
+    id: 'retention',
+    question:
+      'Does MbiteOS include built-in loyalty points, gift cards, and promotional campaigns?',
+    answer:
+      'Yes. MbiteOS lets businesses run scheduled BOGO, percentage, or minimum-spend campaigns that auto-apply at checkout, sell and reload branded Gift Cards with balance tracking, and reward repeat shoppers with customizable Loyalty point tiers—all without third-party plugins.',
+  },
 ];
 
 const COMPARISON_ROWS: Array<{
@@ -240,6 +263,12 @@ const COMPARISON_ROWS: Array<{
     accounting: 'Not included',
   },
   {
+    capability: 'Built-In Campaigns (BOGO), Gift Cards & Loyalty Tiers',
+    mbite: 'Included natively',
+    basicPos: 'Paid add-ons / None',
+    accounting: 'Paid add-ons / None',
+  },
+  {
     capability: 'One-Time Accountant Portal + Xero/QuickBooks Export',
     mbite: 'Read-only link + CSV/IIF',
     basicPos: 'Raw sales CSV only',
@@ -250,6 +279,7 @@ const COMPARISON_ROWS: Array<{
 const NAV_LINKS = [
   { href: '#industries', label: 'Industries' },
   { href: '#platform', label: 'Platform' },
+  { href: '#retention', label: 'Retention & Loyalty' },
   { href: '#b2b-invoicing', label: 'B2B Invoicing' },
   { href: '#compare', label: 'Compare' },
   { href: '#escrow', label: 'Storefront Escrow' },
@@ -402,7 +432,7 @@ export const LandingPage: React.FC = () => {
           {/* Center: Desktop Navigation */}
           <nav
             aria-label="Main navigation"
-            className="hidden lg:flex items-center gap-6 text-sm font-medium text-zinc-600 dark:text-zinc-400"
+            className="hidden lg:flex items-center gap-4 xl:gap-5 text-xs xl:text-sm font-medium text-zinc-600 dark:text-zinc-400"
           >
             {NAV_LINKS.map((link) => (
               <a
@@ -1171,6 +1201,13 @@ export const LandingPage: React.FC = () => {
                             and multi-currency restock orders.
                           </span>
                         </li>
+                        <li className="flex items-start gap-2.5">
+                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                          <span>
+                            Drive larger restocks with automated Volume Spend Campaigns and
+                            Repeat-Buyer Loyalty Tiers alongside Retail and Wholesale price lists.
+                          </span>
+                        </li>
                       </ul>
                     </div>
                   </article>
@@ -1246,6 +1283,13 @@ export const LandingPage: React.FC = () => {
                           <span>
                             Run late-night lounge and bottle-store shifts comfortably in native
                             high-contrast Dark Mode.
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-2.5">
+                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                          <span>
+                            Run scheduled Friday/Weekend Happy-Hour &amp; Bundle Campaigns and sell
+                            Reloadable Gift Cards for celebrations and corporate hampers.
                           </span>
                         </li>
                       </ul>
@@ -1523,28 +1567,215 @@ export const LandingPage: React.FC = () => {
               </article>
 
               {/* Pillar 5 */}
-              <article className="lg:col-span-3 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5">
+              <article
+                data-testid="platform-pillar-retention"
+                className="lg:col-span-3 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5"
+              >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs font-bold text-zinc-500">05</span>
                     <SlidersHorizontal className="w-4 h-4 text-[#2563EB]" />
                   </div>
                   <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                    Your Business, Your Rules (Security, Promos &amp; Retention)
+                    Campaigns, Gift Cards, Loyalty &amp; Business Rules
                   </h3>
                   <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Configure per-business discount presets, wholesale discount locks, 4-digit
-                    Manager Override PIN triggers, return windows, stockout protection,
-                    auto-applying BOGO and minimum-spend campaigns, sellable/reloadable Gift Cards
-                    with custom prefixes, Loyalty point tiers, Trade Credit KYB vetting, and GDPR
-                    customer privacy controls.
+                    Bring repeat buyers back automatically with scheduled BOGO, percentage, and
+                    min-spend campaigns; sell and reload branded digital/printed Gift Cards with
+                    custom prefixes; reward VIP Loyalty tiers at checkout; and enforce 4-digit
+                    Manager PINs, discount caps, and customer privacy rules.
                   </p>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-zinc-600 dark:text-zinc-400">
-                    Max Cashier Discount: 5%
-                  </span>
-                  <span className="text-[#E11D48] font-bold">4-Digit PIN Guard ON</span>
+                <div
+                  data-testid="pillar-5-retention-preview"
+                  className="rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] divide-y divide-[#E4E4E7] dark:divide-[#27272A] font-mono text-[11px]"
+                >
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#10B981]/10 border border-[#10B981]/25 text-[10px] font-bold text-[#10B981] shrink-0">
+                      PROMO ACTIVE
+                    </span>
+                    <span className="text-[#09090B] dark:text-[#FAFAFA] font-semibold text-right truncate">
+                      Weekend Bundle: Buy 2 Get 1 Free
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-zinc-500 dark:text-zinc-400 font-semibold shrink-0">
+                      GIFT CARD · MBT-GC-4092
+                    </span>
+                    <span className="text-[#09090B] dark:text-[#FAFAFA] font-bold tabular-nums shrink-0">
+                      Balance {convertDemoBalance(45, currency)}
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-[#2563EB] font-bold shrink-0">LOYALTY VIP</span>
+                    <span className="text-zinc-600 dark:text-zinc-300 font-semibold text-right tabular-nums">
+                      1,240 pts · 5% Member Tier
+                    </span>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        {/* ================================================================= */}
+        {/* 4B. BUILT-IN CUSTOMER RETENTION & PROMOTIONS (#retention)         */}
+        {/* ================================================================= */}
+        <section
+          id="retention"
+          data-testid="landing-retention-section"
+          aria-labelledby="retention-heading"
+          className="border-t border-[#E4E4E7] dark:border-[#27272A] py-16 sm:py-24"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
+            <div className="max-w-3xl space-y-3">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                <span
+                  className="w-2 h-2 rounded-full bg-[#10B981] shrink-0"
+                  aria-hidden="true"
+                />
+                <span>Built-In Growth &amp; Repeat-Buyer Engine</span>
+              </div>
+              <h2
+                id="retention-heading"
+                className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#09090B] dark:text-[#FAFAFA] [text-wrap:balance]"
+              >
+                Turn one-time walk-ins into repeat regulars—without extra plugins.
+              </h2>
+              <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Run auto-applying counter promotions, sell reloadable gift cards, and reward VIP
+                loyalty tiers directly inside your POS checkout.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+              {/* Card 1 — Automated Promotional Campaigns */}
+              <article
+                data-testid="retention-card-campaigns"
+                className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between font-mono text-xs">
+                    <span className="font-bold text-zinc-500">01 · CAMPAIGNS</span>
+                    <span className="text-[#10B981] font-bold">Auto-Apply</span>
+                  </div>
+                  <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Smart Campaigns (BOGO, Bundles &amp; Min-Spend)
+                  </h3>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Schedule weekend happy hours, Buy-2-Get-1-Free bundles, category discounts, or
+                    minimum-spend rewards that apply automatically at checkout—with strict
+                    start/end dates and manager override controls.
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] divide-y divide-[#E4E4E7] dark:divide-[#27272A] font-mono text-[11px]">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#10B981]/10 border border-[#10B981]/25 text-[10px] font-bold text-[#10B981] shrink-0">
+                      ACTIVE CAMPAIGN
+                    </span>
+                    <span className="font-bold text-[#09090B] dark:text-[#FAFAFA] truncate">
+                      Weekend Crate Deal
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2.5 space-y-1">
+                    <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                      Buy 2 Crates → Get 1 Bottle Free
+                    </div>
+                    <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                      Auto-Applied at Counter
+                    </div>
+                  </div>
+                  <div className="px-3.5 py-2.5 flex items-center justify-between text-[10px] text-zinc-600 dark:text-zinc-400">
+                    <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                      48 Redemptions
+                    </span>
+                    <span className="text-[#10B981] font-bold">Margin Protected</span>
+                  </div>
+                </div>
+              </article>
+
+              {/* Card 2 — Sellable & Reloadable Gift Cards */}
+              <article
+                data-testid="retention-card-gift-cards"
+                className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between font-mono text-xs">
+                    <span className="font-bold text-zinc-500">02 · GIFT CARDS</span>
+                    <span className="text-[#2563EB] font-bold">Custom Prefix</span>
+                  </div>
+                  <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Digital &amp; Printed Gift Cards
+                  </h3>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Issue branded store gift cards with your own custom prefix, sell and top them
+                    up right at the cash register, check live balances in one scan, and redeem
+                    partial balances across any branch.
+                  </p>
+                </div>
+
+                {/* Black-on-White crisp card preview */}
+                <div
+                  data-testid="retention-gift-card-preview"
+                  className="rounded-xl bg-white text-[#09090B] border border-[#E4E4E7] divide-y divide-[#E4E4E7] font-mono text-[11px]"
+                >
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#10B981]">GIFT CARD · ACTIVE</span>
+                    <span className="font-bold text-[#09090B]">MBT-GC-8841</span>
+                  </div>
+                  <div className="px-3.5 py-3 flex items-center justify-between gap-2">
+                    <span className="text-zinc-500">Available Balance:</span>
+                    <span className="text-sm font-extrabold text-[#09090B] tabular-nums">
+                      {convertDemoBalance(50, currency)}
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2 text-[10px] font-semibold text-zinc-600">
+                    Reloadable · Multi-Branch Valid
+                  </div>
+                </div>
+              </article>
+
+              {/* Card 3 — Customizable Loyalty & VIP Tiers */}
+              <article
+                data-testid="retention-card-loyalty"
+                className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between font-mono text-xs">
+                    <span className="font-bold text-zinc-500">03 · LOYALTY</span>
+                    <span className="text-[#2563EB] font-bold">VIP Tiers</span>
+                  </div>
+                  <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Customer Loyalty Points &amp; VIP Tiers
+                  </h3>
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Award points automatically on every receipt or invoice, let cashiers redeem
+                    points as instant checkout tender, and unlock automatic VIP member pricing for
+                    your best retail and wholesale buyers.
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] divide-y divide-[#E4E4E7] dark:divide-[#27272A] font-mono text-[11px]">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#2563EB] text-[10px] font-bold text-white shrink-0">
+                      VIP GOLD TIER
+                    </span>
+                    <span className="font-bold text-[#09090B] dark:text-[#FAFAFA] truncate">
+                      Chinedu A.
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#09090B] dark:text-[#FAFAFA] tabular-nums">
+                      1,450 pts
+                    </span>
+                    <span className="text-[#2563EB] font-semibold text-right">
+                      5% Automatic Member Discount
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2.5 text-[10px] font-semibold text-[#10B981]">
+                    1-Tap Redeem at POS Checkout
+                  </div>
                 </div>
               </article>
             </div>
@@ -1936,7 +2167,7 @@ export const LandingPage: React.FC = () => {
         </section>
 
         {/* ================================================================= */}
-        {/* 9. AEO QUESTION-FORMATTED FAQ BLOCK (8 QUESTIONS) & FINAL CTA     */}
+        {/* 9. AEO QUESTION-FORMATTED FAQ BLOCK (9 QUESTIONS) & FINAL CTA     */}
         {/* ================================================================= */}
         <section
           id="faq"
@@ -2067,6 +2298,11 @@ export const LandingPage: React.FC = () => {
               <li>
                 <a href="#platform" className="hover:text-[#09090B] dark:hover:text-white">
                   Core Platform
+                </a>
+              </li>
+              <li>
+                <a href="#retention" className="hover:text-[#09090B] dark:hover:text-white">
+                  Retention &amp; Loyalty
                 </a>
               </li>
               <li>

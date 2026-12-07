@@ -285,6 +285,7 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
   // Keyboard shortcut Cmd+K / Ctrl+K for Quick Jump
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (typeof e.key !== 'string') return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setQuickJumpOpen((prev) => !prev);

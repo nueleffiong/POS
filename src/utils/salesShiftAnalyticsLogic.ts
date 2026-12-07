@@ -9,6 +9,7 @@ import {
   Product,
 } from '../types/paysync';
 import { formatDeviceSerialLines } from './mbiteUpgradesLogic';
+import { calculatePOSFee } from './reconciliation';
 
 export type AnalyticsTimeframePreset =
   | 'today'
@@ -1575,8 +1576,7 @@ export function buildSeedShiftsAndOrders(products: Product[], nowMs: number = Da
       (s, i) => s + Number(i.product.costPrice || 0) * i.quantity,
       0
     );
-    const posFee =
-      cfg.paymentMethod === 'cash' ? 0 : Math.min(1000, Math.round(totalAmount * 0.005));
+    const posFee = calculatePOSFee(cfg.paymentMethod, totalAmount);
     return {
       id: cfg.id,
       receiptNumber: cfg.receiptNumber,

@@ -75,29 +75,46 @@ html, body {
   scrollbar-width: none;
 }
 
-/* Custom thermal receipt styling */
+/* Production thermal receipt & barcode label print isolation */
 @media print {
   @page {
     margin: 0;
     size: 80mm auto;
   }
-  body * {
+  body.mbite-print-isolated > *:not(#mbite-print-portal) {
+    display: none !important;
+  }
+  body:not(.mbite-print-isolated) * {
     visibility: hidden;
   }
-  #thermal-receipt-printable, #thermal-receipt-printable * {
+  body:not(.mbite-print-isolated) #thermal-receipt-printable,
+  body:not(.mbite-print-isolated) #thermal-receipt-printable *,
+  body:not(.mbite-print-isolated) #paysync-printable-sticker-area,
+  body:not(.mbite-print-isolated) #paysync-printable-sticker-area * {
     visibility: visible;
   }
-  #thermal-receipt-printable {
+  body:not(.mbite-print-isolated) #thermal-receipt-printable {
     position: absolute;
     left: 0;
     top: 0;
     width: 80mm !important;
     padding: 6mm !important;
     margin: 0 !important;
-    background: white !important;
-    color: black !important;
+    background: #ffffff !important;
+    color: #09090b !important;
     box-shadow: none !important;
     border: none !important;
+  }
+  .mbite-receipt-logo,
+  #thermal-receipt-printable .mbite-receipt-logo {
+    max-height: 44px !important;
+    width: auto !important;
+    max-width: 160px !important;
+    object-fit: contain !important;
+    display: block !important;
+    margin: 0 auto 6px !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 }
 

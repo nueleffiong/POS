@@ -100,7 +100,7 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
       return;
     }
 
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (typeof e.key === 'string' && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (lastKeystrokeTimeRef.current !== null) {
         const delta = Math.max(1, Math.round(now - lastKeystrokeTimeRef.current));
         setLiveIntervalsMs((prev) => [...prev.slice(-18), delta]);
@@ -900,7 +900,7 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
           showBanner(`Camera Decoded [${sym}]: ${code}`);
         }}
         sampleProducts={products}
-        title="Diagnostic Multi-Symbology Camera Scanner"
+        title="Scan Barcode or QR Code"
       />
     </div>
   );

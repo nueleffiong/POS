@@ -505,4 +505,30 @@ describe('Secure PDF Receipt Generator', () => {
     assert.ok(poOut.includes('USD 80.00'));
     assert.ok(poOut.includes('NGN 124,000.00'));
   });
+
+  test('generateReceiptPdf renders custom receiptFooterNote and gracefully handles broken or valid store logos', () => {
+    // 1x1 transparent PNG data URL
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const withLogo = generateReceiptPdf({
+      storeName: 'Branded Retail Co',
+      order: mockOrder,
+      currency: 'NGN',
+      logoDataUrl: tinyPng,
+      showLogoOnReceipt: true,
+      receiptFooterNote: 'Exchange allowed within 7 days with original tag.',
+    });
+    assert.ok(withLogo.output().includes('Exchange allowed within 7 days'));
+
+    const withBrokenLogo = generateReceiptPdf({
+      storeName: 'Branded Retail Co',
+      order: mockOrder,
+      currency: 'NGN',
+      logoDataUrl: 'data:image/png;base64,NOT_VALID_IMAGE_BYTES',
+      showLogoOnReceipt: true,
+      receiptFooterNote: 'Fallback note still appears.',
+    });
+    assert.ok(withBrokenLogo.output().includes('Fallback note still appears.'));
+  });
 });
+

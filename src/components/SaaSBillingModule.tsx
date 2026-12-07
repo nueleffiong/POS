@@ -1,4 +1,5 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useRef, useState, useEffect } from 'react';
+import { triggerIsolatedDomPrint } from '../utils/printIsolation';
 import {
   Check,
   CheckCircle2,
@@ -43,6 +44,7 @@ export const SaaSBillingModule: React.FC = () => {
     submitSubscriptionPayment,
   } = usePaySync();
 
+  const receiptPrintRef = useRef<HTMLDivElement | null>(null);
   const businessCountry = activeBusiness?.countryCode || 'NG';
   const billingRegion = resolveMerchantBillingRegion(businessCountry);
   const isNigeria = billingRegion === 'nigeria';
@@ -820,7 +822,9 @@ export const SaaSBillingModule: React.FC = () => {
                       <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-4 flex flex-col sm:flex-row items-center gap-4">
                         <PaymentQrBox
                           value={selectedWallet.walletAddress}
-                          size={132}
+                          size={140}
+                          errorCorrectionLevel="M"
+                          fallbackTitle="Wallet QR Unavailable"
                           label={`${selectedWallet.asset} · ${selectedWallet.network}`}
                         />
                         <div className="flex-1 min-w-0 space-y-2 text-xs">
@@ -919,8 +923,11 @@ export const SaaSBillingModule: React.FC = () => {
       {/* PRINTABLE SUBSCRIPTION RECEIPT MODAL (STRICT BLACK-ON-WHITE)      */}
       {/* ================================================================= */}
       {activeReceiptInvoice && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#E4E4E7] bg-white text-[#09090B] p-6 shadow-xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 print:hidden">
+          <div
+            ref={receiptPrintRef}
+            className="w-full max-w-md rounded-xl border border-[#E4E4E7] bg-white text-[#09090B] p-6 shadow-xl space-y-4"
+          >
             <div className="flex items-start justify-between border-b border-[#E4E4E7] pb-3">
               <div>
                 <div className="font-bold text-base">MbiteOS Subscription Receipt</div>
@@ -931,7 +938,7 @@ export const SaaSBillingModule: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveReceiptInvoice(null)}
-                className="p-1 text-[#52525B] hover:text-[#09090B]"
+                className="p-1 text-[#52525B] hover:text-[#09090B] print:hidden"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -944,7 +951,7 @@ export const SaaSBillingModule: React.FC = () => {
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#52525B]">Plan & Period</span>
+                <span className="text-[#52525B]">Plan &amp; Period</span>
                 <span className="font-semibold">
                   {activeReceiptInvoice.planName} · {activeReceiptInvoice.billingPeriod}
                 </span>
@@ -970,13 +977,17 @@ export const SaaSBillingModule: React.FC = () => {
                 </span>
               </div>
             </div>
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-2 print:hidden">
               <button
                 type="button"
                 onClick={() => {
-                  if (typeof window !== 'undefined') window.print();
+                  triggerIsolatedDomPrint({
+                    sourceElement: receiptPrintRef.current,
+                    pageCssRule: '@page { size: A4 portrait; margin: 16mm; }',
+                    contentWidthCss: '420px',
+                  });
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 py-2 text-xs font-semibold text-white"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#09090B] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 Print Receipt
