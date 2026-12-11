@@ -43,6 +43,16 @@ import {
   type MbitePinRoutingRule,
   type MbiteSettlementCurrency,
 } from '../../utils/mbiteVirtualEscrowLogic';
+import {
+  buildDealSpecificEscrowAccount,
+  calculateEscrowFeeSplitBreakdown,
+  getAvailableDirectGateways,
+  getVendorDualCheckoutConfig,
+  type MbiteCheckoutCollectionMode,
+  type MbiteDirectGatewayId,
+  type MbiteEscrowCollectionRail,
+} from '../../utils/mbiteDualCheckoutLogic';
+import { MbiteQrCodeBox } from './MbiteQrCodeBox';
 import { useMbiteCore } from '../../context/MbiteCoreContext';
 
 export interface MbiteCheckoutBreakdown {
@@ -96,6 +106,8 @@ interface MbiteStorefrontBagDrawerProps {
   platformEscrowAccounts: PlatformEscrowAccountsConfig;
   buyerName: string;
   onBuyerNameChange: (val: string) => void;
+  buyerEmail?: string;
+  onBuyerEmailChange?: (val: string) => void;
   buyerPhone: string;
   onBuyerPhoneChange: (val: string) => void;
   buyerAddress: string;
@@ -106,10 +118,19 @@ interface MbiteStorefrontBagDrawerProps {
   onEscrowProofFileChange: (fileName: string) => void;
   escrowProofError: string | null;
   onSubmitOrder: (e: React.FormEvent) => void;
+  onCompleteDirectGatewayCheckout?: (params: {
+    gatewayId: MbiteDirectGatewayId;
+    directCryptoNetwork: 'USDT_TRC20' | 'USDC_BASE';
+    buyerEmail: string;
+  }) => void;
+  effectiveCartCheckoutMode?: MbiteCheckoutCollectionMode;
+  checkoutModeOverrideReason?: string;
   onSimulateInstantBankWebhook?: (params: {
     virtualAccount: MbiteDynamicVirtualAccount;
     settlementCurrency: MbiteSettlementCurrency;
     gift: MbiteDiasporaGiftPayload;
+    escrowRail: MbiteEscrowCollectionRail;
+    buyerEmail: string;
   }) => Promise<void> | void;
   webhookSimulating?: boolean;
   webhookSimError?: string | null;
@@ -157,6 +178,8 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
   platformEscrowAccounts,
   buyerName,
   onBuyerNameChange,
+  buyerEmail = '',
+  onBuyerEmailChange,
   buyerPhone,
   onBuyerPhoneChange,
   buyerAddress,
@@ -167,6 +190,9 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
   onEscrowProofFileChange,
   escrowProofError,
   onSubmitOrder,
+  onCompleteDirectGatewayCheckout,
+  effectiveCartCheckoutMode,
+  checkoutModeOverrideReason,
   onSimulateInstantBankWebhook,
   webhookSimulating = false,
   webhookSimError = null,
@@ -224,6 +250,36 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
   const [countdownSeconds, setCountdownSeconds] = useState<number>(29 * 60 + 59);
   const [sessionSeed] = useState<string>(() => `VA-${Date.now().toString().slice(-6)}`);
 
+  // Dual Checkout State (Merchant Direct Gateways vs Central Mbite Escrow)
+  const vendorDualConfig = useMemo(() => getVendorDualCheckoutConfig(vendor), [vendor]);
+  const resolvedCollectionMode: MbiteCheckoutCollectionMode =
+    effectiveCartCheckoutMode || vendorDualConfig.storeCheckoutMode;
+  const availableDirectGateways = useMemo(
+    () => getAvailableDirectGateways(vendorDualConfig),
+    [vendorDualConfig]
+  );
+  const [selectedDirectGatewayId, setSelectedDirectGatewayId] =
+    useState<MbiteDirectGatewayId>(availableDirectGateways[0]?.id || 'paystack');
+  const [directCryptoNet, setDirectCryptoNet] = useState<'USDT_TRC20' | 'USDC_BASE'>('USDT_TRC20');
+  const [escrowRail, setEscrowRail] = useState<MbiteEscrowCollectionRail>('monnify');
+
+  useEffect(() => {
+    if (
+      availableDirectGateways.length > 0 &&
+      !availableDirectGateways.some((g) => g.id === selectedDirectGatewayId)
+    ) {
+      setSelectedDirectGatewayId(availableDirectGateways[0].id);
+    }
+  }, [availableDirectGateways, selectedDirectGatewayId]);
+
+  useEffect(() => {
+    if (resolvedCollectionMode === 'direct_only' && escrowSelected) {
+      onToggleEscrow(false);
+    } else if (resolvedCollectionMode === 'escrow_only' && !escrowSelected) {
+      onToggleEscrow(true);
+    }
+  }, [resolvedCollectionMode, escrowSelected, onToggleEscrow]);
+
   // Diaspora Gifting State
   const [isGift, setIsGift] = useState(false);
   const [payerName, setPayerName] = useState('');
@@ -241,15 +297,83 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
     return 'NGN';
   }, [selectedCurrency]);
 
-  const dynamicVirtualAccount = useMemo(
+  const isEscrowActive =
+    resolvedCollectionMode === 'escrow_only' ||
+    (resolvedCollectionMode === 'buyer_choice' && escrowSelected);
+
+  const feeSplitBreakdown = useMemo(
     () =>
-      generateDynamicVirtualAccount({
+      calculateEscrowFeeSplitBreakdown({
+        itemSubtotal: checkoutBreakdown.subtotal,
+        deliveryFee: checkoutBreakdown.netDeliveryFee,
+        discountAmount: checkoutBreakdown.discountAmount,
+        loyaltyDiscountAmount: checkoutBreakdown.loyaltyDiscountAmount || 0,
+        escrowFeeRatePercent: vendorDualConfig.escrowFeeRatePercent,
+        splitMode: vendorDualConfig.escrowFeeSplitMode,
+        currency: activeCurrency,
+      }),
+    [
+      checkoutBreakdown.subtotal,
+      checkoutBreakdown.netDeliveryFee,
+      checkoutBreakdown.discountAmount,
+      checkoutBreakdown.loyaltyDiscountAmount,
+      vendorDualConfig.escrowFeeRatePercent,
+      vendorDualConfig.escrowFeeSplitMode,
+      activeCurrency,
+    ]
+  );
+
+  const displayFinalTotal = isEscrowActive
+    ? feeSplitBreakdown.totalPayableByBuyer
+    : Math.max(
+        0,
+        checkoutBreakdown.subtotal -
+          checkoutBreakdown.discountAmount -
+          (checkoutBreakdown.loyaltyDiscountAmount || 0) +
+          checkoutBreakdown.netDeliveryFee
+      );
+
+  const dealSpecificEscrowAccount = useMemo(
+    () =>
+      buildDealSpecificEscrowAccount({
+        dealId: `ED-${sessionSeed}`,
+        orderRef: `MB-${sessionSeed.slice(-5)}`,
+        buyerName: (isGift ? payerName : buyerName) || vendor.storeName,
+        buyerUserId: 'BYR-PREVIEW',
+        vendorSlug: vendor.storeSlug,
+        rail: escrowRail,
+        exactAmount: displayFinalTotal,
+        currency: activeCurrency,
+      }),
+    [
+      sessionSeed,
+      isGift,
+      payerName,
+      buyerName,
+      vendor.storeName,
+      vendor.storeSlug,
+      escrowRail,
+      displayFinalTotal,
+      activeCurrency,
+    ]
+  );
+
+  const dynamicVirtualAccount = useMemo(
+    () => {
+      const legacy = generateDynamicVirtualAccount({
         seedKey: `${vendor.storeSlug}-${sessionSeed}-${vaProvider}`,
         vendorName: vendor.storeName,
         provider: vaProvider,
         usdtAddress: activeWalletAddress || vendor.cryptoSettings?.trc20Address,
         usdtNetwork: selectedCryptoNetwork,
-      }),
+      });
+      return {
+        ...legacy,
+        accountNumber: dealSpecificEscrowAccount.accountNumber,
+        bankName: dealSpecificEscrowAccount.bankName,
+        accountName: dealSpecificEscrowAccount.accountName,
+      };
+    },
     [
       vendor.storeSlug,
       vendor.storeName,
@@ -258,6 +382,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
       vaProvider,
       activeWalletAddress,
       selectedCryptoNetwork,
+      dealSpecificEscrowAccount,
     ]
   );
 
@@ -308,6 +433,8 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
     onSimulateInstantBankWebhook({
       virtualAccount: dynamicVirtualAccount,
       settlementCurrency: activeCurrency,
+      escrowRail,
+      buyerEmail: buyerEmail.trim(),
       gift: {
         isGift,
         payerName: isGift ? payerName.trim() : buyerName.trim(),
@@ -318,6 +445,30 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
         giftNote: isGift ? giftNote.trim() : '',
         pinRouting,
       },
+    });
+  };
+
+  const allDigitalInstant =
+    cart.length > 0 && cart.every((item) => item.product.productType === 'digital_instant');
+
+  const handleDirectGatewayCheckoutClick = () => {
+    if (cart.length === 0 || !onCompleteDirectGatewayCheckout) return;
+    setLocalValidationError(null);
+    if (
+      !isGift &&
+      (!buyerName.trim() || !buyerPhone.trim() || (!allDigitalInstant && !buyerAddress.trim()))
+    ) {
+      setLocalValidationError(
+        allDigitalInstant
+          ? 'Enter your Full Name and WhatsApp / Phone before paying directly.'
+          : 'Enter your Full Name, WhatsApp / Phone, and Delivery Address before paying directly.'
+      );
+      return;
+    }
+    onCompleteDirectGatewayCheckout({
+      gatewayId: selectedDirectGatewayId,
+      directCryptoNetwork: directCryptoNet,
+      buyerEmail: buyerEmail.trim(),
     });
   };
 
@@ -335,35 +486,32 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
       : []),
   ];
 
-  const isUsdtMode =
-    activeCurrency === 'USDT' || selectedPaymentMethod === 'USDT/USDC Crypto Payment';
-
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Shopping Bag and Escrow Checkout Drawer"
       data-testid="storefront-bag-drawer"
-      className="fixed inset-0 z-50 flex justify-end bg-[#09090B]/40 backdrop-blur-[2px] transition-opacity"
+      className="fixed inset-0 z-50 flex justify-end bg-[#0E1015]/40 backdrop-blur-[2px] transition-opacity"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <aside className="relative w-full max-w-md sm:max-w-[520px] h-full bg-white border-l border-[#E4E4E7] shadow-2xl flex flex-col">
+      <aside className="relative w-full max-w-md sm:max-w-[520px] h-full bg-white dark:bg-[#151823] border-l border-[#E5E7EB] dark:border-[#262938] shadow-2xl flex flex-col">
         {/* Drawer Header */}
-        <div className="px-6 py-4 border-b border-[#E4E4E7] bg-white shrink-0 space-y-3">
+        <div className="px-6 py-4 border-b border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] shrink-0 space-y-3">
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <ShoppingBag className="w-4 h-4 text-[#09090B] shrink-0" />
-                <h2 className="text-base font-bold tracking-tight text-[#09090B] truncate">
-                  Your Bag &amp; Escrow Checkout
+                <ShoppingBag className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8] shrink-0" />
+                <h2 className="text-base font-bold tracking-tight text-[#0E1015] dark:text-white truncate">
+                  {isEscrowActive ? 'Your Bag & Escrow Checkout' : 'Your Bag & Direct Checkout'}
                 </h2>
-                <span className="font-mono text-xs text-zinc-500 tabular-nums">
+                <span className="font-mono text-xs text-[#4B5563] dark:text-slate-400 tabular-nums">
                   ({cartCount} {cartCount === 1 ? 'item' : 'items'})
                 </span>
               </div>
-              <p className="font-mono text-[11px] text-zinc-500 mt-0.5 truncate">
+              <p className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400 mt-0.5 truncate">
                 {highlightedSku
                   ? `Express DM Item · ${highlightedSku}`
                   : `${vendor.storeName} · ${formatCurrency(cartTotal, activeCurrency)}`}
@@ -373,28 +521,28 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
               type="button"
               aria-label="Close bag drawer"
               onClick={onClose}
-              className="w-9 h-9 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+              className="w-9 h-9 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] hover:border-[#4635F5] text-[#0E1015] dark:text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Customer Total Loyalty Points Balance Strip (Tactile Spatial OS Monospace) */}
+          {/* Customer Total Loyalty Points Balance Strip */}
           <div
             data-testid="drawer-header-loyalty-balance"
-            className="group p-4 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-white hover:border-zinc-300 hover:shadow-[0_2px_8px_rgba(9,9,11,0.04)] transition-all duration-150 space-y-3"
+            className="group p-4 rounded-2xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] transition-all duration-150 space-y-3"
           >
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
-                <span className="w-8 h-8 rounded-lg bg-[#09090B] text-white flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-[1.03]">
+                <span className="w-8 h-8 rounded-xl bg-[#0E1015] dark:bg-white text-white dark:text-[#0E1015] flex items-center justify-center shrink-0">
                   <Sparkles className="w-4 h-4 text-[#10B981]" />
                 </span>
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B5563] dark:text-slate-400">
                       LOYALTY POINTS BALANCE
                     </span>
-                    <span aria-hidden="true" className="font-mono text-[10px] text-zinc-400">
+                    <span aria-hidden="true" className="font-mono text-[10px] text-[#4B5563]">
                       ·
                     </span>
                     <button
@@ -402,12 +550,12 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                       data-testid="view-loyalty-activity-btn"
                       aria-expanded={showLoyaltyHistory}
                       onClick={() => setShowLoyaltyHistory((prev) => !prev)}
-                      className="font-mono text-[10px] font-bold text-[#2563EB] hover:text-blue-700 hover:underline cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                      className="font-mono text-[10px] font-bold text-[#4635F5] dark:text-[#818CF8] hover:underline cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                     >
                       {showLoyaltyHistory ? 'Hide Activity' : 'View Activity'}
                     </button>
                   </div>
-                  <span className="font-mono text-[11px] text-zinc-600 tabular-nums truncate block">
+                  <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400 tabular-nums truncate block">
                     Worth{' '}
                     {formatCurrency(
                       convertMbiteAmount({
@@ -424,7 +572,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
               <div className="text-right shrink-0 space-y-0.5">
                 <span
                   data-testid="drawer-top-loyalty-points-value"
-                  className="font-mono text-sm font-extrabold text-[#09090B] tabular-nums tracking-tight block"
+                  className="font-mono text-sm font-extrabold text-[#0E1015] dark:text-white tabular-nums tracking-tight block"
                 >
                   {resolvedAvailablePoints.toLocaleString()} PTS
                 </span>
@@ -444,7 +592,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
             </div>
 
             {loyaltyExpiryStatus.hasExpiringSoon && (
-              <div className="relative pt-2.5 border-t border-[#E4E4E7] flex items-center justify-between gap-3">
+              <div className="relative pt-2.5 border-t border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between gap-3">
                 <button
                   type="button"
                   data-testid="loyalty-expiry-warning-badge"
@@ -465,7 +613,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                     type="button"
                     data-testid="loyalty-expiry-redeem-now-btn"
                     onClick={() => handleToggleRedeemPoints(true)}
-                    className="px-2 py-0.5 rounded bg-[#09090B] hover:bg-zinc-800 text-white font-mono text-[10px] font-bold cursor-pointer shrink-0 transition-colors"
+                    className="px-2.5 py-0.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-mono text-[10px] font-bold cursor-pointer shrink-0 transition-colors"
                   >
                     REDEEM NOW
                   </button>
@@ -474,7 +622,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                   <div
                     role="tooltip"
                     data-testid="loyalty-expiry-tooltip"
-                    className="absolute left-0 top-full mt-1.5 z-30 w-full p-2.5 rounded-lg bg-[#09090B] text-white font-mono text-[10px] leading-relaxed shadow-lg border border-zinc-800"
+                    className="absolute left-0 top-full mt-1.5 z-30 w-full p-2.5 rounded-xl bg-[#0E1015] text-white font-mono text-[10px] leading-relaxed shadow-lg border border-[#262938]"
                   >
                     {loyaltyExpiryStatus.expiringPoints.toLocaleString()} pts (worth{' '}
                     {formatCurrency(
@@ -497,24 +645,24 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
               <div
                 data-testid="loyalty-history-view"
                 aria-label="Loyalty History"
-                className="pt-2.5 border-t border-[#E4E4E7] space-y-2.5"
+                className="pt-2.5 border-t border-[#E5E7EB] dark:border-[#262938] space-y-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#09090B]">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#0E1015] dark:text-white">
                     Loyalty History · Last {recentLoyaltyTransactions.length} Transactions
                   </span>
                   <button
                     type="button"
                     data-testid="close-loyalty-history-btn"
                     onClick={() => setShowLoyaltyHistory(false)}
-                    className="font-mono text-[10px] font-semibold text-zinc-500 hover:text-[#09090B] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                    className="font-mono text-[10px] font-semibold text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                   >
                     Close
                   </button>
                 </div>
                 <ul
                   data-testid="loyalty-history-list"
-                  className="rounded-lg border border-[#E4E4E7] bg-white divide-y divide-[#E4E4E7] overflow-hidden"
+                  className="rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] divide-y divide-[#E5E7EB] dark:divide-[#262938] overflow-hidden"
                 >
                   {recentLoyaltyTransactions.map((tx) => {
                     const isEarned = tx.type === 'earned';
@@ -523,12 +671,12 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                         key={tx.id}
                         data-testid="loyalty-history-item"
                         data-tx-type={tx.type}
-                        className="px-3.5 py-2.5 flex items-center justify-between gap-3 font-mono text-[11px] tabular-nums hover:bg-[#F7F7F5]/80 transition-colors duration-150"
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-3 font-mono text-[11px] tabular-nums hover:bg-[#F8F9FC] dark:hover:bg-[#0E1015]/60 transition-colors duration-150"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 text-[10px]">
-                            <span className="font-bold text-[#09090B]">#{tx.orderRef}</span>
-                            <span aria-hidden="true" className="text-zinc-400">
+                            <span className="font-bold text-[#0E1015] dark:text-white">#{tx.orderRef}</span>
+                            <span aria-hidden="true" className="text-slate-400">
                               ·
                             </span>
                             <span
@@ -538,12 +686,12 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                             >
                               {isEarned ? 'EARNED' : 'REDEEMED'}
                             </span>
-                            <span aria-hidden="true" className="text-zinc-400">
+                            <span aria-hidden="true" className="text-slate-400">
                               ·
                             </span>
-                            <span className="text-zinc-500">{tx.dateLabel}</span>
+                            <span className="text-[#4B5563] dark:text-slate-400">{tx.dateLabel}</span>
                           </div>
-                          <div className="text-[10px] text-zinc-600 truncate mt-0.5">
+                          <div className="text-[10px] text-[#4B5563] dark:text-slate-400 truncate mt-0.5">
                             {tx.description}
                           </div>
                         </div>
@@ -556,7 +704,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                             {isEarned ? '+' : '−'}
                             {tx.points.toLocaleString()} PTS
                           </div>
-                          <div className="text-[10px] text-zinc-500">
+                          <div className="text-[10px] text-[#4B5563] dark:text-slate-400">
                             BAL: {tx.balanceAfter.toLocaleString()} PTS
                           </div>
                         </div>
@@ -578,10 +726,10 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
           {/* 0. Multi-Currency & Rail Selector Pills */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                CURRENCY &amp; SETTLEMENT RAIL
+              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B5563] dark:text-slate-400">
+                //currency_and_rail
               </span>
-              <span className="font-mono text-[10px] text-[#2563EB] font-semibold">
+              <span className="font-mono text-[10px] text-[#4635F5] dark:text-[#818CF8] font-semibold">
                 AUTO-FX ENABLED
               </span>
             </div>
@@ -598,10 +746,10 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                     type="button"
                     data-testid={`checkout-currency-${cur.code}`}
                     onClick={() => handleCurrencyPillClick(cur.code)}
-                    className={`py-2 px-2 rounded-xl border font-mono text-[11px] font-bold transition-all cursor-pointer ${
+                    className={`py-2 px-2 rounded-full border font-mono text-[11px] font-bold transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-[#09090B] text-white border-[#09090B] tactile-btn-shadow'
-                        : 'bg-[#F7F7F5] text-zinc-700 border-[#E4E4E7] hover:bg-white hover:text-[#09090B]'
+                        ? 'bg-[#4635F5] text-white border-[#4635F5]'
+                        : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-300 border-[#E5E7EB] dark:border-[#262938] hover:border-[#4635F5]'
                     }`}
                   >
                     {cur.label}
@@ -614,10 +762,10 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
           {/* 1. Cart Items */}
           <div className="space-y-2.5">
             {cart.length === 0 ? (
-              <div className="py-10 px-4 rounded-2xl border border-[#E4E4E7] bg-[#F7F7F5] text-center space-y-2">
-                <ShoppingBag className="w-6 h-6 text-zinc-400 mx-auto" />
-                <div className="text-sm font-semibold text-[#09090B]">Your bag is empty</div>
-                <p className="text-xs text-zinc-500">
+              <div className="py-10 px-4 rounded-2xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-center space-y-2">
+                <ShoppingBag className="w-6 h-6 text-[#4B5563] dark:text-slate-400 mx-auto" />
+                <div className="text-sm font-semibold text-[#0E1015] dark:text-white">Your bag is empty</div>
+                <p className="text-xs text-[#4B5563] dark:text-slate-400">
                   Add any item from {vendor.storeName} to unlock Dynamic Virtual Account Escrow.
                 </p>
               </div>
@@ -633,16 +781,16 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                   item.product.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
                 return (
                   <div
-                    key={item.product.id}
+                    key={`${item.product.id}-${item.variantLabel || 'std'}`}
                     data-testid={isHighlighted ? 'highlighted-autocart-item' : undefined}
-                    className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
+                    className={`p-3 rounded-2xl border flex items-center justify-between gap-3 transition-colors ${
                       isHighlighted
-                        ? 'border-[#10B981]/50 bg-[#10B981]/[0.04]'
-                        : 'border-[#E4E4E7] bg-[#F7F7F5]/60'
+                        ? 'border-[#10B981]/50 bg-[#ECFDF5]/60 dark:bg-[#10B981]/[0.08]'
+                        : 'border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015]'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-12 h-14 rounded-lg bg-[#F3F3F0] border border-[#E4E4E7] overflow-hidden shrink-0 flex items-center justify-center">
+                      <div className="w-12 h-14 rounded-xl bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] overflow-hidden shrink-0 flex items-center justify-center">
                         {item.product.imageUrl ? (
                           <img
                             src={item.product.imageUrl}
@@ -651,39 +799,54 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          <Package className="w-4 h-4 text-zinc-400" />
+                          <Package className="w-4 h-4 text-slate-400" />
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="font-mono text-[10px] text-zinc-500 uppercase">
-                          {item.product.sku}
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[#4B5563] dark:text-slate-400 uppercase">
+                          <span>{item.product.sku}</span>
+                          {item.variantLabel && (
+                            <span className="px-2 py-0.2 rounded-full bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] text-[#0E1015] dark:text-white font-bold">
+                              {item.variantLabel}
+                            </span>
+                          )}
+                          {item.product.productType === 'digital_instant' && (
+                            <span className="px-2 py-0.2 rounded-full bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] font-bold">
+                              INSTANT KEY
+                            </span>
+                          )}
+                          {item.product.productType === 'digital_milestone' && (
+                            <span className="px-2 py-0.2 rounded-full bg-[#EEF0FF] dark:bg-[#4635F5]/20 text-[#4635F5] dark:text-[#818CF8] font-bold">
+                              MILESTONE VAULT
+                            </span>
+                          )}
                         </div>
-                        <div className="text-xs font-bold text-[#09090B] truncate">
+                        <div className="text-xs font-bold text-[#0E1015] dark:text-white truncate">
                           {item.product.name}
                         </div>
-                        <div className="font-mono text-xs font-semibold text-zinc-700 tabular-nums mt-0.5">
+                        <div className="font-mono text-xs font-semibold text-[#4B5563] dark:text-slate-300 tabular-nums mt-0.5">
                           {formatCurrency(unitDisplay, activeCurrency)} × {item.quantity}
                         </div>
                       </div>
                     </div>
 
-                    <div className="inline-flex items-center gap-1 rounded-lg border border-[#E4E4E7] bg-white p-0.5 shrink-0">
+                    <div className="inline-flex items-center gap-1 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] p-0.5 shrink-0">
                       <button
                         type="button"
                         aria-label={`Decrease quantity for ${item.product.name}`}
                         onClick={() => onUpdateQty(item.product.id, -1)}
-                        className="w-7 h-7 rounded-md hover:bg-[#F7F7F5] text-zinc-700 flex items-center justify-center cursor-pointer"
+                        className="w-7 h-7 rounded-full hover:bg-[#F8F9FC] dark:hover:bg-[#1B1F2E] text-[#4B5563] dark:text-slate-300 flex items-center justify-center cursor-pointer"
                       >
                         <Minus className="w-3 h-3" />
                       </button>
-                      <span className="font-mono text-xs font-bold text-[#09090B] w-5 text-center tabular-nums">
+                      <span className="font-mono text-xs font-bold text-[#0E1015] dark:text-white w-5 text-center tabular-nums">
                         {item.quantity}
                       </span>
                       <button
                         type="button"
                         aria-label={`Increase quantity for ${item.product.name}`}
                         onClick={() => onUpdateQty(item.product.id, 1)}
-                        className="w-7 h-7 rounded-md hover:bg-[#F7F7F5] text-zinc-700 flex items-center justify-center cursor-pointer"
+                        className="w-7 h-7 rounded-full hover:bg-[#F8F9FC] dark:hover:bg-[#1B1F2E] text-[#4B5563] dark:text-slate-300 flex items-center justify-center cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
@@ -695,41 +858,45 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
           </div>
 
           {/* 2. Delivery Zone & Promo Code */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-[#E4E4E7]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 border-t border-[#E5E7EB] dark:border-[#262938]">
             <div className="space-y-1.5">
               <label
                 htmlFor="drawer-delivery-zone"
-                className="block text-[11px] font-semibold text-zinc-600"
+                className="block text-[11px] font-semibold text-[#4B5563] dark:text-slate-400"
               >
-                Delivery Zone
+                {allDigitalInstant ? 'Delivery Channel' : 'Delivery Zone'}
               </label>
               <select
                 id="drawer-delivery-zone"
                 aria-label="Select Delivery Zone"
-                value={selectedZone?.id || 'pickup'}
+                value={allDigitalInstant ? 'pickup' : selectedZone?.id || 'pickup'}
                 onChange={(e) => onSelectZoneId(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] text-xs font-medium text-[#09090B]"
+                disabled={allDigitalInstant}
+                className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs font-medium text-[#0E1015] dark:text-white disabled:opacity-70"
               >
-                {activeZones.map((zone) => {
-                  const convertedRate = convertMbiteAmount({
-                    amountInBase: zone.flatRate,
-                    fromCurrency: vendor.currency || 'NGN',
-                    toCurrency: activeCurrency,
-                  });
-                  return (
-                    <option key={zone.id} value={zone.id}>
-                      {zone.name} — {formatCurrency(convertedRate, activeCurrency)}
-                    </option>
-                  );
-                })}
-                <option value="pickup">Store Pickup — Free</option>
+                {!allDigitalInstant &&
+                  activeZones.map((zone) => {
+                    const convertedRate = convertMbiteAmount({
+                      amountInBase: zone.flatRate,
+                      fromCurrency: vendor.currency || 'NGN',
+                      toCurrency: activeCurrency,
+                    });
+                    return (
+                      <option key={zone.id} value={zone.id}>
+                        {zone.name} — {formatCurrency(convertedRate, activeCurrency)}
+                      </option>
+                    );
+                  })}
+                <option value="pickup">
+                  {allDigitalInstant ? 'Instant Digital Vault — Free' : 'Store Pickup — Free'}
+                </option>
               </select>
             </div>
 
             <div className="space-y-1.5">
               <label
                 htmlFor="drawer-promo-input"
-                className="block text-[11px] font-semibold text-zinc-600"
+                className="block text-[11px] font-semibold text-[#4B5563] dark:text-slate-400"
               >
                 Promo Code
               </label>
@@ -740,12 +907,12 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                   value={promoCodeInput}
                   onChange={(e) => onPromoCodeInputChange(e.target.value.toUpperCase())}
                   placeholder="SAVE10"
-                  className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] font-mono text-xs font-semibold uppercase text-[#09090B]"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono text-xs font-semibold uppercase text-[#0E1015] dark:text-white"
                 />
                 <button
                   type="button"
                   onClick={onApplyPromoCode}
-                  className="px-3 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 tactile-btn-shadow"
+                  className="px-4 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                 >
                   Apply
                 </button>
@@ -754,8 +921,8 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
           </div>
 
           {appliedPromoCode && (
-            <div className="flex items-center justify-between px-3 py-2 rounded-lg border border-[#10B981]/30 bg-[#10B981]/[0.06] text-xs">
-              <span className="font-mono font-semibold text-emerald-900">
+            <div className="flex items-center justify-between px-3.5 py-2 rounded-xl border border-[#A7F3D0] dark:border-[#10B981]/30 bg-[#ECFDF5] dark:bg-[#10B981]/15 text-xs">
+              <span className="font-mono font-semibold text-[#059669] dark:text-[#10B981]">
                 Promo Active: {appliedPromoCode}
               </span>
               <button
@@ -780,31 +947,31 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
           {/* 2b. Buyer Loyalty Points Discount Toggle */}
           <div
             data-testid="storefront-loyalty-card"
-            className={`group p-4 rounded-xl border transition-all duration-150 ${
+            className={`group p-4 rounded-2xl border transition-all duration-150 ${
               resolvedRedeemPoints && resolvedAvailablePoints > 0
-                ? 'border-[#10B981] bg-[#10B981]/[0.06] hover:bg-[#10B981]/[0.09] hover:shadow-[0_2px_8px_rgba(16,185,129,0.08)]'
-                : 'border-[#E4E4E7] bg-[#F7F7F5] hover:bg-white hover:border-zinc-300 hover:shadow-[0_2px_8px_rgba(9,9,11,0.04)]'
+                ? 'border-[#10B981] bg-[#ECFDF5]/60 dark:bg-[#10B981]/10 hover:bg-[#ECFDF5] dark:hover:bg-[#10B981]/15'
+                : 'border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] hover:bg-white dark:hover:bg-[#151823] hover:border-[#4635F5]/40'
             }`}
           >
             <label className="flex items-start justify-between gap-3.5 cursor-pointer">
               <div className="flex items-start gap-3 min-w-0">
                 <div
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 transition-transform duration-150 group-hover:scale-[1.03] ${
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 transition-transform duration-150 group-hover:scale-[1.03] ${
                     resolvedRedeemPoints && resolvedAvailablePoints > 0
                       ? 'bg-[#10B981] text-white'
-                      : 'bg-[#09090B] text-white'
+                      : 'bg-[#0E1015] dark:bg-white text-white dark:text-[#0E1015]'
                   }`}
                 >
                   <Sparkles className="w-4 h-4" />
                 </div>
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold tracking-tight text-[#09090B]">
+                    <span className="text-xs font-bold tracking-tight text-[#0E1015] dark:text-white">
                       Spend Loyalty Points as Discount
                     </span>
                     <span
                       data-testid="storefront-loyalty-balance"
-                      className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-white border border-[#E4E4E7] group-hover:border-zinc-300 text-[#09090B] tabular-nums transition-colors"
+                      className="font-mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] text-[#0E1015] dark:text-white tabular-nums transition-colors"
                     >
                       {resolvedAvailablePoints.toLocaleString()} pts available
                     </span>
@@ -812,7 +979,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                       <span
                         data-testid="storefront-loyalty-card-expiry-label"
                         title={`${loyaltyExpiryStatus.expiringPoints.toLocaleString()} pts expire in ${loyaltyExpiryStatus.daysUntilExpiry} days (${loyaltyExpiryStatus.expiryDateLabel}) — redeem now for an instant discount.`}
-                        className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#E11D48]/10 border border-[#E11D48]/30 text-[#E11D48] inline-flex items-center gap-1 tabular-nums"
+                        className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 text-[#E11D48] inline-flex items-center gap-1 tabular-nums"
                       >
                         <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
                         <span>
@@ -822,7 +989,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-zinc-600 leading-relaxed">
+                  <p className="text-[11px] text-[#4B5563] dark:text-slate-400 leading-relaxed">
                     {resolvedAvailablePoints > 0 ? (
                       <>
                         Worth{' '}
@@ -867,7 +1034,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                     {(checkoutBreakdown.loyaltyPointsEarnedPreview ?? 0) > 0 && (
                       <span
                         data-testid="storefront-loyalty-earn-preview"
-                        className="font-mono text-[10px] font-semibold text-[#2563EB] tabular-nums"
+                        className="font-mono text-[10px] font-semibold text-[#4635F5] dark:text-[#818CF8] tabular-nums"
                       >
                         +{(checkoutBreakdown.loyaltyPointsEarnedPreview ?? 0).toLocaleString()} pts
                         earned on completion
@@ -887,21 +1054,21 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
             </label>
           </div>
 
-          {/* 3. Diaspora Gifting Toggle (Cobalt-accented) */}
+          {/* 3. Diaspora Gifting Toggle */}
           <div
             data-testid="diaspora-gift-section"
-            className="p-4 rounded-xl border border-[#2563EB]/30 bg-[#2563EB]/[0.03] space-y-3.5"
+            className="p-4 rounded-2xl border border-[#4635F5]/25 bg-lifi-routing-wash space-y-3.5"
           >
             <label className="flex items-start justify-between gap-3 cursor-pointer">
               <div className="flex items-start gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shrink-0 mt-0.5">
+                <div className="w-8 h-8 rounded-xl bg-[#4635F5] text-white flex items-center justify-center shrink-0 mt-0.5">
                   <Gift className="w-4 h-4" />
                 </div>
                 <div>
-                  <div className="text-xs font-bold tracking-tight text-[#09090B]">
+                  <div className="text-xs font-bold tracking-tight text-[#0E1015] dark:text-white">
                     Sending as a Gift (Different Recipient)
                   </div>
-                  <p className="text-[11px] text-zinc-600 leading-relaxed">
+                  <p className="text-[11px] text-[#4B5563] dark:text-slate-400 leading-relaxed">
                     Pay from abroad in NGN, USD, GBP, or USDT while we deliver locally with a
                     printed gift card &amp; 4-digit PIN protection.
                   </p>
@@ -915,15 +1082,15 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                   setIsGift(e.target.checked);
                   setLocalValidationError(null);
                 }}
-                className="mt-1 w-4 h-4 accent-[#2563EB] cursor-pointer shrink-0"
+                className="mt-1 w-4 h-4 accent-[#4635F5] cursor-pointer shrink-0"
               />
             </label>
 
             {isGift && (
-              <div className="space-y-3.5 pt-3 border-t border-[#2563EB]/20">
+              <div className="space-y-3.5 pt-3 border-t border-[#4635F5]/20">
                 {/* Payer Details */}
                 <div className="space-y-2">
-                  <div className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                  <div className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
                     1. PAYER DETAILS (DIASPORA / SENDER)
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -933,7 +1100,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                       placeholder="Payer Full Name *"
                       value={payerName}
                       onChange={(e) => setPayerName(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white focus:outline-none focus:border-[#2563EB] text-xs text-[#09090B]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                     />
                     <input
                       type="text"
@@ -941,14 +1108,14 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                       placeholder="Payer WhatsApp / Email *"
                       value={payerContact}
                       onChange={(e) => setPayerContact(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white focus:outline-none focus:border-[#2563EB] font-mono text-xs text-[#09090B]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                     />
                   </div>
                 </div>
 
                 {/* Local Recipient Details */}
                 <div className="space-y-2">
-                  <div className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                  <div className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
                     2. LOCAL RECIPIENT DETAILS
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -958,7 +1125,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                       placeholder="Recipient Full Name *"
                       value={recipientName}
                       onChange={(e) => setRecipientName(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white focus:outline-none focus:border-[#2563EB] text-xs text-[#09090B]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                     />
                     <input
                       type="text"
@@ -966,7 +1133,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                       placeholder="Recipient Phone (e.g. 0803...)*"
                       value={recipientPhone}
                       onChange={(e) => setRecipientPhone(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white focus:outline-none focus:border-[#2563EB] font-mono text-xs text-[#09090B]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                     />
                   </div>
                   <input
@@ -975,7 +1142,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                     placeholder="Recipient Local Delivery Address *"
                     value={recipientAddress}
                     onChange={(e) => setRecipientAddress(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white focus:outline-none focus:border-[#2563EB] text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
 
@@ -983,7 +1150,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                 <div className="space-y-1">
                   <label
                     htmlFor="drawer-gift-note"
-                    className="font-mono text-[10px] font-bold uppercase text-[#2563EB] block"
+                    className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8] block"
                   >
                     3. PRINTED GIFT CARD NOTE (INCLUDED IN PACKAGE)
                   </label>
@@ -994,21 +1161,21 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                     placeholder="Happy Birthday! Hope you love this surprise..."
                     value={giftNote}
                     onChange={(e) => setGiftNote(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white focus:outline-none focus:border-[#2563EB] text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
 
                 {/* 2-Option PIN Routing Rule */}
                 <div className="space-y-1.5">
-                  <div className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                  <div className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
                     4. 4-DIGIT DELIVERY PIN ROUTING RULE
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <label
-                      className={`p-2.5 rounded-lg border cursor-pointer text-[11px] flex items-start gap-2 transition-colors ${
+                      className={`p-2.5 rounded-xl border cursor-pointer text-[11px] flex items-start gap-2 transition-colors ${
                         pinRouting === 'recipient'
-                          ? 'bg-white border-[#2563EB] text-[#09090B]'
-                          : 'bg-white/60 border-[#E4E4E7] text-zinc-600'
+                          ? 'bg-white dark:bg-[#151823] border-[#4635F5] text-[#0E1015] dark:text-white'
+                          : 'bg-white/70 dark:bg-[#0E1015]/70 border-[#E5E7EB] dark:border-[#262938] text-[#4B5563] dark:text-slate-400'
                       }`}
                     >
                       <input
@@ -1016,7 +1183,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                         name="mbite-pin-routing"
                         checked={pinRouting === 'recipient'}
                         onChange={() => setPinRouting('recipient')}
-                        className="mt-0.5 accent-[#2563EB]"
+                        className="mt-0.5 accent-[#4635F5]"
                       />
                       <div>
                         <div className="font-bold">Send PIN to Recipient</div>
@@ -1024,10 +1191,10 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                       </div>
                     </label>
                     <label
-                      className={`p-2.5 rounded-lg border cursor-pointer text-[11px] flex items-start gap-2 transition-colors ${
+                      className={`p-2.5 rounded-xl border cursor-pointer text-[11px] flex items-start gap-2 transition-colors ${
                         pinRouting === 'payer'
-                          ? 'bg-white border-[#2563EB] text-[#09090B]'
-                          : 'bg-white/60 border-[#E4E4E7] text-zinc-600'
+                          ? 'bg-white dark:bg-[#151823] border-[#4635F5] text-[#0E1015] dark:text-white'
+                          : 'bg-white/70 dark:bg-[#0E1015]/70 border-[#E5E7EB] dark:border-[#262938] text-[#4B5563] dark:text-slate-400'
                       }`}
                     >
                       <input
@@ -1035,11 +1202,11 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                         name="mbite-pin-routing"
                         checked={pinRouting === 'payer'}
                         onChange={() => setPinRouting('payer')}
-                        className="mt-0.5 accent-[#2563EB]"
+                        className="mt-0.5 accent-[#4635F5]"
                       />
                       <div>
                         <div className="font-bold">Keep PIN with Payer</div>
-                        <div className="font-mono text-[10px] text-zinc-500">Surprise Drop-off</div>
+                        <div className="font-mono text-[10px] text-[#4B5563] dark:text-slate-400">Surprise Drop-off</div>
                       </div>
                     </label>
                   </div>
@@ -1048,188 +1215,433 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
             )}
           </div>
 
-          {/* 4. Mbite Escrow Protection (+1% vault fee) */}
-          {vendor.escrowEnabled && (
-            <label
-              data-testid="drawer-escrow-trust-card"
-              className="block p-4 rounded-xl border border-[#2563EB]/30 bg-[#2563EB]/[0.03] cursor-pointer transition-colors hover:bg-[#2563EB]/[0.05]"
-            >
-              <div className="flex items-start gap-3">
-                <input
-                  type="checkbox"
-                  checked={escrowSelected}
-                  onChange={(e) => onToggleEscrow(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-[#2563EB] cursor-pointer shrink-0"
-                />
-                <div className="space-y-1 flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#09090B] inline-flex items-center gap-1.5">
-                      <ShieldCheck className="w-4 h-4 text-[#2563EB] shrink-0" />
-                      <span>Mbite Escrow Vault (+1% Buyer Protection)</span>
+          {/* 4. Dual Checkout Mode Selector (Direct Instant Payment vs Mbite Escrow) */}
+          <div
+            data-testid="dual-checkout-mode-section"
+            className="p-4 rounded-2xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#4B5563] dark:text-slate-400">
+                //escrow_checkout
+              </span>
+              {resolvedCollectionMode === 'direct_only' ? (
+                <span className="font-mono text-[10px] font-bold text-[#10B981]">
+                  DIRECT INSTANT ONLY
+                </span>
+              ) : resolvedCollectionMode === 'escrow_only' ? (
+                <span className="font-mono text-[10px] font-bold text-[#4635F5] dark:text-[#818CF8]">
+                  ESCROW REQUIRED
+                </span>
+              ) : (
+                <span className="font-mono text-[10px] font-bold text-[#4635F5] dark:text-[#818CF8]">
+                  BUYER CHOICE
+                </span>
+              )}
+            </div>
+
+            {checkoutModeOverrideReason && (
+              <div className="text-[11px] font-medium text-[#4B5563] dark:text-slate-300 bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] rounded-xl px-3 py-2">
+                {checkoutModeOverrideReason}
+              </div>
+            )}
+
+            {resolvedCollectionMode === 'buyer_choice' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="choose-escrow-checkout-btn"
+                  onClick={() => onToggleEscrow(true)}
+                  className={`p-3 rounded-2xl border text-left transition cursor-pointer space-y-1 ${
+                    isEscrowActive
+                      ? 'border-[#4635F5] bg-[#EEF0FF]/80 dark:bg-[#4635F5]/15 ring-1 ring-[#4635F5]'
+                      : 'border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-[#0E1015] dark:text-white inline-flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#4635F5] dark:text-[#818CF8] shrink-0" />
+                      <span>Pay with Mbite Escrow (Protected)</span>
                     </span>
-                    <span
-                      className={`font-mono text-[10px] font-semibold tracking-tight ${
-                        escrowSelected ? 'text-[#10B981]' : 'text-[#2563EB]'
-                      }`}
-                    >
-                      {escrowSelected ? '[ 4-DIGIT PIN ARMED ]' : '[ RECOMMENDED ]'}
+                    <span className="font-mono text-[10px] font-bold text-[#4635F5] dark:text-[#818CF8] shrink-0">
+                      {vendorDualConfig.escrowFeeSplitMode === 'seller'
+                        ? '0% TO YOU'
+                        : vendorDualConfig.escrowFeeSplitMode === 'split_50_50'
+                        ? '+0.5%'
+                        : '+1%'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-zinc-600 leading-relaxed">
-                    Funds stay locked in Mbite&apos;s Central Escrow Vault until the 4-digit
-                    delivery PIN is confirmed at drop-off.
+                  <p className="text-[11px] text-[#4B5563] dark:text-slate-400">
+                    Funds ring-fenced until 4-digit delivery PIN confirmation.
                   </p>
-                </div>
-              </div>
-            </label>
-          )}
+                </button>
 
-          {/* 5. Single-Use Dynamic Virtual Account Box (Moniepoint / VFD / USDT) */}
-          {checkoutBreakdown.escrowProtected && (
+                <button
+                  type="button"
+                  data-testid="choose-direct-checkout-btn"
+                  onClick={() => onToggleEscrow(false)}
+                  className={`p-3 rounded-2xl border text-left transition cursor-pointer space-y-1 ${
+                    !isEscrowActive
+                      ? 'border-[#10B981] bg-[#ECFDF5]/80 dark:bg-[#10B981]/15 ring-1 ring-[#10B981]'
+                      : 'border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-[#0E1015] dark:text-white">
+                      Pay Direct to Seller (Instant)
+                    </span>
+                    <span className="font-mono text-[10px] font-bold text-[#10B981] shrink-0">
+                      0% FEE
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#4B5563] dark:text-slate-400">
+                    Instant payment via {vendor.storeName}&apos;s gateway. No escrow hold.
+                  </p>
+                </button>
+              </div>
+            )}
+
+            {/* 4B. Direct Instant Gateways UI (When Direct Checkout is Active) */}
+            {!isEscrowActive && (
+              <div data-testid="direct-gateway-checkout-panel" className="pt-2 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-[#0E1015] dark:text-white">
+                    Select Merchant Direct Gateway
+                  </span>
+                  <span className="font-mono text-[10px] text-[#10B981] font-bold">
+                    NO ESCROW HOLD
+                  </span>
+                </div>
+
+                {availableDirectGateways.length === 0 ? (
+                  <div className="p-3 rounded-2xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] text-xs text-[#4B5563] dark:text-slate-400">
+                    No direct PSP gateway configured yet — complete your order via direct bank
+                    transfer &amp; WhatsApp confirmation below.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {availableDirectGateways.map((gw) => {
+                      const active = selectedDirectGatewayId === gw.id;
+                      return (
+                        <button
+                          key={gw.id}
+                          type="button"
+                          data-testid={`direct-gw-${gw.id}`}
+                          onClick={() => setSelectedDirectGatewayId(gw.id)}
+                          className={`w-full p-3 rounded-2xl border text-left transition cursor-pointer flex items-center justify-between gap-3 ${
+                            active
+                              ? 'border-[#4635F5] bg-[#EEF0FF]/60 dark:bg-[#4635F5]/15 ring-1 ring-[#4635F5]'
+                              : 'border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-[#0E1015] dark:text-white">
+                              {gw.label}{' '}
+                              <span className="font-mono text-[10px] font-normal text-[#4B5563] dark:text-slate-400">
+                                · {gw.regionLabel}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[#4B5563] dark:text-slate-400 truncate">
+                              {gw.railSummary}
+                            </div>
+                          </div>
+                          {active && (
+                            <span className="w-5 h-5 rounded-full bg-[#10B981] text-white flex items-center justify-center shrink-0">
+                              <Check className="w-3 h-3" />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {selectedDirectGatewayId === 'crypto_direct' &&
+                  availableDirectGateways.some((g) => g.id === 'crypto_direct') && (
+                    <div className="p-3.5 rounded-2xl bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-[#0E1015] dark:text-white">
+                          Direct Wallet Settlement
+                        </span>
+                        <div className="inline-flex rounded-full bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] p-0.5">
+                          {(['USDT_TRC20', 'USDC_BASE'] as const).map((net) => (
+                            <button
+                              key={net}
+                              type="button"
+                              onClick={() => setDirectCryptoNet(net)}
+                              className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold cursor-pointer ${
+                                directCryptoNet === net
+                                  ? 'bg-[#4635F5] text-white'
+                                  : 'text-[#4B5563] dark:text-slate-400'
+                              }`}
+                            >
+                              {net === 'USDT_TRC20' ? 'USDT TRC-20' : 'USDC Base'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {(() => {
+                        const directCryptoGw = availableDirectGateways.find(
+                          (g) => g.id === 'crypto_direct'
+                        );
+                        const walletAddr =
+                          directCryptoNet === 'USDC_BASE'
+                            ? directCryptoGw?.usdcBaseAddress ||
+                              directCryptoGw?.usdtTrc20Address ||
+                              ''
+                            : directCryptoGw?.usdtTrc20Address ||
+                              directCryptoGw?.usdcBaseAddress ||
+                              '';
+                        if (!walletAddr) return null;
+                        return (
+                          <div className="flex flex-col sm:flex-row items-center gap-3">
+                            <MbiteQrCodeBox
+                              payload={walletAddr}
+                              size={96}
+                              label="Direct merchant crypto wallet QR"
+                            />
+                            <div className="flex-1 min-w-0 space-y-2 w-full">
+                              <div className="font-mono text-[10px] text-[#4B5563] dark:text-slate-400 uppercase">
+                                {directCryptoNet === 'USDC_BASE'
+                                  ? 'USDC (BASE NETWORK) ADDRESS'
+                                  : 'USDT (TRC-20) ADDRESS'}
+                              </div>
+                              <div className="p-2 rounded-xl bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] font-mono text-[11px] break-all text-[#0E1015] dark:text-slate-100">
+                                {walletAddr}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => copyAccountText('direct-crypto', walletAddr)}
+                                className="px-3.5 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] hover:border-[#4635F5] text-[11px] font-bold text-[#0E1015] dark:text-white inline-flex items-center gap-1.5 cursor-pointer transition"
+                              >
+                                {copiedAccountKey === 'direct-crypto' ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                                    <span>Copied Wallet</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>Copy Direct Address</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                {localValidationError && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-xl bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 text-[11px] font-semibold text-[#E11D48]"
+                  >
+                    {localValidationError}
+                  </div>
+                )}
+
+                {onCompleteDirectGatewayCheckout && availableDirectGateways.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="complete-direct-gateway-btn"
+                    disabled={cart.length === 0}
+                    onClick={handleDirectGatewayCheckoutClick}
+                    className="w-full py-3 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] disabled:opacity-40 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition"
+                  >
+                    <Check className="w-4 h-4 text-[#10B981]" />
+                    <span>
+                      Pay {formatCurrency(displayFinalTotal, activeCurrency)} Directly via{' '}
+                      {availableDirectGateways.find((g) => g.id === selectedDirectGatewayId)
+                        ?.label || 'Gateway'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 5. Single-Use Deal-Specific Virtual Account / Crypto Box (Central Mbite Escrow) */}
+          {isEscrowActive && (
             <section
               data-testid="dynamic-virtual-account-box"
-              className="p-4 rounded-2xl border border-[#E4E4E7] bg-[#F7F7F5] space-y-3"
+              className="p-4 rounded-2xl border border-[#4635F5]/25 bg-lifi-routing-wash space-y-3"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-[#2563EB]" />
-                  <span className="text-xs font-extrabold tracking-tight text-[#09090B]">
-                    {isUsdtMode
-                      ? 'Single-Use USDT Escrow Address'
-                      : 'Single-Use Dynamic Virtual Account'}
+                  <Lock className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8]" />
+                  <span className="text-xs font-extrabold tracking-tight text-[#0E1015] dark:text-white">
+                    {escrowRail === 'usdt_trc20' || escrowRail === 'usdc_base'
+                      ? 'Deal-Specific Crypto Escrow Deposit'
+                      : 'Deal-Specific Dynamic Virtual Account'}
+                  </span>
+                  <span
+                    data-testid="escrow-deal-stage-pill"
+                    className="font-mono text-[9px] font-bold px-2 py-0.5 rounded-full bg-[#EEF0FF] dark:bg-[#4635F5]/20 border border-[#4635F5]/25 text-[#4635F5] dark:text-[#818CF8]"
+                  >
+                    AWAITING_FUNDING
                   </span>
                 </div>
                 <span
                   data-testid="virtual-account-countdown"
-                  className="font-mono text-[11px] font-bold text-[#2563EB] bg-white px-2 py-0.5 rounded-md border border-[#E4E4E7] inline-flex items-center gap-1 tabular-nums"
+                  className="font-mono text-[11px] font-bold text-[#4635F5] dark:text-[#818CF8] bg-white dark:bg-[#151823] px-2.5 py-0.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] inline-flex items-center gap-1 tabular-nums"
                 >
                   <Clock className="w-3 h-3" />
                   <span>{formatCountdownMmSs(countdownSeconds)}</span>
                 </span>
               </div>
 
-              {!isUsdtMode ? (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] uppercase text-zinc-500">
-                      INSTANT AUTO-RECONCILE RAIL
-                    </span>
-                    <div className="inline-flex rounded-lg bg-white border border-[#E4E4E7] p-0.5">
-                      {(['Moniepoint', 'VFD'] as const).map((prov) => (
-                        <button
-                          key={prov}
-                          type="button"
-                          onClick={() => setVaProvider(prov)}
-                          className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-bold cursor-pointer ${
-                            vaProvider === prov
-                              ? 'bg-[#09090B] text-white'
-                              : 'text-zinc-600 hover:text-[#09090B]'
-                          }`}
-                        >
-                          {prov}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-white border border-[#E4E4E7] flex items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="font-mono text-[10px] uppercase text-zinc-500">
-                        {dynamicVirtualAccount.bankName}
-                      </div>
-                      <div
-                        data-testid="dynamic-va-number"
-                        className="font-mono text-lg font-extrabold text-[#09090B] tracking-wider tabular-nums"
-                      >
-                        {dynamicVirtualAccount.accountNumber}
-                      </div>
-                      <div className="font-mono text-[10px] text-zinc-500 truncate">
-                        {dynamicVirtualAccount.accountName}
-                      </div>
-                    </div>
+              {/* Central Escrow Collection Rail Picker */}
+              <div className="space-y-1.5">
+                <span className="font-mono text-[10px] uppercase text-[#4B5563] dark:text-slate-400 block">
+                  //escrow_collection_rail
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'monnify', label: 'Monnify NUBAN' },
+                      { id: 'paystack', label: 'Paystack DVA' },
+                      { id: 'flutterwave', label: 'Flutterwave' },
+                      { id: 'usdt_trc20', label: 'USDT TRC-20' },
+                      { id: 'usdc_base', label: 'USDC Base' },
+                    ] as const
+                  ).map((railOption) => (
                     <button
+                      key={railOption.id}
                       type="button"
-                      onClick={() =>
-                        copyAccountText('dynamic-va', dynamicVirtualAccount.accountNumber)
-                      }
-                      className="px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 font-mono text-[11px] font-bold text-[#09090B] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      onClick={() => {
+                        setEscrowRail(railOption.id);
+                        if (railOption.id === 'paystack') setVaProvider('VFD');
+                        else if (railOption.id === 'monnify') setVaProvider('Moniepoint');
+                      }}
+                      className={`px-3 py-1 rounded-full font-mono text-[10px] font-bold border cursor-pointer transition whitespace-nowrap ${
+                        escrowRail === railOption.id
+                          ? 'bg-[#4635F5] text-white border-[#4635F5]'
+                          : 'bg-white dark:bg-[#151823] text-[#4B5563] dark:text-slate-300 border-[#E5E7EB] dark:border-[#262938]'
+                      }`}
                     >
-                      {copiedAccountKey === 'dynamic-va' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-[#10B981]" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copy</span>
-                        </>
-                      )}
+                      {railOption.label}
                     </button>
-                  </div>
-                </>
-              ) : (
-                <div className="p-3.5 rounded-xl bg-[#09090B] text-white space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-white">Mbite USDT Escrow Vault</span>
-                    <div className="inline-flex rounded-lg bg-zinc-900 border border-zinc-800 p-0.5">
-                      {(['TRC20', 'ERC20'] as const).map((net) => (
-                        <button
-                          key={net}
-                          type="button"
-                          onClick={() => onSelectCryptoNetwork(net)}
-                          className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold cursor-pointer ${
-                            selectedCryptoNetwork === net
-                              ? 'bg-white text-[#09090B]'
-                              : 'text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {net}
-                        </button>
-                      ))}
+                  ))}
+                </div>
+              </div>
+
+              {escrowRail !== 'usdt_trc20' && escrowRail !== 'usdc_base' ? (
+                <div className="p-3.5 rounded-2xl bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-mono text-[10px] uppercase text-[#4B5563] dark:text-slate-400">
+                      {dealSpecificEscrowAccount.bankName}
                     </div>
-                  </div>
-                  <div className="font-mono text-xs text-zinc-300 tabular-nums">
-                    Exact Deposit:{' '}
-                    <strong className="text-[#10B981]">
-                      {usdtTotalEquivalent.toFixed(2)} USDT
-                    </strong>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 font-mono text-[11px] break-all text-zinc-200">
-                    {activeWalletAddress || dynamicVirtualAccount.usdtAddress}
+                    <div
+                      data-testid="dynamic-va-number"
+                      className="font-mono text-lg font-extrabold text-[#0E1015] dark:text-white tracking-wider tabular-nums"
+                    >
+                      {dealSpecificEscrowAccount.accountNumber}
+                    </div>
+                    <div
+                      data-testid="dynamic-va-account-name"
+                      className="font-mono text-[10px] font-bold text-[#4635F5] dark:text-[#818CF8] truncate"
+                    >
+                      {dealSpecificEscrowAccount.accountName}
+                    </div>
+                    <div className="font-mono text-[10px] text-[#4B5563] dark:text-slate-400">
+                      Exact Amount: {formatCurrency(displayFinalTotal, activeCurrency)}
+                    </div>
                   </div>
                   <button
                     type="button"
-                    onClick={onCopyCryptoAddress}
-                    className="w-full py-2 px-3 rounded-lg bg-white hover:bg-zinc-200 text-[#09090B] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    onClick={() =>
+                      copyAccountText('dynamic-va', dealSpecificEscrowAccount.accountNumber)
+                    }
+                    className="px-3.5 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] hover:border-[#4635F5] font-mono text-[11px] font-bold text-[#0E1015] dark:text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition"
                   >
-                    {cryptoCopiedFeedback ? (
+                    {copiedAccountKey === 'dynamic-va' ? (
                       <>
                         <Check className="w-3.5 h-3.5 text-[#10B981]" />
-                        <span>Address Copied</span>
+                        <span>Copied</span>
                       </>
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5" />
-                        <span>Copy USDT Escrow Address</span>
+                        <span>Copy</span>
                       </>
                     )}
                   </button>
                 </div>
+              ) : (
+                <div className="p-3.5 rounded-2xl bg-[#0E1015] border border-[#262938] text-white space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white">
+                      {dealSpecificEscrowAccount.bankName}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#10B981] font-bold">
+                      REF: {dealSpecificEscrowAccount.cryptoReference}
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-center gap-3">
+                    <MbiteQrCodeBox
+                      payload={dealSpecificEscrowAccount.cryptoAddress || ''}
+                      size={92}
+                      label="Escrow crypto deposit QR code"
+                    />
+                    <div className="flex-1 min-w-0 space-y-2 w-full">
+                      <div className="font-mono text-xs text-slate-300 tabular-nums">
+                        Exact Escrow Deposit:{' '}
+                        <strong className="text-[#10B981]">
+                          {usdtTotalEquivalent.toFixed(2)}{' '}
+                          {escrowRail === 'usdc_base' ? 'USDC' : 'USDT'}
+                        </strong>
+                      </div>
+                      <div className="p-2 rounded-xl bg-[#151823] border border-[#262938] font-mono text-[11px] break-all text-slate-200">
+                        {dealSpecificEscrowAccount.cryptoAddress}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyAccountText(
+                            'escrow-crypto',
+                            dealSpecificEscrowAccount.cryptoAddress || ''
+                          )
+                        }
+                        className="w-full py-1.5 px-3 rounded-full bg-white hover:bg-slate-100 text-[#0E1015] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        {copiedAccountKey === 'escrow-crypto' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                            <span>Address Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy Central Escrow Address</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
               )}
 
-              <div className="flex items-center gap-2 text-[11px] text-zinc-600">
+              <div className="flex items-center gap-2 text-[11px] text-[#4B5563] dark:text-slate-400">
                 <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
                 <span>
-                  No receipt screenshot needed — payment auto-verifies via instant bank webhook &amp;
-                  instantly issues your 4-digit delivery PIN.
+                  Verifying inflow transitions deal from{' '}
+                  <strong className="font-mono text-[#0E1015] dark:text-slate-200">
+                    AWAITING_FUNDING
+                  </strong>{' '}
+                  →{' '}
+                  <strong className="font-mono text-[#10B981]">
+                    FUNDS_LOCKED_AWAITING_DISPATCH
+                  </strong>{' '}
+                  and posts credit to <code className="font-mono">escrow_liability</code>.
                 </span>
               </div>
 
               {(localValidationError || webhookSimError) && (
                 <div
                   role="alert"
-                  className="p-2.5 rounded-lg bg-[#E11D48]/10 border border-[#E11D48]/30 text-[11px] font-semibold text-[#E11D48]"
+                  className="p-2.5 rounded-xl bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 text-[11px] font-semibold text-[#E11D48]"
                 >
                   {localValidationError || webhookSimError}
                 </div>
@@ -1241,12 +1653,12 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                   data-testid="simulate-bank-webhook-btn"
                   disabled={cart.length === 0 || webhookSimulating}
                   onClick={handleSimulateWebhookClick}
-                  className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 tactile-btn-shadow cursor-pointer transition-colors"
+                  className="w-full py-3 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] disabled:opacity-40 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <span>
                     {webhookSimulating
-                      ? 'Verifying HMAC-SHA512 Payment Webhook...'
-                      : '⚡ Simulate Instant Bank Webhook (Auto-Verify)'}
+                      ? 'Verifying Webhook Inflow & Locking Escrow Liability...'
+                      : 'Simulate / Verify Webhook Inflow'}
                   </span>
                 </button>
               )}
@@ -1254,10 +1666,10 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
           )}
 
           {/* 6. Totals Ledger */}
-          <div className="p-4 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] space-y-2 text-xs">
-            <div className="flex items-center justify-between text-zinc-600">
+          <div className="p-4 rounded-2xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] space-y-2 text-xs">
+            <div className="flex items-center justify-between text-[#4B5563] dark:text-slate-300">
               <span>Items Subtotal</span>
-              <span className="font-mono font-semibold text-[#09090B] tabular-nums">
+              <span className="font-mono font-semibold text-[#0E1015] dark:text-white tabular-nums">
                 {formatCurrency(checkoutBreakdown.subtotal, activeCurrency)}
               </span>
             </div>
@@ -1283,28 +1695,51 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                 </span>
               </div>
             )}
-            <div className="flex items-center justify-between text-zinc-600">
+            <div className="flex items-center justify-between text-[#4B5563] dark:text-slate-300">
               <span>Delivery ({selectedZone?.name || 'Pickup'})</span>
-              <span className="font-mono font-semibold text-[#09090B] tabular-nums">
+              <span className="font-mono font-semibold text-[#0E1015] dark:text-white tabular-nums">
                 {checkoutBreakdown.shippingDiscount > 0
                   ? 'FREE'
                   : formatCurrency(checkoutBreakdown.netDeliveryFee, activeCurrency)}
               </span>
             </div>
-            {checkoutBreakdown.escrowProtected && (
-              <div className="flex items-center justify-between text-[#2563EB] font-semibold">
-                <span>1% Mbite Escrow Vault Fee</span>
-                <span className="font-mono tabular-nums">
-                  +{formatCurrency(checkoutBreakdown.escrowFee, activeCurrency)}
-                </span>
+            {isEscrowActive ? (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[#4635F5] dark:text-[#818CF8] font-semibold">
+                  <span>
+                    Mbite Escrow Fee (1% ·{' '}
+                    {feeSplitBreakdown.splitMode === 'seller'
+                      ? 'Merchant Absorbed'
+                      : feeSplitBreakdown.splitMode === 'split_50_50'
+                      ? '50/50 Split'
+                      : 'Buyer Paid'}
+                    )
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {feeSplitBreakdown.buyerFeeShare > 0
+                      ? `+${formatCurrency(feeSplitBreakdown.buyerFeeShare, activeCurrency)}`
+                      : formatCurrency(0, activeCurrency)}
+                  </span>
+                </div>
+                {feeSplitBreakdown.sellerFeeShare > 0 && (
+                  <div className="flex items-center justify-between text-[11px] text-[#4B5563] dark:text-slate-400">
+                    <span>Merchant Escrow Fee Contribution</span>
+                    <span className="font-mono tabular-nums">
+                      {formatCurrency(feeSplitBreakdown.sellerFeeShare, activeCurrency)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between text-[#10B981] font-semibold">
+                <span>Escrow Hold / Vault Fee</span>
+                <span className="font-mono tabular-nums">None (Direct Instant Checkout)</span>
               </div>
             )}
-            <div className="flex items-center justify-between pt-2.5 border-t border-[#E4E4E7] text-sm font-bold text-[#09090B]">
-              <span>
-                {checkoutBreakdown.escrowProtected ? 'Total Payable to Escrow' : 'Total Payable'}
-              </span>
+            <div className="flex items-center justify-between pt-2.5 border-t border-[#E5E7EB] dark:border-[#262938] text-sm font-bold text-[#0E1015] dark:text-white">
+              <span>{isEscrowActive ? 'Total Payable to Escrow' : 'Total Payable'}</span>
               <span data-testid="checkout-final-total" className="font-mono tabular-nums">
-                {formatCurrency(checkoutBreakdown.finalTotal, activeCurrency)}
+                {formatCurrency(displayFinalTotal, activeCurrency)}
               </span>
             </div>
             {(checkoutBreakdown.loyaltyPointsEarnedPreview ?? 0) > 0 && (
@@ -1322,15 +1757,15 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
 
           {/* 7. Standard Buyer Shipping Details (shown when not in Gift mode) */}
           {!isGift && (
-            <div className="space-y-3 pt-2 border-t border-[#E4E4E7]">
-              <div className="text-xs font-bold text-[#09090B]">
-                Delivery &amp; Contact Details
+            <div className="space-y-3 pt-2 border-t border-[#E5E7EB] dark:border-[#262938]">
+              <div className="text-xs font-bold text-[#0E1015] dark:text-white">
+                Delivery &amp; Global Buyer Contact Details
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label
                     htmlFor="drawer-buyer-name"
-                    className="block text-[11px] font-semibold text-zinc-600"
+                    className="block text-[11px] font-semibold text-[#4B5563] dark:text-slate-400"
                   >
                     Full Name *
                   </label>
@@ -1341,13 +1776,13 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                     placeholder="e.g. Chioma Nwosu"
                     value={buyerName}
                     onChange={(e) => onBuyerNameChange(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
                 <div className="space-y-1">
                   <label
                     htmlFor="drawer-buyer-phone"
-                    className="block text-[11px] font-semibold text-zinc-600"
+                    className="block text-[11px] font-semibold text-[#4B5563] dark:text-slate-400"
                   >
                     WhatsApp / Phone *
                   </label>
@@ -1358,42 +1793,67 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                     placeholder="0803 123 4567"
                     value={buyerPhone}
                     onChange={(e) => onBuyerPhoneChange(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] font-mono text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
               </div>
 
+              {onBuyerEmailChange && (
+                <div className="space-y-1">
+                  <label
+                    htmlFor="drawer-buyer-email"
+                    className="block text-[11px] font-semibold text-[#4B5563] dark:text-slate-400"
+                  >
+                    Buyer Email (Links Orders &amp; Escrow Tracking Across Stores)
+                  </label>
+                  <input
+                    id="drawer-buyer-email"
+                    type="email"
+                    placeholder="buyer@email.com"
+                    value={buyerEmail}
+                    onChange={(e) => onBuyerEmailChange(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
+                  />
+                </div>
+              )}
+
               <div className="space-y-1">
                 <label
                   htmlFor="drawer-buyer-address"
-                  className="block text-[11px] font-semibold text-zinc-600"
+                  className="block text-[11px] font-semibold text-[#4B5563] dark:text-slate-400"
                 >
-                  Delivery Address *
+                  {allDigitalInstant
+                    ? 'Delivery Email / Optional Note (Instant Digital Vault)'
+                    : 'Delivery Address *'}
                 </label>
                 <input
                   id="drawer-buyer-address"
                   type="text"
-                  required
-                  placeholder="Street address, area & city"
+                  required={!allDigitalInstant}
+                  placeholder={
+                    allDigitalInstant
+                      ? 'Instant digital license key & download (no street address needed)'
+                      : 'Street address, area & city'
+                  }
                   value={buyerAddress}
                   onChange={(e) => onBuyerAddressChange(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#09090B] text-xs text-[#09090B]"
+                  className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                 />
               </div>
             </div>
           )}
 
           {/* 8. Alternate Manual Reference & Rail Tabs (Fallback for Direct WhatsApp / Mobile Money) */}
-          <details className="rounded-xl border border-[#E4E4E7] bg-white">
-            <summary className="px-4 py-3 text-xs font-bold text-zinc-700 cursor-pointer select-none flex items-center justify-between">
+          <details className="rounded-2xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823]">
+            <summary className="px-4 py-3 text-xs font-bold text-[#0E1015] dark:text-slate-200 cursor-pointer select-none flex items-center justify-between">
               <span>Alternate Payment Rails &amp; Manual Transfer Reference</span>
-              <span className="font-mono text-[10px] text-zinc-500">OPTIONAL</span>
+              <span className="font-mono text-[10px] text-[#4B5563] dark:text-slate-400">OPTIONAL</span>
             </summary>
-            <div className="px-4 pb-4 pt-2 space-y-3 border-t border-[#E4E4E7]">
+            <div className="px-4 pb-4 pt-2 space-y-3 border-t border-[#E5E7EB] dark:border-[#262938]">
               <div
                 role="tablist"
                 aria-label="Payment Methods"
-                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]"
+                className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938]"
               >
                 {paymentTabs.map((tab) => {
                   const active = selectedPaymentMethod === tab.id;
@@ -1404,10 +1864,10 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                       role="tab"
                       aria-selected={active}
                       onClick={() => onSelectPaymentMethod(tab.id)}
-                      className={`px-2 py-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                      className={`px-2 py-2 rounded-full text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
                         active
-                          ? 'bg-white text-[#09090B] shadow-xs border border-[#E4E4E7]'
-                          : 'text-zinc-600 hover:text-[#09090B]'
+                          ? 'bg-[#4635F5] text-white shadow-xs'
+                          : 'text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white'
                       }`}
                     >
                       {tab.icon}
@@ -1418,13 +1878,13 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
               </div>
 
               {selectedPaymentMethod === 'Mobile Money' && (
-                <div className="p-3 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] space-y-1 text-xs">
-                  <div className="font-bold text-[#09090B]">
+                <div className="p-3 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] space-y-1 text-xs">
+                  <div className="font-bold text-[#0E1015] dark:text-white">
                     {checkoutBreakdown.escrowProtected
                       ? 'Mbite Central Escrow Mobile Money'
                       : 'Vendor Mobile Money Account'}
                   </div>
-                  <div className="font-mono font-bold text-[#09090B]">
+                  <div className="font-mono font-bold text-[#0E1015] dark:text-white">
                     {checkoutBreakdown.escrowProtected
                       ? `${platformEscrowAccounts.mobileMoney.provider} · ${platformEscrowAccounts.mobileMoney.number}`
                       : `${vendor.mobileMoneyDetails?.provider} · ${vendor.mobileMoneyDetails?.number}`}
@@ -1434,8 +1894,8 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
 
               {checkoutBreakdown.escrowProtected && (
                 <div className="space-y-2.5 text-xs">
-                  <div className="font-bold text-[#09090B] inline-flex items-center gap-1.5">
-                    <FileCheck2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <div className="font-bold text-[#0E1015] dark:text-white inline-flex items-center gap-1.5">
+                    <FileCheck2 className="w-3.5 h-3.5 text-[#4635F5] dark:text-[#818CF8]" />
                     <span>Manual Reference Fallback</span>
                   </div>
                   <input
@@ -1445,19 +1905,19 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
                     placeholder="e.g. NIP-998811 or 0xTXHASH..."
                     value={escrowPaymentReference}
                     onChange={(e) => onEscrowPaymentReferenceChange(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#2563EB] font-mono text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                   />
                   <label
                     htmlFor="drawer-escrow-proof-upload"
-                    className="w-full px-3 py-2 rounded-lg border border-dashed border-[#2563EB]/40 bg-white hover:bg-[#F7F7F5] flex items-center justify-between gap-2 cursor-pointer text-[11px] font-medium text-zinc-700"
+                    className="w-full px-3 py-2 rounded-xl border border-dashed border-[#C7D2FE] dark:border-[#4635F5]/40 bg-white dark:bg-[#0E1015] hover:bg-[#F8F9FC] dark:hover:bg-[#1B1F2E] flex items-center justify-between gap-2 cursor-pointer text-[11px] font-medium text-[#4B5563] dark:text-slate-300"
                   >
                     <span className="inline-flex items-center gap-1.5 truncate">
-                      <Upload className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      <Upload className="w-3.5 h-3.5 text-[#4635F5] dark:text-[#818CF8] shrink-0" />
                       <span className="truncate">
                         {escrowProofFileName || 'Attach transfer receipt (optional)'}
                       </span>
                     </span>
-                    <span className="font-mono text-[10px] font-semibold text-[#2563EB] shrink-0">
+                    <span className="font-mono text-[10px] font-semibold text-[#4635F5] dark:text-[#818CF8] shrink-0">
                       Browse
                     </span>
                   </label>
@@ -1477,7 +1937,7 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
               {escrowProofError && (
                 <div
                   role="alert"
-                  className="text-[11px] font-semibold text-[#E11D48] bg-[#E11D48]/10 border border-[#E11D48]/25 rounded-lg px-2.5 py-1.5"
+                  className="text-[11px] font-semibold text-[#E11D48] bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 rounded-xl px-2.5 py-1.5"
                 >
                   {escrowProofError}
                 </div>
@@ -1487,16 +1947,16 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
         </form>
 
         {/* Sticky Drawer Footer CTA */}
-        <div className="px-6 py-4 border-t border-[#E4E4E7] bg-white shadow-[0_-8px_24px_-12px_rgba(9,9,11,0.08)] shrink-0 space-y-2">
+        <div className="px-6 py-4 border-t border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] shadow-[0_-8px_24px_-12px_rgba(14,16,21,0.08)] shrink-0 space-y-2">
           {cart.length > 0 && (
             <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-500 font-medium">
-                {checkoutBreakdown.escrowProtected
-                  ? 'Total to Escrow Vault (incl. 1% fee)'
-                  : 'Total Payable'}
+              <span className="text-[#4B5563] dark:text-slate-400 font-medium">
+                {isEscrowActive
+                  ? 'Total to Escrow Vault'
+                  : 'Total Payable (Direct Settlement)'}
               </span>
-              <span className="font-mono text-sm font-bold text-[#09090B] tabular-nums">
-                {formatCurrency(checkoutBreakdown.finalTotal, activeCurrency)}
+              <span className="font-mono text-sm font-bold text-[#0E1015] dark:text-white tabular-nums">
+                {formatCurrency(displayFinalTotal, activeCurrency)}
               </span>
             </div>
           )}
@@ -1504,13 +1964,11 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
             type="submit"
             form="mbite-slideover-checkout-form"
             disabled={cart.length === 0}
-            className={`w-full py-3 px-4 rounded-xl disabled:opacity-40 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-all tactile-btn-shadow ${
-              checkoutBreakdown.escrowProtected
-                ? 'bg-[#09090B] hover:bg-zinc-800'
-                : brandTheme.primaryButtonClass
+            className={`w-full py-3 px-5 rounded-full disabled:opacity-40 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-all ${
+              isEscrowActive ? 'bg-[#4635F5] hover:bg-[#3B49DF]' : brandTheme.primaryButtonClass
             }`}
           >
-            {checkoutBreakdown.escrowProtected ? (
+            {isEscrowActive ? (
               <>
                 <Lock className="w-4 h-4 text-[#10B981]" />
                 <span>Submit Manual Escrow Reference</span>
@@ -1518,14 +1976,14 @@ export const MbiteStorefrontBagDrawer: React.FC<MbiteStorefrontBagDrawerProps> =
             ) : (
               <>
                 <Send className="w-4 h-4" />
-                <span>Complete Order via WhatsApp</span>
+                <span>Complete Direct Order via WhatsApp</span>
               </>
             )}
           </button>
-          <p className="text-center font-mono text-[10px] text-zinc-500">
-            {checkoutBreakdown.escrowProtected
-              ? 'Escrow principal locked until 4-digit delivery PIN or buyer confirmation'
-              : 'Generates prefilled WhatsApp order receipt + live tracking link'}
+          <p className="text-center font-mono text-[10px] text-[#4B5563] dark:text-slate-400">
+            {isEscrowActive
+              ? 'Escrow principal ring-fenced until 4-digit delivery PIN or buyer confirmation'
+              : 'Direct merchant settlement · Zero escrow fee'}
           </p>
         </div>
       </aside>

@@ -1,23 +1,25 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Barcode,
   Printer,
   Usb,
   Bluetooth,
   Camera,
-  Cpu,
   CheckCircle2,
   Zap,
-  Volume2,
   Terminal,
-  RefreshCw,
   ShoppingCart,
-  ShieldCheck,
   Sliders,
-  Radio,
   FileCode2,
   Building2,
   Receipt,
+  Network,
+  Tag,
+  Wifi,
+  Package,
+  ShieldCheck,
+  Clock,
+  Keyboard,
 } from 'lucide-react';
 import {
   useUniversalScanner,
@@ -31,7 +33,6 @@ import {
   useThermalPrinter,
   ThermalPaperWidth,
   PrinterConnectionMode,
-  BLUETOOTH_PRINTER_SERVICE_UUIDS,
 } from '../services/thermalPrinterEngine';
 import { CameraBarcodeScannerModal } from './CameraBarcodeScannerModal';
 import { StripeTerminalSetupCard } from './StripeTerminalSetupCard';
@@ -40,12 +41,113 @@ import {
   ReceiptBrandingPreferencesPanel,
 } from './BankAccountsAndTerminalsPanel';
 import { usePaySync } from '../context/PaySyncContext';
+import {
+  formatHardwareTimestamp,
+  formatPrinterTransportLabel,
+  formatScannerModeLabel,
+  InventoryScannerMode,
+  LabelPrinterTransport,
+  useScopedHardwareProfile,
+} from '../utils/hardwareProfileLogic';
+import {
+  encodeBarcodeToSvgBars,
+  LABEL_PAPER_PRESETS,
+  LabelPresetId,
+} from '../utils/barcodeGenerator';
 
 type HardwareHubTab = 'banks_terminals' | 'printers_readers' | 'receipt_branding';
 
+function resolveTabFromHash(hash: string): HardwareHubTab | null {
+  const clean = (hash || '').toLowerCase();
+  if (
+    clean.includes('printers') ||
+    clean.includes('counter-hardware') ||
+    clean.includes('inventory-hardware')
+  ) {
+    return 'printers_readers';
+  }
+  if (clean.includes('branding') || clean.includes('receipts')) {
+    return 'receipt_branding';
+  }
+  if (clean.includes('banks') || clean.includes('terminals')) {
+    return 'banks_terminals';
+  }
+  return null;
+}
+
 export const HardwarePeripheralsHubScreen: React.FC = () => {
-  const { navigateTo, products } = usePaySync();
-  const [activeTab, setActiveTab] = useState<HardwareHubTab>('banks_terminals');
+  const {
+    navigateTo,
+    products,
+    branches,
+    activeBranch,
+    activeBranchId,
+    posTerminals,
+    activeShiftSession,
+    formatAmount,
+    currentTenant,
+  } = usePaySync();
+
+  const [activeTab, setActiveTab] = useState<HardwareHubTab>(() => {
+    if (typeof window !== 'undefined') {
+      return resolveTabFromHash(window.location.hash) || 'banks_terminals';
+    }
+    return 'banks_terminals';
+  });
+
+  // Branch & Terminal Scoping
+  const resolvedDefaultBranchId =
+    activeBranchId && activeBranchId !== 'all'
+      ? activeBranchId
+      : activeBranch?.id || branches[0]?.id || 'ikeja';
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(resolvedDefaultBranchId);
+
+  const branchTerminals = useMemo(
+    () => posTerminals.filter((t) => t.branchId === selectedBranchId && t.active !== false),
+    [posTerminals, selectedBranchId]
+  );
+
+  const [selectedTerminalId, setSelectedTerminalId] = useState<string>(
+    activeShiftSession?.terminalIdentifier || branchTerminals[0]?.terminalId || 'counter-1'
+  );
+
+  useEffect(() => {
+    if (activeBranchId && activeBranchId !== 'all') {
+      setSelectedBranchId(activeBranchId);
+    }
+  }, [activeBranchId]);
+
+  // Listen for hash changes so deep links from POS Register or Products & Stock work instantaneously
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHash = () => {
+      const targetTab = resolveTabFromHash(window.location.hash);
+      if (targetTab) {
+        setActiveTab(targetTab);
+      }
+      if (window.location.hash.toLowerCase().includes('inventory-hardware')) {
+        setTimeout(() => {
+          document.getElementById('inventory-hardware-section')?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          });
+        }, 80);
+      }
+    };
+    onHash();
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const selectedBranchObj =
+    branches.find((b) => b.id === selectedBranchId) || activeBranch || branches[0];
+
+  const {
+    profile: hardwareProfile,
+    updateCashierHardware,
+    updateInventoryHardware,
+  } = useScopedHardwareProfile(selectedBranchId, selectedTerminalId);
+
   const {
     config: scannerConfig,
     lastScan,
@@ -55,6 +157,8 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
     triggerSimulatedScan,
     connectSerialScanner,
     disconnectSerialScanner,
+    setActiveScope: setScannerScope,
+    recordExternalScan,
   } = useUniversalScanner({ scope: 'diagnostics', enabled: true });
 
   const {
@@ -63,28 +167,107 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
     updatePrinterConfig,
     pairUsbPrinter,
     pairBluetoothPrinter,
+    pairLanPrinter,
+    setActiveScope: setPrinterScope,
     kickCashDrawer,
     printSampleDiagnosticReceipt,
   } = useThermalPrinter();
 
-  // Live Scanner Test Box State
+  // Sync service scopes when branch/terminal selector changes
+  useEffect(() => {
+    setPrinterScope(selectedBranchId, selectedTerminalId);
+    setScannerScope(selectedBranchId, selectedTerminalId);
+  }, [selectedBranchId, selectedTerminalId, setPrinterScope, setScannerScope]);
+
+  // LAN inputs synced to scoped config
+  const [lanIpDraft, setLanIpDraft] = useState<string>(
+    hardwareProfile.cashier.lanIpAddress || printerConfig.lanIpAddress || '192.168.1.100'
+  );
+  const [lanPortDraft, setLanPortDraft] = useState<string>(
+    String(hardwareProfile.cashier.lanPort || printerConfig.lanPort || 9100)
+  );
+  useEffect(() => {
+    setLanIpDraft(hardwareProfile.cashier.lanIpAddress || '192.168.1.100');
+    setLanPortDraft(String(hardwareProfile.cashier.lanPort || 9100));
+  }, [hardwareProfile.scopeKey, hardwareProfile.cashier.lanIpAddress, hardwareProfile.cashier.lanPort]);
+
+  // Live Counter Scanner Test Box State
   const [testBoxInput, setTestBoxInput] = useState<string>('');
   const [liveIntervalsMs, setLiveIntervalsMs] = useState<number[]>([]);
   const lastKeystrokeTimeRef = useRef<number | null>(null);
-  const [cameraModalOpen, setCameraModalOpen] = useState<boolean>(false);
+  const counterScannerInputRef = useRef<HTMLInputElement | null>(null);
+  const [cameraModalTarget, setCameraModalTarget] = useState<'cashier' | 'inventory' | null>(null);
 
-  // Printer Action Feedback & Sample Diagnostic Receipt Preview State
+  // Inventory Receiving Scanner Test Input State
+  const [inventoryTestInput, setInventoryTestInput] = useState<string>('');
+  const inventoryScannerInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Printer Action Feedback & Diagnostic Preview State
   const [hardwareActionBanner, setHardwareActionBanner] = useState<string | null>(null);
   const [diagnosticReceiptText, setDiagnosticReceiptText] = useState<string | null>(null);
   const [diagnosticHexStream, setDiagnosticHexStream] = useState<string | null>(null);
   const [diagnosticChunksCount, setDiagnosticChunksCount] = useState<number>(0);
+
+  // Test Barcode Label Preview State
+  const [testLabelProductId, setTestLabelProductId] = useState<string>(products[0]?.id || '');
+  const [testLabelVisible, setTestLabelVisible] = useState<boolean>(false);
+
+  const testLabelProduct = useMemo(
+    () => products.find((p) => p.id === testLabelProductId) || products[0] || null,
+    [products, testLabelProductId]
+  );
+
+  const encodedTestLabel = useMemo(() => {
+    const sampleCode =
+      testLabelProduct?.barcode || testLabelProduct?.sku || '6151234567890';
+    return encodeBarcodeToSvgBars(sampleCode);
+  }, [testLabelProduct]);
 
   const showBanner = (msg: string) => {
     setHardwareActionBanner(msg);
     setTimeout(() => setHardwareActionBanner(null), 5000);
   };
 
-  // Handle keystrokes inside the Live Scanner Test Box so users can also see manual typing vs hardware burst timing
+  // F2 Focus Shortcut on Hardware Hub when enabled
+  useEffect(() => {
+    if (activeTab !== 'printers_readers' || !hardwareProfile.cashier.f2FocusEnabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        counterScannerInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, hardwareProfile.cashier.f2FocusEnabled]);
+
+  const recordCashierScanSnapshot = (code: string, symbology: string, modeLabel: string) => {
+    const now = Date.now();
+    updateCashierHardware({
+      lastScannerTestAt: now,
+      lastScannerTestStatus: `Verified ${symbology} (${code})`,
+      lastPosScan: {
+        code,
+        symbology,
+        timestamp: now,
+        modeLabel,
+      },
+    });
+  };
+
+  const recordInventoryScanSnapshot = (code: string, symbology: string, modeLabel: string) => {
+    const now = Date.now();
+    updateInventoryHardware({
+      lastScannerTestStatus: `Receiving scan OK (${code})`,
+      lastInventoryScan: {
+        code,
+        symbology,
+        timestamp: now,
+        modeLabel,
+      },
+    });
+  };
+
   const handleTestBoxKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     const now = performance.now();
     if (e.key === 'Enter' || e.key === 'Tab') {
@@ -92,10 +275,16 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
       const clean = testBoxInput.trim();
       if (clean.length >= 4) {
         const intervals = liveIntervalsMs.length > 0 ? liveIntervalsMs : [14, 12, 13, 11, 12];
-        triggerSimulatedScan(clean, scannerConfig.activeMode, intervals);
+        const ev = triggerSimulatedScan(clean, scannerConfig.activeMode, intervals);
+        recordCashierScanSnapshot(
+          ev.code,
+          ev.symbology,
+          formatScannerModeLabel(scannerConfig.activeMode)
+        );
         setTestBoxInput('');
         setLiveIntervalsMs([]);
         lastKeystrokeTimeRef.current = null;
+        showBanner(`Cashier Scanner decoded [${ev.symbology}]: ${ev.code}`);
       }
       return;
     }
@@ -111,30 +300,95 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
 
   const handleRunHardwareBurstPreset = (
     code: string,
-    label: string,
     mode: ScannerInputMode = scannerConfig.activeMode
   ) => {
     const simulatedIntervals = Array.from(
       { length: Math.max(4, code.length - 1) },
-      (_, idx) => 9 + ((idx * 3) % 8) // 9ms - 16ms hardware laser intervals
+      (_, idx) => 9 + ((idx * 3) % 8)
     );
     const ev = triggerSimulatedScan(code, mode, simulatedIntervals);
     setLiveIntervalsMs(ev.keystrokeIntervalsMs);
+    recordCashierScanSnapshot(ev.code, ev.symbology, formatScannerModeLabel(mode));
     showBanner(
-      `✓ Hardware Scan Verified: [${ev.symbology}] "${ev.code}" • Avg Latency: ${ev.averageIntervalMs}ms (1800Hz Beep)`
+      `Hardware Scan Verified: [${ev.symbology}] "${ev.code}" (${ev.averageIntervalMs}ms/char)`
     );
   };
 
+  const handleInventoryScanSubmit = (rawCode: string, modeOverride?: InventoryScannerMode) => {
+    const clean = rawCode.trim();
+    if (!clean) return;
+    const sym = detectBarcodeSymbology(clean);
+    const activeMode = modeOverride || hardwareProfile.inventory.receivingScannerMode;
+    recordExternalScan(clean, activeMode === 'camera' ? 'camera' : 'hid_wedge', true);
+    recordInventoryScanSnapshot(clean, sym, formatScannerModeLabel(activeMode));
+    setInventoryTestInput('');
+    showBanner(`Inventory Station Scanned [${sym}]: ${clean}`);
+  };
+
+  const handleTriggerTestPrint = async () => {
+    const diag = await printSampleDiagnosticReceipt(printerConfig.paperWidth);
+    const now = Date.now();
+    setDiagnosticReceiptText(diag.plainTextPreview);
+    setDiagnosticHexStream(diag.hexPreview);
+    setDiagnosticChunksCount(diag.chunksCount);
+    const transportLabel = formatPrinterTransportLabel(
+      printerConfig.connectionMode,
+      printerConfig.lanIpAddress
+    );
+    updateCashierHardware({
+      paperWidth: printerConfig.paperWidth,
+      connectionMode: printerConfig.connectionMode,
+      lastTestPrintAt: now,
+      lastTestPrintStatus: `${printerConfig.paperWidth} ${transportLabel} (${diag.byteBuffer.length}B)`,
+    });
+    showBanner(
+      `Test Receipt printed for ${printerConfig.paperWidth} (${transportLabel} · ${diag.byteBuffer.length} ESC/POS bytes).`
+    );
+  };
+
+  const handleTriggerTestDrawerPop = async () => {
+    const res = await kickCashDrawer();
+    const now = Date.now();
+    setDiagnosticHexStream(res.hexCommand);
+    updateCashierHardware({
+      lastDrawerTestAt: now,
+      lastDrawerTestStatus: 'RJ-11 Kick Dispatched (Pin 2)',
+    });
+    showBanner(res.message);
+  };
+
+  const handleTriggerTestLabel = () => {
+    const now = Date.now();
+    const presetTitle =
+      LABEL_PAPER_PRESETS[hardwareProfile.inventory.labelPresetId]?.shortTitle ||
+      hardwareProfile.inventory.labelPrinterWidth;
+    setTestLabelVisible(true);
+    updateInventoryHardware({
+      lastLabelTestAt: now,
+      lastLabelTestStatus: `${presetTitle} (${hardwareProfile.inventory.labelPrinterTransport.toUpperCase()})`,
+    });
+    showBanner(
+      `Test Barcode Label generated for ${presetTitle} via ${hardwareProfile.inventory.labelPrinterTransport.toUpperCase()}.`
+    );
+  };
+
+  const effectiveLastCashierScan = hardwareProfile.cashier.lastPosScan || (lastScan ? {
+    code: lastScan.code,
+    symbology: lastScan.symbology,
+    timestamp: lastScan.timestamp,
+    modeLabel: formatScannerModeLabel(lastScan.sourceMode),
+  } : null);
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
       {/* Top Header */}
       <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0">
           <h1 className="text-xl font-bold text-[#09090B] tracking-tight">
-            Hardware, Bank Accounts &amp; Receipts
+            Hardware, Peripherals &amp; Bank Terminals
           </h1>
           <p className="text-xs text-zinc-500">
-            Manage transfer bank accounts, physical bank POS machines, receipt printers, barcode scanners, and receipt branding.
+            Configure branch receipt printers, RJ-11 cash drawers, barcode scanners, inventory label stations, and bank terminals.
           </p>
         </div>
 
@@ -152,17 +406,17 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
             onClick={() => navigateTo('/app/dashboard/inventory', 'inventory')}
             className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
           >
-            <Barcode className="w-3.5 h-3.5 text-[#2563EB]" />
+            <Package className="w-3.5 h-3.5 text-[#2563EB]" />
             <span>Products &amp; Stock</span>
           </button>
         </div>
       </div>
 
-      {/* 3 Clean Tactile Spatial OS Tabs */}
+      {/* 3 Clean Tactile Tabs */}
       <div
         role="tablist"
         aria-label="Hardware and Receipts Sections"
-        className="flex flex-wrap items-center gap-1.5 p-1 bg-white rounded-xl border border-[#E4E4E7] w-fit"
+        className="flex flex-wrap items-center gap-1.5 p-1 bg-white rounded-xl border border-[#E4E4E7] w-fit max-w-full"
       >
         <button
           type="button"
@@ -193,7 +447,7 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
           }`}
         >
           <Printer className="w-3.5 h-3.5" />
-          <span>Receipt Printers &amp; Tap-to-Pay</span>
+          <span>Counter &amp; Inventory Hardware</span>
         </button>
 
         <button
@@ -215,22 +469,26 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
 
       {/* Action Confirmation Banner */}
       {hardwareActionBanner && (
-        <div className="p-3.5 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-[#09090B] text-xs font-semibold flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+        <div
+          data-testid="hardware-action-banner"
+          className="p-3.5 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-[#09090B] text-xs font-semibold flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
             <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
-            <span>{hardwareActionBanner}</span>
+            <span className="truncate">{hardwareActionBanner}</span>
           </div>
           <button
             type="button"
+            aria-label="Dismiss banner"
             onClick={() => setHardwareActionBanner(null)}
-            className="text-zinc-500 hover:text-[#09090B] text-xs px-2 cursor-pointer"
+            className="text-zinc-500 hover:text-[#09090B] text-xs px-2 cursor-pointer shrink-0"
           >
             ✕
           </button>
         </div>
       )}
 
-      {/* TAB 1: BANK ACCOUNTS & POS TERMINALS (DEFAULT) */}
+      {/* TAB 1: BANK ACCOUNTS & POS TERMINALS */}
       {activeTab === 'banks_terminals' && (
         <BankAccountsAndTerminalsSection onBanner={showBanner} />
       )}
@@ -240,667 +498,1332 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
         <ReceiptBrandingPreferencesPanel onBanner={showBanner} />
       )}
 
-      {/* TAB 2: RECEIPT PRINTERS, BARCODE SCANNERS & TAP-TO-PAY */}
+      {/* TAB 2: COUNTER & INVENTORY HARDWARE SETUP + LIVE DIAGNOSTICS */}
       {activeTab === 'printers_readers' && (
         <div className="space-y-6">
+          {/* Branch / Terminal Profile Scope & Live Device Status Pills */}
+          <div className="bg-white rounded-2xl border border-[#E4E4E7] p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-[#09090B]">
+                  Hardware Profile Scope &amp; Live Diagnostics
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Profiles and test logs save automatically per branch and checkout terminal.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Select branch for hardware profile"
+                  data-testid="hardware-scope-branch-select"
+                  value={selectedBranchId}
+                  onChange={(e) => {
+                    const nextBranchId = e.target.value;
+                    setSelectedBranchId(nextBranchId);
+                    const firstTerm = posTerminals.find(
+                      (t) => t.branchId === nextBranchId && t.active !== false
+                    );
+                    setSelectedTerminalId(firstTerm?.terminalId || 'counter-1');
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-xs font-semibold text-[#09090B] focus:outline-none focus:border-[#2563EB] cursor-pointer"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Select terminal or station for hardware profile"
+                  data-testid="hardware-scope-terminal-select"
+                  value={selectedTerminalId}
+                  onChange={(e) => setSelectedTerminalId(e.target.value)}
+                  className="px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-xs font-mono font-semibold text-[#09090B] focus:outline-none focus:border-[#2563EB] cursor-pointer"
+                >
+                  <option value="counter-1">Counter 1 (Main Checkout)</option>
+                  <option value="counter-2">Counter 2 (Express Lane)</option>
+                  {branchTerminals.map((term) => (
+                    <option key={term.id} value={term.terminalId}>
+                      {term.label} ({term.terminalId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* 4 Live Hardware Readiness Pills */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="px-3 py-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                    Thermal Printer
+                  </div>
+                  <div className="text-xs font-bold text-[#09090B] truncate">
+                    {printerConfig.paperWidth} ·{' '}
+                    {formatPrinterTransportLabel(
+                      printerConfig.connectionMode,
+                      printerConfig.lanIpAddress
+                    )}
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/30 text-[#059669] font-mono text-[10px] font-bold shrink-0">
+                  {hardwareProfile.cashier.lastTestPrintAt ? 'TESTED' : 'READY'}
+                </span>
+              </div>
+
+              <div className="px-3 py-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                    Cash Drawer (RJ-11)
+                  </div>
+                  <div className="text-xs font-bold text-[#09090B] truncate">
+                    {printerConfig.rj11ViaPrinter
+                      ? printerConfig.drawerAutoOpenOnCashSplit
+                        ? 'Auto on Cash / Split'
+                        : 'Manual Kick Only'
+                      : 'RJ-11 Disabled'}
+                  </div>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-md border font-mono text-[10px] font-bold shrink-0 ${
+                    printerConfig.rj11ViaPrinter
+                      ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#059669]'
+                      : 'bg-zinc-200/70 border-[#E4E4E7] text-zinc-600'
+                  }`}
+                >
+                  {printerConfig.rj11ViaPrinter ? 'ACTIVE' : 'OFF'}
+                </span>
+              </div>
+
+              <div className="px-3 py-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                    Counter Scanner
+                  </div>
+                  <div className="text-xs font-bold text-[#09090B] truncate">
+                    {formatScannerModeLabel(scannerConfig.activeMode)}
+                    {hardwareProfile.cashier.f2FocusEnabled ? ' · F2 Ready' : ''}
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded-md bg-[#2563EB]/10 border border-[#2563EB]/30 text-[#2563EB] font-mono text-[10px] font-bold shrink-0">
+                  LISTENING
+                </span>
+              </div>
+
+              <div className="px-3 py-2.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                    Inventory Label &amp; Stock
+                  </div>
+                  <div className="text-xs font-bold text-[#09090B] truncate">
+                    {formatScannerModeLabel(hardwareProfile.inventory.receivingScannerMode)} ·{' '}
+                    {LABEL_PAPER_PRESETS[hardwareProfile.inventory.labelPresetId]?.shortTitle ||
+                      '40×30mm'}
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/30 text-[#059669] font-mono text-[10px] font-bold shrink-0">
+                  READY
+                </span>
+              </div>
+            </div>
+          </div>
+
           {/* Card Readers & Tap-to-Pay (Stripe Terminal) */}
           <StripeTerminalSetupCard />
 
-          {/* Main Two-Column Hardware Grid: Barcode Scanner Diagnostics Card & Thermal Printer Setup Card */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN (6 cols): BARCODE SCANNER DIAGNOSTICS CARD */}
-        <div className="lg:col-span-6 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-          <div className="px-5 py-4 bg-[#0A0F1D] text-white flex items-center justify-between border-b border-slate-800">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400">
-                <Barcode className="w-4 h-4" />
-              </div>
+          {/* SECTION 1: CASHIER COUNTER HARDWARE */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
               <div>
-                <h2 className="text-sm font-extrabold">Barcode Scanner Diagnostics Card</h2>
-                <p className="text-[11px] text-slate-400 font-mono">
-                  Global useUniversalScanner • 1800Hz WebAudio Beep
+                <h2 className="text-base font-bold text-[#09090B]">
+                  Cashier Counter Hardware
+                </h2>
+                <p className="text-xs text-zinc-500">
+                  Configure ESC/POS thermal receipt printing, RJ-11 cash drawer kick, and counter barcode scanning for{' '}
+                  <span className="font-semibold text-[#09090B]">
+                    {selectedBranchObj?.name || 'Main Branch'}
+                  </span>{' '}
+                  · <span className="font-mono">{selectedTerminalId}</span>
                 </p>
               </div>
             </div>
-            <span className="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
-              LISTENER ACTIVE
-            </span>
-          </div>
 
-          <div className="p-5 space-y-5">
-            {/* 1. Scanner Mode Selector (USB/Wireless HID Wedge | Bluetooth/Serial | Camera) */}
-            <div className="space-y-2">
-              <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                1. Active Barcode Input Transport Mode
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    {
-                      id: 'hid_wedge',
-                      label: 'USB/Wireless HID Wedge',
-                      sub: '2.4GHz Dongle & USB Guns',
-                      icon: <Usb className="w-4 h-4" />,
-                    },
-                    {
-                      id: 'serial_bt',
-                      label: 'Bluetooth / Serial',
-                      sub: 'WebSerial COM / BT SPP',
-                      icon: <Bluetooth className="w-4 h-4" />,
-                    },
-                    {
-                      id: 'camera',
-                      label: 'Camera Optical',
-                      sub: '1D & 2D Symbologies',
-                      icon: <Camera className="w-4 h-4" />,
-                    },
-                  ] as const
-                ).map((mode) => {
-                  const isSelected = scannerConfig.activeMode === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => {
-                        updateScannerConfig({ activeMode: mode.id });
-                        if (mode.id === 'camera') {
-                          setCameraModalOpen(true);
-                        }
-                      }}
-                      className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-1.5 ${
-                        isSelected
-                          ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                          : 'bg-[#F8FAFC] text-slate-800 border-[#E2E8F0] hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className={isSelected ? 'text-emerald-400' : 'text-blue-600'}>
-                          {mode.icon}
-                        </span>
-                        {isSelected && (
-                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-bold">
-                            ACTIVE
-                          </span>
-                        )}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* LEFT 6 COLS: THERMAL RECEIPT PRINTER + RJ-11 CASH DRAWER */}
+              <div className="lg:col-span-6 space-y-5">
+                {/* Thermal Receipt Printer Card */}
+                <section
+                  data-testid="cashier-printer-card"
+                  className="bg-white rounded-2xl border border-[#E4E4E7] overflow-hidden"
+                >
+                  <div className="px-5 py-4 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-[#09090B] text-white flex items-center justify-center shrink-0">
+                        <Printer className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="text-xs font-extrabold leading-tight">{mode.label}</div>
-                        <div
-                          className={`text-[10px] mt-0.5 ${
-                            isSelected ? 'text-slate-300' : 'text-slate-500'
+                        <h3 className="text-sm font-bold text-[#09090B]">
+                          Thermal Receipt Printer (ESC/POS)
+                        </h3>
+                        <p className="text-[11px] font-mono text-zinc-500">
+                          {printerConfig.paperWidth.toUpperCase()} ·{' '}
+                          {formatPrinterTransportLabel(
+                            printerConfig.connectionMode,
+                            printerConfig.lanIpAddress
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#10B981]/10 border border-[#10B981]/30 text-[#059669] font-mono text-[10px] font-bold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                      {printerConfig.paperWidth.toUpperCase()} READY
+                    </span>
+                  </div>
+
+                  <div className="p-5 space-y-5">
+                    {/* 1. Paper Width: 58mm vs 80mm */}
+                    <div className="space-y-2">
+                      <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500">
+                        1. Paper Roll Width
+                      </label>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {(
+                          [
+                            {
+                              width: '80mm' as ThermalPaperWidth,
+                              title: '80mm Standard',
+                              subtitle: '48 chars/line · Auto-Cut',
+                            },
+                            {
+                              width: '58mm' as ThermalPaperWidth,
+                              title: '58mm Compact',
+                              subtitle: '32 chars/line · Portable',
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const isSelected = printerConfig.paperWidth === opt.width;
+                          return (
+                            <button
+                              key={opt.width}
+                              type="button"
+                              data-testid={`printer-width-${opt.width}`}
+                              onClick={() => {
+                                updatePrinterConfig({ paperWidth: opt.width });
+                                updateCashierHardware({ paperWidth: opt.width });
+                                showBanner(`Thermal roll width set to ${opt.width}.`);
+                              }}
+                              className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#09090B] text-white border-[#09090B]'
+                                  : 'bg-[#F7F7F5] text-[#09090B] border-[#E4E4E7] hover:bg-zinc-200/60'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-xs font-bold">{opt.title}</span>
+                                {isSelected && (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                                )}
+                              </div>
+                              <div
+                                className={`text-[11px] font-mono mt-1 ${
+                                  isSelected ? 'text-zinc-300' : 'text-zinc-500'
+                                }`}
+                              >
+                                {opt.subtitle}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 2. Connection Mode: USB, Ethernet / LAN IP, Bluetooth, System Print */}
+                    <div className="space-y-2">
+                      <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500">
+                        2. Connection Mode
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {(
+                          [
+                            {
+                              id: 'webusb' as PrinterConnectionMode,
+                              label: 'USB',
+                              desc: 'Direct Bulk OUT',
+                              icon: <Usb className="w-3.5 h-3.5" />,
+                            },
+                            {
+                              id: 'ethernet_lan' as PrinterConnectionMode,
+                              label: 'Ethernet / LAN',
+                              desc: 'Static IP :9100',
+                              icon: <Network className="w-3.5 h-3.5" />,
+                            },
+                            {
+                              id: 'webbluetooth' as PrinterConnectionMode,
+                              label: 'Bluetooth',
+                              desc: 'BLE / Mobile POS',
+                              icon: <Bluetooth className="w-3.5 h-3.5" />,
+                            },
+                          ] as const
+                        ).map((mode) => {
+                          const isSelected = printerConfig.connectionMode === mode.id;
+                          return (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              data-testid={`printer-mode-${mode.id}`}
+                              onClick={() => {
+                                updatePrinterConfig({ connectionMode: mode.id });
+                                updateCashierHardware({ connectionMode: mode.id });
+                              }}
+                              className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#2563EB]/[0.06] text-[#09090B] border-[#2563EB] ring-1 ring-[#2563EB]/20'
+                                  : 'bg-white text-[#09090B] border-[#E4E4E7] hover:bg-[#F7F7F5]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between mb-1">
+                                <span
+                                  className={isSelected ? 'text-[#2563EB]' : 'text-zinc-500'}
+                                >
+                                  {mode.icon}
+                                </span>
+                                {isSelected && (
+                                  <span className="text-[9px] font-mono font-bold text-[#2563EB]">
+                                    ACTIVE
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs font-bold">{mode.label}</div>
+                              <div className="text-[10.5px] font-mono text-zinc-500">
+                                {mode.desc}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Optional secondary driver choices */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updatePrinterConfig({ connectionMode: 'webserial' });
+                            updateCashierHardware({ connectionMode: 'webserial' });
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                            printerConfig.connectionMode === 'webserial'
+                              ? 'bg-[#09090B] text-white border-[#09090B]'
+                              : 'bg-[#F7F7F5] text-zinc-600 border-[#E4E4E7] hover:text-[#09090B]'
                           }`}
                         >
-                          {mode.sub}
+                          Serial COM Port
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updatePrinterConfig({ connectionMode: 'system_print' });
+                            updateCashierHardware({ connectionMode: 'system_print' });
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                            printerConfig.connectionMode === 'system_print'
+                              ? 'bg-[#09090B] text-white border-[#09090B]'
+                              : 'bg-[#F7F7F5] text-zinc-600 border-[#E4E4E7] hover:text-[#09090B]'
+                          }`}
+                        >
+                          OS System Print Fallback
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Ethernet / LAN IP Endpoint Fields when Ethernet mode is selected */}
+                    {printerConfig.connectionMode === 'ethernet_lan' && (
+                      <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2.5">
+                        <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500">
+                          LAN Thermal Printer Endpoint (RAW TCP)
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                              Printer IP Address
+                            </label>
+                            <input
+                              type="text"
+                              value={lanIpDraft}
+                              onChange={(e) => setLanIpDraft(e.target.value)}
+                              placeholder="192.168.1.100"
+                              className="w-full px-3 py-1.5 rounded-lg bg-white border border-[#E4E4E7] font-mono text-xs text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                              TCP Port
+                            </label>
+                            <input
+                              type="number"
+                              value={lanPortDraft}
+                              onChange={(e) => setLanPortDraft(e.target.value)}
+                              placeholder="9100"
+                              className="w-full px-3 py-1.5 rounded-lg bg-white border border-[#E4E4E7] font-mono text-xs text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const portNum = Number(lanPortDraft) || 9100;
+                            const res = await pairLanPrinter(lanIpDraft, portNum);
+                            updateCashierHardware({
+                              connectionMode: 'ethernet_lan',
+                              lanIpAddress: lanIpDraft.trim() || '192.168.1.100',
+                              lanPort: portNum,
+                            });
+                            showBanner(res.message);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <Wifi className="w-3.5 h-3.5 text-[#10B981]" />
+                          <span>Save &amp; Verify LAN Printer</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* 3. Automation Toggles + RJ-11 via Printer */}
+                    <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-3">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer">
+                        <div>
+                          <div className="text-xs font-bold text-[#09090B]">
+                            Cash Drawer Connected via Printer (RJ-11)
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            Route 24V kick pulse through this receipt printer&apos;s RJ-11 port
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          data-testid="toggle-rj11-via-printer"
+                          checked={printerConfig.rj11ViaPrinter}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            updatePrinterConfig({ rj11ViaPrinter: checked });
+                            updateCashierHardware({ rj11ViaPrinter: checked });
+                          }}
+                          className="w-4 h-4 rounded accent-[#09090B] cursor-pointer"
+                        />
+                      </label>
+
+                      <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-[#E4E4E7] pt-3">
+                        <div>
+                          <div className="text-xs font-bold text-[#09090B]">
+                            Auto-Print Receipt on Payment Confirmation
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            Print thermal receipt immediately when sale completes
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={printerConfig.autoPrintOnConfirm}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            updatePrinterConfig({ autoPrintOnConfirm: checked });
+                            updateCashierHardware({ autoPrintOnConfirm: checked });
+                          }}
+                          className="w-4 h-4 rounded accent-[#09090B] cursor-pointer"
+                        />
+                      </label>
+
+                      <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-[#E4E4E7] pt-3">
+                        <div>
+                          <div className="text-xs font-bold text-[#09090B]">
+                            Print Duplicate Merchant Audit Copy
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            Prints a second merchant slip stamped for end-of-shift filing
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={printerConfig.printDuplicateMerchantCopy}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            updatePrinterConfig({ printDuplicateMerchantCopy: checked });
+                            updateCashierHardware({ printDuplicateMerchantCopy: checked });
+                          }}
+                          className="w-4 h-4 rounded accent-[#09090B] cursor-pointer"
+                        />
+                      </label>
+                    </div>
+
+                    {/* 4. Pair & Test Print Actions */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {printerConfig.connectionMode === 'webusb' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await pairUsbPrinter();
+                            showBanner(res.message);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Usb className="w-3.5 h-3.5 text-[#2563EB]" />
+                          <span>Pair USB Printer</span>
+                        </button>
+                      )}
+
+                      {printerConfig.connectionMode === 'webbluetooth' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await pairBluetoothPrinter();
+                            showBanner(res.message);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Bluetooth className="w-3.5 h-3.5 text-[#2563EB]" />
+                          <span>Pair Bluetooth Printer</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        data-testid="hw-test-print-btn"
+                        onClick={handleTriggerTestPrint}
+                        className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5 text-[#10B981]" />
+                        <span>Test Print Receipt</span>
+                      </button>
+
+                      <span className="text-[11px] font-mono text-zinc-500 ms-auto">
+                        {hardwareProfile.cashier.lastTestPrintAt
+                          ? `Last test: ${formatHardwareTimestamp(
+                              hardwareProfile.cashier.lastTestPrintAt
+                            )}`
+                          : 'No test print yet'}
+                      </span>
+                    </div>
+
+                    {/* Formatted Light-Mode Receipt Preview & ESC/POS Summary */}
+                    <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-[#09090B]">
+                          <Terminal className="w-3.5 h-3.5 text-[#2563EB]" />
+                          <span>{printerState.deviceName}</span>
+                        </span>
+                        <span className="text-zinc-500">
+                          {hardwareProfile.cashier.lastTestPrintStatus || printerState.statusMessage}
+                        </span>
+                      </div>
+
+                      {(diagnosticHexStream || printerState.lastHexPreview) && (
+                        <div className="p-2 rounded-lg bg-white border border-[#E4E4E7] font-mono text-[10px] text-zinc-600 break-all">
+                          ESC/POS Hex: {diagnosticHexStream || printerState.lastHexPreview}
+                        </div>
+                      )}
+
+                      {diagnosticReceiptText && (
+                        <div
+                          data-testid="hw-test-receipt-preview"
+                          className="space-y-1.5 pt-1"
+                        >
+                          <div className="flex items-center justify-between text-[10px] font-mono font-bold text-[#2563EB]">
+                            <span className="inline-flex items-center gap-1">
+                              <FileCode2 className="w-3.5 h-3.5" />
+                              <span>
+                                TEST RECEIPT PREVIEW ({printerConfig.paperWidth.toUpperCase()} ·{' '}
+                                {printerConfig.paperWidth === '80mm' ? '48' : '32'} CHARS/LINE ·{' '}
+                                {diagnosticChunksCount} PKTS)
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setDiagnosticReceiptText(null)}
+                              className="text-zinc-500 hover:text-[#09090B] cursor-pointer"
+                            >
+                              Hide
+                            </button>
+                          </div>
+                          <pre className="p-3.5 rounded-xl bg-white text-[#09090B] font-mono text-[10.5px] leading-snug overflow-x-auto border border-[#E4E4E7] shadow-2xs">
+                            {diagnosticReceiptText}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Cash Drawer (RJ-11 Kick) Dedicated Card */}
+                <section
+                  data-testid="cashier-drawer-card"
+                  className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] flex items-center justify-center shrink-0">
+                        <Zap className="w-4 h-4 text-[#2563EB]" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-[#09090B]">
+                          Cash Drawer (RJ-11 Kick)
+                        </h3>
+                        <p className="text-xs text-zinc-500">
+                          24V Pin-2 solenoid pulse triggered via thermal printer RJ-11 port
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="hw-test-drawer-btn"
+                      disabled={!printerConfig.rj11ViaPrinter}
+                      onClick={handleTriggerTestDrawerPop}
+                      className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Zap className="w-3.5 h-3.5 text-[#10B981]" />
+                      <span>Test Drawer Pop</span>
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-3">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-xs font-bold text-[#09090B]">
+                          Auto-Open Cash Drawer on Cash / Split Pay Sales
+                        </div>
+                        <div className="text-[11px] text-zinc-500">
+                          Automatically pop drawer when a Cash or Split Pay checkout completes
                         </div>
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                      <input
+                        type="checkbox"
+                        data-testid="toggle-drawer-cash-split"
+                        checked={printerConfig.drawerAutoOpenOnCashSplit}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          updatePrinterConfig({ drawerAutoOpenOnCashSplit: checked });
+                          updateCashierHardware({ drawerAutoOpenOnCashSplit: checked });
+                        }}
+                        className="w-4 h-4 rounded accent-[#09090B] cursor-pointer"
+                      />
+                    </label>
 
-            {/* 2. Adjustable Keystroke Speed Threshold Slider & Suffix Key Selector */}
-            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <Sliders className="w-3.5 h-3.5 text-blue-600" />
-                  <span className="text-xs font-bold text-slate-800">
-                    HID Keystroke Speed Threshold Slider
+                    <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-[#E4E4E7] pt-3">
+                      <div>
+                        <div className="text-xs font-bold text-[#09090B]">
+                          Include Drawer Kick Pulse on Printed Receipts
+                        </div>
+                        <div className="text-[11px] font-mono text-zinc-500">
+                          ESC p 0 25 250 (0x1B 0x70 0x00 0x19 0xFA)
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={printerConfig.autoKickCashDrawer}
+                        onChange={(e) =>
+                          updatePrinterConfig({ autoKickCashDrawer: e.target.checked })
+                        }
+                        className="w-4 h-4 rounded accent-[#09090B] cursor-pointer"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
+                    <span>
+                      Status:{' '}
+                      <strong className="text-[#09090B]">
+                        {hardwareProfile.cashier.lastDrawerTestStatus ||
+                          (printerConfig.rj11ViaPrinter ? 'Ready for test pop' : 'RJ-11 disabled')}
+                      </strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      {formatHardwareTimestamp(hardwareProfile.cashier.lastDrawerTestAt)}
+                    </span>
+                  </div>
+                </section>
+              </div>
+
+              {/* RIGHT 6 COLS: CASHIER BARCODE SCANNER (USB HID / CAMERA) */}
+              <section
+                data-testid="cashier-scanner-card"
+                className="lg:col-span-6 bg-white rounded-2xl border border-[#E4E4E7] overflow-hidden"
+              >
+                <div className="px-5 py-4 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-[#09090B] text-white flex items-center justify-center shrink-0">
+                      <Barcode className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-[#09090B]">
+                        Barcode Scanner (USB HID / Camera)
+                      </h3>
+                      <p className="text-[11px] font-mono text-zinc-500">
+                        Global listener · Keyboard-wedge + Camera OCR
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#10B981]/10 border border-[#10B981]/30 text-[#059669] font-mono text-[10px] font-bold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                    LISTENER ACTIVE
                   </span>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-slate-900 text-emerald-400 font-mono text-xs font-extrabold">
-                  &le; {scannerConfig.thresholdMs}ms / char
-                </span>
-              </div>
 
-              <div className="space-y-1">
-                <input
-                  type="range"
-                  aria-label="Keystroke Speed Threshold (ms)"
-                  min={15}
-                  max={100}
-                  step={5}
-                  value={scannerConfig.thresholdMs}
-                  onChange={(e) =>
-                    updateScannerConfig({ thresholdMs: Number(e.target.value) || 40 })
-                  }
-                  className="w-full accent-blue-600 cursor-pointer"
-                />
-                <div className="flex justify-between text-[10px] font-mono text-slate-500">
-                  <span>15ms (Ultra-Fast Laser)</span>
-                  <span className="font-bold text-blue-700">Default: 40ms</span>
-                  <span>100ms (Relaxed Wireless)</span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E2E8F0]">
-                {/* Suffix Key Selector */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Terminating Suffix Key
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['Enter', 'Tab', 'Both'] as ScannerSuffixKey[]).map((keyOpt) => (
-                      <button
-                        key={keyOpt}
-                        type="button"
-                        onClick={() => updateScannerConfig({ suffixKey: keyOpt })}
-                        className={`py-1.5 px-2 rounded-lg font-mono text-xs font-bold border transition cursor-pointer ${
-                          scannerConfig.suffixKey === keyOpt
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-white text-slate-700 border-[#E2E8F0] hover:bg-slate-50'
-                        }`}
-                      >
-                        {keyOpt}
-                      </button>
-                    ))}
+                <div className="p-5 space-y-5">
+                  {/* 1. Transport Mode */}
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-500">
+                      1. Scanner Connection Mode
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {(
+                        [
+                          {
+                            id: 'hid_wedge' as ScannerInputMode,
+                            label: 'USB HID Wedge',
+                            sub: 'Keyboard Gun / 2.4G',
+                            icon: <Usb className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            id: 'camera' as ScannerInputMode,
+                            label: 'Camera Optical',
+                            sub: '1D & 2D Live Lens',
+                            icon: <Camera className="w-3.5 h-3.5" />,
+                          },
+                          {
+                            id: 'serial_bt' as ScannerInputMode,
+                            label: 'Bluetooth / COM',
+                            sub: 'WebSerial SPP Port',
+                            icon: <Bluetooth className="w-3.5 h-3.5" />,
+                          },
+                        ] as const
+                      ).map((mode) => {
+                        const isSelected = scannerConfig.activeMode === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() => {
+                              updateScannerConfig({ activeMode: mode.id });
+                              updateCashierHardware({ scannerMode: mode.id });
+                              if (mode.id === 'camera') {
+                                setCameraModalTarget('cashier');
+                              }
+                            }}
+                            className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#09090B] text-white border-[#09090B]'
+                                : 'bg-[#F7F7F5] text-[#09090B] border-[#E4E4E7] hover:bg-zinc-200/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between mb-1">
+                              <span
+                                className={isSelected ? 'text-[#10B981]' : 'text-[#2563EB]'}
+                              >
+                                {mode.icon}
+                              </span>
+                              {isSelected && (
+                                <span className="text-[9px] font-mono font-bold text-[#10B981]">
+                                  ACTIVE
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-bold leading-tight">{mode.label}</div>
+                            <div
+                              className={`text-[10.5px] mt-0.5 ${
+                                isSelected ? 'text-zinc-300' : 'text-zinc-500'
+                              }`}
+                            >
+                              {mode.sub}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
 
-                {/* WebSerial Baud Rate Selector & Pair Action */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Serial / Bluetooth SPP Baud Rate
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    {([9600, 115200] as SerialBaudRate[]).map((baud) => (
-                      <button
-                        key={baud}
-                        type="button"
-                        onClick={() => updateScannerConfig({ serialBaudRate: baud })}
-                        className={`px-2.5 py-1.5 rounded-lg font-mono text-xs font-bold border transition cursor-pointer ${
-                          scannerConfig.serialBaudRate === baud
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-[#E2E8F0]'
-                        }`}
-                      >
-                        {baud}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (serialStatus.connected) {
-                          await disconnectSerialScanner();
-                          showBanner('Disconnected Serial / SPP Scanner.');
-                        } else {
-                          const res = await connectSerialScanner(scannerConfig.serialBaudRate);
-                          showBanner(res.message);
+                  {/* 2. F2 Shortcut & Keystroke Timing Config */}
+                  <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-4">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div className="flex items-start gap-2.5">
+                        <Keyboard className="w-4 h-4 text-[#2563EB] mt-0.5 shrink-0" />
+                        <div>
+                          <div className="text-xs font-bold text-[#09090B]">
+                            Enable F2 Scanner Focus Shortcut
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            Pressing F2 at the POS Register immediately focuses barcode input
+                          </div>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={hardwareProfile.cashier.f2FocusEnabled}
+                        onChange={(e) =>
+                          updateCashierHardware({ f2FocusEnabled: e.target.checked })
                         }
-                      }}
-                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer truncate"
-                    >
-                      {serialStatus.connected ? 'Disconnect COM' : 'Pair COM/SPP'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
+                        className="w-4 h-4 rounded accent-[#09090B] cursor-pointer"
+                      />
+                    </label>
 
-            {/* 3. LIVE SCANNER TEST BOX (Interactive Diagnostic Pad) */}
-            <div className="p-4 rounded-xl bg-slate-950 text-white border border-slate-800 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-white">
-                    Live Scanner Test Box (Diagnostic Pad)
-                  </h3>
-                </div>
-                <span
-                  className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
-                    lastScan?.isHardwareSpeedConfirmed
-                      ? 'bg-[#10B981]/20 text-emerald-300 border border-[#10B981]/40'
-                      : 'bg-[#2563EB]/20 text-blue-300 border border-[#2563EB]/40'
-                  }`}
-                >
-                  {lastScan?.isHardwareSpeedConfirmed
-                    ? '✓ SCANNER PROPERLY CONFIGURED'
-                    : 'WAITING FOR HARDWARE BURST'}
-                </span>
-              </div>
-
-              <p className="text-[11px] text-slate-400">
-                Scan any physical barcode now, type below to measure keystroke intervals in milliseconds, or trigger a simulated hardware burst below:
-              </p>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  aria-label="Live Scanner Test Box Input"
-                  value={testBoxInput}
-                  onChange={(e) => setTestBoxInput(e.target.value)}
-                  onKeyDown={handleTestBoxKeyDown}
-                  placeholder="Focus here and scan with USB/BT laser gun or press Enter..."
-                  className="flex-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-emerald-300 font-mono text-xs focus:outline-none focus:border-blue-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => setCameraModalOpen(true)}
-                  className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>Camera Scan</span>
-                </button>
-              </div>
-
-              {/* 1-Click Hardware Burst Diagnostic Presets */}
-              <div className="space-y-1.5">
-                <div className="text-[10px] font-mono uppercase text-slate-400 font-bold">
-                  Simulate Hardware Laser Burst (&lt;15ms/char + 1800Hz Beep):
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleRunHardwareBurstPreset('6151234567890', 'EAN-13 Grocery SKU')
-                    }
-                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-mono text-[11px] font-bold cursor-pointer"
-                  >
-                    EAN-13 (6151234567890)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleRunHardwareBurstPreset('358920104829104', '15-Digit IMEI')
-                    }
-                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 font-mono text-[11px] font-bold cursor-pointer"
-                  >
-                    IMEI-15 (358920104829104)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleRunHardwareBurstPreset('PHM-AUG-625', 'Code 39 Pharmacy SKU')
-                    }
-                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-blue-300 border border-slate-700 font-mono text-[11px] font-bold cursor-pointer"
-                  >
-                    Code 39 (PHM-AUG-625)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleRunHardwareBurstPreset(
-                        '(01)06157001100211(17)270930(10)B902',
-                        'GS1 DataMatrix'
-                      )
-                    }
-                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-zinc-200 border border-slate-700 font-mono text-[11px] font-bold cursor-pointer"
-                  >
-                    2D DataMatrix
-                  </button>
-                </div>
-              </div>
-
-              {/* Telemetry Readout Grid (JetBrains Mono) */}
-              {lastScan && (
-                <div className="p-3 rounded-lg bg-slate-900/90 border border-slate-800 font-mono text-xs space-y-2">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <div className="p-2 rounded bg-slate-950 border border-slate-800">
-                      <div className="text-[10px] text-slate-400">DECODED STRING</div>
-                      <div className="text-emerald-400 font-bold truncate mt-0.5">
-                        {lastScan.code}
-                      </div>
-                    </div>
-                    <div className="p-2 rounded bg-slate-950 border border-slate-800">
-                      <div className="text-[10px] text-slate-400">SYMBOLOGY</div>
-                      <div className="text-blue-300 font-bold mt-0.5">{lastScan.symbology}</div>
-                    </div>
-                    <div className="p-2 rounded bg-slate-950 border border-slate-800">
-                      <div className="text-[10px] text-slate-400">AVG INTERVAL</div>
-                      <div className="text-white font-bold mt-0.5">
-                        {lastScan.averageIntervalMs}ms / char
-                      </div>
-                    </div>
-                    <div className="p-2 rounded bg-slate-950 border border-slate-800">
-                      <div className="text-[10px] text-slate-400">SUFFIX &amp; BEEP</div>
-                      <div className="text-emerald-300 font-bold mt-0.5">
-                        {lastScan.suffixDetected} • 1800Hz
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Keystroke Interval Timing Array in ms */}
-                  <div className="text-[11px] text-slate-300 flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="text-slate-400">Keystroke Intervals (ms):</span>
-                    {(liveIntervalsMs.length > 0
-                      ? liveIntervalsMs
-                      : lastScan.keystrokeIntervalsMs
-                    ).map((ms, idx) => (
-                      <span
-                        key={idx}
-                        className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
-                          ms <= scannerConfig.thresholdMs
-                            ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
-                            : 'bg-blue-950 text-blue-300 border border-blue-700'
-                        }`}
-                      >
-                        {ms}ms
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Supported Symbologies Footer */}
-              <div className="pt-1 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
-                <span>Supported: {ALL_SUPPORTED_SYMBOLOGIES.join(', ')}</span>
-                <span>Total Scans Logged: {scanHistory.length}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN (6 cols): THERMAL PRINTER SETUP CARD */}
-        <div className="lg:col-span-6 bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-          <div className="px-5 py-4 bg-[#0A0F1D] text-white flex items-center justify-between border-b border-slate-800">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
-                <Printer className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="text-sm font-extrabold">Thermal Printer Setup Card</h2>
-                <p className="text-[11px] text-slate-400 font-mono">
-                  ESC/POS Encoder • 80mm (48c) / 58mm (32c) • RJ11 Kick
-                </p>
-              </div>
-            </div>
-            <span className="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
-              {printerConfig.paperWidth.toUpperCase()} READY
-            </span>
-          </div>
-
-          <div className="p-5 space-y-5">
-            {/* 1. Select Paper Width: 80mm vs 58mm */}
-            <div className="space-y-2">
-              <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                1. Thermal Roll Paper Width
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                {(
-                  [
-                    {
-                      width: '80mm' as ThermalPaperWidth,
-                      title: '80mm (Standard Retail/QSR)',
-                      subtitle: '48 chars/line • Auto-Guillotine Cut',
-                    },
-                    {
-                      width: '58mm' as ThermalPaperWidth,
-                      title: '58mm (Compact/Handheld)',
-                      subtitle: '32 chars/line • Mobile BT & POS',
-                    },
-                  ] as const
-                ).map((opt) => {
-                  const isSelected = printerConfig.paperWidth === opt.width;
-                  return (
-                    <button
-                      key={opt.width}
-                      type="button"
-                      onClick={() => {
-                        updatePrinterConfig({ paperWidth: opt.width });
-                        showBanner(`Switched ESC/POS Thermal Roll Width to ${opt.width}.`);
-                      }}
-                      className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#0F172A] text-white border-[#0F172A]'
-                          : 'bg-[#F8FAFC] text-slate-800 border-[#E2E8F0] hover:bg-slate-100'
-                      }`}
-                    >
+                    <div className="border-t border-[#E4E4E7] pt-3 space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-sm font-black">{opt.title}</span>
-                        {isSelected && (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          <Sliders className="w-3.5 h-3.5 text-[#2563EB]" />
+                          <span className="text-xs font-bold text-[#09090B]">
+                            HID Burst Speed Threshold
+                          </span>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-white border border-[#E4E4E7] text-[#09090B] font-mono text-xs font-bold">
+                          &le; {scannerConfig.thresholdMs}ms
+                        </span>
                       </div>
-                      <p
-                        className={`text-[11px] font-mono mt-1 ${
-                          isSelected ? 'text-slate-300' : 'text-slate-500'
-                        }`}
-                      >
-                        {opt.subtitle}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                      <input
+                        type="range"
+                        aria-label="Keystroke Speed Threshold (ms)"
+                        min={15}
+                        max={100}
+                        step={5}
+                        value={scannerConfig.thresholdMs}
+                        onChange={(e) =>
+                          updateScannerConfig({ thresholdMs: Number(e.target.value) || 40 })
+                        }
+                        className="w-full accent-[#2563EB] cursor-pointer"
+                      />
+                    </div>
 
-            {/* 2. Select Connection Mode: WebUSB Direct, WebBluetooth Direct, WebSerial (COM Port), OS System Print Driver */}
-            <div className="space-y-2">
-              <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                2. Printer Transport &amp; Driver Mode
-              </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                {(
-                  [
-                    {
-                      id: 'webusb' as PrinterConnectionMode,
-                      label: 'WebUSB Direct',
-                      desc: 'Xprinter, Epson, Rongta, Bixolon, Star Bulk OUT',
-                    },
-                    {
-                      id: 'webbluetooth' as PrinterConnectionMode,
-                      label: 'WebBluetooth Direct',
-                      desc: 'BLE GATT Chunked (140B / 20ms delay)',
-                    },
-                    {
-                      id: 'webserial' as PrinterConnectionMode,
-                      label: 'WebSerial (COM Port)',
-                      desc: 'RS232 / Virtual USB-Serial COM Port',
-                    },
-                    {
-                      id: 'system_print' as PrinterConnectionMode,
-                      label: 'OS System Print Driver',
-                      desc: 'Zero-Margin @media print (Wi-Fi / LAN / AirPrint)',
-                    },
-                  ] as const
-                ).map((mode) => {
-                  const isSelected = printerConfig.connectionMode === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => updatePrinterConfig({ connectionMode: mode.id })}
-                      className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-                        isSelected
-                          ? 'bg-blue-600 text-white border-blue-600'
-                          : 'bg-[#F8FAFC] text-slate-800 border-[#E2E8F0] hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="text-xs font-extrabold">{mode.label}</div>
-                      <div
-                        className={`text-[10px] mt-0.5 font-mono ${
-                          isSelected ? 'text-blue-100' : 'text-slate-500'
-                        }`}
-                      >
-                        {mode.desc}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E4E4E7]">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                          Terminating Suffix Key
+                        </label>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(['Enter', 'Tab', 'Both'] as ScannerSuffixKey[]).map((keyOpt) => (
+                            <button
+                              key={keyOpt}
+                              type="button"
+                              onClick={() => updateScannerConfig({ suffixKey: keyOpt })}
+                              className={`py-1.5 px-2 rounded-lg font-mono text-xs font-bold border transition cursor-pointer ${
+                                scannerConfig.suffixKey === keyOpt
+                                  ? 'bg-[#09090B] text-white border-[#09090B]'
+                                  : 'bg-white text-zinc-700 border-[#E4E4E7] hover:bg-zinc-50'
+                              }`}
+                            >
+                              {keyOpt}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
 
-            {/* 3. Hardware Automation Switches */}
-            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                3. Checkout &amp; Cash Drawer Automation Rules
-              </div>
-
-              <label className="flex items-center justify-between gap-3 cursor-pointer py-1">
-                <div>
-                  <div className="text-xs font-bold text-slate-900">
-                    Auto-Print Receipt on Payment Confirmation
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                          Serial / BT SPP Baud
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          {([9600, 115200] as SerialBaudRate[]).map((baud) => (
+                            <button
+                              key={baud}
+                              type="button"
+                              onClick={() => updateScannerConfig({ serialBaudRate: baud })}
+                              className={`px-2 py-1.5 rounded-lg font-mono text-xs font-bold border transition cursor-pointer ${
+                                scannerConfig.serialBaudRate === baud
+                                  ? 'bg-[#09090B] text-white border-[#09090B]'
+                                  : 'bg-white text-zinc-700 border-[#E4E4E7]'
+                              }`}
+                            >
+                              {baud}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (serialStatus.connected) {
+                                await disconnectSerialScanner();
+                                showBanner('Disconnected Serial / SPP Scanner.');
+                              } else {
+                                const res = await connectSerialScanner(
+                                  scannerConfig.serialBaudRate
+                                );
+                                showBanner(res.message);
+                              }
+                            }}
+                            className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-[11px] font-semibold transition cursor-pointer truncate"
+                          >
+                            {serialStatus.connected ? 'Disconnect' : 'Pair COM'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    Immediately transmit ESC/POS buffer when cashier confirms checkout
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={printerConfig.autoPrintOnConfirm}
-                  onChange={(e) =>
-                    updatePrinterConfig({ autoPrintOnConfirm: e.target.checked })
-                  }
-                  className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
-                />
-              </label>
 
-              <label className="flex items-center justify-between gap-3 cursor-pointer py-1 border-t border-[#E2E8F0] pt-2.5">
-                <div>
-                  <div className="text-xs font-bold text-slate-900">
-                    Auto-Open Cash Drawer (RJ11 Pulse)
-                  </div>
-                  <div className="text-[11px] text-slate-500 font-mono">
-                    Fires 24V solenoid pulse (0x1B 0x70 0x00 0x19 0xFA) on receipt print
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={printerConfig.autoKickCashDrawer}
-                  onChange={(e) =>
-                    updatePrinterConfig({ autoKickCashDrawer: e.target.checked })
-                  }
-                  className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-3 cursor-pointer py-1 border-t border-[#E2E8F0] pt-2.5">
-                <div>
-                  <div className="text-xs font-bold text-slate-900">
-                    Print Duplicate Merchant Copy
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Prints second audit slip stamped &ldquo;DUPLICATE MERCHANT COPY&rdquo;
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={printerConfig.printDuplicateMerchantCopy}
-                  onChange={(e) =>
-                    updatePrinterConfig({ printDuplicateMerchantCopy: e.target.checked })
-                  }
-                  className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
-                />
-              </label>
-            </div>
-
-            {/* 4. Action Buttons: Pair USB, Pair Bluetooth, Test Cash Drawer Kick, Print Sample 80mm/58mm Diagnostic Receipt */}
-            <div className="space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await pairUsbPrinter();
-                    showBanner(res.message);
-                  }}
-                  className="py-2.5 px-3.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  <Usb className="w-4 h-4 text-emerald-400" />
-                  <span>Pair USB Printer</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await pairBluetoothPrinter();
-                    showBanner(res.message);
-                  }}
-                  className="py-2.5 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  <Bluetooth className="w-4 h-4" />
-                  <span>Pair Bluetooth Printer</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await kickCashDrawer();
-                    setDiagnosticHexStream(res.hexCommand);
-                    showBanner(res.message);
-                  }}
-                  className="py-2.5 px-3.5 rounded-xl bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7] text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  <Zap className="w-4 h-4 text-[#2563EB]" />
-                  <span>Test Cash Drawer Kick</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const diag = await printSampleDiagnosticReceipt(printerConfig.paperWidth);
-                    setDiagnosticReceiptText(diag.plainTextPreview);
-                    setDiagnosticHexStream(diag.hexPreview);
-                    setDiagnosticChunksCount(diag.chunksCount);
-                    showBanner(
-                      `✓ Printed Sample ${printerConfig.paperWidth} Diagnostic Receipt (${diag.byteBuffer.length} ESC/POS bytes in ${diag.chunksCount} BLE chunks).`
-                    );
-                  }}
-                  className="py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Print Sample {printerConfig.paperWidth} Diagnostic Receipt</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Active Hardware Telemetry & Raw ESC/POS Byte Inspector */}
-            <div className="p-3.5 rounded-xl bg-slate-950 text-white border border-slate-800 font-mono text-xs space-y-2">
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold">
-                  <Terminal className="w-3.5 h-3.5" />
-                  <span>ACTIVE PRINTER: {printerState.deviceName}</span>
-                </span>
-                <span>{printerState.lastByteCount || 0} bytes</span>
-              </div>
-              <div className="text-[10px] text-slate-400">
-                BLE GATT Service UUIDs: {BLUETOOTH_PRINTER_SERVICE_UUIDS[0].slice(0, 8)}... •{' '}
-                {printerConfig.bleChunkSizeBytes}B/pkt @ {printerConfig.bleChunkDelayMs}ms
-              </div>
-              <div className="p-2 rounded bg-slate-900 border border-slate-800 text-[10px] text-emerald-300 break-all">
-                ESC/POS Hex: {diagnosticHexStream || printerState.lastHexPreview}
-              </div>
-
-              {diagnosticReceiptText && (
-                <div className="mt-2 pt-2 border-t border-slate-800 space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] text-blue-300 font-bold">
-                    <span className="inline-flex items-center gap-1">
-                      <FileCode2 className="w-3.5 h-3.5" />
-                      <span>
-                        GENERATED {printerConfig.paperWidth.toUpperCase()} DIAGNOSTIC SLIP (
-                        {printerConfig.paperWidth === '80mm' ? '48' : '32'} CHARS/LINE •{' '}
-                        {diagnosticChunksCount} BLE PACKETS)
+                  {/* 3. Interactive Test Box & Last Scanned SKU Readout */}
+                  <div className="p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#09090B]">
+                        Test Barcode Input (F2 or Scan Gun)
                       </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setDiagnosticReceiptText(null)}
-                      className="text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      Hide
-                    </button>
+                      <span className="px-2 py-0.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/30 text-[#059669] font-mono text-[10px] font-bold">
+                        {effectiveLastCashierScan ? 'VERIFIED' : 'WAITING'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <input
+                        ref={counterScannerInputRef}
+                        type="text"
+                        aria-label="Test cashier barcode scanner"
+                        data-testid="hw-cashier-scanner-input"
+                        value={testBoxInput}
+                        onChange={(e) => setTestBoxInput(e.target.value)}
+                        onKeyDown={handleTestBoxKeyDown}
+                        placeholder="Scan barcode with USB/BT gun or type SKU + Enter..."
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-[#E4E4E7] text-[#09090B] font-mono text-xs focus:outline-none focus:border-[#2563EB]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setCameraModalTarget('cashier')}
+                        className="px-3 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>Camera</span>
+                      </button>
+                    </div>
+
+                    {/* Quick Test Barcodes */}
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleRunHardwareBurstPreset('6151234567890')}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-100 text-[#09090B] border border-[#E4E4E7] font-mono text-[11px] font-semibold cursor-pointer"
+                      >
+                        Test EAN-13
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRunHardwareBurstPreset('358920104829104')}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-100 text-[#09090B] border border-[#E4E4E7] font-mono text-[11px] font-semibold cursor-pointer"
+                      >
+                        Test IMEI-15
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRunHardwareBurstPreset('PHM-AUG-625')}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-100 text-[#09090B] border border-[#E4E4E7] font-mono text-[11px] font-semibold cursor-pointer"
+                      >
+                        Test Code 39
+                      </button>
+                    </div>
+
+                    {/* Last Scanned SKU/Barcode & Timestamp */}
+                    {effectiveLastCashierScan && (
+                      <div
+                        data-testid="hw-cashier-last-scan"
+                        className="p-3 rounded-xl bg-white border border-[#E4E4E7] font-mono text-xs space-y-2"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <div className="text-[10px] text-zinc-500">LAST SCANNED SKU</div>
+                            <div className="font-bold text-[#09090B] truncate mt-0.5">
+                              {effectiveLastCashierScan.code}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-zinc-500">SYMBOLOGY · MODE</div>
+                            <div className="font-bold text-[#2563EB] truncate mt-0.5">
+                              {effectiveLastCashierScan.symbology} ·{' '}
+                              {effectiveLastCashierScan.modeLabel}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-zinc-500">TIMESTAMP</div>
+                            <div className="font-bold text-[#059669] truncate mt-0.5">
+                              {formatHardwareTimestamp(effectiveLastCashierScan.timestamp)}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-[10px] text-zinc-500 border-t border-[#E4E4E7] pt-1.5 flex flex-wrap items-center justify-between gap-2">
+                          <span>Supported: {ALL_SUPPORTED_SYMBOLOGIES.slice(0, 6).join(', ')}</span>
+                          <span>Scans logged: {scanHistory.length}</span>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <pre className="p-3 rounded bg-white text-slate-900 text-[10px] leading-snug overflow-x-auto border border-slate-300">
-                    {diagnosticReceiptText}
-                  </pre>
                 </div>
-              )}
+              </section>
             </div>
           </div>
+
+          {/* SECTION 2: INVENTORY & STOCK RECEIVING HARDWARE */}
+          <section
+            id="inventory-hardware-section"
+            data-testid="inventory-hardware-section"
+            className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E4E4E7]">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#09090B] text-white flex items-center justify-center shrink-0">
+                  <Tag className="w-4 h-4 text-[#10B981]" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-[#09090B]">
+                    Inventory &amp; Stock Receiving Hardware
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    Configure receiving scanners, serial/IMEI binding, and thermal shelf/product barcode label printing.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/app/dashboard/inventory', 'inventory')}
+                  className="px-3 py-1.5 rounded-xl bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-xs font-semibold text-[#09090B] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Package className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Open Products &amp; Stock</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Stock Receiving Scanner */}
+              <div className="lg:col-span-6 p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-bold text-[#09090B]">
+                    Stock Receiving Scanner
+                  </div>
+                  <span className="px-2 py-0.5 rounded-md bg-[#10B981]/10 border border-[#10B981]/30 text-[#059669] font-mono text-[10px] font-bold">
+                    {formatScannerModeLabel(
+                      hardwareProfile.inventory.receivingScannerMode
+                    ).toUpperCase()}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'usb_hid' as InventoryScannerMode, label: 'USB HID' },
+                      { id: 'wireless' as InventoryScannerMode, label: 'Wireless 2.4G' },
+                      { id: 'camera' as InventoryScannerMode, label: 'Camera' },
+                    ] as const
+                  ).map((mode) => {
+                    const active = hardwareProfile.inventory.receivingScannerMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => {
+                          updateInventoryHardware({ receivingScannerMode: mode.id });
+                          if (mode.id === 'camera') {
+                            setCameraModalTarget('inventory');
+                          }
+                        }}
+                        className={`py-2 px-2.5 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                          active
+                            ? 'bg-[#09090B] text-white border-[#09090B]'
+                            : 'bg-white text-[#09090B] border-[#E4E4E7] hover:bg-zinc-50'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-2.5 bg-white p-3.5 rounded-xl border border-[#E4E4E7]">
+                  <label className="flex items-center justify-between gap-3 cursor-pointer">
+                    <div>
+                      <div className="text-xs font-bold text-[#09090B]">
+                        F2 Focus Search in Products &amp; Stock
+                      </div>
+                      <div className="text-[11px] text-zinc-500">
+                        Jump straight to catalog search &amp; receiving barcode lookup
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={hardwareProfile.inventory.f2ShortcutEnabled}
+                      onChange={(e) =>
+                        updateInventoryHardware({ f2ShortcutEnabled: e.target.checked })
+                      }
+                      className="w-4 h-4 rounded accent-[#09090B] cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 cursor-pointer border-t border-[#E4E4E7] pt-2.5">
+                    <div>
+                      <div className="text-xs font-bold text-[#09090B]">
+                        Auto-Bind Serial / IMEI on Stock Intake
+                      </div>
+                      <div className="text-[11px] text-zinc-500">
+                        Streamline serialized phone, inverter &amp; appliance receiving
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={hardwareProfile.inventory.autoBindSerialOnReceive}
+                      onChange={(e) =>
+                        updateInventoryHardware({
+                          autoBindSerialOnReceive: e.target.checked,
+                        })
+                      }
+                      className="w-4 h-4 rounded accent-[#09090B] cursor-pointer"
+                    />
+                  </label>
+                </div>
+
+                {/* Test Inventory Scan */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleInventoryScanSubmit(inventoryTestInput);
+                  }}
+                  className="flex flex-wrap sm:flex-nowrap items-center gap-2"
+                >
+                  <input
+                    ref={inventoryScannerInputRef}
+                    type="text"
+                    value={inventoryTestInput}
+                    onChange={(e) => setInventoryTestInput(e.target.value)}
+                    placeholder="Test receiving SKU or 15-digit IMEI + Enter..."
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-[#E4E4E7] font-mono text-xs text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    Log Scan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCameraModalTarget('inventory')}
+                    className="px-3 py-2 rounded-xl bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-[#09090B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>Camera</span>
+                  </button>
+                </form>
+
+                <div className="p-3 rounded-xl bg-white border border-[#E4E4E7] font-mono text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-zinc-500 block">
+                      LAST RECEIVING SCAN
+                    </span>
+                    <span className="font-bold text-[#09090B]">
+                      {hardwareProfile.inventory.lastInventoryScan
+                        ? `${hardwareProfile.inventory.lastInventoryScan.code} (${hardwareProfile.inventory.lastInventoryScan.symbology})`
+                        : 'No receiving scan logged yet'}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-zinc-500">
+                    {formatHardwareTimestamp(
+                      hardwareProfile.inventory.lastInventoryScan?.timestamp
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              {/* Label / Barcode Printer */}
+              <div className="lg:col-span-6 p-4 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-bold text-[#09090B]">
+                    Label &amp; Barcode Printer
+                  </div>
+                  <span className="px-2 py-0.5 rounded-md bg-[#2563EB]/10 border border-[#2563EB]/30 text-[#2563EB] font-mono text-[10px] font-bold">
+                    {hardwareProfile.inventory.labelPrinterTransport.toUpperCase()}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                      Default Label Roll / Sheet Preset
+                    </label>
+                    <select
+                      aria-label="Default barcode label preset"
+                      data-testid="inventory-label-preset-select"
+                      value={hardwareProfile.inventory.labelPresetId}
+                      onChange={(e) => {
+                        const presetId = e.target.value as LabelPresetId;
+                        updateInventoryHardware({
+                          labelPresetId: presetId,
+                          labelPrinterWidth: presetId === 'thermal_80mm' ? '80mm' : '58mm',
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#E4E4E7] text-xs font-semibold text-[#09090B] focus:outline-none focus:border-[#2563EB] cursor-pointer"
+                    >
+                      {Object.values(LABEL_PAPER_PRESETS).map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.shortTitle}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                      Label Printer Connection
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'usb' as LabelPrinterTransport, label: 'USB' },
+                          { id: 'lan' as LabelPrinterTransport, label: 'LAN IP' },
+                          { id: 'bluetooth' as LabelPrinterTransport, label: 'BT' },
+                        ] as const
+                      ).map((tr) => (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          onClick={() =>
+                            updateInventoryHardware({ labelPrinterTransport: tr.id })
+                          }
+                          className={`py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                            hardwareProfile.inventory.labelPrinterTransport === tr.id
+                              ? 'bg-[#09090B] text-white border-[#09090B]'
+                              : 'bg-white text-zinc-700 border-[#E4E4E7]'
+                          }`}
+                        >
+                          {tr.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {hardwareProfile.inventory.labelPrinterTransport === 'lan' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
+                      Label Printer LAN IP
+                    </label>
+                    <input
+                      type="text"
+                      value={hardwareProfile.inventory.labelPrinterLanIp}
+                      onChange={(e) =>
+                        updateInventoryHardware({ labelPrinterLanIp: e.target.value })
+                      }
+                      placeholder="192.168.1.115"
+                      className="w-full px-3 py-1.5 rounded-xl bg-white border border-[#E4E4E7] font-mono text-xs text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {products.length > 0 && (
+                    <select
+                      aria-label="Sample product for test barcode label"
+                      value={testLabelProduct?.id || ''}
+                      onChange={(e) => setTestLabelProductId(e.target.value)}
+                      className="flex-1 min-w-[160px] px-3 py-2 rounded-xl bg-white border border-[#E4E4E7] text-xs font-medium text-[#09090B] focus:outline-none focus:border-[#2563EB]"
+                    >
+                      {products.slice(0, 12).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.sku})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="hw-test-label-btn"
+                    onClick={handleTriggerTestLabel}
+                    className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
+                  >
+                    <Tag className="w-3.5 h-3.5 text-[#10B981]" />
+                    <span>Test Barcode Label</span>
+                  </button>
+                </div>
+
+                {/* Live Test Barcode Label Sticker Preview */}
+                {testLabelVisible && (
+                  <div
+                    data-testid="hw-test-label-preview"
+                    className="p-4 rounded-xl bg-white border border-[#E4E4E7] space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
+                      <span>
+                        PREVIEW ·{' '}
+                        {LABEL_PAPER_PRESETS[hardwareProfile.inventory.labelPresetId]?.shortTitle}
+                      </span>
+                      <span className="text-[#059669] font-bold">
+                        {formatHardwareTimestamp(hardwareProfile.inventory.lastLabelTestAt)}
+                      </span>
+                    </div>
+
+                    <div className="mx-auto max-w-[260px] p-3 rounded-lg border border-dashed border-zinc-300 bg-white text-center space-y-1">
+                      <div className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 truncate">
+                        {currentTenant?.businessName || selectedBranchObj?.name || 'MBITEOS STORE'}
+                      </div>
+                      <div className="text-xs font-bold text-[#09090B] truncate">
+                        {testLabelProduct?.name || 'Sample Retail Item'}
+                      </div>
+                      <div className="font-mono text-sm font-bold text-[#09090B]">
+                        {formatAmount(testLabelProduct?.price || 2500)}
+                      </div>
+                      <svg
+                        viewBox={`0 0 ${encodedTestLabel.totalWidth} 36`}
+                        className="w-full h-10 mx-auto"
+                        aria-label="Test Barcode SVG Preview"
+                      >
+                        {encodedTestLabel.bars.map((bar, idx) => (
+                          <rect
+                            key={idx}
+                            x={bar.x}
+                            y={0}
+                            width={bar.width}
+                            height={bar.isGuard ? 36 : 32}
+                            fill="#09090B"
+                          />
+                        ))}
+                      </svg>
+                      <div className="font-mono text-[10px] font-bold text-[#09090B] tracking-wider">
+                        {encodedTestLabel.normalizedCode}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
+                    <span>
+                      {hardwareProfile.inventory.lastLabelTestStatus ||
+                        'Synced with Products & Stock Print Studio'}
+                    </span>
+                  </span>
+                  <span>{formatHardwareTimestamp(hardwareProfile.inventory.lastLabelTestAt)}</span>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
-      </div>
-      </div>
       )}
 
-      {/* Camera Scanner Modal for Diagnostics */}
+      {/* Camera Scanner Modal for Cashier & Inventory Diagnostics */}
       <CameraBarcodeScannerModal
-        isOpen={cameraModalOpen}
-        onClose={() => setCameraModalOpen(false)}
+        isOpen={cameraModalTarget !== null}
+        onClose={() => setCameraModalTarget(null)}
         onScan={(code) => {
           const sym = detectBarcodeSymbology(code);
-          showBanner(`Camera Decoded [${sym}]: ${code}`);
+          recordExternalScan(code, 'camera', true);
+          if (cameraModalTarget === 'inventory') {
+            recordInventoryScanSnapshot(code, sym, 'Camera');
+            showBanner(`Inventory Camera Decoded [${sym}]: ${code}`);
+          } else {
+            recordCashierScanSnapshot(code, sym, 'Camera');
+            showBanner(`Cashier Camera Decoded [${sym}]: ${code}`);
+          }
+          setCameraModalTarget(null);
         }}
         sampleProducts={products}
-        title="Scan Barcode or QR Code"
+        title={
+          cameraModalTarget === 'inventory'
+            ? 'Test Inventory Receiving Camera Scan'
+            : 'Test Cashier Camera Barcode Scan'
+        }
       />
     </div>
   );

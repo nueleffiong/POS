@@ -86,12 +86,6 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
         route: '/app/dashboard',
         section: 'finance_ledger',
       },
-      {
-        id: 'bank_reconciliation',
-        label: 'Bank Reconciliation',
-        route: '/finance/reconciliation',
-        section: 'finance_ledger',
-      },
     ],
   },
   {
@@ -203,9 +197,8 @@ export function getMbiteOsBreadcrumb(activeModule: ActiveModule, currentRoute?: 
       return { section: 'Finance & Ledger', page: 'Invoices & Quotes' };
     case 'bookkeeping':
       return { section: 'Finance & Ledger', page: 'Bookkeeping & Expenses' };
-    case 'bank_reconciliation':
     case 'bank_accounts':
-      return { section: 'Finance & Ledger', page: 'Bank Reconciliation' };
+      return { section: 'Finance & Ledger', page: 'Bank Accounts & Vault' };
     case 'owner':
       return { section: 'Finance & Ledger', page: 'Sales & Reports' };
     case 'campaigns_hub':

@@ -117,7 +117,11 @@ export type AppRoute =
   | '/app/dashboard/social'
   | '/app/dashboard/customers'
   | '/mbite/zara-luxe-lagos'
+  | '/storefront'
   | `/mbite/${string}`
+  | `/deal/${string}`
+  | `/seller/${string}`
+  | `/dispatch/${string}`
   | `/store/${string}`
   | `/order/${string}`
   | `/mbite/order/${string}`
@@ -130,7 +134,6 @@ export type AppRoute =
   | '/app/agent/earnings'
   | '/app/dashboard/admin/agents'
   | '/finance/invoices'
-  | '/finance/reconciliation'
   | '/workspace/branches'
   | '/workspace/hr-payroll'
   | '/inventory/suppliers'
@@ -153,7 +156,6 @@ export type ActiveModule =
   | 'ai_sentinel'
   | 'ledger_stream'
   | 'bank_accounts'
-  | 'bank_reconciliation'
   | 'terminals_hub'
   | 'hardware_hub'
   | 'storefront_settings'
@@ -213,7 +215,13 @@ export interface BusinessEntity {
   // Per-business Localization & Receipt Language settings
   uiLanguage?: UiLanguageCode;
   receiptLanguage?: ReceiptLanguageCode;
-  // Onboarding branding, tax toggle & post-onboarding checklist state
+  // Company Profile, Compliance & Receipt Branding
+  legalName?: string;
+  tradingName?: string;
+  cacNumber?: string;
+  primaryEmail?: string;
+  primaryPhone?: string;
+  headOfficeAddress?: string;
   logoDataUrl?: string;
   taxEnabled?: boolean;
   hasSampleData?: boolean;
@@ -221,6 +229,7 @@ export interface BusinessEntity {
   onboardingChecklistDismissed?: boolean;
   onboardingCompletedAt?: string;
   // Receipt Branding & Preferences
+  receiptHeaderNote?: string;
   receiptFooterNote?: string;
   promptCustomerDetailsOnPos?: boolean;
   showLogoOnReceipt?: boolean;
@@ -343,6 +352,8 @@ export interface BankAccount {
 export type POSTerminalProvider =
   | 'Moniepoint'
   | 'OPay'
+  | 'Paystack'
+  | 'GTBank'
   | 'PalmPay'
   | 'Traditional Bank POS'
   | 'Stripe Terminal'
@@ -613,6 +624,7 @@ export interface Branch {
   code: string;
   type: 'supermarket' | 'wholesale_depot' | 'retail_branch' | string;
   address: string;
+  cityState?: string;
   phone: string;
   managerName: string;
   managerPhone?: string;
@@ -645,23 +657,66 @@ export interface StaffRoleDefinition {
   canOverrideSupervisor: boolean;
 }
 
+export type EmployeeDepartment =
+  | 'POS & Cashiers'
+  | 'Inventory & Warehouse'
+  | 'Accounts & Admin'
+  | 'Management'
+  | 'Security & Logistics';
+
+export type EmployeeEmploymentType = 'Full-Time' | 'Shift / Part-Time' | 'Contract';
+
+export type EmployeeDirectoryStatus = 'active' | 'on_leave' | 'suspended' | 'exited';
+
+export type EmployeeGender = 'Male' | 'Female' | 'Other' | 'Prefer not to say';
+
+export interface EmployeeHrDocumentItem {
+  id: string;
+  key: 'offer_letter' | 'government_id' | 'guarantor_form';
+  label: string;
+  status: 'uploaded' | 'missing';
+  fileName?: string;
+  uploadedAt?: string;
+}
+
 export interface StaffMember {
   id: string;
   businessId?: string;
   name: string;
   role: StaffRole;
   branchId: string;
+  secondaryBranchId?: string;
   phone: string;
   email: string;
-  pin: string; // 4-digit PIN for supervisor overrides or checkout
+  pin: string; // 4-digit PIN for POS register login / supervisor overrides
   overridePin?: string; // 4-digit Manager Override PIN (Store Owner / Manager)
-  status: 'active' | 'suspended';
+  status: EmployeeDirectoryStatus;
   lastActive: string;
   shiftSchedule?: string;
   salesCountToday?: number;
   activeShiftId?: string | null;
   defaultBankAccountId?: string;
   defaultPosTerminalId?: string;
+  // Extended Personal & Emergency / Guarantor Record
+  gender?: EmployeeGender;
+  dateOfBirth?: string;
+  residentialAddress?: string;
+  emergencyContactName?: string;
+  emergencyContactRelationship?: string;
+  emergencyContactPhone?: string;
+  guarantorVerified?: boolean;
+  // Extended Job & Employment Metadata
+  jobTitle?: string;
+  department?: EmployeeDepartment;
+  employmentType?: EmployeeEmploymentType;
+  hireDate?: string;
+  // Extended Compliance IDs & HR Documents Checklist
+  ninMasked?: string;
+  bvnMasked?: string;
+  taxId?: string;
+  pensionPfa?: string;
+  rsaPin?: string;
+  hrDocuments?: EmployeeHrDocumentItem[];
 }
 
 export interface StockTransfer {
@@ -1436,135 +1491,6 @@ export interface MerchantRegionalSettings {
   adapters: Record<string, PaymentAdapterSettings>;
 }
 
-// ============================================================================
-// AGENT 4: BANK & SALES RECONCILIATION AGENT (DETERMINISTIC LEDGER ENGINE)
-// ============================================================================
-
-export type BankSource =
-  | 'Moniepoint'
-  | 'OPay'
-  | 'GTBank'
-  | 'Zenith'
-  | 'Access'
-  | 'Paystack'
-  | 'Monnify'
-  | 'Other';
-
-export type ReconciliationMatchStatus =
-  | 'matched'
-  | 'fee_variance'
-  | 'split_matched'
-  | 'unrecorded_credit'
-  | 'unlogged_debit'
-  | 'excluded';
-
-export type ReconciliationMatchTier =
-  | 'tier_1_exact'
-  | 'tier_2_psp_batch'
-  | 'tier_3_split_or_debtor'
-  | 'tier_4_expense'
-  | 'unmatched';
-
-export interface BankStatementSuggestedAction {
-  type: 'apply_debtor' | 'log_missed_sale' | 'post_fee' | 'post_expense' | 'exclude';
-  targetId?: string;
-  label: string;
-  vendorName?: string;
-  category?: string;
-  customCategory?: string;
-  hasVatInvoice?: boolean;
-  aiClassified?: boolean;
-}
-
-export interface BankStatementLine {
-  id: string;
-  runId: string;
-  date: string; // YYYY-MM-DD
-  valueDate: string; // YYYY-MM-DD
-  narration: string;
-  reference: string;
-  debit: number;
-  credit: number;
-  runningBalance: number | null;
-  bankSource: BankSource;
-  balanceContinuityValid: boolean;
-  expectedRunningBalance?: number | null;
-  matchStatus: ReconciliationMatchStatus;
-  matchTier?: ReconciliationMatchTier;
-  matchConfidence: number; // 0-100
-  matchedOrderIds: string[];
-  matchedExpenseId?: string;
-  matchedDebtorId?: string;
-  feeVarianceAmount?: number;
-  grossBatchAmount?: number;
-  suggestedAction?: BankStatementSuggestedAction;
-  resolved?: boolean;
-  resolvedActionNote?: string;
-  resolvedAt?: number;
-  resolvedBy?: string;
-  resolvedTargetId?: string;
-}
-
-export interface MissingBankCreditFlag {
-  id: string;
-  orderId: string;
-  receiptNumber: string;
-  createdAt: number;
-  amount: number;
-  paymentMethod: string;
-  cashierName: string;
-  customerName?: string;
-  reference?: string;
-  channel: 'mbite_pos' | 'mbite_storefront';
-  status: 'open' | 'escalated_fake_alert' | 'manually_verified';
-  resolutionNote?: string;
-  resolvedBy?: string;
-  resolvedAt?: number;
-}
-
-export interface ReconciliationRunSummary {
-  totalLines: number;
-  matchedCount: number;
-  feeVarianceCount: number;
-  splitMatchedCount: number;
-  unrecordedCreditsCount: number;
-  unloggedDebitsCount: number;
-  excludedCount: number;
-  missingCreditsCount: number;
-  openMissingCreditsCount: number;
-  totalBankCredits: number;
-  totalBankDebits: number;
-  totalMissingCreditsAmount: number;
-  totalUnrecordedCreditsAmount: number;
-  totalUnloggedDebitsAmount: number;
-  totalFeeVariancesAmount: number;
-  matchRatePercent: number;
-  unresolvedExceptionsCount: number;
-}
-
-export interface ReconciliationRun {
-  id: string;
-  bankName: string;
-  bankSource: BankSource;
-  accountMasked: string;
-  fileName: string;
-  sourceFormat: 'csv' | 'xlsx' | 'pdf' | 'image' | 'sample';
-  periodStart: string;
-  periodEnd: string;
-  openingBalance: number;
-  closingBalance: number;
-  computedClosingBalance: number;
-  balanceIntegrityPassed: boolean;
-  driftAmount: number;
-  lines: BankStatementLine[];
-  missingPosReceipts: MissingBankCreditFlag[];
-  status: 'draft' | 'needs_review' | 'signed_off';
-  createdAt: number;
-  signedOffBy?: string;
-  signedOffAt?: number;
-  summary: ReconciliationRunSummary;
-}
-
 export type ExpiryNotificationSeverity = 'expired' | 'critical' | 'warning' | 'upcoming';
 
 export interface ExpiryNotification {
@@ -1974,6 +1900,7 @@ export interface CustomerStatementSummary {
 }
 
 export type PayCadence = 'monthly' | 'bi_weekly';
+export type PayStructureMode = 'monthly_salary' | 'daily_shift_rate';
 
 export interface PayrollLineAdjustmentItem {
   id: string;
@@ -1987,13 +1914,23 @@ export interface StaffCompensationProfile {
   branchId: string;
   jobTitle: string;
   payCadence: PayCadence;
+  payStructure?: PayStructureMode;
   basePay: number;
+  housingAllowance?: number;
+  transportAllowance?: number;
+  posSalesCommissionPercent?: number;
+  applyPayeTax?: boolean;
+  applyPension?: boolean;
+  applyNhf?: boolean;
   allowanceItems: PayrollLineAdjustmentItem[];
   fixedAllowance: number;
   defaultTaxOrDeduction: number;
+  bankCode?: string;
   bankName: string;
   accountNumber: string;
   accountName: string;
+  nubanVerified?: boolean;
+  nubanVerifiedAt?: string;
   updatedAt: number;
 }
 

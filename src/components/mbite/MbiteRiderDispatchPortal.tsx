@@ -262,12 +262,12 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-spatial-dots-16 text-[#09090B] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl border border-[#E4E4E7] p-6 text-center space-y-2 shadow-xs">
-          <div className="font-mono text-[11px] uppercase text-[#2563EB] font-semibold">
-            MBITE NO-APP DISPATCH LINK
+      <div className="min-h-screen bg-lifi-wash text-[#0E1015] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-[24px] border border-[#E5E7EB] p-6 text-center space-y-2 shadow-sm">
+          <div className="font-mono text-[11px] text-[#4635F5] font-semibold">
+            //rider_dispatch_link
           </div>
-          <div className="text-sm font-bold tracking-tight text-[#09090B]">
+          <div className="text-sm font-bold tracking-tight text-[#0E1015]">
             Loading Dispatch Handoff...
           </div>
         </div>
@@ -277,29 +277,29 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
 
   if (loadError || !dispatch) {
     return (
-      <div className="min-h-screen bg-spatial-dots-16 text-[#09090B] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-4 shadow-xs">
+      <div className="min-h-screen bg-lifi-wash text-[#0E1015] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-[24px] border border-[#E5E7EB] p-6 space-y-4 shadow-sm">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#E11D48]/10 border border-[#E11D48]/25 text-[#E11D48] flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-full bg-[#E11D48]/10 border border-[#E11D48]/25 text-[#E11D48] flex items-center justify-center shrink-0">
               <ShieldAlert className="w-5 h-5" />
             </div>
             <div>
               <div className="font-mono text-[10px] uppercase text-[#E11D48] font-bold">
                 INVALID DISPATCH TOKEN
               </div>
-              <h1 className="text-base font-bold tracking-tight text-[#09090B]">
+              <h1 className="text-base font-bold tracking-tight text-[#0E1015]">
                 Dispatch Link Not Found
               </h1>
             </div>
           </div>
-          <p className="text-xs text-zinc-600 leading-relaxed">
+          <p className="text-xs text-[#4B5563] leading-relaxed">
             {loadError || 'This tokenized rider web-link is invalid or has expired.'}
           </p>
           {onNavigate && (
             <button
               type="button"
               onClick={() => onNavigate('/app/dashboard/orders')}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-bold tactile-btn-shadow cursor-pointer"
+              className="w-full py-2.5 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold cursor-pointer"
             >
               Return to Merchant Orders
             </button>
@@ -316,56 +316,56 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
   return (
     <div
       data-testid="rider-dispatch-portal"
-      className="min-h-screen bg-spatial-dots-16 text-[#09090B] px-4 py-5 pb-12"
+      className="min-h-screen bg-lifi-wash text-[#0E1015] px-4 py-5 pb-12"
     >
       <div className="max-w-md mx-auto space-y-4">
         {/* Minimal Mobile Dispatch Header */}
-        <header className="bg-white rounded-2xl border border-[#E4E4E7] px-4 py-3.5 flex items-center justify-between gap-3 shadow-xs">
+        <header className="bg-white rounded-[20px] border border-[#E5E7EB] px-4 py-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#09090B] text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-full bg-[#4635F5] text-white flex items-center justify-center shrink-0">
               <Truck className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-                MBITE RIDER HANDOFF · NO LOGIN
+              <div className="font-mono text-[10px] text-[#4635F5] font-semibold">
+                //rider_handoff · no_login
               </div>
-              <h1 className="text-sm font-extrabold tracking-tight text-[#09090B] truncate">
+              <h1 className="text-sm font-extrabold tracking-tight text-[#0E1015] truncate">
                 Order #{dispatch.orderRef}
               </h1>
             </div>
           </div>
           <span
             data-testid="rider-dispatch-status"
-            className={`font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-md border shrink-0 ${
+            className={`font-mono text-[10px] font-bold uppercase px-2.5 py-1 rounded-full border shrink-0 ${
               isDelivered
-                ? 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/30'
+                ? 'bg-[#ECFDF5] text-[#10B981] border-[#10B981]/30'
                 : isLocked
-                ? 'bg-[#E11D48]/10 text-[#E11D48] border-[#E11D48]/30'
+                ? 'bg-rose-50 text-[#E11D48] border-[#E11D48]/30'
                 : isPickedUp
-                ? 'bg-[#2563EB]/10 text-[#2563EB] border-[#2563EB]/30'
-                : 'bg-[#F7F7F5] text-[#09090B] border-[#E4E4E7]'
+                ? 'bg-[#EEF0FF] text-[#4635F5] border-[#4635F5]/30'
+                : 'bg-[#F8F9FC] text-[#0E1015] border-[#E5E7EB]'
             }`}
           >
             {isDelivered
-              ? '● RELEASED'
+              ? 'RELEASED'
               : isLocked
-              ? '● LOCKED'
+              ? 'LOCKED'
               : isPickedUp
-              ? '● IN_TRANSIT'
-              : '● ESCROW_FUNDED'}
+              ? 'IN_TRANSIT'
+              : 'ESCROW_FUNDED'}
           </span>
         </header>
 
         {/* Order & Recipient Details Card */}
-        <section className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-4 shadow-xs">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E4E4E7]">
+        <section className="bg-white rounded-[20px] border border-[#E5E7EB] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E5E7EB]">
             <div className="flex items-center gap-2 min-w-0">
-              <Store className="w-4 h-4 text-[#2563EB] shrink-0" />
+              <Store className="w-4 h-4 text-[#4635F5] shrink-0" />
               <div className="min-w-0">
-                <div className="font-mono text-[10px] uppercase text-zinc-500">
+                <div className="font-mono text-[10px] uppercase text-[#4B5563]">
                   STORE PICKUP
                 </div>
-                <div className="text-sm font-bold tracking-tight text-[#09090B] truncate">
+                <div className="text-sm font-bold tracking-tight text-[#0E1015] truncate">
                   {dispatch.storeName}
                 </div>
               </div>
@@ -373,7 +373,7 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
             {dispatch.isGift && (
               <span
                 data-testid="rider-gift-badge"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#2563EB]/10 border border-[#2563EB]/30 font-mono text-[10px] font-bold uppercase text-[#2563EB] shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EEF0FF] border border-[#4635F5]/25 font-mono text-[10px] font-bold uppercase text-[#4635F5] shrink-0"
               >
                 <Gift className="w-3 h-3" />
                 <span>GIFT ORDER</span>
@@ -382,38 +382,38 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
           </div>
 
           <div className="space-y-3">
-            <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2">
+            <div className="p-3.5 rounded-2xl bg-[#F8F9FC] border border-[#E5E7EB] space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="font-mono text-[10px] uppercase text-zinc-500">
+                  <div className="font-mono text-[10px] uppercase text-[#4B5563]">
                     RECIPIENT
                   </div>
-                  <div className="text-sm font-extrabold tracking-tight text-[#09090B]">
+                  <div className="text-sm font-extrabold tracking-tight text-[#0E1015]">
                     {dispatch.recipientName}
                   </div>
-                  <div className="font-mono text-xs text-zinc-600">
+                  <div className="font-mono text-xs text-[#4B5563]">
                     {dispatch.recipientPhone}
                   </div>
                 </div>
                 <a
                   href={buildSafeTelHref(dispatch.recipientPhone)}
                   data-testid="rider-tap-to-call"
-                  className="px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 tactile-btn-shadow shrink-0 transition-colors"
+                  className="px-4 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
                 >
                   <Phone className="w-3.5 h-3.5" />
                   <span>Tap to Call</span>
                 </a>
               </div>
 
-              <div className="pt-2 border-t border-[#E4E4E7] flex items-start gap-2 text-xs text-zinc-700">
-                <MapPin className="w-4 h-4 text-[#09090B] shrink-0 mt-0.5" />
+              <div className="pt-2 border-t border-[#E5E7EB] flex items-start gap-2 text-xs text-[#4B5563]">
+                <MapPin className="w-4 h-4 text-[#4635F5] shrink-0 mt-0.5" />
                 <span className="font-medium leading-snug">{dispatch.deliveryAddress}</span>
               </div>
             </div>
 
-            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-[#E4E4E7] bg-white text-xs">
-              <span className="text-zinc-500 font-medium">Assigned Rider</span>
-              <span className="font-mono text-[11px] font-bold text-[#09090B]">
+            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] bg-white text-xs">
+              <span className="text-[#4B5563] font-medium">Assigned Rider</span>
+              <span className="font-mono text-[11px] font-bold text-[#0E1015]">
                 {dispatch.riderName} · {dispatch.riderPhone}
               </span>
             </div>
@@ -424,14 +424,14 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
         {isDelivered ? (
           <section
             data-testid="rider-dropoff-verified-card"
-            className="bg-white rounded-2xl border border-[#10B981]/40 p-5 space-y-4 shadow-xs"
+            className="bg-white rounded-[20px] border border-[#10B981]/40 p-5 space-y-4"
           >
-            <div className="p-4 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 space-y-2">
+            <div className="p-4 rounded-2xl bg-[#ECFDF5] border border-[#10B981]/30 space-y-2">
               <div className="flex items-center gap-2 font-mono text-xs font-bold uppercase text-[#10B981]">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>● DROP-OFF VERIFIED — GPS LOGGED</span>
+                <span>DROP-OFF VERIFIED — GPS LOGGED</span>
               </div>
-              <p className="text-xs text-[#09090B] font-medium leading-relaxed">
+              <p className="text-xs text-[#0E1015] font-medium leading-relaxed">
                 4-Digit delivery PIN verified atomically. Vendor escrow principal of{' '}
                 <strong className="font-mono">
                   {formatCurrency(releasedAmountNgn ?? dispatch.escrowPrincipalNgn, 'NGN')}
@@ -441,9 +441,9 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 font-mono text-[11px]">
-              <div className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
-                <div className="text-[10px] uppercase text-zinc-500">DROP-OFF GPS</div>
-                <div className="font-bold text-[#09090B] mt-0.5 flex items-center gap-1">
+              <div className="p-3 rounded-xl bg-[#F8F9FC] border border-[#E5E7EB]">
+                <div className="text-[10px] uppercase text-[#4B5563]">DROP-OFF GPS</div>
+                <div className="font-bold text-[#0E1015] mt-0.5 flex items-center gap-1">
                   <Navigation className="w-3 h-3 text-[#10B981]" />
                   <span>
                     {(dispatch.dropoffLat ?? 6.4541).toFixed(4)},{' '}
@@ -451,9 +451,9 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
                   </span>
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7]">
-                <div className="text-[10px] uppercase text-zinc-500">VERIFIED AT</div>
-                <div className="font-bold text-[#09090B] mt-0.5 truncate">
+              <div className="p-3 rounded-xl bg-[#F8F9FC] border border-[#E5E7EB]">
+                <div className="text-[10px] uppercase text-[#4B5563]">VERIFIED AT</div>
+                <div className="font-bold text-[#0E1015] mt-0.5 truncate">
                   {dispatch.deliveredAt || 'Just now'}
                 </div>
               </div>
@@ -462,11 +462,11 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
         ) : (
           <>
             {/* Step 1 — Pickup Confirmation */}
-            <section className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-3 shadow-xs">
+            <section className="bg-white rounded-[20px] border border-[#E5E7EB] p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Package className="w-4 h-4 text-[#09090B]" />
-                  <h2 className="text-sm font-bold tracking-tight text-[#09090B]">
+                  <Package className="w-4 h-4 text-[#4635F5]" />
+                  <h2 className="text-sm font-bold tracking-tight text-[#0E1015]">
                     Step 1 — Pickup Confirmation
                   </h2>
                 </div>
@@ -478,11 +478,11 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
               </div>
 
               {isPickedUp ? (
-                <div className="p-3 rounded-xl bg-[#10B981]/[0.06] border border-[#10B981]/30 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#09090B]">
+                <div className="p-3 rounded-xl bg-[#ECFDF5] border border-[#10B981]/30 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#0E1015]">
                     Package in transit to recipient
                   </span>
-                  <span className="font-mono text-[10px] text-zinc-600">
+                  <span className="font-mono text-[10px] text-[#4B5563]">
                     {dispatch.pickedUpAt}
                   </span>
                 </div>
@@ -492,7 +492,7 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
                   data-testid="rider-mark-picked-up-btn"
                   disabled={pickupBusy}
                   onClick={handleMarkPickedUp}
-                  className="w-full py-3.5 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 text-white text-sm font-bold tracking-tight tactile-btn-shadow cursor-pointer transition-colors"
+                  className="w-full py-3.5 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] disabled:opacity-50 text-white text-sm font-semibold cursor-pointer transition-colors"
                 >
                   {pickupBusy ? 'Logging Pickup...' : '1. Mark Package Picked Up'}
                 </button>
@@ -501,25 +501,25 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
 
             {/* Step 2 — 4-Digit Delivery PIN Keypad */}
             <section
-              className={`bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-4 shadow-xs transition-opacity ${
+              className={`bg-white rounded-[20px] border border-[#E5E7EB] p-5 space-y-4 transition-opacity ${
                 !isPickedUp ? 'opacity-60' : 'opacity-100'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
-                  <h2 className="text-sm font-bold tracking-tight text-[#09090B]">
+                  <ShieldCheck className="w-4 h-4 text-[#4635F5]" />
+                  <h2 className="text-sm font-bold tracking-tight text-[#0E1015]">
                     Step 2 — 4-Digit Delivery PIN
                   </h2>
                 </div>
                 <span
                   data-testid="rider-tries-counter"
-                  className={`font-mono text-[11px] font-bold uppercase px-2 py-0.5 rounded border ${
+                  className={`font-mono text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
                     isLocked
-                      ? 'bg-[#E11D48]/10 text-[#E11D48] border-[#E11D48]/30'
+                      ? 'bg-rose-50 text-[#E11D48] border-[#E11D48]/30'
                       : dispatch.remainingAttempts < 3
-                      ? 'bg-[#E11D48]/10 text-[#E11D48] border-[#E11D48]/25'
-                      : 'bg-[#F7F7F5] text-[#09090B] border-[#E4E4E7]'
+                      ? 'bg-rose-50 text-[#E11D48] border-[#E11D48]/25'
+                      : 'bg-[#F8F9FC] text-[#0E1015] border-[#E5E7EB]'
                   }`}
                 >
                   {dispatch.remainingAttempts}/3 TRIES
@@ -530,22 +530,22 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
                 <div
                   role="alert"
                   data-testid="rider-pin-locked-banner"
-                  className="p-4 rounded-xl bg-[#E11D48]/10 border border-[#E11D48]/35 text-[#E11D48] space-y-1.5"
+                  className="p-4 rounded-2xl bg-rose-50 border border-[#E11D48]/35 text-[#E11D48] space-y-1.5"
                 >
                   <div className="flex items-center gap-2 text-xs font-extrabold">
                     <Lock className="w-4 h-4 shrink-0" />
                     <span>
-                      🔒 Keypad Locked — Buyer must confirm manually or contact Mbite Support
+                      Keypad Locked — Buyer must confirm manually or contact Mbite Support
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#09090B]/80 leading-relaxed">
+                  <p className="text-[11px] text-[#0E1015]/80 leading-relaxed">
                     3 incorrect PIN entries reached. Ask the recipient to open their Mbite order
                     tracking link to release escrow manually.
                   </p>
                 </div>
               ) : (
                 <form onSubmit={handleVerifyPinAndRelease} className="space-y-4">
-                  <p className="text-xs text-zinc-600 leading-relaxed">
+                  <p className="text-xs text-[#4B5563] leading-relaxed">
                     Ask <strong>{dispatch.recipientName}</strong> to inspect the package and read
                     out their 4-digit Mbite Delivery PIN.
                   </p>
@@ -567,7 +567,7 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
                         value={digit}
                         onChange={(e) => handleDigitChange(idx, e.target.value)}
                         onKeyDown={(e) => handleDigitKeyDown(idx, e)}
-                        className="h-14 w-full text-center font-mono text-2xl font-extrabold text-[#09090B] bg-[#F7F7F5] focus:bg-white rounded-xl border border-[#E4E4E7] focus:border-[#2563EB] focus:outline-none disabled:cursor-not-allowed tabular-nums"
+                        className="h-14 w-full text-center font-mono text-2xl font-extrabold text-[#0E1015] bg-[#F8F9FC] focus:bg-white rounded-xl border border-[#E5E7EB] focus:border-[#4635F5] focus:outline-none disabled:cursor-not-allowed tabular-nums"
                       />
                     ))}
                   </div>
@@ -576,7 +576,7 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
                     <div
                       role="alert"
                       data-testid="rider-pin-error"
-                      className="p-3 rounded-xl bg-[#E11D48]/10 border border-[#E11D48]/30 text-xs font-semibold text-[#E11D48]"
+                      className="p-3 rounded-xl bg-rose-50 border border-[#E11D48]/30 text-xs font-semibold text-[#E11D48]"
                     >
                       {pinError}
                     </div>
@@ -586,11 +586,11 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
                     type="submit"
                     data-testid="rider-verify-pin-btn"
                     disabled={!isPickedUp || verifyBusy || pinDigits.join('').length !== 4}
-                    className="w-full py-3.5 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-600 disabled:opacity-40 text-white text-sm font-bold tracking-tight tactile-btn-shadow cursor-pointer transition-colors"
+                    className="w-full py-3.5 px-5 rounded-full bg-[#10B981] hover:bg-emerald-600 disabled:opacity-40 text-white text-sm font-semibold cursor-pointer transition-colors"
                   >
                     {verifyBusy
                       ? 'Verifying PIN & Logging GPS...'
-                      : '✓ Verify PIN & Release Vendor Escrow'}
+                      : 'Verify PIN & Release Vendor Escrow'}
                   </button>
                 </form>
               )}
@@ -598,7 +598,7 @@ export const MbiteRiderDispatchPortal: React.FC<MbiteRiderDispatchPortalProps> =
           </>
         )}
 
-        <footer className="text-center font-mono text-[10px] uppercase text-zinc-500 pt-1">
+        <footer className="text-center font-mono text-[10px] uppercase text-[#4B5563] pt-1">
           MBITE ESCROW RAIL · ATOMIC PIN SETTLEMENT · GPS VERIFIED
         </footer>
       </div>

@@ -65,7 +65,7 @@ export const MerchantOnboardingModal: React.FC = () => {
               <Store className="w-4 h-4 text-white" />
             </div>
             <div>
-              <h3 className="font-bold text-base">Start 14-Day MbiteOS Trial</h3>
+              <h3 className="font-bold text-base">Start 30-Day MbiteOS Trial</h3>
               <p className="text-xs text-blue-200">No credit card or setup fee required</p>
             </div>
           </div>

@@ -4,6 +4,8 @@ import {
   Check,
   Copy,
   MessageSquare,
+  ShieldCheck,
+  Zap,
 } from 'lucide-react';
 import { formatCurrency } from '../../utils/currency';
 import {
@@ -26,6 +28,7 @@ interface MbiteDashboardOverviewTabProps {
   onNavigate: (route: string) => void;
   onOpenOrderChat: (orderId: string) => void;
   onMarkOrderPaid: (orderId: string) => void;
+  onOpenQuickEscrow?: () => void;
 }
 
 export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps> = ({
@@ -38,6 +41,7 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
   onNavigate,
   onOpenOrderChat,
   onMarkOrderPaid,
+  onOpenQuickEscrow,
 }) => {
   const [copiedDmSku, setCopiedDmSku] = useState(false);
 
@@ -68,93 +72,95 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
 
   return (
     <div className="space-y-6">
-      {/* 1. 4-Column Tactile Spatial KPI Strip (Matches Reference Screenshot 2) */}
+      {/* 1. 4-Column Architectural KPI Strip */}
       <section
         aria-label="Overview & Escrow Treasury Metrics"
         className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
       >
-        <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-2 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
-          <div className="font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
-            AVAILABLE WALLET BALANCE
+        <div className="bg-[#F8F9FC] dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] p-5 space-y-2">
+          <div className="font-mono text-[10px] font-semibold text-[#4B5563] dark:text-zinc-400">
+            //available_wallet
           </div>
-          <div className="font-mono text-2xl sm:text-[26px] font-bold text-[#09090B] tabular-nums tracking-tight">
+          <div className="font-mono text-2xl sm:text-[26px] font-bold text-[#0E1015] dark:text-[#FAFAFA] tabular-nums tracking-tight">
             {formatCurrency(walletSummary.availableForWithdrawal, currency)}
           </div>
-          <div className="font-mono text-[11px] font-medium text-[#059669]">
-            Ready for payout
+          <div className="font-mono text-[11px] font-medium text-[#10B981]">
+            Ready for NUBAN payout
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-2 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
-          <div className="font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
-            LOCKED IN ESCROW
+        <div className="bg-lifi-routing-wash rounded-[20px] border border-[#4635F5]/20 p-5 space-y-2">
+          <div className="font-mono text-[10px] font-semibold text-[#4635F5] dark:text-[#818CF8]">
+            //locked_in_escrow
           </div>
-          <div className="font-mono text-2xl sm:text-[26px] font-bold text-[#2563EB] tabular-nums tracking-tight">
+          <div className="font-mono text-2xl sm:text-[26px] font-bold text-[#4635F5] dark:text-[#818CF8] tabular-nums tracking-tight">
             {formatCurrency(walletSummary.lockedInEscrow, currency)}
           </div>
-          <div className="font-mono text-[11px] text-zinc-500">
+          <div className="font-mono text-[11px] text-[#4B5563] dark:text-zinc-400">
             {walletSummary.lockedOrdersCount}{' '}
             {walletSummary.lockedOrdersCount === 1 ? 'order' : 'orders'} in transit
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-2 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
-          <div className="font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
-            IG / TIKTOK DM CONVERSIONS
+        <div className="bg-[#F8F9FC] dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] p-5 space-y-2">
+          <div className="font-mono text-[10px] font-semibold text-[#4B5563] dark:text-zinc-400">
+            //dm_conversions
           </div>
-          <div className="font-mono text-2xl sm:text-[26px] font-bold text-[#09090B] tabular-nums tracking-tight">
+          <div className="font-mono text-2xl sm:text-[26px] font-bold text-[#0E1015] dark:text-[#FAFAFA] tabular-nums tracking-tight">
             {dmConversionRate.toFixed(1)}%
           </div>
-          <div className="font-mono text-[11px] font-medium text-[#059669]">
+          <div className="font-mono text-[11px] font-medium text-[#10B981]">
             +12% via auto-cart links
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E4E4E7] p-5 space-y-2 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
-          <div className="font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
-            CUSTOM DOMAIN
+        <div className="bg-[#F8F9FC] dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] p-5 space-y-2">
+          <div className="font-mono text-[10px] font-semibold text-[#4B5563] dark:text-zinc-400">
+            //storefront_domain
           </div>
-          <div className="font-mono text-[15px] font-bold text-[#09090B] truncate pt-1">
+          <div className="font-mono text-[15px] font-bold text-[#0E1015] dark:text-[#FAFAFA] truncate pt-1">
             {displayedDomain}
           </div>
-          <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold">
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                isSslLive ? 'bg-[#10B981]' : 'bg-amber-500'
-              }`}
-              aria-hidden="true"
-            />
-            <span className={isSslLive ? 'text-[#059669]' : 'text-amber-700'}>
-              {isSslLive ? 'SSL ACTIVE' : 'DNS PENDING'}
+          <div className="font-mono text-[11px] font-semibold">
+            <span className={isSslLive ? 'text-[#10B981]' : 'text-[#4635F5]'}>
+              {isSslLive ? 'SSL Active' : 'DNS Pending'}
             </span>
           </div>
         </div>
       </section>
 
-      {/* 2. Two-Column Spatial Split: Active Escrow Orders + 1-Click DM Cart Links */}
+      {/* 2. Two-Column Split: Active Escrow Orders + Quick Escrow & DM Links */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left 7 Cols: Active Escrow Orders Live Ledger */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] p-5 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
+        <div className="lg:col-span-7 bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] p-5 sm:p-6 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[#09090B]">
+              <div className="font-mono text-[10px] font-semibold text-[#4635F5] dark:text-[#818CF8]">
+                //escrow_routing
+              </div>
+              <h2 className="text-[16px] font-bold tracking-[-0.02em] text-[#0E1015] dark:text-[#FAFAFA]">
                 Active Escrow Orders
               </h2>
-              <p className="text-xs text-zinc-500 mt-0.5">
-                Funds release automatically into your merchant wallet upon buyer sign-off.
+              <p className="text-xs text-[#4B5563] dark:text-zinc-400 mt-0.5">
+                Funds settle automatically into your Escrow Wallet on buyer sign-off.
               </p>
             </div>
-            <span className="px-2.5 py-1 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[10px] font-semibold text-zinc-600 uppercase shrink-0">
-              LIVE LEDGER
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate(`/seller/${vendor.storeSlug}`)}
+                className="px-3 py-1.5 rounded-full bg-[#ECFDF5] dark:bg-[#10B981]/15 border border-[#A7F3D0] dark:border-[#10B981]/30 font-mono text-[10px] font-semibold text-[#059669] dark:text-[#10B981] inline-flex items-center gap-1 cursor-pointer hover:opacity-90"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                <span>Public Scorecard</span>
+              </button>
+            </div>
           </div>
 
-          <div className="divide-y divide-[#E4E4E7]">
+          <div className="divide-y divide-[#E5E7EB] dark:divide-[#262938]">
             {highlightedOrders.map((ord) => {
-              const itemsPreview = ord.items
-                .map((it) => it.product.name)
-                .join(' + ');
-              const escrowState = ord.escrowStatus || (ord.paymentStatus === 'paid' ? 'released' : 'escrow_funded');
+              const itemsPreview = ord.items.map((it) => it.product.name).join(' + ');
+              const escrowState =
+                ord.escrowStatus || (ord.paymentStatus === 'paid' ? 'released' : 'escrow_funded');
               const isSettled = escrowState === 'released';
               const isFrozen = escrowState === 'escrow_frozen';
 
@@ -165,34 +171,36 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-bold text-[#09090B] truncate">
+                      <span className="text-[13px] font-bold text-[#0E1015] dark:text-[#FAFAFA] truncate">
                         {ord.buyerName}
                       </span>
-                      <span className="font-mono text-[11px] text-zinc-400 shrink-0">
+                      <span className="font-mono text-[11px] text-[#4B5563] dark:text-zinc-500 shrink-0">
                         #{ord.orderRef}
                       </span>
                     </div>
-                    <p className="text-xs text-zinc-500 truncate">{itemsPreview}</p>
+                    <p className="text-xs text-[#4B5563] dark:text-zinc-400 truncate">
+                      {itemsPreview}
+                    </p>
                   </div>
 
                   <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1.5 shrink-0">
-                    <span className="font-mono text-[13px] font-bold text-[#09090B] tabular-nums">
+                    <span className="font-mono text-[13px] font-bold text-[#0E1015] dark:text-[#FAFAFA] tabular-nums">
                       {formatCurrency(ord.totalAmount, ord.currency || currency)}
                     </span>
                     <span
-                      className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold uppercase ${
+                      className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold uppercase ${
                         isSettled
-                          ? 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'
+                          ? 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981]'
                           : isFrozen
-                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                          : 'bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]'
+                          ? 'bg-rose-50 dark:bg-[#E11D48]/15 text-[#E11D48]'
+                          : 'bg-[#EEF0FF] dark:bg-[#4635F5]/20 text-[#4635F5] dark:text-[#A5B4FC]'
                       }`}
                     >
                       {isSettled
-                        ? 'SETTLED WALLET'
+                        ? 'Settled'
                         : isFrozen
-                        ? 'DISPUTE FROZEN'
-                        : 'ESCROW FUNDED'}
+                        ? 'Dispute Frozen'
+                        : 'Escrow Funded'}
                     </span>
                   </div>
                 </div>
@@ -200,63 +208,63 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
             })}
           </div>
 
-          <div className="pt-2 border-t border-[#E4E4E7] flex items-center justify-between text-xs">
+          <div className="pt-2 border-t border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between text-xs">
             <button
               type="button"
               onClick={() => onNavigate('/mbite/dashboard/orders')}
-              className="font-semibold text-[#09090B] hover:text-[#2563EB] inline-flex items-center gap-1 cursor-pointer transition-colors"
+              className="font-semibold text-[#0E1015] dark:text-[#FAFAFA] hover:text-[#4635F5] inline-flex items-center gap-1 cursor-pointer transition-colors"
             >
-              <span>Manage all {orders.length} orders &amp; dispatch telemetry</span>
+              <span>Manage all {orders.length} orders</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               onClick={() => onNavigate('/app/dashboard/wallet')}
-              className="font-mono text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+              className="font-mono text-[11px] font-semibold text-[#4635F5] hover:underline cursor-pointer"
             >
-              Open Wallet
+              Open Escrow Wallet
             </button>
           </div>
         </div>
 
-        {/* Right 5 Cols: Social Commerce Sync — 1-Click DM Cart Links */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] p-5 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
+        {/* Right 5 Cols: 30s Quick Escrow & 1-Click DM Cart Links */}
+        <div className="lg:col-span-5 bg-lifi-routing-wash rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] p-5 sm:p-6 space-y-4">
           <div className="space-y-1">
-            <div className="font-mono text-[10px] font-semibold tracking-wider text-[#2563EB] uppercase">
-              SOCIAL COMMERCE SYNC
+            <div className="font-mono text-[10px] font-semibold text-[#4635F5] dark:text-[#818CF8]">
+              //quick_escrow_&_social
             </div>
-            <h2 className="text-[15px] font-bold tracking-[-0.015em] text-[#09090B]">
-              1-Click IG &amp; TikTok DM Cart Links
+            <h2 className="text-[16px] font-bold tracking-[-0.02em] text-[#0E1015] dark:text-[#FAFAFA]">
+              1-Click DM &amp; Escrow Links
             </h2>
-            <p className="text-xs text-zinc-500">
-              Paste into DMs to open a pre-loaded checkout bag directly for that item.
+            <p className="text-xs text-[#4B5563] dark:text-zinc-400">
+              Generate a 30-second protected link or paste an instant SKU link into DMs.
             </p>
           </div>
 
           {featuredProduct && (
-            <div className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] space-y-2.5">
+            <div className="p-3.5 rounded-2xl bg-white dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-[#09090B] truncate">
+                <span className="font-bold text-[#0E1015] dark:text-[#FAFAFA] truncate">
                   {featuredProduct.name}
                 </span>
-                <span className="font-mono font-bold text-[#09090B] tabular-nums shrink-0">
+                <span className="font-mono font-bold text-[#0E1015] dark:text-[#FAFAFA] tabular-nums shrink-0">
                   {formatCurrency(featuredProduct.price, currency)}
                 </span>
               </div>
 
-              <div className="px-3 py-2 rounded-lg bg-white border border-[#E4E4E7] flex items-center justify-between gap-2">
-                <span className="font-mono text-[11px] text-zinc-600 truncate">
+              <div className="px-3 py-2 rounded-xl bg-[#F8F9FC] dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] text-[#4B5563] dark:text-zinc-400 truncate">
                   {dmAutoCartLink}
                 </span>
                 <button
                   type="button"
                   onClick={handleCopyDmLink}
-                  className="font-mono text-[11px] font-semibold text-[#2563EB] hover:text-blue-700 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  className="font-mono text-[11px] font-semibold text-[#4635F5] hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   {copiedDmSku ? (
                     <>
                       <Check className="w-3 h-3 text-[#10B981]" />
-                      <span className="text-[#059669]">Copied</span>
+                      <span className="text-[#10B981]">Copied</span>
                     </>
                   ) : (
                     <>
@@ -269,38 +277,52 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() =>
-              onNavigate(
-                featuredProduct
-                  ? `/store/${vendor.storeSlug}?sku=${encodeURIComponent(featuredProduct.sku)}&autocart=true`
-                  : `/store/${vendor.storeSlug}`
-              )
-            }
-            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <span>Test Auto-Cart Link in Storefront</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {onOpenQuickEscrow && (
+              <button
+                type="button"
+                onClick={onOpenQuickEscrow}
+                className="py-2.5 px-4 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>30s Quick Escrow</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate(
+                  featuredProduct
+                    ? `/store/${vendor.storeSlug}?sku=${encodeURIComponent(featuredProduct.sku)}&autocart=true`
+                    : `/store/${vendor.storeSlug}`
+                )
+              }
+              className={`py-2.5 px-4 rounded-full bg-white dark:bg-[#0E1015] hover:border-[#4635F5] border border-[#E5E7EB] dark:border-[#262938] text-[#0E1015] dark:text-[#FAFAFA] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                onOpenQuickEscrow ? '' : 'sm:col-span-2'
+              }`}
+            >
+              <span>Test Auto-Cart</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </section>
 
       {/* 3. Full Storefront Orders Ledger Table */}
-      <section className="bg-white rounded-2xl border border-[#E4E4E7] overflow-hidden shadow-[0_1px_2px_rgba(9,9,11,0.03)]">
-        <div className="px-5 py-4 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2">
+      <section className="bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#E5E7EB] dark:border-[#262938] flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold tracking-[-0.015em] text-[#09090B]">
+            <h2 className="text-sm font-bold tracking-[-0.015em] text-[#0E1015] dark:text-[#FAFAFA]">
               Recent Storefront Orders ({orders.length})
             </h2>
-            <p className="text-xs text-zinc-500">
-              Confirm incoming transfers, reply to order-locked buyer chats, or inspect shipment telemetry.
+            <p className="text-xs text-[#4B5563] dark:text-zinc-400">
+              Confirm incoming transfers, reply to buyer chats, or inspect shipment updates.
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('/app/dashboard/social')}
-            className="px-3 py-1.5 rounded-xl bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-xs font-semibold text-[#09090B] cursor-pointer transition-colors"
+            className="px-4 py-1.5 rounded-full bg-[#F8F9FC] dark:bg-[#0E1015] hover:border-[#4635F5] border border-[#E5E7EB] dark:border-[#262938] text-xs font-semibold text-[#0E1015] dark:text-[#FAFAFA] cursor-pointer transition-colors"
           >
             All DM Links
           </button>
@@ -309,7 +331,7 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
+              <tr className="bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-zinc-400 uppercase font-mono text-[10px] border-b border-[#E5E7EB] dark:border-[#262938]">
                 <th className="py-2.5 px-4 font-semibold">Order Ref</th>
                 <th className="py-2.5 px-4 font-semibold">Customer</th>
                 <th className="py-2.5 px-4 font-semibold">Delivery Address</th>
@@ -318,33 +340,33 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
                 <th className="py-2.5 px-4 font-semibold text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E4E4E7]">
+            <tbody className="divide-y divide-[#E5E7EB] dark:divide-[#262938]">
               {orders.map((ord) => (
-                <tr key={ord.id} className="hover:bg-[#F7F7F5]/60 transition-colors">
-                  <td className="py-3 px-4 font-mono font-semibold text-[#09090B] whitespace-nowrap">
+                <tr key={ord.id} className="hover:bg-[#F8F9FC] dark:hover:bg-[#1B1F2E]/50 transition-colors">
+                  <td className="py-3 px-4 font-mono font-semibold text-[#0E1015] dark:text-[#FAFAFA] whitespace-nowrap">
                     #{ord.orderRef}
                   </td>
                   <td className="py-3 px-4">
-                    <div className="font-semibold text-[#09090B]">{ord.buyerName}</div>
-                    <div className="font-mono text-[11px] text-zinc-500">
+                    <div className="font-semibold text-[#0E1015] dark:text-[#FAFAFA]">{ord.buyerName}</div>
+                    <div className="font-mono text-[11px] text-[#4B5563] dark:text-zinc-400">
                       {ord.buyerPhone}
                     </div>
                   </td>
-                  <td className="py-3 px-4 text-zinc-600 max-w-xs truncate">
+                  <td className="py-3 px-4 text-[#4B5563] dark:text-zinc-400 max-w-xs truncate">
                     {ord.deliveryAddress}
                   </td>
-                  <td className="py-3 px-4 text-right font-mono font-bold text-[#09090B] tabular-nums whitespace-nowrap">
+                  <td className="py-3 px-4 text-right font-mono font-bold text-[#0E1015] dark:text-[#FAFAFA] tabular-nums whitespace-nowrap">
                     {formatCurrency(ord.totalAmount, ord.currency || currency)}
                   </td>
                   <td className="py-3 px-4 text-center whitespace-nowrap">
                     <span
-                      className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold uppercase ${
+                      className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold uppercase ${
                         ord.paymentStatus === 'paid'
-                          ? 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'
-                          : 'bg-amber-50 text-amber-800 border border-amber-200'
+                          ? 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981]'
+                          : 'bg-[#EEF0FF] dark:bg-[#4635F5]/20 text-[#4635F5] dark:text-[#A5B4FC]'
                       }`}
                     >
-                      {ord.paymentStatus === 'paid' ? 'PAID' : 'PENDING'}
+                      {ord.paymentStatus === 'paid' ? 'Paid' : 'Pending'}
                     </span>
                   </td>
                   <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -352,10 +374,10 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
                       <button
                         type="button"
                         onClick={() => onOpenOrderChat(ord.id)}
-                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        className={`px-3 py-1.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
                           ord.unreadByVendor
-                            ? 'border-[#2563EB]/30 bg-[#EFF6FF] text-[#2563EB]'
-                            : 'border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700'
+                            ? 'border-[#4635F5]/35 bg-[#EEF0FF] dark:bg-[#4635F5]/20 text-[#4635F5]'
+                            : 'border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] hover:border-[#4635F5] text-[#4B5563] dark:text-zinc-300'
                         }`}
                       >
                         <MessageSquare className="w-3 h-3" />
@@ -368,7 +390,7 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
                         <button
                           type="button"
                           onClick={() => onMarkOrderPaid(ord.id)}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-[11px] cursor-pointer transition-colors"
+                          className="px-3 py-1.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-semibold text-[11px] cursor-pointer transition-colors"
                         >
                           Confirm Paid
                         </button>
@@ -376,7 +398,7 @@ export const MbiteDashboardOverviewTab: React.FC<MbiteDashboardOverviewTabProps>
                         <button
                           type="button"
                           onClick={() => onNavigate(`/order/${ord.orderRef}`)}
-                          className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/60 text-zinc-700 font-mono text-[11px] font-semibold cursor-pointer transition-colors"
+                          className="px-3 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] hover:border-[#4635F5] text-[#0E1015] dark:text-zinc-300 font-mono text-[11px] font-semibold cursor-pointer transition-colors"
                         >
                           Portal
                         </button>

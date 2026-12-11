@@ -238,3 +238,131 @@ test('buildDraftPayrollRun carries pending salary advances/deductions, recalcula
   assert.ok(csv.includes('8093829104'));
   assert.ok(csv.includes('323000.00'));
 });
+
+import {
+  computeNigerianStatutoryDeductions,
+  exportStaffRosterCsv,
+  generateEmployeeImportTemplateCsv,
+  isPosPinUniqueAmongActiveStaff,
+  maskComplianceId,
+  parseAndValidateEmployeeImportCsv,
+} from './hrPayrollLogic';
+import type { Branch } from '../types/paysync';
+
+test('isPosPinUniqueAmongActiveStaff enforces 4-digit format and blocks duplicate active PINs', () => {
+  assert.equal(
+    isPosPinUniqueAmongActiveStaff({ pin: '123', staffMembers: SAMPLE_STAFF }).valid,
+    false
+  );
+  const dup = isPosPinUniqueAmongActiveStaff({
+    pin: '1122',
+    staffMembers: SAMPLE_STAFF,
+  });
+  assert.equal(dup.valid, false);
+  assert.equal(dup.conflictStaffName, 'Blessing Okon');
+
+  // Same employee editing own profile is allowed
+  assert.equal(
+    isPosPinUniqueAmongActiveStaff({
+      pin: '1122',
+      staffMembers: SAMPLE_STAFF,
+      excludeStaffId: 'stf-1',
+    }).valid,
+    true
+  );
+
+  // Fresh 4-digit PIN succeeds
+  assert.equal(
+    isPosPinUniqueAmongActiveStaff({
+      pin: '8842',
+      staffMembers: SAMPLE_STAFF,
+    }).valid,
+    true
+  );
+});
+
+test('computeNigerianStatutoryDeductions computes PAYE, Pension 8%, and NHF 2.5% when enabled', () => {
+  const result = computeNigerianStatutoryDeductions({
+    basicSalary: 200000,
+    housingAllowance: 30000,
+    transportAllowance: 20000,
+    applyPayeTax: true,
+    applyPension: true,
+    applyNhf: true,
+  });
+  // Pension = 8% of 250,000 = 20,000; NHF = 2.5% of 200,000 = 5,000; PAYE > 0
+  assert.equal(result.pensionMonthly, 20000);
+  assert.equal(result.nhfMonthly, 5000);
+  assert.ok(result.payeMonthly > 0);
+  assert.equal(
+    result.totalStatutoryDeductions,
+    result.payeMonthly + result.pensionMonthly + result.nhfMonthly
+  );
+  assert.equal(maskComplianceId('12345678901'), '•••••••8901');
+});
+
+test('generateEmployeeImportTemplateCsv, parseAndValidateEmployeeImportCsv, and exportStaffRosterCsv round-trip safely', () => {
+  const branches: Branch[] = [
+    {
+      id: 'ikeja',
+      name: 'Ikeja Supermarket (Main)',
+      code: 'IKJ-01',
+      type: 'supermarket',
+      address: '14 Allen Ave',
+      phone: '08030001111',
+      managerName: 'Babatunde',
+      activeCashiers: 2,
+      terminalsCount: 2,
+      dailyTarget: 1000000,
+      accentColor: '#2563EB',
+    },
+    {
+      id: 'alaba',
+      name: 'Lekki & Alaba Flagship Hub',
+      code: 'LEK-02',
+      type: 'wholesale_depot',
+      address: '24 Admiralty Way',
+      phone: '08090002222',
+      managerName: 'Emeka',
+      activeCashiers: 2,
+      terminalsCount: 2,
+      dailyTarget: 2000000,
+      accentColor: '#10B981',
+    },
+  ];
+
+  const template = generateEmployeeImportTemplateCsv();
+  const parsed = parseAndValidateEmployeeImportCsv({
+    csvText: template,
+    branches,
+    existingStaff: SAMPLE_STAFF,
+  });
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].valid, true);
+  assert.equal(parsed[0].staff.name, 'Amina Yusuf');
+  assert.equal(parsed[0].staff.branchId, 'ikeja');
+  assert.equal(parsed[0].compensation.nubanVerified, true);
+  assert.equal(parsed[1].valid, true);
+  assert.equal(parsed[1].staff.branchId, 'alaba');
+
+  // Duplicate PIN against existing staff should fail validation
+  const badCsv = template.replace('4192', '1122');
+  const parsedBad = parseAndValidateEmployeeImportCsv({
+    csvText: badCsv,
+    branches,
+    existingStaff: SAMPLE_STAFF,
+  });
+  assert.equal(parsedBad[0].valid, false);
+  assert.ok(parsedBad[0].errors.some((e) => e.includes('already assigned')));
+
+  const rosterCsv = exportStaffRosterCsv({
+    staffMembers: SAMPLE_STAFF,
+    compensationProfiles: [],
+    branches,
+    businessName: 'Eko Mega Supermarket Ltd',
+    currencyCode: 'NGN',
+  });
+  assert.ok(rosterCsv.includes('Blessing Okon'));
+  assert.ok(rosterCsv.includes('Ikeja Supermarket (Main) (IKJ-01)'));
+});
+

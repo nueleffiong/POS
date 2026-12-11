@@ -51,10 +51,12 @@ import {
   MbiteCustomerSegment,
   MbiteMarketingCampaignLog,
   StandaloneMbiteCatalogLayout,
+  StandaloneMbiteProductType,
   getMbiteBrandThemePalette,
   updateVendorBrandingConfig,
   parseMbiteStorefrontQueryParams,
   resolveMbiteAutocartProduct,
+  filterStandaloneCatalogProducts,
 } from '../../utils/standaloneMbiteLogic';
 import {
   DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
@@ -74,11 +76,42 @@ import { MbiteBuyerOrderTrackingView } from './MbiteBuyerOrderTrackingView';
 import { MbiteTrackOrderModal } from './MbiteTrackOrderModal';
 import { MbiteVendorOrderChatDrawer } from './MbiteVendorOrderChatDrawer';
 import { MbiteStorefrontBagDrawer } from './MbiteStorefrontBagDrawer';
+import { MbiteQuickEscrowDrawer } from './MbiteQuickEscrowDrawer';
+import { MbiteDealRoomPage } from './MbiteDealRoomPage';
+import { MbiteSellerScorecardPage } from './MbiteSellerScorecardPage';
 import { io as createSocketClient } from 'socket.io-client';
 import { MbiteLandingPage } from './MbiteLandingPage';
 import { MbiteDashboardWorkspaceShell } from './MbiteDashboardWorkspaceShell';
 import { MbiteDashboardOverviewTab } from './MbiteDashboardOverviewTab';
 import { MbiteRiderDispatchPortal } from './MbiteRiderDispatchPortal';
+import { MbitePaymentGatewaysTab } from './MbitePaymentGatewaysTab';
+import { MbitePayoutAccountsTab } from './MbitePayoutAccountsTab';
+import { formatVerifiedPayoutDestinationSummary } from '../../utils/mbiteNubanPayoutLogic';
+import {
+  INITIAL_QUICK_ESCROW_LINKS,
+  computeDeterministicFileHash,
+  buildWatermarkedDownloadToken,
+  dispenseLicenseKeyFromPool,
+  computeSellerEscrowScorecard,
+  validateImeiOrSerial,
+  type MbiteQuickEscrowLink,
+} from '../../utils/mbiteStorefrontPlatformLogic';
+import {
+  appendEscrowSettlementLedgerEntries,
+  calculateEscrowFeeSplitBreakdown,
+  createEscrowDealAndLedgerEntries,
+  createInitialDualCheckoutLedgerState,
+  getVendorDualCheckoutConfig,
+  resolveEffectiveCartCheckoutMode,
+  resolveOrUpsertGlobalBuyerIdentity,
+  type GlobalBuyerIdentity,
+  type MbiteDirectGatewayId,
+  type MbiteEscrowCollectionRail,
+  type MbiteEscrowDeal,
+  type MbiteEscrowLedgerEntry,
+  type MbiteProductCheckoutModeOverride,
+  type MbiteVirtualAccountRecord,
+} from '../../utils/mbiteDualCheckoutLogic';
 import {
   buildRiderWhatsAppDispatchUrl,
   toNgnKobo,
@@ -158,6 +191,9 @@ import {
   List,
   Share2,
   Gift,
+  Sun,
+  Moon,
+  Hash,
 } from 'lucide-react';
 
 interface StandaloneMbiteAppProps {
@@ -185,6 +221,11 @@ const STORAGE_KEYS = {
   PAYOUT_DESTINATIONS: 'mbite_standalone_payout_destinations_v1',
   PAYOUT_REQUESTS: 'mbite_standalone_payout_requests_v1',
   PLATFORM_PAYOUT_CONFIG: 'mbite_standalone_platform_payout_config_v1',
+  GLOBAL_BUYERS: 'mbite_standalone_global_buyers_v1',
+  ESCROW_DEALS: 'mbite_standalone_escrow_deals_v1',
+  VIRTUAL_ACCOUNTS: 'mbite_standalone_virtual_accounts_v1',
+  ESCROW_LEDGER_ENTRIES: 'mbite_standalone_escrow_ledger_v1',
+  QUICK_ESCROW_LINKS: 'mbite_standalone_quick_escrow_v1',
 };
 
 const NIGERIAN_BANKS = [
@@ -237,6 +278,28 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   );
   const [isImpersonatingStore, setIsImpersonatingStore] = useState<boolean>(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState<boolean>(false);
+  const [quickEscrowDrawerOpen, setQuickEscrowDrawerOpen] = useState<boolean>(false);
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
+    try {
+      if (typeof window === 'undefined') return false;
+      return (
+        localStorage.getItem('mbite_theme') === 'dark' ||
+        document.documentElement.classList.contains('dark')
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', isDarkTheme);
+    try {
+      localStorage.setItem('mbite_theme', isDarkTheme ? 'dark' : 'light');
+    } catch {
+      // ignore
+    }
+  }, [isDarkTheme]);
 
   // Persistent Standalone Vendors
   const [vendors, setVendors] = useState<StandaloneMbiteVendor[]>(() => {
@@ -298,6 +361,60 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       // ignore
     }
     return INITIAL_STANDALONE_ORDERS;
+  });
+
+  // Persistent Unified Multi-Merchant Global Buyer Identities & Central Double-Entry Escrow Ledger
+  const initialLedgerSeed = useMemo(
+    () => createInitialDualCheckoutLedgerState(INITIAL_STANDALONE_ORDERS),
+    []
+  );
+  const [globalBuyers, setGlobalBuyers] = useState<GlobalBuyerIdentity[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.GLOBAL_BUYERS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return initialLedgerSeed.globalBuyers;
+  });
+  const [escrowDeals, setEscrowDeals] = useState<MbiteEscrowDeal[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.ESCROW_DEALS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return initialLedgerSeed.escrowDeals;
+  });
+  const [virtualAccounts, setVirtualAccounts] = useState<MbiteVirtualAccountRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.VIRTUAL_ACCOUNTS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return initialLedgerSeed.virtualAccounts;
+  });
+  const [escrowLedgerEntries, setEscrowLedgerEntries] = useState<MbiteEscrowLedgerEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.ESCROW_LEDGER_ENTRIES);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return initialLedgerSeed.ledgerEntries;
   });
 
   // Persistent Super Admin Pricing Plans
@@ -462,6 +579,19 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     }
   );
 
+  const [quickEscrowLinks, setQuickEscrowLinks] = useState<MbiteQuickEscrowLink[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.QUICK_ESCROW_LINKS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return INITIAL_QUICK_ESCROW_LINKS;
+  });
+
   useEffect(() => {
     const handleStorageSync = (e: StorageEvent) => {
       if (e.key === STORAGE_KEYS.SUPPORT_TICKETS && e.newValue) {
@@ -620,6 +750,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         STORAGE_KEYS.PLATFORM_PAYOUT_CONFIG,
         JSON.stringify(platformPayoutConfig)
       );
+      localStorage.setItem(STORAGE_KEYS.GLOBAL_BUYERS, JSON.stringify(globalBuyers));
+      localStorage.setItem(STORAGE_KEYS.ESCROW_DEALS, JSON.stringify(escrowDeals));
+      localStorage.setItem(STORAGE_KEYS.VIRTUAL_ACCOUNTS, JSON.stringify(virtualAccounts));
+      localStorage.setItem(
+        STORAGE_KEYS.ESCROW_LEDGER_ENTRIES,
+        JSON.stringify(escrowLedgerEntries)
+      );
+      localStorage.setItem(STORAGE_KEYS.QUICK_ESCROW_LINKS, JSON.stringify(quickEscrowLinks));
     } catch {
       // ignore storage quota errors
     }
@@ -640,6 +778,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     payoutDestinationsBySlug,
     payoutRequests,
     platformPayoutConfig,
+    globalBuyers,
+    escrowDeals,
+    virtualAccounts,
+    escrowLedgerEntries,
+    quickEscrowLinks,
   ]);
 
   const activeVendor = useMemo(() => {
@@ -810,6 +953,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     [products, activeVendor.storeSlug]
   );
 
+  const [catalogSearchQuery, setCatalogSearchQuery] = useState('');
+  const filteredVendorProducts = useMemo(
+    () => filterStandaloneCatalogProducts(vendorProducts, catalogSearchQuery),
+    [vendorProducts, catalogSearchQuery]
+  );
+
   const vendorOrders = useMemo(
     () => orders.filter((o) => o.vendorSlug === activeVendor.storeSlug),
     [orders, activeVendor.storeSlug]
@@ -825,51 +974,6 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     [vendorOrders, activeVendor.storefrontClickThroughs, activeVendor.currency]
   );
 
-  // Payment Account Settings Form
-  const [payBankName, setPayBankName] = useState(activeVendor.bankDetails.bankName);
-  const [payAccNumber, setPayAccNumber] = useState(activeVendor.bankDetails.accountNumber);
-  const [payAccName, setPayAccName] = useState(activeVendor.bankDetails.accountName);
-  const [payWhatsapp, setPayWhatsapp] = useState(activeVendor.whatsappPhone);
-
-  useEffect(() => {
-    setPayBankName(activeVendor.bankDetails.bankName);
-    setPayAccNumber(activeVendor.bankDetails.accountNumber);
-    setPayAccName(activeVendor.bankDetails.accountName);
-    setPayWhatsapp(activeVendor.whatsappPhone);
-  }, [activeVendor]);
-
-  const handleSavePaymentAccountSettings = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanAcc = payAccNumber.replace(/\D/g, '');
-    if (cleanAcc.length !== 10) {
-      showToast('⚠️ Account Number must be a valid 10-digit NUBAN number.');
-      return;
-    }
-    if (!payAccName.trim()) {
-      showToast('⚠️ Please provide your verified Bank Account Name.');
-      return;
-    }
-    setVendors((prev) =>
-      prev.map((v) =>
-        v.storeSlug === activeVendor.storeSlug
-          ? {
-              ...v,
-              whatsappPhone: payWhatsapp.trim() || v.whatsappPhone,
-              bankDetails: {
-                bankName: payBankName,
-                accountNumber: cleanAcc,
-                accountName: payAccName.trim().toUpperCase(),
-                verifiedAt: new Date().toISOString().slice(0, 10),
-              },
-            }
-          : v
-      )
-    );
-    showToast(
-      `✓ Verified payout account (${payBankName} • ${cleanAcc}) saved & synced to checkout!`
-    );
-  };
-
   // Product CRUD Modal / Form State
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [prodName, setProdName] = useState('');
@@ -880,6 +984,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   const [prodInStock, setProdInStock] = useState(true);
   const [prodDesc, setProdDesc] = useState('');
   const [prodImageUrl, setProdImageUrl] = useState('');
+  const [prodCheckoutMode, setProdCheckoutMode] =
+    useState<MbiteProductCheckoutModeOverride>('inherit');
+  const [prodType, setProdType] = useState<StandaloneMbiteProductType>('physical');
+  const [prodVariantsInput, setProdVariantsInput] = useState('');
+  const [prodDigitalFileName, setProdDigitalFileName] = useState('');
+  const [prodDigitalFileSize, setProdDigitalFileSize] = useState('');
+  const [prodLicenseKeysInput, setProdLicenseKeysInput] = useState('');
 
   const handleSaveProductCrud = (e: React.FormEvent) => {
     e.preventDefault();
@@ -887,6 +998,38 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     const numericPrice = Math.max(0, Number(prodPrice) || 0);
     const numericStock = Math.max(0, Number(prodStock) || 0);
     const code = prodSku.trim() || `MB-${Math.floor(100 + Math.random() * 900)}`;
+
+    const parsedVariants = prodVariantsInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const parsedLicensePool = prodLicenseKeysInput
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const digitalConfig =
+      prodType === 'physical'
+        ? undefined
+        : {
+            deliveryMode:
+              prodType === 'digital_instant'
+                ? ('license_key' as const)
+                : ('milestone_vault' as const),
+            fileName: prodDigitalFileName.trim() || `${code.toLowerCase()}-package.zip`,
+            fileSizeLabel: prodDigitalFileSize.trim() || '24 MB',
+            fileHash:
+              prodType === 'digital_milestone'
+                ? computeDeterministicFileHash(
+                    prodDigitalFileName.trim() || `${code}-${prodName.trim()}`
+                  )
+                : undefined,
+            licenseKeyPool: prodType === 'digital_instant' ? parsedLicensePool : undefined,
+            watermarkText:
+              prodType === 'digital_milestone'
+                ? 'Watermarked for verified buyer on escrow release'
+                : undefined,
+          };
 
     if (editingProductId) {
       setProducts((prev) =>
@@ -902,6 +1045,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 inStock: prodInStock && numericStock > 0,
                 description: prodDesc.trim(),
                 imageUrl: prodImageUrl,
+                checkoutModeOverride: prodCheckoutMode,
+                productType: prodType,
+                variants: parsedVariants.length > 0 ? parsedVariants : undefined,
+                digitalConfig,
               }
             : p
         )
@@ -920,6 +1067,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         description:
           prodDesc.trim() || 'Available for immediate WhatsApp order & dispatch.',
         imageUrl: prodImageUrl,
+        checkoutModeOverride: prodCheckoutMode,
+        productType: prodType,
+        variants: parsedVariants.length > 0 ? parsedVariants : undefined,
+        digitalConfig,
       };
       setProducts((prev) => [created, ...prev]);
       showToast(`✓ Added "${created.name}" to your Mbite catalog!`);
@@ -933,6 +1084,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     setProdInStock(true);
     setProdDesc('');
     setProdImageUrl('');
+    setProdCheckoutMode('inherit');
+    setProdType('physical');
+    setProdVariantsInput('');
+    setProdDigitalFileName('');
+    setProdDigitalFileSize('');
+    setProdLicenseKeysInput('');
   };
 
   const handleStartEditProduct = (prod: StandaloneMbiteProduct) => {
@@ -945,6 +1102,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     setProdInStock(prod.inStock);
     setProdDesc(prod.description);
     setProdImageUrl(prod.imageUrl);
+    setProdCheckoutMode(prod.checkoutModeOverride || 'inherit');
+    setProdType(prod.productType || 'physical');
+    setProdVariantsInput((prod.variants || []).join(', '));
+    setProdDigitalFileName(prod.digitalConfig?.fileName || '');
+    setProdDigitalFileSize(prod.digitalConfig?.fileSizeLabel || '');
+    setProdLicenseKeysInput((prod.digitalConfig?.licenseKeyPool || []).join('\n'));
   };
 
   const handleDeleteProduct = (productId: string) => {
@@ -1071,7 +1234,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       })
     );
     showToast(
-      `✓ Logged dispatch telemetry (${params.courierName} · ${params.trackingWaybill}) & notified buyer.`
+      `✓ Logged dispatch tracking (${params.courierName} · ${params.trackingWaybill}) & notified buyer.`
     );
   };
 
@@ -1079,12 +1242,53 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   const [inlineCourierInput, setInlineCourierInput] = useState('DHL Express Nigeria');
   const [inlineWaybillInput, setInlineWaybillInput] = useState('');
   const [inlineReceiptInput, setInlineReceiptInput] = useState('');
+  const [inlineImeiInput, setInlineImeiInput] = useState('');
+  const [inlineProofPhotoInput, setInlineProofPhotoInput] = useState('');
+  const [inlineProofError, setInlineProofError] = useState<string | null>(null);
   const [riderNameInput, setRiderNameInput] = useState('');
   const [riderPhoneInput, setRiderPhoneInput] = useState('');
   const [riderDispatchBusy, setRiderDispatchBusy] = useState(false);
   const [copiedDispatchToken, setCopiedDispatchToken] = useState<string | null>(null);
   const [webhookSimulating, setWebhookSimulating] = useState(false);
   const [webhookSimError, setWebhookSimError] = useState<string | null>(null);
+
+  const handleSavePreShipmentProof = (ord: StandaloneMbiteOrder) => {
+    setInlineProofError(null);
+    if (!inlineWaybillInput.trim() && !inlineProofPhotoInput.trim() && !inlineImeiInput.trim()) {
+      setInlineProofError('Enter a courier waybill, sealed parcel photo filename, or IMEI/serial.');
+      return;
+    }
+    if (inlineImeiInput.trim()) {
+      const check = validateImeiOrSerial(inlineImeiInput.trim());
+      if (!check.valid) {
+        setInlineProofError(check.error || 'Invalid IMEI or serial number format.');
+        return;
+      }
+    }
+    const stamp = formatSupportTimestamp(new Date());
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === ord.id
+          ? {
+              ...o,
+              courierName: inlineCourierInput.trim() || o.courierName,
+              trackingWaybill: inlineWaybillInput.trim() || o.trackingWaybill,
+              preShipmentProof: {
+                courierName: inlineCourierInput.trim() || o.courierName || 'Verified Courier',
+                waybillNumber: inlineWaybillInput.trim() || o.trackingWaybill || `WB-${ord.orderRef}`,
+                itemPhotoName: inlineProofPhotoInput.trim() || `item-check-${ord.orderRef}.jpg`,
+                sealedPackagePhotoName: inlineProofPhotoInput.trim()
+                  ? `sealed-${inlineProofPhotoInput.trim()}`
+                  : `sealed-parcel-${ord.orderRef}.jpg`,
+                imeiOrSerial: inlineImeiInput.trim() || undefined,
+                uploadedAt: stamp,
+              },
+            }
+          : o
+      )
+    );
+    showToast(`✓ Pre-shipment dispatch proof locked onto #${ord.orderRef}`);
+  };
 
   const handleAssignIndependentBikeRider = async (ord: StandaloneMbiteOrder) => {
     if (!riderNameInput.trim() || !riderPhoneInput.trim() || riderDispatchBusy) return;
@@ -1285,7 +1489,45 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         discountNaira: targetOrder.loyaltyDiscountAmount || 0,
       });
     }
-    setOrders((prev) => releaseMbiteEscrowFunds(prev, orderId));
+    setOrders((prev) =>
+      releaseMbiteEscrowFunds(prev, orderId).map((o) =>
+        o.id === orderId && o.digitalVault
+          ? {
+              ...o,
+              digitalVault: {
+                ...o.digitalVault,
+                isUnlocked: true,
+                unlockedDownloadUrl: buildWatermarkedDownloadToken({
+                  orderRef: o.orderRef,
+                  fileName: o.digitalVault.fileName || 'deliverable.zip',
+                  buyerName: o.buyerEmail || o.buyerPhone || o.buyerName,
+                }).downloadUrl,
+              },
+            }
+          : o
+      )
+    );
+    if (targetOrder?.escrowDealId) {
+      const deal = escrowDeals.find((d) => d.dealId === targetOrder.escrowDealId);
+      if (deal) {
+        const destInfo = formatVerifiedPayoutDestinationSummary({
+          vendor: activeVendor,
+          currency: deal.currency,
+          collectionRail: deal.collectionRail,
+        });
+        const res = appendEscrowSettlementLedgerEntries({
+          deal,
+          action: 'release_to_merchant',
+          existingEntries: escrowLedgerEntries,
+          payoutDestinationSummary: destInfo.summary,
+          payoutDestinationVerified: destInfo.verified,
+        });
+        setEscrowDeals((prev) =>
+          prev.map((d) => (d.dealId === deal.dealId ? res.deal : d))
+        );
+        setEscrowLedgerEntries(res.ledgerEntries);
+      }
+    }
     showToast('✓ Delivery confirmed! Escrow funds released to your settled payout balance.');
   };
 
@@ -1562,6 +1804,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     { product: INITIAL_STANDALONE_PRODUCTS[0], quantity: 1 },
   ]);
   const [buyerName, setBuyerName] = useState('');
+  const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
   const [buyerAddress, setBuyerAddress] = useState('');
   const [buyerNote, setBuyerNote] = useState('');
@@ -1597,7 +1840,64 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     useState<StandaloneMbiteCatalogLayout>('grid');
   const [highlightedSku, setHighlightedSku] = useState<string | null>(null);
   const [socialQuickCheckoutModalOpen, setSocialQuickCheckoutModalOpen] = useState(false);
+  const [selectedVariantsByProductId, setSelectedVariantsByProductId] = useState<
+    Record<string, string>
+  >({});
   const lastAutocartKeyRef = useRef<string>('');
+
+  const applyDigitalVaultToOrderAndCatalog = (params: {
+    cart: StandaloneMbiteCartItem[];
+    orderRef: string;
+    buyerLabel: string;
+    unlockedNow: boolean;
+  }): StandaloneMbiteOrder['digitalVault'] | undefined => {
+    const digitalItem = params.cart.find(
+      (i) => i.product.productType === 'digital_instant' || i.product.productType === 'digital_milestone'
+    );
+    if (!digitalItem) return undefined;
+    const prod = digitalItem.product;
+    if (prod.productType === 'digital_instant') {
+      const dispensed = dispenseLicenseKeyFromPool(prod);
+      if (dispensed.dispensedKey) {
+        setProducts((prev) =>
+          prev.map((p) => (p.id === prod.id ? dispensed.updatedProduct : p))
+        );
+      }
+      const instantToken = buildWatermarkedDownloadToken({
+        orderRef: params.orderRef,
+        fileName: prod.digitalConfig?.fileName || `${prod.sku}-license.txt`,
+        buyerName: params.buyerLabel,
+      });
+      return {
+        mode: 'digital_instant',
+        fileName: prod.digitalConfig?.fileName || `${prod.sku}-license.txt`,
+        fileSizeLabel: prod.digitalConfig?.fileSizeLabel || 'Instant Key',
+        fileHash: computeDeterministicFileHash(`${prod.sku}-${params.orderRef}`),
+        watermarkPreview: instantToken.watermarkLabel,
+        dispensedLicenseKey: dispensed.dispensedKey || `KEY-${params.orderRef}-INSTANT`,
+        unlockedDownloadUrl: instantToken.downloadUrl,
+        isUnlocked: true,
+      };
+    }
+    const fName = prod.digitalConfig?.fileName || `${prod.sku}-deliverable.zip`;
+    const fHash =
+      prod.digitalConfig?.fileHash || computeDeterministicFileHash(`${fName}-${params.orderRef}`);
+    const milestoneToken = buildWatermarkedDownloadToken({
+      orderRef: params.orderRef,
+      fileName: fName,
+      buyerName: params.buyerLabel,
+    });
+    return {
+      mode: 'digital_milestone',
+      fileName: fName,
+      fileSizeLabel: prod.digitalConfig?.fileSizeLabel || '185 MB',
+      fileHash: fHash,
+      watermarkPreview: milestoneToken.watermarkLabel,
+      watermarkPreviewLabel: milestoneToken.watermarkLabel,
+      unlockedDownloadUrl: params.unlockedNow ? milestoneToken.downloadUrl : undefined,
+      isUnlocked: params.unlockedNow,
+    };
+  };
 
   const copyStoreUrl = (slug: string) => {
     navigator.clipboard?.writeText(`https://mbite.store/${slug}`).catch(() => {});
@@ -1719,6 +2019,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   const isLoginRoute = normalizedPath === '/mbite/login';
   const isOrderTrackingRoute =
     normalizedPath.startsWith('/order/') || normalizedPath.startsWith('/mbite/order/');
+  const isDealRoomRoute =
+    normalizedPath.startsWith('/deal/') || normalizedPath.startsWith('/mbite/deal/');
+  const isSellerScorecardRoute =
+    normalizedPath.startsWith('/seller/') || normalizedPath.startsWith('/mbite/seller/');
   const isRiderDispatchRoute = normalizedPath.startsWith('/dispatch/');
   const isDashboardRoute =
     normalizedPath.startsWith('/mbite/dashboard') ||
@@ -1726,6 +2030,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     normalizedPath === '/app/dashboard/orders' ||
     normalizedPath === '/app/dashboard/settings' ||
     normalizedPath === '/app/dashboard/settings/escrow' ||
+    normalizedPath === '/app/dashboard/settings/gateways' ||
     normalizedPath === '/app/dashboard/settings/branding' ||
     normalizedPath === '/app/dashboard/settings/domain' ||
     normalizedPath === '/app/dashboard/settings/team' ||
@@ -1739,6 +2044,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     | 'analytics'
     | 'products'
     | 'payments'
+    | 'gateways'
     | 'support'
     | 'orders'
     | 'settings'
@@ -1753,6 +2059,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     | 'customers' = useMemo(() => {
     if (normalizedPath === '/mbite/dashboard/products') return 'products';
     if (normalizedPath === '/mbite/dashboard/payments') return 'payments';
+    if (
+      normalizedPath === '/mbite/dashboard/gateways' ||
+      normalizedPath === '/app/dashboard/settings/gateways'
+    ) {
+      return 'gateways';
+    }
     if (
       normalizedPath === '/mbite/dashboard/support' ||
       normalizedPath === '/app/dashboard/support'
@@ -1828,10 +2140,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     return 'analytics';
   }, [normalizedPath]);
 
-  // Public store slug resolution when path is /mbite/[store-slug]
+  // Public store slug resolution when path is /mbite/[store-slug] or /storefront
   const publicStoreVendor = useMemo(() => {
     if (
       isOrderTrackingRoute ||
+      isDealRoomRoute ||
+      isSellerScorecardRoute ||
+      isRiderDispatchRoute ||
       isAdminRoute ||
       isLandingRoute ||
       isRegisterRoute ||
@@ -1840,13 +2155,19 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     ) {
       return activeVendor;
     }
-    const slugFromUrl = normalizedPath.replace(/^\/(mbite|store)\//, '').split('/')[0];
+    const slugFromUrl =
+      normalizedPath === '/storefront'
+        ? 'zara-luxe-lagos'
+        : normalizedPath.replace(/^\/(mbite|store)\//, '').split('/')[0];
     const matched =
       vendors.find((v) => v.storeSlug.toLowerCase() === slugFromUrl.toLowerCase()) ||
       activeVendor;
     return normalizeStandaloneMbiteVendor(matched);
   }, [
     isOrderTrackingRoute,
+    isDealRoomRoute,
+    isSellerScorecardRoute,
+    isRiderDispatchRoute,
     isAdminRoute,
     isLandingRoute,
     isRegisterRoute,
@@ -1916,6 +2237,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
   const isPublicStorefrontRoute =
     !isOrderTrackingRoute &&
+    !isDealRoomRoute &&
+    !isSellerScorecardRoute &&
+    !isRiderDispatchRoute &&
     !isAdminRoute &&
     !isLandingRoute &&
     !isRegisterRoute &&
@@ -1980,20 +2304,24 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     });
   }, [publicStoreProducts, storeCategory, storeSearch]);
 
-  const addToBuyerCart = (product: StandaloneMbiteProduct) => {
+  const addToBuyerCart = (product: StandaloneMbiteProduct, variantLabel?: string) => {
     if (!product.inStock || product.stock <= 0) return;
+    const chosenVariant =
+      variantLabel || selectedVariantsByProductId[product.id] || product.variants?.[0];
     setBuyerCart((prev) => {
-      const found = prev.find((i) => i.product.id === product.id);
+      const found = prev.find(
+        (i) => i.product.id === product.id && (i.variantLabel || '') === (chosenVariant || '')
+      );
       if (found) {
         return prev.map((i) =>
-          i.product.id === product.id
+          i.product.id === product.id && (i.variantLabel || '') === (chosenVariant || '')
             ? { ...i, quantity: Math.min(product.stock, i.quantity + 1) }
             : i
         );
       }
-      return [...prev, { product, quantity: 1 }];
+      return [...prev, { product, quantity: 1, variantLabel: chosenVariant }];
     });
-    showToast(`Added "${product.name}" to bag`);
+    showToast(`Added "${product.name}${chosenVariant ? ` (${chosenVariant})` : ''}" to bag`);
   };
 
   const updateBuyerCartQty = (productId: string, delta: number) => {
@@ -2013,6 +2341,33 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     [getBuyerLoyaltyPoints, buyerPhone]
   );
 
+  const publicVendorDualConfig = useMemo(
+    () => getVendorDualCheckoutConfig(publicStoreVendor),
+    [publicStoreVendor]
+  );
+
+  const effectiveCartModeInfo = useMemo(() => {
+    if (storefrontQueryParams.checkoutMode) {
+      return {
+        mode: storefrontQueryParams.checkoutMode,
+        overrideReason:
+          storefrontQueryParams.checkoutMode === 'escrow_only'
+            ? 'Quick Escrow Link active — payment is protected by Mbite Central Escrow.'
+            : storefrontQueryParams.checkoutMode === 'direct_only'
+            ? 'Quick Direct Payment Link active — settles directly to merchant with zero escrow fee.'
+            : undefined,
+      };
+    }
+    return resolveEffectiveCartCheckoutMode(
+      publicVendorDualConfig.storeCheckoutMode,
+      buyerCart
+    );
+  }, [
+    storefrontQueryParams.checkoutMode,
+    publicVendorDualConfig.storeCheckoutMode,
+    buyerCart,
+  ]);
+
   const publicCheckoutBreakdown = useMemo(
     () =>
       computeMbiteCheckoutBreakdown({
@@ -2022,8 +2377,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         deliveryZone: selectedDeliveryZone,
         couponCode: appliedPromoCode,
         coupons: publicStoreVendor.marketingConfig?.coupons || [],
-        escrowEnabled: publicStoreVendor.escrowEnabled ?? true,
-        escrowSelected,
+        escrowEnabled:
+          effectiveCartModeInfo.mode !== 'direct_only' &&
+          (publicStoreVendor.escrowEnabled ?? true),
+        escrowSelected:
+          effectiveCartModeInfo.mode === 'escrow_only'
+            ? true
+            : effectiveCartModeInfo.mode === 'direct_only'
+            ? false
+            : escrowSelected,
         redeemLoyaltyPoints: redeemStorefrontPoints,
         availableLoyaltyPoints: activeBuyerAvailablePoints,
       }),
@@ -2032,6 +2394,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       publicStoreVendor.currency,
       publicStoreVendor.marketingConfig?.coupons,
       publicStoreVendor.escrowEnabled,
+      effectiveCartModeInfo.mode,
       selectedStoreCurrency,
       selectedDeliveryZone,
       appliedPromoCode,
@@ -2149,17 +2512,82 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     setRedeemStorefrontPoints(false);
 
     const timestampNow = formatSupportTimestamp(new Date());
+    const effectiveBuyerName = buyerName.trim() || 'Instagram / WhatsApp Shopper';
+    const effectiveBuyerPhone = buyerPhone.trim() || 'Not provided';
+    const effectiveBuyerEmail = buyerEmail.trim();
+
+    const buyerResolution = resolveOrUpsertGlobalBuyerIdentity(globalBuyers, {
+      buyerName: effectiveBuyerName,
+      buyerEmail: effectiveBuyerEmail,
+      buyerPhone: effectiveBuyerPhone,
+      merchantSlug: publicStoreVendor.storeSlug,
+      orderRef: payload.orderRef,
+      checkoutModeUsed: payload.escrowProtected ? 'escrow' : 'direct',
+    });
+    setGlobalBuyers(buyerResolution.identities);
+
+    let dealId: string | undefined;
+    let escrowSplitCalc: ReturnType<typeof calculateEscrowFeeSplitBreakdown> | undefined;
+    if (payload.escrowProtected) {
+      dealId = `ED-${payload.orderRef}`;
+      escrowSplitCalc = calculateEscrowFeeSplitBreakdown({
+        itemSubtotal: payload.subtotal,
+        deliveryFee: payload.deliveryFee,
+        discountAmount: payload.discountAmount,
+        loyaltyDiscountAmount: payload.loyaltyDiscountAmount,
+        escrowFeeRatePercent: publicVendorDualConfig.escrowFeeRatePercent,
+        splitMode: publicVendorDualConfig.escrowFeeSplitMode,
+        currency: payload.currency,
+      });
+      const dealPack = createEscrowDealAndLedgerEntries({
+        dealId,
+        orderId: `mb-ord-${Date.now()}`,
+        orderRef: payload.orderRef,
+        vendorSlug: publicStoreVendor.storeSlug,
+        vendorName: publicStoreVendor.storeName,
+        buyer_user_id: buyerResolution.buyer.buyer_user_id,
+        buyerName: effectiveBuyerName,
+        buyerEmail: effectiveBuyerEmail,
+        buyerPhone: effectiveBuyerPhone,
+        currency: payload.currency,
+        rail: 'monnify',
+        itemSubtotal: payload.subtotal,
+        deliveryFee: payload.deliveryFee,
+        discountAmount: payload.discountAmount,
+        loyaltyDiscountAmount: payload.loyaltyDiscountAmount,
+        escrowFeeRatePercent: publicVendorDualConfig.escrowFeeRatePercent,
+        splitMode: publicVendorDualConfig.escrowFeeSplitMode,
+        markFundedNow: true,
+      });
+      setEscrowDeals((prev) => [dealPack.deal, ...prev]);
+      setVirtualAccounts((prev) => [dealPack.virtualAccount, ...prev]);
+      setEscrowLedgerEntries((prev) => [...dealPack.ledgerEntries, ...prev]);
+    }
+
+    const finalOrderTotal =
+      payload.escrowProtected && escrowSplitCalc
+        ? escrowSplitCalc.totalPayableByBuyer
+        : payload.totalAmount;
+
+    const builtDigitalVault = applyDigitalVaultToOrderAndCatalog({
+      cart: buyerCart,
+      orderRef: payload.orderRef,
+      buyerLabel: effectiveBuyerEmail || effectiveBuyerPhone || effectiveBuyerName,
+      unlockedNow: !payload.escrowProtected,
+    });
 
     const newOrder: StandaloneMbiteOrder = {
       id: `mb-ord-${Date.now()}`,
       orderRef: payload.orderRef,
       vendorSlug: publicStoreVendor.storeSlug,
-      buyerName: buyerName.trim() || 'Instagram / WhatsApp Shopper',
-      buyerPhone: buyerPhone.trim() || 'Not provided',
+      buyerName: effectiveBuyerName,
+      buyerEmail: effectiveBuyerEmail || undefined,
+      globalBuyerId: buyerResolution.buyer.buyer_user_id,
+      buyerPhone: effectiveBuyerPhone,
       deliveryAddress: buyerAddress.trim() || 'Lagos Doorstep Delivery',
       buyerNote: buyerNote.trim(),
       items: buyerCart,
-      totalAmount: payload.totalAmount,
+      totalAmount: finalOrderTotal,
       paymentStatus: payload.escrowProtected ? 'escrow_funded' : 'Pending WhatsApp Transfer',
       currency: payload.currency,
       paymentMethod: selectedPaymentMethod,
@@ -2172,15 +2600,27 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       loyaltyPointsRedeemed: payload.loyaltyPointsRedeemed,
       loyaltyDiscountAmount: payload.loyaltyDiscountAmount,
       loyaltyPointsEarned: loyaltyRes.pointsEarned,
+      checkoutModeUsed: payload.escrowProtected ? 'escrow' : 'direct',
       escrowProtected: payload.escrowProtected,
-      escrowFee: payload.escrowFee,
+      escrowDealId: dealId,
+      escrowFee: escrowSplitCalc ? escrowSplitCalc.escrowFeeTotal : payload.escrowFee,
+      escrowFeeSplitMode: payload.escrowProtected
+        ? publicVendorDualConfig.escrowFeeSplitMode
+        : undefined,
+      buyerEscrowFeeShare: escrowSplitCalc?.buyerFeeShare,
+      sellerEscrowFeeShare: escrowSplitCalc?.sellerFeeShare,
+      netMerchantPayout: escrowSplitCalc?.netMerchantSettlement,
       escrowStatus: payload.escrowProtected ? 'escrow_funded' : undefined,
       escrowFundedAt: payload.escrowProtected ? timestampNow : undefined,
       escrowProofAttachmentName:
         payload.escrowProtected && escrowProofFileName ? escrowProofFileName : undefined,
+      inspectionWindowHours: payload.escrowProtected ? 48 : undefined,
+      digitalVault: builtDigitalVault,
       vaultId: payload.splitRouting?.vaultId,
       vaultHeldPrincipal: payload.splitRouting?.heldPrincipalAmount,
-      platformFeeCaptured: payload.splitRouting?.platformFeeCaptured,
+      platformFeeCaptured: escrowSplitCalc
+        ? escrowSplitCalc.escrowFeeTotal
+        : payload.splitRouting?.platformFeeCaptured,
       transferReceiptRef:
         (isEscrow && escrowPaymentReference.trim()) || payload.splitRouting?.transferReceiptRef,
       fulfillmentStatus: payload.escrowProtected ? 'escrow_secured' : 'pending_transfer',
@@ -2192,8 +2632,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           senderRole: 'system',
           senderName: payload.escrowProtected ? 'Mbite Escrow Vault' : 'Mbite Order Desk',
           body: payload.escrowProtected
-            ? `${formatCurrency(payload.totalAmount, payload.currency)} funded into Mbite Official Central Escrow Account (Ref: ${cleanProofRef || payload.orderRef}). Status: escrow_funded — Super Admin Escrow Vault alerted.`
-            : `Order #${payload.orderRef} logged for WhatsApp transfer checkout with ${publicStoreVendor.storeName}.`,
+            ? `${formatCurrency(finalOrderTotal, payload.currency)} funded into Mbite Official Central Escrow Account (Deal ${dealId}, Buyer ${buyerResolution.buyer.buyer_user_id}).`
+            : `Order #${payload.orderRef} logged for direct merchant settlement with ${publicStoreVendor.storeName}.`,
           createdAt: timestampNow,
         },
       ],
@@ -2262,11 +2702,138 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     onNavigate(`/order/${payload.orderRef}`);
   };
 
+  // Direct Instant Gateway Checkout (NO Escrow — Settles Directly via Merchant's Paystack/Monnify/Flw/Stripe/Crypto)
+  const handleCompleteDirectGatewayCheckout = (params: {
+    gatewayId: MbiteDirectGatewayId;
+    directCryptoNetwork: 'USDT_TRC20' | 'USDC_BASE';
+    buyerEmail: string;
+  }) => {
+    if (buyerCart.length === 0) return;
+
+    const payload = formatStandaloneMbiteWhatsAppCheckout({
+      vendor: publicStoreVendor,
+      buyerName: buyerName.trim() || 'Direct Storefront Buyer',
+      buyerPhone: buyerPhone.trim() || 'Not provided',
+      deliveryAddress: buyerAddress.trim() || 'Lagos Doorstep Delivery',
+      buyerNote: buyerNote.trim(),
+      items: buyerCart,
+      displayCurrency: selectedStoreCurrency,
+      paymentMethod:
+        params.gatewayId === 'crypto_direct' ? 'USDT/USDC Crypto Payment' : 'Direct Bank Transfer',
+      cryptoNetwork: params.directCryptoNetwork === 'USDC_BASE' ? 'ERC20' : 'TRC20',
+      deliveryZone: selectedDeliveryZone,
+      couponCode: appliedPromoCode,
+      escrowSelected: false,
+      redeemLoyaltyPoints: redeemStorefrontPoints,
+      availableLoyaltyPoints: activeBuyerAvailablePoints,
+    });
+
+    const netSpendNgn = convertMbiteAmount({
+      amountInBase: Math.max(
+        0,
+        payload.subtotal - payload.discountAmount - payload.loyaltyDiscountAmount
+      ),
+      fromCurrency: payload.currency,
+      toCurrency: 'NGN',
+    });
+    const loyaltyRes = recordStorefrontOrderLoyalty({
+      orderRef: payload.orderRef,
+      buyerName: buyerName.trim() || 'Direct Storefront Buyer',
+      buyerPhone: buyerPhone.trim(),
+      netSpendNaira: netSpendNgn,
+      pointsRedeemed: payload.loyaltyPointsRedeemed,
+      discountNaira: payload.loyaltyPointsRedeemed,
+    });
+    setRedeemStorefrontPoints(false);
+
+    const effectiveEmail = (params.buyerEmail || buyerEmail).trim();
+    const buyerResolution = resolveOrUpsertGlobalBuyerIdentity(globalBuyers, {
+      buyerName: buyerName.trim() || 'Direct Storefront Buyer',
+      buyerEmail: effectiveEmail,
+      buyerPhone: buyerPhone.trim(),
+      merchantSlug: publicStoreVendor.storeSlug,
+      orderRef: payload.orderRef,
+      checkoutModeUsed: 'direct',
+    });
+    setGlobalBuyers(buyerResolution.identities);
+
+    const timestampNow = formatSupportTimestamp(new Date());
+    const directRef = `${params.gatewayId.toUpperCase()}-${payload.orderRef}`;
+    const directDigitalVault = applyDigitalVaultToOrderAndCatalog({
+      cart: buyerCart,
+      orderRef: payload.orderRef,
+      buyerLabel: effectiveEmail || buyerPhone.trim() || buyerName.trim() || 'Direct Buyer',
+      unlockedNow: true,
+    });
+    const newOrder: StandaloneMbiteOrder = {
+      id: `mb-ord-${Date.now()}`,
+      orderRef: payload.orderRef,
+      vendorSlug: publicStoreVendor.storeSlug,
+      buyerName: buyerName.trim() || 'Direct Storefront Buyer',
+      buyerEmail: effectiveEmail || undefined,
+      globalBuyerId: buyerResolution.buyer.buyer_user_id,
+      buyerPhone: buyerPhone.trim() || 'Not provided',
+      deliveryAddress: buyerAddress.trim() || 'Lagos Doorstep Delivery',
+      buyerNote: buyerNote.trim(),
+      items: buyerCart,
+      totalAmount: payload.totalAmount,
+      paymentStatus: 'paid',
+      currency: payload.currency,
+      paymentMethod:
+        params.gatewayId === 'crypto_direct' ? 'USDT/USDC Crypto Payment' : 'Direct Bank Transfer',
+      deliveryZoneName: selectedDeliveryZone?.name || 'Store Pickup (Free)',
+      deliveryFee: payload.deliveryFee,
+      couponCode: payload.appliedCouponCode || undefined,
+      discountAmount: payload.discountAmount,
+      loyaltyPointsRedeemed: payload.loyaltyPointsRedeemed,
+      loyaltyDiscountAmount: payload.loyaltyDiscountAmount,
+      loyaltyPointsEarned: loyaltyRes.pointsEarned,
+      checkoutModeUsed: 'direct',
+      directGatewayUsed: params.gatewayId,
+      directGatewayRef: directRef,
+      escrowProtected: false,
+      escrowFee: 0,
+      digitalVault: directDigitalVault,
+      fulfillmentStatus: 'dispatched',
+      settlementStatusLabel: `Settled Direct (${params.gatewayId.toUpperCase()})`,
+      transferReceiptRef: directRef,
+      whatsappMessageText: payload.messageText,
+      whatsappUrl: payload.whatsappUrl,
+      orderMessages: [
+        {
+          id: `ord-msg-direct-${Date.now()}`,
+          senderRole: 'system',
+          senderName: 'Merchant Direct Gateway',
+          body: `${formatCurrency(payload.totalAmount, payload.currency)} settled directly via ${params.gatewayId.toUpperCase()} (Ref: ${directRef}). Zero escrow hold applied.`,
+          createdAt: timestampNow,
+        },
+      ],
+      createdAt: Date.now(),
+    };
+
+    const nextOrders = [newOrder, ...orders];
+    setOrders(nextOrders);
+    try {
+      localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(nextOrders));
+    } catch {
+      // ignore
+    }
+
+    setCartDrawerOpen(false);
+    setSocialQuickCheckoutModalOpen(false);
+    showToast(
+      `✓ Paid directly via ${params.gatewayId.toUpperCase()} (#${payload.orderRef}) — zero escrow hold!`
+    );
+    onNavigate(`/order/${payload.orderRef}`);
+  };
+
   // Sandbox / Demo Instant Bank Webhook Auto-Verify Checkout Flow
   const handleSimulateInstantBankWebhook = async (params: {
     virtualAccount: MbiteDynamicVirtualAccount;
     settlementCurrency: MbiteSettlementCurrency;
     gift: MbiteDiasporaGiftPayload;
+    escrowRail?: MbiteEscrowCollectionRail;
+    buyerEmail?: string;
   }) => {
     if (buyerCart.length === 0 || webhookSimulating) return;
     setWebhookSimulating(true);
@@ -2382,16 +2949,61 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const timestampNow = formatSupportTimestamp(new Date());
       const srvOrder = simData.order;
 
+      const effectiveEmail = (params.buyerEmail || buyerEmail).trim();
+      const buyerResolution = resolveOrUpsertGlobalBuyerIdentity(globalBuyers, {
+        buyerName: effectiveBuyerName,
+        buyerEmail: effectiveEmail,
+        buyerPhone: effectiveBuyerPhone,
+        merchantSlug: publicStoreVendor.storeSlug,
+        orderRef: payload.orderRef,
+        checkoutModeUsed: 'escrow',
+      });
+      setGlobalBuyers(buyerResolution.identities);
+
+      const dealId = `ED-${payload.orderRef}`;
+      const dealPack = createEscrowDealAndLedgerEntries({
+        dealId,
+        orderId: srvOrder.id || orderId,
+        orderRef: payload.orderRef,
+        vendorSlug: publicStoreVendor.storeSlug,
+        vendorName: publicStoreVendor.storeName,
+        buyer_user_id: buyerResolution.buyer.buyer_user_id,
+        buyerName: effectiveBuyerName,
+        buyerEmail: effectiveEmail,
+        buyerPhone: effectiveBuyerPhone,
+        currency: params.settlementCurrency,
+        rail: params.escrowRail || 'monnify',
+        itemSubtotal: payload.subtotal,
+        deliveryFee: payload.deliveryFee,
+        discountAmount: payload.discountAmount,
+        loyaltyDiscountAmount: payload.loyaltyDiscountAmount,
+        escrowFeeRatePercent: publicVendorDualConfig.escrowFeeRatePercent,
+        splitMode: publicVendorDualConfig.escrowFeeSplitMode,
+        markFundedNow: true,
+      });
+      setEscrowDeals((prev) => [dealPack.deal, ...prev]);
+      setVirtualAccounts((prev) => [dealPack.virtualAccount, ...prev]);
+      setEscrowLedgerEntries((prev) => [...dealPack.ledgerEntries, ...prev]);
+
+      const webhookDigitalVault = applyDigitalVaultToOrderAndCatalog({
+        cart: buyerCart,
+        orderRef: payload.orderRef,
+        buyerLabel: effectiveEmail || effectiveBuyerPhone || effectiveBuyerName,
+        unlockedNow: false,
+      });
+
       const newOrder: StandaloneMbiteOrder = {
         id: srvOrder.id || orderId,
         orderRef: payload.orderRef,
         vendorSlug: publicStoreVendor.storeSlug,
         buyerName: effectiveBuyerName,
+        buyerEmail: effectiveEmail || undefined,
+        globalBuyerId: buyerResolution.buyer.buyer_user_id,
         buyerPhone: effectiveBuyerPhone,
         deliveryAddress: effectiveDeliveryAddress,
         buyerNote: params.gift.isGift ? params.gift.giftNote : buyerNote.trim(),
         items: buyerCart,
-        totalAmount: payload.totalAmount,
+        totalAmount: dealPack.deal.buyerTotalPayable,
         paymentStatus: 'escrow_funded',
         currency: params.settlementCurrency,
         settlementCurrency: params.settlementCurrency,
@@ -2408,17 +3020,25 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         loyaltyPointsRedeemed: payload.loyaltyPointsRedeemed,
         loyaltyDiscountAmount: payload.loyaltyDiscountAmount,
         loyaltyPointsEarned: loyaltyRes.pointsEarned,
+        checkoutModeUsed: 'escrow',
         escrowProtected: true,
-        escrowFee: payload.escrowFee,
+        escrowDealId: dealId,
+        escrowFee: dealPack.deal.escrowFeeTotal,
+        escrowFeeSplitMode: dealPack.deal.escrowFeeSplitMode,
+        buyerEscrowFeeShare: dealPack.deal.buyerFeeShare,
+        sellerEscrowFeeShare: dealPack.deal.sellerFeeShare,
+        netMerchantPayout: dealPack.deal.netMerchantPayout,
         escrowStatus: 'escrow_funded',
         escrowFundedAt: timestampNow,
+        inspectionWindowHours: 48,
+        digitalVault: webhookDigitalVault,
         vaultId: payload.splitRouting?.vaultId || `VLT-${payload.orderRef}`,
-        vaultHeldPrincipal: Math.max(0, payload.totalAmount - payload.escrowFee),
-        platformFeeCaptured: payload.escrowFee,
+        vaultHeldPrincipal: dealPack.deal.netMerchantPayout,
+        platformFeeCaptured: dealPack.deal.escrowFeeTotal,
         transferReceiptRef: simData.nibss_session_id,
-        virtualAccountNumber: params.virtualAccount.accountNumber,
-        virtualAccountBank: params.virtualAccount.bankName,
-        virtualAccountExpiresAt: params.virtualAccount.expiresAtIso,
+        virtualAccountNumber: dealPack.virtualAccount.accountNumber,
+        virtualAccountBank: dealPack.virtualAccount.bankName,
+        virtualAccountExpiresAt: dealPack.virtualAccount.expiresAtIso,
         nibssSessionId: simData.nibss_session_id,
         deliveryPinHash: srvOrder.deliveryPinHash,
         deliveryPinDisplay: srvOrder.buyerNotifiedPin,
@@ -2442,7 +3062,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             id: `ord-msg-wh-${Date.now()}`,
             senderRole: 'system',
             senderName: 'Mbite Escrow Vault',
-            body: `Auto-verified via ${params.virtualAccount.provider} Instant Bank Webhook (Session: ${simData.nibss_session_id}). 4-Digit Delivery PIN routed to ${simData.plain_pin_routed_to || effectiveBuyerName}.`,
+            body: `Auto-verified via ${params.virtualAccount.provider} Instant Bank Webhook (Deal ${dealId} · Account ${dealPack.virtualAccount.accountName}). 4-Digit Delivery PIN routed to ${simData.plain_pin_routed_to || effectiveBuyerName}.`,
             createdAt: timestampNow,
           },
         ],
@@ -2469,6 +3089,61 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       setWebhookSimulating(false);
     }
   };
+
+  // ============================================================================
+  // VIEW 000: 5-STATE QUICK ESCROW DEAL ROOM (/deal/:code) & SELLER SCORECARD (/seller/:slug)
+  // ============================================================================
+  if (isDealRoomRoute) {
+    const requestedCode = normalizedPath
+      .replace(/^\/mbite\/deal\//, '')
+      .replace(/^\/deal\//, '')
+      .split('/')[0]
+      .toUpperCase();
+    const matchedDealLink =
+      quickEscrowLinks.find((l) => l.dealCode.toUpperCase() === requestedCode) || null;
+    const dealVendor = normalizeStandaloneMbiteVendor(
+      vendors.find(
+        (v) => v.storeSlug === (matchedDealLink?.vendorSlug || 'zara-luxe-lagos')
+      ) || vendors[0]
+    );
+    return (
+      <MbiteDealRoomPage
+        dealLink={matchedDealLink}
+        requestedCode={requestedCode}
+        vendor={dealVendor}
+        onUpdateDealLink={(updated) => {
+          setQuickEscrowLinks((prev) =>
+            prev.map((l) => (l.dealCode === updated.dealCode ? updated : l))
+          );
+        }}
+        onNavigateToStore={(slug) => onNavigate(`/mbite/${slug}`)}
+        onNavigateToScorecard={(slug) => onNavigate(`/seller/${slug}`)}
+      />
+    );
+  }
+
+  if (isSellerScorecardRoute) {
+    const requestedSlug = normalizedPath
+      .replace(/^\/mbite\/seller\//, '')
+      .replace(/^\/seller\//, '')
+      .split('/')[0]
+      .toLowerCase();
+    const matchedVendor = normalizeStandaloneMbiteVendor(
+      vendors.find((v) => v.storeSlug.toLowerCase() === requestedSlug) || vendors[0]
+    );
+    const scorecard = computeSellerEscrowScorecard({
+      vendor: matchedVendor,
+      orders,
+      escrowDeals,
+    });
+    return (
+      <MbiteSellerScorecardPage
+        scorecard={scorecard}
+        onNavigateToStore={(slug) => onNavigate(`/mbite/${slug}`)}
+        onStartEscrowDeal={() => onNavigate(`/deal/${quickEscrowLinks[0]?.dealCode || 'ESC-2026-9041'}`)}
+      />
+    );
+  }
 
   // ============================================================================
   // VIEW 00: NO-APP LOCAL BIKE RIDER MOBILE PORTAL (/dispatch/[token])
@@ -2507,6 +3182,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 fulfillmentStatus: 'delivered',
                 settlementStatusLabel: 'Settled / Completed',
                 escrowReleasedAt: deliveredAt || formatSupportTimestamp(new Date()),
+                digitalVault: o.digitalVault
+                  ? {
+                      ...o.digitalVault,
+                      isUnlocked: true,
+                      unlockedDownloadUrl: buildWatermarkedDownloadToken({
+                        orderRef: o.orderRef,
+                        fileName: o.digitalVault.fileName || 'deliverable.zip',
+                        buyerName: o.buyerEmail || o.buyerPhone || o.buyerName,
+                      }).downloadUrl,
+                    }
+                  : o.digitalVault,
                 riderDispatch: o.riderDispatch
                   ? {
                       ...o.riderDispatch,
@@ -2540,10 +3226,20 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         )
       : null;
 
+    const trackedDeal = trackedOrder
+      ? escrowDeals.find(
+          (d) =>
+            d.dealId === trackedOrder.escrowDealId ||
+            d.orderId === trackedOrder.id ||
+            d.orderRef === trackedOrder.orderRef
+        ) || null
+      : null;
+
     return (
       <MbiteBuyerOrderTrackingView
         order={trackedOrder}
         vendor={trackedVendor}
+        escrowDeal={trackedDeal}
         requestedOrderId={requestedOrderId}
         onConfirmDeliveryRelease={(orderId) => {
           const matchedOrd = orders.find((o) => o.id === orderId);
@@ -2562,7 +3258,46 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               discountNaira: matchedOrd.loyaltyDiscountAmount || 0,
             });
           }
-          setOrders((prev) => releaseMbiteEscrowFunds(prev, orderId));
+          setOrders((prev) =>
+            releaseMbiteEscrowFunds(prev, orderId).map((o) =>
+              o.id === orderId && o.digitalVault
+                ? {
+                    ...o,
+                    digitalVault: {
+                      ...o.digitalVault,
+                      isUnlocked: true,
+                      unlockedDownloadUrl: buildWatermarkedDownloadToken({
+                        orderRef: o.orderRef,
+                        fileName: o.digitalVault.fileName || 'deliverable.zip',
+                        buyerName: o.buyerEmail || o.buyerPhone || o.buyerName,
+                      }).downloadUrl,
+                    },
+                  }
+                : o
+            )
+          );
+          if (matchedOrd?.escrowDealId) {
+            const deal = escrowDeals.find((d) => d.dealId === matchedOrd.escrowDealId);
+            if (deal) {
+              const dealVendor = vendors.find((v) => v.storeSlug === deal.vendorSlug);
+              const destInfo = formatVerifiedPayoutDestinationSummary({
+                vendor: dealVendor,
+                currency: deal.currency,
+                collectionRail: deal.collectionRail,
+              });
+              const settled = appendEscrowSettlementLedgerEntries({
+                deal,
+                action: 'release_to_merchant',
+                existingEntries: escrowLedgerEntries,
+                payoutDestinationSummary: destInfo.summary,
+                payoutDestinationVerified: destInfo.verified,
+              });
+              setEscrowDeals((prev) =>
+                prev.map((d) => (d.dealId === deal.dealId ? settled.deal : d))
+              );
+              setEscrowLedgerEntries(settled.ledgerEntries);
+            }
+          }
         }}
         onSubmitDispute={({ orderId, reason, evidence, attachmentName }) => {
           setOrders((prev) =>
@@ -2631,6 +3366,31 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         onSavePlatformPayoutConfig={setPlatformPayoutConfig}
         payoutRequests={payoutRequests}
         setPayoutRequests={setPayoutRequests}
+        globalBuyers={globalBuyers}
+        escrowDeals={escrowDeals}
+        virtualAccounts={virtualAccounts}
+        escrowLedgerEntries={escrowLedgerEntries}
+        onSettleEscrowDeal={(dealId, action) => {
+          const deal = escrowDeals.find((d) => d.dealId === dealId);
+          if (!deal) return;
+          const dealVendor = vendors.find((v) => v.storeSlug === deal.vendorSlug);
+          const destInfo = formatVerifiedPayoutDestinationSummary({
+            vendor: dealVendor,
+            currency: deal.currency,
+            collectionRail: deal.collectionRail,
+          });
+          const settled = appendEscrowSettlementLedgerEntries({
+            deal,
+            action,
+            existingEntries: escrowLedgerEntries,
+            payoutDestinationSummary: destInfo.summary,
+            payoutDestinationVerified: destInfo.verified,
+          });
+          setEscrowDeals((prev) =>
+            prev.map((d) => (d.dealId === dealId ? settled.deal : d))
+          );
+          setEscrowLedgerEntries(settled.ledgerEntries);
+        }}
         onImpersonateVendor={(slug) => {
           setActiveVendorSlug(slug);
           setIsVendorAuthenticated(true);
@@ -2659,25 +3419,25 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // ============================================================================
   if (isRegisterRoute) {
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-spatial-dots text-[#09090B] flex flex-col">
+      <div className="min-h-screen w-full overflow-x-hidden bg-lifi-wash text-[#0E1015] dark:text-white flex flex-col">
         <div className="px-4 sm:px-6 pt-4">
-          <header className="max-w-3xl mx-auto rounded-full bg-white/90 backdrop-blur-md border border-[#E4E4E7] px-4 sm:px-5 py-2.5 shadow-2xs flex items-center justify-between gap-3">
+          <header className="max-w-3xl mx-auto rounded-full bg-white/90 dark:bg-[#151823]/90 backdrop-blur-md border border-[#E5E7EB] dark:border-[#262938] px-4 sm:px-5 py-2.5 shadow-2xs flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => onNavigate('/mbite')}
-              className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-600 hover:text-[#09090B] cursor-pointer transition-colors"
+              className="inline-flex items-center gap-2 text-xs font-semibold text-[#4B5563] dark:text-slate-300 hover:text-[#0E1015] dark:hover:text-white cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back to Mbite</span>
             </button>
             <div className="flex items-center gap-2.5">
-              <span className="font-mono text-[11px] text-zinc-500 hidden sm:inline">
+              <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400 hidden sm:inline">
                 Already have a store?
               </span>
               <button
                 type="button"
                 onClick={() => onNavigate('/mbite/login')}
-                className="px-3.5 py-1.5 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-xs font-semibold text-[#09090B] cursor-pointer transition-colors"
+                className="px-4 py-1.5 rounded-full bg-[#F8F9FC] dark:bg-[#0E1015] hover:bg-[#EEF0FF] dark:hover:bg-[#4635F5]/15 border border-[#E5E7EB] dark:border-[#262938] text-xs font-semibold text-[#0E1015] dark:text-white cursor-pointer transition-colors"
               >
                 Sign In
               </button>
@@ -2686,14 +3446,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         </div>
 
         <main className="max-w-2xl mx-auto w-full px-4 py-10">
-          <div className="bg-white rounded-3xl border border-[#E4E4E7] p-6 sm:p-8 shadow-[0_6px_24px_rgba(9,9,11,0.04)] space-y-6">
+          <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-6 sm:p-8 shadow-[0_6px_24px_rgba(14,16,21,0.05)] space-y-6">
             {/* Step Progress Indicator */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E4E7] pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E7EB] dark:border-[#262938] pb-4">
               <div>
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#2563EB]">
-                  STEP {regStep} OF 2 · MERCHANT ONBOARDING
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#4635F5] dark:text-[#818CF8]">
+                  //onboarding · STEP {regStep} OF 2
                 </span>
-                <h1 className="text-xl font-bold tracking-[-0.02em] text-[#09090B] mt-0.5">
+                <h1 className="text-xl font-bold tracking-[-0.02em] text-[#0E1015] dark:text-white mt-0.5">
                   {regStep === 1
                     ? 'Account Credentials & Store Slug'
                     : 'Anti-Fraud KYC & Verified Payout Bank'}
@@ -2701,19 +3461,19 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               </div>
               <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold">
                 <span
-                  className={`px-2.5 py-1 rounded-lg ${
+                  className={`px-3 py-1 rounded-full ${
                     regStep === 1
-                      ? 'bg-[#09090B] text-white'
-                      : 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'
+                      ? 'bg-[#4635F5] text-white'
+                      : 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border border-[#A7F3D0] dark:border-[#10B981]/30'
                   }`}
                 >
                   1. Account
                 </span>
                 <span
-                  className={`px-2.5 py-1 rounded-lg ${
+                  className={`px-3 py-1 rounded-full ${
                     regStep === 2
-                      ? 'bg-[#09090B] text-white'
-                      : 'bg-[#F7F7F5] text-zinc-500 border border-[#E4E4E7]'
+                      ? 'bg-[#4635F5] text-white'
+                      : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 border border-[#E5E7EB] dark:border-[#262938]'
                   }`}
                 >
                   2. KYC &amp; Bank
@@ -2722,8 +3482,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             </div>
 
             {regError && (
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-bold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <div className="p-3.5 rounded-2xl bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 text-[#E11D48] text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{regError}</span>
               </div>
             )}
@@ -2732,7 +3492,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               <form onSubmit={handleStep1Continue} className="space-y-4 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                       Store / Brand Name *
                     </label>
                     <input
@@ -2746,11 +3506,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           setRegSlug(sanitizeMbiteStoreSlug(e.target.value));
                         }
                       }}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white font-semibold"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                       Owner Full Name *
                     </label>
                     <input
@@ -2759,14 +3519,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="e.g. Bella Okafor"
                       value={regOwnerName}
                       onChange={(e) => setRegOwnerName(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white font-semibold"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                       Email Address *
                     </label>
                     <input
@@ -2775,11 +3535,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="vendor@brand.com"
                       value={regEmail}
                       onChange={(e) => setRegEmail(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                       WhatsApp Phone Number *
                     </label>
                     <input
@@ -2788,14 +3548,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="e.g. 0803 123 4567"
                       value={regPhone}
                       onChange={(e) => setRegPhone(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono font-bold text-[#09090B]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono font-bold text-[#0E1015] dark:text-white"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                       Account Password *
                     </label>
                     <input
@@ -2804,15 +3564,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="At least 6 characters"
                       value={regPassword}
                       onChange={(e) => setRegPassword(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                       Store URL Slug *
                     </label>
-                    <div className="flex items-center rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] overflow-hidden">
-                      <span className="px-2.5 py-2.5 bg-[#F4F4F5] text-zinc-500 font-mono text-[11px] border-r border-[#E4E4E7]">
+                    <div className="flex items-center rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] overflow-hidden focus-within:border-[#4635F5]">
+                      <span className="px-2.5 py-2.5 bg-[#EEF0FF] dark:bg-[#4635F5]/15 text-[#4635F5] dark:text-[#818CF8] font-mono text-[11px] font-semibold border-r border-[#E5E7EB] dark:border-[#262938]">
                         mbite.store/
                       </span>
                       <input
@@ -2821,7 +3581,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         placeholder="my-brand"
                         value={regSlug}
                         onChange={(e) => setRegSlug(sanitizeMbiteStoreSlug(e.target.value))}
-                        className="w-full px-2.5 py-2.5 font-mono font-bold text-[#09090B] bg-transparent outline-none"
+                        className="w-full px-2.5 py-2.5 font-mono font-bold text-[#0E1015] dark:text-white bg-transparent outline-none"
                       />
                     </div>
                   </div>
@@ -2829,7 +3589,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className="w-full py-3 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   <span>Continue to Step 2: Anti-Fraud KYC</span>
                   <ArrowRight className="w-4 h-4" />
@@ -2837,34 +3597,34 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               </form>
             ) : (
               <form onSubmit={handleStep2CompleteRegistration} className="space-y-4 text-xs">
-                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 font-bold text-emerald-950">
-                      <UserCheck className="w-4 h-4 text-emerald-700" />
+                <div className="p-4 rounded-2xl bg-[#ECFDF5] dark:bg-[#10B981]/15 border border-[#A7F3D0] dark:border-[#10B981]/30 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-[#065F46] dark:text-[#ECFDF5]">
+                      <UserCheck className="w-4 h-4 text-[#10B981]" />
                       <span>Anti-Fraud Identity Verification Mode</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setRegKycMandatory(!regKycMandatory)}
-                      className="px-2.5 py-1 rounded bg-white border border-emerald-300 font-mono text-[10px] font-bold text-emerald-800 cursor-pointer"
+                      className="px-3 py-1 rounded-full bg-white dark:bg-[#0E1015] border border-[#A7F3D0] dark:border-[#10B981]/30 font-mono text-[10px] font-bold text-[#059669] dark:text-[#10B981] cursor-pointer"
                     >
                       {regKycMandatory ? 'Mode: Mandatory KYC' : 'Mode: Optional KYC'}
                     </button>
                   </div>
-                  <p className="text-[11px] text-emerald-900">
+                  <p className="text-[11px] text-[#065F46] dark:text-emerald-200">
                     Ensures only verified human vendors can publish a store link, protecting buyers from scam storefronts and fake alerts.
                   </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                       Verification Document Type
                     </label>
                     <select
                       value={regKycType}
                       onChange={(e) => setRegKycType(e.target.value as any)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-bold text-[#09090B]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-bold text-[#0E1015] dark:text-white"
                     >
                       <option value="BVN">Bank Verification Number (BVN)</option>
                       <option value="NIN">National ID Number (NIN)</option>
@@ -2872,7 +3632,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                       {regKycType} Number {regKycMandatory ? '*' : '(Optional)'}
                     </label>
                     <input
@@ -2883,25 +3643,25 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       }
                       value={regKycIdNumber}
                       onChange={(e) => setRegKycIdNumber(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono font-bold text-[#0E1015] dark:text-white"
                     />
                   </div>
                 </div>
 
-                <div className="border-t border-[#E4E4E7] pt-4 space-y-3">
-                  <div className="font-extrabold text-[#09090B]">
+                <div className="border-t border-[#E5E7EB] dark:border-[#262938] pt-4 space-y-3">
+                  <div className="font-extrabold text-[#0E1015] dark:text-white">
                     Verified Payout Bank Account (Displayed on Customer Checkouts)
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-bold text-zinc-700 mb-1">
+                      <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                         Bank Name *
                       </label>
                       <select
                         value={regBankName}
                         onChange={(e) => setRegBankName(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-semibold text-[#09090B]"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-semibold text-[#0E1015] dark:text-white"
                       >
                         {NIGERIAN_BANKS.map((bank) => (
                           <option key={bank} value={bank}>
@@ -2911,7 +3671,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="block font-bold text-zinc-700 mb-1">
+                      <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                         10-Digit Account Number *
                       </label>
                       <input
@@ -2921,13 +3681,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         placeholder="0123456789"
                         value={regAccountNumber}
                         onChange={(e) => setRegAccountNumber(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono font-bold text-[#0E1015] dark:text-white"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1.5">
                       Verified Account Name *
                     </label>
                     <input
@@ -2936,7 +3696,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       placeholder="e.g. BELLA HAIR STUDIO ENTERPRISE"
                       value={regAccountName}
                       onChange={(e) => setRegAccountName(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B] uppercase"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono font-bold text-[#0E1015] dark:text-white uppercase"
                     />
                   </div>
                 </div>
@@ -2945,13 +3705,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   <button
                     type="button"
                     onClick={() => setRegStep(1)}
-                    className="px-4 py-3 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 font-bold cursor-pointer"
+                    className="px-5 py-3 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] hover:bg-[#F8F9FC] text-[#4B5563] dark:text-slate-300 font-bold cursor-pointer"
                   >
                     Back
                   </button>
                   <button
                     type="submit"
-                    className="flex-1 py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    className="flex-1 py-3 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                   >
                     <ShieldCheck className="w-4 h-4 text-[#10B981]" />
                     <span>Complete KYC &amp; Launch Storefront</span>
@@ -2970,13 +3730,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // ============================================================================
   if (isLoginRoute) {
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-spatial-dots text-[#09090B] flex flex-col">
+      <div className="min-h-screen w-full overflow-x-hidden bg-lifi-wash text-[#0E1015] dark:text-white flex flex-col">
         <div className="px-4 sm:px-6 pt-4">
-          <header className="max-w-3xl mx-auto rounded-full bg-white/90 backdrop-blur-md border border-[#E4E4E7] px-4 sm:px-5 py-2.5 shadow-2xs flex items-center justify-between gap-3">
+          <header className="max-w-3xl mx-auto rounded-full bg-white/90 dark:bg-[#151823]/90 backdrop-blur-md border border-[#E5E7EB] dark:border-[#262938] px-4 sm:px-5 py-2.5 shadow-2xs flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => onNavigate('/mbite')}
-              className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-600 hover:text-[#09090B] cursor-pointer transition-colors"
+              className="inline-flex items-center gap-2 text-xs font-semibold text-[#4B5563] dark:text-slate-300 hover:text-[#0E1015] dark:hover:text-white cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back to Mbite</span>
@@ -2984,7 +3744,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('/mbite/register')}
-              className="px-4 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer transition-colors"
+              className="px-4 py-1.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold cursor-pointer transition-colors"
             >
               Launch Store
             </button>
@@ -2992,39 +3752,39 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         </div>
 
         <main className="max-w-md mx-auto w-full px-4 py-14">
-          <div className="bg-white rounded-3xl border border-[#E4E4E7] p-6 sm:p-8 shadow-[0_6px_24px_rgba(9,9,11,0.04)] space-y-5">
+          <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-6 sm:p-8 shadow-[0_6px_24px_rgba(14,16,21,0.05)] space-y-5">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg bg-[#09090B] text-white font-mono text-[11px] font-bold flex items-center justify-center">
+                <span className="w-7 h-7 rounded-full bg-[#4635F5] text-white font-mono text-[11px] font-bold flex items-center justify-center">
                   M.
                 </span>
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#2563EB]">
-                  MERCHANT WORKSPACE
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#4635F5] dark:text-[#818CF8]">
+                  //merchant_workspace
                 </span>
               </div>
-              <h1 className="text-xl font-bold tracking-[-0.02em] text-[#09090B]">
+              <h1 className="text-xl font-bold tracking-[-0.02em] text-[#0E1015] dark:text-white">
                 Sign in to Mbite
               </h1>
-              <p className="text-xs text-zinc-500 leading-relaxed">
+              <p className="text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
                 Manage your mobile storefront, Escrow Vault payouts, DM checkout links, and verified settlement rails.
               </p>
             </div>
 
             {toastBanner && (
-              <div className="p-3 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-semibold">
+              <div className="p-3 rounded-2xl bg-[#ECFDF5] dark:bg-[#10B981]/15 border border-[#A7F3D0] dark:border-[#10B981]/30 text-[#065F46] dark:text-[#10B981] text-xs font-semibold">
                 {toastBanner}
               </div>
             )}
 
             {loginError && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold">
+              <div className="p-3 rounded-2xl bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 text-[#E11D48] text-xs font-semibold">
                 {loginError}
               </div>
             )}
 
             <form onSubmit={handleVendorLogin} className="space-y-4 text-xs">
               <div>
-                <label className="block font-semibold text-zinc-700 mb-1">
+                <label className="block font-semibold text-[#0E1015] dark:text-white mb-1.5">
                   Merchant Email *
                 </label>
                 <input
@@ -3032,11 +3792,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   required
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none text-[#09090B] font-medium"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:border-[#4635F5] focus:outline-none text-[#0E1015] dark:text-white font-medium"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-zinc-700 mb-1">
+                <label className="block font-semibold text-[#0E1015] dark:text-white mb-1.5">
                   Password *
                 </label>
                 <input
@@ -3044,13 +3804,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   required
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:border-[#09090B] focus:outline-none text-[#09090B]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:border-[#4635F5] focus:outline-none text-[#0E1015] dark:text-white"
                 />
               </div>
 
               <button
                 type="submit"
-                className="w-full py-3 px-4 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs sm:text-sm cursor-pointer transition-colors"
+                className="w-full py-3 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-semibold text-xs sm:text-sm cursor-pointer transition-colors"
               >
                 Sign In to Workspace
               </button>
@@ -3096,15 +3856,16 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           }}
           onCopyStoreUrl={() => copyStoreUrl(activeVendor.storeSlug)}
           onOpenUpgradeModal={() => setShowUpgradeModal(true)}
+          onOpenQuickEscrow={() => setQuickEscrowDrawerOpen(true)}
           onSignOut={handleVendorSignOut}
         >
           {toastBanner && (
-            <div className="p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-semibold flex items-center justify-between gap-3">
+            <div className="p-3.5 rounded-2xl bg-[#ECFDF5] dark:bg-[#10B981]/15 border border-[#A7F3D0] dark:border-[#10B981]/30 text-[#065F46] dark:text-[#10B981] text-xs font-semibold flex items-center justify-between gap-3">
               <span>{toastBanner}</span>
               <button
                 type="button"
                 onClick={() => setToastBanner(null)}
-                className="font-mono text-[#059669] hover:text-[#064E3B] cursor-pointer px-1"
+                className="font-mono text-[#059669] dark:text-[#10B981] hover:opacity-75 cursor-pointer px-1"
               >
                 ✕
               </button>
@@ -3118,32 +3879,32 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             return (
               <div
                 data-testid="mbite-rbac-route-guard"
-                className="bg-white rounded-2xl border border-[#E4E4E7] p-8 text-center max-w-xl mx-auto space-y-4"
+                className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-8 text-center max-w-xl mx-auto space-y-4 shadow-[0_2px_10px_rgba(14,16,21,0.03)]"
               >
-                <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+                <div className="w-11 h-11 rounded-full bg-[#EEF0FF] dark:bg-[#4635F5]/15 border border-[#4635F5]/25 dark:border-[#4635F5]/35 text-[#4635F5] dark:text-[#818CF8] flex items-center justify-center mx-auto">
                   <Lock className="w-5 h-5" />
                 </div>
-                <div className="font-mono text-[11px] font-semibold text-amber-800">
+                <div className="font-mono text-[11px] font-semibold text-[#4635F5] dark:text-[#818CF8]">
                   Role Restricted · {MBITE_TEAM_ROLE_PERMISSIONS[activeTeamRole].label}
                 </div>
-                <h2 className="text-base font-bold tracking-[-0.02em] text-[#09090B]">
+                <h2 className="text-base font-bold tracking-[-0.02em] text-[#0E1015] dark:text-white">
                   Access Restricted for Your Team Role
                 </h2>
-                <p className="text-xs text-zinc-600 leading-relaxed">
+                <p className="text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
                   {accessCheck.reason}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                   <button
                     type="button"
                     onClick={() => onNavigate('/app/dashboard/orders')}
-                    className="px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold cursor-pointer"
+                    className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold cursor-pointer transition-colors"
                   >
                     Go to Orders &amp; Buyer Chats
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveTeamRole('owner')}
-                    className="px-4 py-2 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/60 text-[#09090B] text-xs font-semibold cursor-pointer"
+                    className="px-5 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] hover:bg-[#EEF0FF] dark:hover:bg-[#4635F5]/15 text-[#0E1015] dark:text-white text-xs font-semibold cursor-pointer transition-colors"
                   >
                     Switch Role to Store Owner
                   </button>
@@ -3165,6 +3926,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 onNavigate={onNavigate}
                 onOpenOrderChat={handleOpenVendorOrderChat}
                 onMarkOrderPaid={handleMarkOrderPaid}
+                onOpenQuickEscrow={() => setQuickEscrowDrawerOpen(true)}
               />
             )}
 
@@ -3175,12 +3937,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               {/* Left 5 Cols: Add / Edit Product Form */}
               <form
                 onSubmit={handleSaveProductCrud}
-                className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 text-xs"
+                className="lg:col-span-5 bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_2px_10px_rgba(14,16,21,0.03)] p-5 space-y-4 text-xs"
               >
-                <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
-                  <h2 className="text-sm font-extrabold text-[#09090B]">
-                    {editingProductId ? 'Edit Product in Catalog' : 'Add New Product to Storefront'}
-                  </h2>
+                <div className="flex items-center justify-between border-b border-[#E5E7EB] dark:border-[#262938] pb-3">
+                  <div>
+                    <span className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8] block">
+                      //catalog_editor
+                    </span>
+                    <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
+                      {editingProductId ? 'Edit Product in Catalog' : 'Add New Product to Storefront'}
+                    </h2>
+                  </div>
                   {editingProductId && (
                     <button
                       type="button"
@@ -3190,7 +3957,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         setProdSku('');
                         setProdImageUrl('');
                       }}
-                      className="text-xs font-bold text-rose-600 cursor-pointer"
+                      className="text-xs font-bold text-[#E11D48] cursor-pointer"
                     >
                       Cancel Edit
                     </button>
@@ -3198,66 +3965,66 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold text-zinc-700 mb-1">Product Name *</label>
+                  <label className="block font-bold text-[#0E1015] dark:text-white mb-1">Product Name *</label>
                   <input
                     type="text"
                     required
                     placeholder="e.g. Oud Mood Elixir 100ml"
                     value={prodName}
                     onChange={(e) => setProdName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white font-semibold"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">Category</label>
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1">Category</label>
                     <input
                       type="text"
                       value={prodCategory}
                       onChange={(e) => setProdCategory(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">SKU Code</label>
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1">SKU Code</label>
                     <input
                       type="text"
                       placeholder="ZARA-007"
                       value={prodSku}
                       onChange={(e) => setProdSku(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono text-[#09090B]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono text-[#0E1015] dark:text-white"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">Unit Price *</label>
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1">Unit Price *</label>
                     <input
                       type="number"
                       required
                       min="1"
                       value={prodPrice}
                       onChange={(e) => setProdPrice(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono font-bold text-[#0E1015] dark:text-white"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">Available Stock *</label>
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1">Available Stock *</label>
                     <input
                       type="number"
                       required
                       min="0"
                       value={prodStock}
                       onChange={(e) => setProdStock(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono font-bold text-[#0E1015] dark:text-white"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block font-bold text-zinc-700 mb-1">
+                  <label className="block font-bold text-[#0E1015] dark:text-white mb-1">
                     Short Product Description
                   </label>
                   <input
@@ -3265,12 +4032,110 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     placeholder="Key highlights, sizes or scent notes"
                     value={prodDesc}
                     onChange={(e) => setProdDesc(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white"
                   />
                 </div>
 
+                {/* Product Fulfillment Type & Variants (Physical vs Digital Mode A / Mode B) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1">
+                      Product Fulfillment Type
+                    </label>
+                    <select
+                      aria-label="Product Fulfillment Type"
+                      value={prodType}
+                      onChange={(e) => setProdType(e.target.value as StandaloneMbiteProductType)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#0E1015] dark:text-white font-semibold"
+                    >
+                      <option value="physical">Physical Item (Shipped / Rider)</option>
+                      <option value="digital_instant">Mode A: Digital Instant Key / File</option>
+                      <option value="digital_milestone">Mode B: Digital Milestone Vault</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-[#0E1015] dark:text-white mb-1">
+                      Variants (Comma-Separated)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 50ml, 100ml, Gold Box"
+                      value={prodVariantsInput}
+                      onChange={(e) => setProdVariantsInput(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                {prodType !== 'physical' && (
+                  <div className="p-4 rounded-[20px] border border-[#4635F5]/25 dark:border-[#4635F5]/35 bg-lifi-routing-wash space-y-3">
+                    <div className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
+                      {prodType === 'digital_instant'
+                        ? '//digital_vault · MODE A · AUTO-DISPENSED LICENSE KEYS'
+                        : '//digital_vault · MODE B · WATERMARKED ESCROW DELIVERABLE'}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-bold text-[#0E1015] dark:text-white mb-1">
+                          Deliverable File Name
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. brand-kit-v2.zip"
+                          value={prodDigitalFileName}
+                          onChange={(e) => setProdDigitalFileName(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] font-mono text-[#0E1015] dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-[#0E1015] dark:text-white mb-1">File Size</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 142 MB"
+                          value={prodDigitalFileSize}
+                          onChange={(e) => setProdDigitalFileSize(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] font-mono text-[#0E1015] dark:text-white"
+                        />
+                      </div>
+                    </div>
+                    {prodType === 'digital_instant' && (
+                      <div>
+                        <label className="block font-bold text-[#0E1015] dark:text-white mb-1">
+                          License Key Pool (1 per line or comma-separated)
+                        </label>
+                        <textarea
+                          rows={2}
+                          placeholder="MB-KEY-901, MB-KEY-902"
+                          value={prodLicenseKeysInput}
+                          onChange={(e) => setProdLicenseKeysInput(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] font-mono text-[#0E1015] dark:text-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div>
-                  <label className="block font-bold text-zinc-700 mb-1">
+                  <label className="block font-bold text-[#0E1015] dark:text-white mb-1">
+                    Per-Product Checkout Mode Override
+                  </label>
+                  <select
+                    aria-label="Product Checkout Mode Override"
+                    value={prodCheckoutMode}
+                    onChange={(e) =>
+                      setProdCheckoutMode(e.target.value as MbiteProductCheckoutModeOverride)
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#0E1015] dark:text-white font-semibold"
+                  >
+                    <option value="inherit">Inherit Store Default</option>
+                    <option value="direct_only">Direct Instant Payment Only (No Escrow)</option>
+                    <option value="escrow_only">Mbite Escrow Protected Only</option>
+                    <option value="buyer_choice">Let Buyer Choose at Checkout</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#0E1015] dark:text-white mb-1">
                     Compressed Product Photo (Max 800px)
                   </label>
                   <ProductImageUpload
@@ -3283,68 +4148,143 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer transition"
+                  className="w-full py-3 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-bold cursor-pointer transition-colors"
                 >
                   {editingProductId ? 'Save Product Changes' : 'Add Product to Mbite Store'}
                 </button>
               </form>
 
               {/* Right 7 Cols: Product Catalog CRUD Table */}
-              <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
-                  <h2 className="text-sm font-extrabold text-[#09090B]">
-                    Storefront Products ({vendorProducts.length})
-                  </h2>
-                  <span className="font-mono text-xs text-zinc-500">
-                    mbite.store/{activeVendor.storeSlug}
-                  </span>
+              <div className="lg:col-span-7 bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_2px_10px_rgba(14,16,21,0.03)] overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E5E7EB] dark:border-[#262938] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
+                      Storefront Products ({filteredVendorProducts.length}
+                      {catalogSearchQuery.trim() ? ` of ${vendorProducts.length}` : ''})
+                    </h2>
+                    <span className="font-mono text-xs text-[#4B5563] dark:text-slate-400">
+                      mbite.store/{activeVendor.storeSlug}
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#4B5563] dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      aria-label="Search storefront products"
+                      data-testid="mbite-catalog-search-input"
+                      value={catalogSearchQuery}
+                      onChange={(e) => setCatalogSearchQuery(e.target.value)}
+                      placeholder="Search catalog by product name, SKU, category, or variant..."
+                      className="w-full pl-9 pr-9 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white placeholder:text-[#4B5563]/70 dark:placeholder:text-slate-500"
+                    />
+                    {catalogSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setCatalogSearchQuery('')}
+                        aria-label="Clear catalog search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#4B5563] dark:text-slate-400 hover:bg-[#E5E7EB]/60 dark:hover:bg-[#262938] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
+                      <tr className="bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 uppercase font-mono text-[10px] border-b border-[#E5E7EB] dark:border-[#262938]">
                         <th className="py-2.5 px-4">Product</th>
                         <th className="py-2.5 px-4 text-right">Price</th>
                         <th className="py-2.5 px-4 text-center">Stock Status</th>
                         <th className="py-2.5 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E4E4E7]">
-                      {vendorProducts.map((prod) => (
-                        <tr key={prod.id} className="hover:bg-[#F7F7F5]">
+                    <tbody className="divide-y divide-[#E5E7EB] dark:divide-[#262938]">
+                      {filteredVendorProducts.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-10 px-4 text-center text-xs text-[#4B5563] dark:text-slate-400">
+                            <div className="font-bold text-[#0E1015] dark:text-white">
+                              {catalogSearchQuery.trim()
+                                ? `No storefront products match "${catalogSearchQuery.trim()}".`
+                                : 'No products in your storefront catalog yet.'}
+                            </div>
+                            {catalogSearchQuery.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => setCatalogSearchQuery('')}
+                                className="mt-2.5 px-3.5 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-xs font-semibold text-[#0E1015] dark:text-white hover:bg-[#E5E7EB]/50 cursor-pointer"
+                              >
+                                Clear Search
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredVendorProducts.map((prod) => (
+                        <tr key={prod.id} className="hover:bg-[#F8F9FC] dark:hover:bg-[#0E1015]/70 transition-colors">
                           <td className="py-3 px-4">
                             <div className="flex items-center gap-2.5">
                               {prod.imageUrl ? (
                                 <img
                                   src={prod.imageUrl}
                                   alt={prod.name}
-                                  className="w-10 h-10 rounded-lg object-cover border border-[#E4E4E7] shrink-0"
+                                  className="w-10 h-10 rounded-xl object-cover border border-[#E5E7EB] dark:border-[#262938] shrink-0"
                                 />
                               ) : (
-                                <div className="w-10 h-10 rounded-lg bg-[#F4F4F5] border border-[#E4E4E7] flex items-center justify-center font-mono text-[10px] text-zinc-400 shrink-0">
+                                <div className="w-10 h-10 rounded-xl bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] flex items-center justify-center font-mono text-[10px] text-[#4B5563] dark:text-slate-400 shrink-0">
                                   IMG
                                 </div>
                               )}
                               <div className="min-w-0">
-                                <div className="font-bold text-[#09090B] truncate">{prod.name}</div>
-                                <div className="text-[11px] text-zinc-500 font-mono">
-                                  {prod.sku} • {prod.category}
+                                <div className="font-bold text-[#0E1015] dark:text-white truncate">{prod.name}</div>
+                                <div className="text-[11px] text-[#4B5563] dark:text-slate-400 font-mono flex flex-wrap items-center gap-1.5">
+                                  <span>
+                                    {prod.sku} • {prod.category}
+                                  </span>
+                                  {prod.productType === 'digital_instant' && (
+                                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase border bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border-[#A7F3D0] dark:border-[#10B981]/30">
+                                      DIGITAL INSTANT
+                                    </span>
+                                  )}
+                                  {prod.productType === 'digital_milestone' && (
+                                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase border bg-[#EEF0FF] dark:bg-[#4635F5]/15 text-[#4635F5] dark:text-[#818CF8] border-[#4635F5]/25 dark:border-[#4635F5]/35">
+                                      MILESTONE VAULT
+                                    </span>
+                                  )}
+                                  {prod.checkoutModeOverride &&
+                                    prod.checkoutModeOverride !== 'inherit' && (
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase border ${
+                                          prod.checkoutModeOverride === 'direct_only'
+                                            ? 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border-[#A7F3D0] dark:border-[#10B981]/30'
+                                            : prod.checkoutModeOverride === 'escrow_only'
+                                            ? 'bg-[#EEF0FF] dark:bg-[#4635F5]/15 text-[#4635F5] dark:text-[#818CF8] border-[#4635F5]/25 dark:border-[#4635F5]/35'
+                                            : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-300 border-[#E5E7EB] dark:border-[#262938]'
+                                        }`}
+                                      >
+                                        {prod.checkoutModeOverride === 'direct_only'
+                                          ? 'DIRECT ONLY'
+                                          : prod.checkoutModeOverride === 'escrow_only'
+                                          ? 'ESCROW ONLY'
+                                          : 'BUYER CHOICE'}
+                                      </span>
+                                    )}
                                 </div>
                               </div>
                             </div>
                           </td>
-                          <td className="py-3 px-4 text-right font-mono font-extrabold text-[#09090B]">
+                          <td className="py-3 px-4 text-right font-mono font-extrabold text-[#0E1015] dark:text-white">
                             {formatCurrency(prod.price, activeVendor.currency)}
                           </td>
                           <td className="py-3 px-4 text-center">
                             <button
                               type="button"
                               onClick={() => handleToggleProductStockStatus(prod)}
-                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase cursor-pointer ${
+                              className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase cursor-pointer border ${
                                 prod.inStock && prod.stock > 0
-                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  : 'bg-[#F4F4F5] text-zinc-500 border border-[#E4E4E7]'
+                                  ? 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border-[#A7F3D0] dark:border-[#10B981]/30'
+                                  : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 border-[#E5E7EB] dark:border-[#262938]'
                               }`}
                             >
                               {prod.inStock && prod.stock > 0
@@ -3358,7 +4298,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                 type="button"
                                 onClick={() => handleStartEditProduct(prod)}
                                 aria-label={`Edit ${prod.name}`}
-                                className="p-1.5 rounded-lg border border-[#E4E4E7] hover:bg-[#F4F4F5] text-zinc-700 cursor-pointer"
+                                className="p-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] hover:bg-[#F8F9FC] dark:hover:bg-[#0E1015] text-[#4B5563] dark:text-slate-300 cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -3366,14 +4306,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                 type="button"
                                 onClick={() => handleDeleteProduct(prod.id)}
                                 aria-label={`Delete ${prod.name}`}
-                                className="p-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                                className="p-1.5 rounded-full border border-[#FECDD3] dark:border-[#E11D48]/30 hover:bg-[#FFF1F2] dark:hover:bg-[#E11D48]/15 text-[#E11D48] cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           </td>
                         </tr>
-                      ))}
+                      ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -3381,90 +4322,53 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             </div>
           )}
 
-          {/* TAB 3: PAYMENT ACCOUNT SETTINGS (/mbite/dashboard/payments) */}
+          {/* TAB 3: PAYOUT & SETTLEMENT ACCOUNTS (/mbite/dashboard/payments) */}
           {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
             dashboardTab === 'payments' && (
-            <div className="max-w-2xl bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-6 space-y-5 text-xs">
-              <div className="border-b border-[#E4E4E7] pb-3 flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-extrabold text-[#09090B]">
-                    Verified Payout Bank Account Settings
-                  </h2>
-                  <p className="text-xs text-zinc-500">
-                    Displayed automatically on customer checkout summaries and 1-click WhatsApp order payloads.
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-[10px] font-bold">
-                  KYC VERIFIED
-                </span>
-              </div>
+              <MbitePayoutAccountsTab
+                vendor={activeVendor}
+                onOpenPaymentRails={() => onNavigate('/mbite/dashboard/gateways')}
+                onSavePayoutSettings={(updates) => {
+                  setVendors((prev) =>
+                    prev.map((v) =>
+                      v.storeSlug === activeVendor.storeSlug
+                        ? {
+                            ...v,
+                            whatsappPhone: updates.whatsappPhone,
+                            bankDetails: updates.bankDetails,
+                            ngnPayoutAccounts: updates.ngnPayoutAccounts,
+                            internationalPayoutDestination: updates.internationalPayoutDestination,
+                            cryptoSettings: updates.cryptoSettings || v.cryptoSettings,
+                          }
+                        : v
+                    )
+                  );
+                  showToast('✓ Verified payout destination saved & synced to escrow releases!');
+                }}
+              />
+            )}
 
-              <form onSubmit={handleSavePaymentAccountSettings} className="space-y-4">
-                <div>
-                  <label className="block font-bold text-zinc-700 mb-1">Bank Name *</label>
-                  <select
-                    value={payBankName}
-                    onChange={(e) => setPayBankName(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-semibold text-[#09090B]"
-                  >
-                    {NIGERIAN_BANKS.map((bank) => (
-                      <option key={bank} value={bank}>
-                        {bank}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
-                      Account Number (10 Digits) *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={10}
-                      value={payAccNumber}
-                      onChange={(e) => setPayAccNumber(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
-                      Account Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={payAccName}
-                      onChange={(e) => setPayAccName(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B] uppercase"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-zinc-700 mb-1">
-                    WhatsApp Order Receiving Number *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={payWhatsapp}
-                    onChange={(e) => setPayWhatsapp(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-extrabold cursor-pointer transition"
-                >
-                  Save Payment Account Settings
-                </button>
-              </form>
-            </div>
-          )}
+          {/* TAB 3B: MERCHANT DIRECT PAYMENT GATEWAYS & ESCROW POLICY (/mbite/dashboard/gateways) */}
+          {canRoleAccessMbiteTab(activeTeamRole, dashboardTab).allowed &&
+            dashboardTab === 'gateways' && (
+              <MbitePaymentGatewaysTab
+                vendor={activeVendor}
+                onSaveDualCheckoutConfig={(nextDualCfg) => {
+                  setVendors((prev) =>
+                    prev.map((v) =>
+                      v.storeSlug === activeVendor.storeSlug
+                        ? {
+                            ...v,
+                            escrowEnabled: nextDualCfg.storeCheckoutMode !== 'direct_only',
+                            dualCheckoutConfig: nextDualCfg,
+                          }
+                        : v
+                    )
+                  );
+                  showToast('✓ Direct payment gateways & checkout mode saved!');
+                }}
+              />
+            )}
 
           {/* TAB 4: SUPPORT & HELP INBOX (/mbite/dashboard/support & /app/dashboard/support) */}
           {dashboardTab === 'support' && (
@@ -3473,34 +4377,37 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
             >
               {/* Left 4 Cols: Ticket List & New Ticket Button */}
-              <div className="lg:col-span-4 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden shadow-2xs">
-                <div className="p-4 border-b border-[#E4E4E7] flex items-center justify-between gap-2">
+              <div className="lg:col-span-4 bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] overflow-hidden shadow-xs">
+                <div className="p-4 border-b border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-sm font-extrabold text-[#09090B]">
+                    <span className="font-mono text-[10px] font-semibold text-[#4635F5] dark:text-[#818CF8] block">
+                      //support_inbox
+                    </span>
+                    <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
                       Support &amp; Help Center
                     </h2>
-                    <p className="text-[11px] text-zinc-500 font-mono">
+                    <p className="text-[11px] text-[#4B5563] dark:text-slate-400 font-mono">
                       Direct line to Mbite Super Admin Team
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowNewTicketForm(true)}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition shrink-0"
+                    className="px-3.5 py-1.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>New Chat</span>
                   </button>
                 </div>
 
-                <div className="divide-y divide-[#E4E4E7] max-h-[540px] overflow-y-auto">
+                <div className="divide-y divide-[#E5E7EB] dark:divide-[#262938] max-h-[540px] overflow-y-auto">
                   {vendorSupportTickets.length === 0 ? (
                     <div className="p-8 text-center space-y-2">
-                      <MessageSquare className="w-7 h-7 text-zinc-300 mx-auto" />
-                      <div className="text-xs font-bold text-zinc-700">
+                      <MessageSquare className="w-7 h-7 text-slate-300 dark:text-slate-600 mx-auto" />
+                      <div className="text-xs font-bold text-[#0E1015] dark:text-white">
                         No support chats yet
                       </div>
-                      <p className="text-[11px] text-zinc-500">
+                      <p className="text-[11px] text-[#4B5563] dark:text-slate-400">
                         Start a conversation with our team anytime.
                       </p>
                     </div>
@@ -3515,44 +4422,44 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           onClick={() => handleSelectMerchantTicket(ticket.id)}
                           className={`w-full text-left p-4 space-y-1.5 transition cursor-pointer ${
                             isSelected
-                              ? 'bg-emerald-50/50 border-l-4 border-l-emerald-600'
-                              : 'hover:bg-[#F7F7F5]'
+                              ? 'bg-[#EEF0FF]/70 dark:bg-[#4635F5]/10 border-l-4 border-l-[#4635F5]'
+                              : 'hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235]/50'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 min-w-0">
                               {ticket.unreadByMerchant && (
                                 <span
-                                  className="w-2 h-2 rounded-full bg-emerald-600 shrink-0"
+                                  className="w-2 h-2 rounded-full bg-[#4635F5] shrink-0"
                                   title="New reply from Mbite Support"
                                 />
                               )}
-                              <span className="font-mono text-[11px] font-bold text-zinc-500">
+                              <span className="font-mono text-[11px] font-bold text-[#4B5563] dark:text-slate-400">
                                 #{ticket.ticketRef}
                               </span>
-                              <span className="font-mono text-[10px] text-zinc-400 truncate">
+                              <span className="font-mono text-[10px] text-slate-400 truncate">
                                 • {ticket.category}
                               </span>
                             </div>
                             <span
-                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase shrink-0 border ${
+                              className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase shrink-0 border ${
                                 ticket.status === 'Open'
-                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  ? 'bg-[#FFF1F2] dark:bg-[#E11D48]/15 text-[#E11D48] border-[#FECDD3] dark:border-[#E11D48]/30'
                                   : ticket.status === 'In Progress'
-                                  ? 'bg-blue-50 text-blue-800 border-blue-200'
-                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  ? 'bg-[#EEF0FF] dark:bg-[#4635F5]/15 text-[#4635F5] dark:text-[#818CF8] border-[#C7D2FE] dark:border-[#4635F5]/30'
+                                  : 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border-[#A7F3D0] dark:border-[#10B981]/30'
                               }`}
                             >
                               {ticket.status}
                             </span>
                           </div>
-                          <div className="text-xs font-extrabold text-[#09090B] line-clamp-1">
+                          <div className="text-xs font-extrabold text-[#0E1015] dark:text-white line-clamp-1">
                             {ticket.subject}
                           </div>
-                          <div className="text-[11px] text-zinc-500 line-clamp-1">
+                          <div className="text-[11px] text-[#4B5563] dark:text-slate-400 line-clamp-1">
                             {lastMsg?.body}
                           </div>
-                          <div className="font-mono text-[10px] text-zinc-400">
+                          <div className="font-mono text-[10px] text-slate-400">
                             Updated {ticket.updatedAt}
                           </div>
                         </button>
@@ -3567,14 +4474,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 {showNewTicketForm || !activeMerchantTicket ? (
                   <form
                     onSubmit={handleCreateSupportTicket}
-                    className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-6 space-y-4 shadow-2xs text-xs"
+                    className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-6 space-y-4 shadow-xs text-xs"
                   >
-                    <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
+                    <div className="flex items-center justify-between border-b border-[#E5E7EB] dark:border-[#262938] pb-3">
                       <div>
-                        <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
-                          MBITE MERCHANT HELP DESK
+                        <span className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
+                          //merchant_help_desk
                         </span>
-                        <h3 className="text-base font-extrabold text-[#09090B]">
+                        <h3 className="text-base font-extrabold text-[#0E1015] dark:text-white">
                           Start a New Support Request
                         </h3>
                       </div>
@@ -3582,7 +4489,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowNewTicketForm(false)}
-                          className="text-xs font-bold text-zinc-500 hover:text-zinc-800 cursor-pointer"
+                          className="px-3 py-1 rounded-full border border-[#E5E7EB] dark:border-[#262938] text-xs font-bold text-[#4B5563] dark:text-slate-300 hover:text-[#0E1015] dark:hover:text-white cursor-pointer"
                         >
                           Back to Active Thread
                         </button>
@@ -3591,7 +4498,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block font-bold text-zinc-700 mb-1">
+                        <label className="block font-bold text-[#0E1015] dark:text-slate-200 mb-1">
                           Topic / Subject *
                         </label>
                         <input
@@ -3600,18 +4507,18 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           placeholder="e.g. Custom domain DNS check or payout question"
                           value={newTicketSubject}
                           onChange={(e) => setNewTicketSubject(e.target.value)}
-                          className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white font-semibold"
                         />
                       </div>
 
                       <div>
-                        <label className="block font-bold text-zinc-700 mb-1">Category</label>
+                        <label className="block font-bold text-[#0E1015] dark:text-slate-200 mb-1">Category</label>
                         <select
                           value={newTicketCategory}
                           onChange={(e) =>
                             setNewTicketCategory(e.target.value as MbiteSupportCategory)
                           }
-                          className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-bold text-[#09090B]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-bold text-[#0E1015] dark:text-white"
                         >
                           <option value="General Help">General Help</option>
                           <option value="Payout & Bank">Payout &amp; Bank</option>
@@ -3623,7 +4530,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </div>
 
                     <div>
-                      <label className="block font-bold text-zinc-700 mb-1">
+                      <label className="block font-bold text-[#0E1015] dark:text-slate-200 mb-1">
                         How can the Mbite team help you? *
                       </label>
                       <textarea
@@ -3632,17 +4539,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         placeholder="Describe your question or issue clearly..."
                         value={newTicketMessage}
                         onChange={(e) => setNewTicketMessage(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white"
                       />
                     </div>
 
                     <div className="flex items-center justify-between pt-2">
-                      <span className="font-mono text-[11px] text-zinc-500">
+                      <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
                         Store: mbite.store/{activeVendor.storeSlug} • {activePlanTier} Plan
                       </span>
                       <button
                         type="submit"
-                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold inline-flex items-center gap-2 cursor-pointer transition"
+                        className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-bold inline-flex items-center gap-2 cursor-pointer transition"
                       >
                         <Send className="w-3.5 h-3.5" />
                         <span>Submit Support Chat</span>
@@ -3650,30 +4557,30 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </div>
                   </form>
                 ) : (
-                  <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden shadow-2xs flex flex-col">
+                  <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] overflow-hidden shadow-xs flex flex-col">
                     {/* Ticket Conversation Header */}
-                    <div className="p-4 sm:p-5 bg-[#F7F7F5] border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
+                    <div className="p-4 sm:p-5 bg-lifi-wash border-b border-[#E5E7EB] dark:border-[#262938] flex flex-wrap items-center justify-between gap-3">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#09090B] text-white">
+                          <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#0E1015] dark:bg-white text-white dark:text-[#0E1015]">
                             #{activeMerchantTicket.ticketRef}
                           </span>
-                          <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-zinc-200/80 text-zinc-700">
+                          <span className="font-mono text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] text-[#4B5563] dark:text-slate-300">
                             {activeMerchantTicket.category}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border ${
+                            className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase border ${
                               activeMerchantTicket.status === 'Open'
-                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                ? 'bg-[#FFF1F2] dark:bg-[#E11D48]/15 text-[#E11D48] border-[#FECDD3] dark:border-[#E11D48]/30'
                                 : activeMerchantTicket.status === 'In Progress'
-                                ? 'bg-blue-50 text-blue-800 border-blue-200'
-                                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                ? 'bg-[#EEF0FF] dark:bg-[#4635F5]/15 text-[#4635F5] dark:text-[#818CF8] border-[#C7D2FE] dark:border-[#4635F5]/30'
+                                : 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border-[#A7F3D0] dark:border-[#10B981]/30'
                             }`}
                           >
                             {activeMerchantTicket.status}
                           </span>
                         </div>
-                        <h3 className="text-base font-extrabold text-[#09090B]">
+                        <h3 className="text-base font-extrabold text-[#0E1015] dark:text-white">
                           {activeMerchantTicket.subject}
                         </h3>
                       </div>
@@ -3682,7 +4589,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         <button
                           type="button"
                           onClick={() => onNavigate('/app/admin/support')}
-                          className="px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 text-[11px] font-mono font-bold cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white text-[11px] font-mono font-bold cursor-pointer"
                           title="Inspect Super Admin Inbox View"
                         >
                           Super Admin Inbox →
@@ -3691,7 +4598,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </div>
 
                     {/* Message Feed */}
-                    <div className="p-5 space-y-4 bg-[#F7F7F5]/60 min-h-[300px] max-h-[420px] overflow-y-auto">
+                    <div className="p-5 space-y-4 bg-[#F8F9FC] dark:bg-[#0E1015] min-h-[300px] max-h-[420px] overflow-y-auto">
                       {activeMerchantTicket.messages.map((msg) => {
                         const isMerchant = msg.senderRole === 'merchant';
                         return (
@@ -3700,15 +4607,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                             className={`flex flex-col ${isMerchant ? 'items-end' : 'items-start'}`}
                           >
                             <div
-                              className={`max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed shadow-2xs border ${
+                              className={`max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed border ${
                                 isMerchant
-                                  ? 'bg-[#09090B] text-white border-zinc-800'
-                                  : 'bg-white text-zinc-800 border-[#E4E4E7]'
+                                  ? 'bg-[#4635F5] text-white border-[#4635F5]'
+                                  : 'bg-white dark:bg-[#151823] text-[#0E1015] dark:text-slate-100 border-[#E5E7EB] dark:border-[#262938]'
                               }`}
                             >
                               <div
                                 className={`flex items-center gap-2 mb-1 font-mono text-[10px] font-bold ${
-                                  isMerchant ? 'text-emerald-300' : 'text-emerald-700'
+                                  isMerchant ? 'text-indigo-100' : 'text-[#4635F5] dark:text-[#818CF8]'
                                 }`}
                               >
                                 <span>{msg.senderName}</span>
@@ -3725,7 +4632,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     {/* Merchant Instant Message Input */}
                     <form
                       onSubmit={handleSendMerchantReply}
-                      className="p-4 bg-white border-t border-[#E4E4E7] flex flex-col sm:flex-row gap-3"
+                      className="p-4 bg-white dark:bg-[#151823] border-t border-[#E5E7EB] dark:border-[#262938] flex flex-col sm:flex-row gap-3"
                     >
                       <input
                         type="text"
@@ -3733,12 +4640,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         placeholder="Type your reply to the Mbite support team..."
                         value={merchantReplyText}
                         onChange={(e) => setMerchantReplyText(e.target.value)}
-                        className="flex-1 px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B] font-medium"
+                        className="flex-1 px-4 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white font-medium"
                       />
                       <button
                         type="submit"
                         disabled={!merchantReplyText.trim()}
-                        className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition shrink-0"
+                        className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] disabled:opacity-40 text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition shrink-0"
                       >
                         <Send className="w-3.5 h-3.5" />
                         <span>Send Message</span>
@@ -3754,63 +4661,66 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           {dashboardTab === 'orders' && (
             <section aria-label="Orders and WhatsApp Cart Recovery" className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-zinc-500">
+                <div className="bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] p-5 space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-[#4B5563] dark:text-slate-400">
                     Total Initiated Orders
                   </span>
-                  <div className="font-mono text-2xl font-black text-[#09090B] tabular-nums">
+                  <div className="font-mono text-2xl font-black text-[#0E1015] dark:text-white tabular-nums">
                     {vendorOrders.length}
                   </div>
-                  <span className="text-[11px] text-zinc-500 block">
+                  <span className="text-[11px] text-[#4B5563] dark:text-slate-400 block">
                     Logged across WhatsApp storefront checkouts
                   </span>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-zinc-500">
+                <div className="bg-lifi-routing-wash rounded-[20px] border border-[#C7D2FE] dark:border-[#4635F5]/30 p-5 space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
                     Pending WhatsApp Transfers
                   </span>
-                  <div className="font-mono text-2xl font-black text-[#2563EB] tabular-nums">
+                  <div className="font-mono text-2xl font-black text-[#4635F5] dark:text-[#818CF8] tabular-nums">
                     {pendingRecoveryCount}
                   </div>
-                  <span className="text-[11px] text-zinc-500 block">
+                  <span className="text-[11px] text-[#4B5563] dark:text-slate-400 block">
                     Abandoned / awaiting buyer transfer proof
                   </span>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-1">
-                  <span className="text-[11px] font-bold uppercase text-zinc-500">
+                <div className="bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] p-5 space-y-1">
+                  <span className="text-[11px] font-bold uppercase text-[#4B5563] dark:text-slate-400">
                     Recoverable Order Value
                   </span>
-                  <div className="font-mono text-2xl font-black text-emerald-700 tabular-nums">
+                  <div className="font-mono text-2xl font-black text-[#059669] dark:text-[#10B981] tabular-nums">
                     {formatCurrency(vendorAnalytics.pendingCustomerPayments, activeVendor.currency)}
                   </div>
-                  <span className="text-[11px] text-zinc-500 block">
+                  <span className="text-[11px] text-[#4B5563] dark:text-slate-400 block">
                     Ready for 1-click WhatsApp follow-up
                   </span>
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
+              <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] overflow-hidden shadow-xs">
+                <div className="px-5 py-4 border-b border-[#E5E7EB] dark:border-[#262938] flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-extrabold tracking-tight text-[#09090B]">
+                    <span className="font-mono text-[10px] font-semibold text-[#4635F5] dark:text-[#818CF8] block">
+                      //orders_hub
+                    </span>
+                    <h2 className="text-sm font-extrabold tracking-tight text-[#0E1015] dark:text-white">
                       Orders, Bike Rider Dispatch &amp; Cart Recovery
                     </h2>
-                    <p className="text-xs text-zinc-500">
-                      Assign tokenized No-App Rider Links to <span className="font-mono font-bold text-[#2563EB]">ESCROW_FUNDED</span> orders for instant 4-digit PIN settlement, or follow up on pending bags in 1 click.
+                    <p className="text-xs text-[#4B5563] dark:text-slate-400">
+                      Assign tokenized No-App Rider Links to <span className="font-mono font-bold text-[#4635F5] dark:text-[#818CF8]">ESCROW_FUNDED</span> orders for instant 4-digit PIN settlement, or follow up on pending bags in 1 click.
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={orderRecoverySearch}
                         onChange={(e) => setOrderRecoverySearch(e.target.value)}
                         placeholder="Search ref, buyer, phone..."
-                        className="pl-8 pr-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
+                        className="pl-8 pr-3.5 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                       />
                     </div>
                     {(['all', 'pending', 'escrow_held', 'paid', 'chats'] as const).map((filterKey) => (
@@ -3818,10 +4728,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         key={filterKey}
                         type="button"
                         onClick={() => setOrderRecoveryFilter(filterKey)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition whitespace-nowrap ${
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition whitespace-nowrap ${
                           orderRecoveryFilter === filterKey
-                            ? 'bg-[#09090B] text-white'
-                            : 'bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-700 hover:bg-[#F4F4F5]'
+                            ? 'bg-[#4635F5] text-white'
+                            : 'bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] text-[#4B5563] dark:text-slate-300 hover:bg-[#EEF0FF] dark:hover:bg-[#1E2235]'
                         }`}
                       >
                         {filterKey === 'all'
@@ -3841,7 +4751,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <div data-testid="merchant-orders-table-scroll" className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
+                      <tr className="bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 uppercase font-mono text-[10px] border-b border-[#E5E7EB] dark:border-[#262938]">
                         <th className="py-2.5 px-3">Order Ref</th>
                         <th className="py-2.5 px-3">Customer</th>
                         <th className="py-2.5 px-3">Items &amp; Channel</th>
@@ -3850,10 +4760,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         <th className="py-2.5 px-3 text-right">Recovery &amp; Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E4E4E7]">
+                    <tbody className="divide-y divide-[#E5E7EB] dark:divide-[#262938]">
                       {filteredVendorOrders.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-10 text-center text-xs text-zinc-500">
+                          <td colSpan={6} className="py-10 text-center text-xs text-[#4B5563] dark:text-slate-400">
                             No orders match the current filter.
                           </td>
                         </tr>
@@ -3880,8 +4790,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           const isDispatchFormOpen = inlineDispatchOrderId === ord.id;
                           return (
                             <React.Fragment key={ord.id}>
-                              <tr className="hover:bg-[#F7F7F5] align-top">
-                                <td className="py-3 px-3 font-mono font-bold text-[#09090B] whitespace-nowrap">
+                              <tr className="hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235]/40 align-top">
+                                <td className="py-3 px-3 font-mono font-bold text-[#0E1015] dark:text-white whitespace-nowrap">
                                   <div>#{ord.orderRef}</div>
                                   {ord.reminderSentAt && (
                                     <div className="text-[10px] text-[#10B981] flex items-center gap-1 mt-0.5">
@@ -3890,7 +4800,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                     </div>
                                   )}
                                   {ord.escrowProtected && (
-                                    <div className="text-[10px] text-[#2563EB] flex items-center gap-1 mt-0.5">
+                                    <div className="text-[10px] text-[#4635F5] dark:text-[#818CF8] flex items-center gap-1 mt-0.5">
                                       <ShieldCheck className="w-3 h-3" />
                                       <span>
                                         {ord.escrowStatus === 'released'
@@ -3905,16 +4815,16 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                   )}
                                 </td>
                                 <td className="py-3 px-3 max-w-[155px]">
-                                  <div className="font-bold text-[#09090B] truncate">{ord.buyerName}</div>
-                                  <div className="font-mono text-[11px] text-zinc-500 truncate">
+                                  <div className="font-bold text-[#0E1015] dark:text-white truncate">{ord.buyerName}</div>
+                                  <div className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400 truncate">
                                     {ord.buyerPhone}
                                   </div>
                                 </td>
-                                <td className="py-3 px-3 text-zinc-600 max-w-[300px]">
-                                  <div className="font-medium text-zinc-800 line-clamp-1">
+                                <td className="py-3 px-3 text-[#4B5563] dark:text-slate-300 max-w-[300px]">
+                                  <div className="font-medium text-[#0E1015] dark:text-slate-100 line-clamp-1">
                                     {ord.items.map((i) => `${i.product.name} (x${i.quantity})`).join(', ')}
                                   </div>
-                                  <div className="font-mono text-[10px] text-zinc-500 mt-0.5 truncate">
+                                  <div className="font-mono text-[10px] text-[#4B5563] dark:text-slate-400 mt-0.5 truncate">
                                     {ord.virtualAccountBank || ord.paymentMethod || 'Direct Bank Transfer'}
                                     {ord.deliveryZoneName ? ` • ${ord.deliveryZoneName}` : ''}
                                     {ord.nibssSessionId ? ` • Ref ${ord.nibssSessionId.slice(-8)}` : ''}
@@ -3922,26 +4832,26 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                   {ord.isGift && (
                                     <div
                                       data-testid={`merchant-gift-note-banner-${ord.orderRef}`}
-                                      className="mt-2 p-2.5 rounded-xl border border-[#2563EB]/30 bg-[#2563EB]/[0.04] space-y-1"
+                                      className="mt-2 p-2.5 rounded-2xl border border-[#C7D2FE] dark:border-[#4635F5]/30 bg-[#EEF0FF]/70 dark:bg-[#4635F5]/10 space-y-1"
                                     >
-                                      <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                                      <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
                                         <Gift className="w-3.5 h-3.5 shrink-0" />
                                         <span>GIFT ORDER · PRINTED GIFT CARD NOTE</span>
                                       </div>
-                                      <p className="text-[11px] font-medium text-[#09090B] italic leading-snug">
+                                      <p className="text-[11px] font-medium text-[#0E1015] dark:text-white italic leading-snug">
                                         &ldquo;{ord.giftNote || 'Gift order — omit price on printed packing slip.'}&rdquo;
                                       </p>
-                                      <div className="font-mono text-[10px] text-zinc-600">
+                                      <div className="font-mono text-[10px] text-[#4B5563] dark:text-slate-300">
                                         Recipient: {ord.recipientName || ord.buyerName} ({ord.recipientPhone || ord.buyerPhone}) · PIN →{' '}
                                         {ord.pinRouting === 'payer' ? 'Payer' : 'Recipient'}
                                       </div>
                                     </div>
                                   )}
                                   {ord.riderDispatch && (
-                                    <div className="mt-2 p-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] space-y-1.5 max-w-md">
+                                    <div className="mt-2 p-2.5 rounded-2xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] space-y-1.5 max-w-md">
                                       <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
-                                        <span className="font-bold text-[#09090B] inline-flex items-center gap-1">
-                                          <Truck className="w-3 h-3 text-[#2563EB]" />
+                                        <span className="font-bold text-[#0E1015] dark:text-white inline-flex items-center gap-1">
+                                          <Truck className="w-3 h-3 text-[#4635F5] dark:text-[#818CF8]" />
                                           <span>
                                             Rider: {ord.riderDispatch.riderName} ({ord.riderDispatch.riderPhone})
                                           </span>
@@ -3954,7 +4864,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                             : '● LINK READY'}
                                         </span>
                                       </div>
-                                      <div className="font-mono text-[10px] text-[#2563EB] truncate">
+                                      <div className="font-mono text-[10px] text-[#4635F5] dark:text-[#818CF8] truncate">
                                         {ord.riderDispatch.dispatchUrl}
                                       </div>
                                       <div className="flex flex-wrap items-center gap-1.5">
@@ -3967,7 +4877,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                             setCopiedDispatchToken(ord.riderDispatch!.dispatchToken);
                                             setTimeout(() => setCopiedDispatchToken(null), 2000);
                                           }}
-                                          className="px-2 py-1 rounded-md border border-[#E4E4E7] bg-white hover:bg-zinc-100 font-mono text-[10px] font-bold text-[#09090B] inline-flex items-center gap-1 cursor-pointer"
+                                          className="px-2.5 py-1 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235] font-mono text-[10px] font-bold text-[#0E1015] dark:text-white inline-flex items-center gap-1 cursor-pointer"
                                         >
                                           {copiedDispatchToken === ord.riderDispatch.dispatchToken ? (
                                             <>
@@ -3994,7 +4904,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           })}
                                           target="_blank"
                                           rel="noopener noreferrer"
-                                          className="px-2 py-1 rounded-md bg-[#10B981] hover:bg-emerald-600 text-white font-mono text-[10px] font-bold inline-flex items-center gap-1"
+                                          className="px-2.5 py-1 rounded-full bg-[#10B981] hover:bg-[#059669] text-white font-mono text-[10px] font-bold inline-flex items-center gap-1"
                                         >
                                           <MessageCircle className="w-3 h-3" />
                                           <span>Send via WhatsApp</span>
@@ -4005,7 +4915,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           onClick={() =>
                                             onNavigate(`/dispatch/${ord.riderDispatch!.dispatchToken}`)
                                           }
-                                          className="px-2 py-1 rounded-md bg-[#09090B] hover:bg-zinc-800 text-white font-mono text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                          className="px-2.5 py-1 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-mono text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
                                         >
                                           <ExternalLink className="w-3 h-3" />
                                           <span>Open Rider Link</span>
@@ -4015,7 +4925,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                   )}
                                   {!ord.riderDispatch &&
                                     (ord.courierName || ord.trackingWaybill || ord.dispatchReceiptRef) && (
-                                      <div className="font-mono text-[10px] text-[#2563EB] font-semibold mt-1 flex flex-wrap items-center gap-1.5">
+                                      <div className="font-mono text-[10px] text-[#4635F5] dark:text-[#818CF8] font-semibold mt-1 flex flex-wrap items-center gap-1.5">
                                         <Truck className="w-3 h-3" />
                                         <span>
                                           {ord.courierName || 'Courier'} • Waybill:{' '}
@@ -4027,21 +4937,21 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                       </div>
                                     )}
                                 </td>
-                                <td className="py-3 px-3 text-right font-mono font-extrabold text-[#09090B] tabular-nums whitespace-nowrap">
+                                <td className="py-3 px-3 text-right font-mono font-extrabold text-[#0E1015] dark:text-white tabular-nums whitespace-nowrap">
                                   {formatCurrency(ord.totalAmount, orderCurrency)}
                                 </td>
                                 <td className="py-3 px-3 text-center whitespace-nowrap">
                                   <span
-                                    className={`px-2 py-1 rounded font-mono text-[10px] font-bold border inline-flex items-center gap-1 ${
+                                    className={`px-2.5 py-1 rounded-full font-mono text-[10px] font-bold border inline-flex items-center gap-1 ${
                                       ord.paymentStatus === 'paid'
-                                        ? 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/30'
+                                        ? 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border-[#A7F3D0] dark:border-[#10B981]/30'
                                         : isEscrowFrozen
-                                        ? 'bg-[#E11D48]/10 text-[#E11D48] border-[#E11D48]/30'
+                                        ? 'bg-[#FFF1F2] dark:bg-[#E11D48]/15 text-[#E11D48] border-[#FECDD3] dark:border-[#E11D48]/30'
                                         : isEscrowRefunded
-                                        ? 'bg-[#F4F4F5] text-zinc-700 border-zinc-300'
+                                        ? 'bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 border-[#E5E7EB] dark:border-[#262938]'
                                         : isEscrowHeld
-                                        ? 'bg-[#2563EB]/10 text-[#2563EB] border-[#2563EB]/30'
-                                        : 'bg-[#F7F7F5] text-zinc-700 border-[#E4E4E7]'
+                                        ? 'bg-[#EEF0FF] dark:bg-[#4635F5]/15 text-[#4635F5] dark:text-[#818CF8] border-[#C7D2FE] dark:border-[#4635F5]/30'
+                                        : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-300 border-[#E5E7EB] dark:border-[#262938]'
                                     }`}
                                   >
                                     {ord.paymentStatus === 'paid'
@@ -4067,10 +4977,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                       type="button"
                                       onClick={() => handleOpenVendorOrderChat(ord.id)}
                                       aria-label={`Order Chat for #${ord.orderRef}`}
-                                      className={`px-2 py-1.5 rounded-lg border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                                      className={`px-2.5 py-1.5 rounded-full border font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
                                         ord.unreadByVendor
-                                          ? 'border-[#10B981]/40 bg-[#10B981]/10 hover:bg-[#10B981]/15 text-[#09090B]'
-                                          : 'border-[#E4E4E7] bg-white hover:bg-[#F4F4F5] text-zinc-800'
+                                          ? 'border-[#A7F3D0] dark:border-[#10B981]/30 bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981]'
+                                          : 'border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white'
                                       }`}
                                     >
                                       <MessageSquare className="w-3 h-3 text-[#10B981]" />
@@ -4097,9 +5007,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                             setInlineReceiptInput(ord.dispatchReceiptRef || '');
                                           }
                                         }}
-                                        className="px-2 py-1.5 rounded-lg border border-[#2563EB]/30 bg-[#2563EB]/[0.06] hover:bg-[#2563EB]/10 text-[#2563EB] font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                                        className="px-2.5 py-1.5 rounded-full border border-[#C7D2FE] dark:border-[#4635F5]/30 bg-[#EEF0FF] dark:bg-[#4635F5]/15 hover:bg-[#E0E7FF] dark:hover:bg-[#4635F5]/25 text-[#4635F5] dark:text-[#818CF8] font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
                                       >
-                                        <Truck className="w-3 h-3 text-[#2563EB]" />
+                                        <Truck className="w-3 h-3" />
                                         <span>
                                           {ord.riderDispatch ? 'Manage Rider' : 'Assign Bike Rider'}
                                         </span>
@@ -4110,15 +5020,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => handleReleaseEscrowFunds(ord.id)}
-                                          className="px-2.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer transition tactile-btn-shadow whitespace-nowrap"
+                                          className="px-3 py-1.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
                                         >
-                                          <CheckCircle2 className="w-3 h-3 text-[#10B981]" />
+                                          <CheckCircle2 className="w-3 h-3 text-[#6EE7B7]" />
                                           <span>Release Funds</span>
                                         </button>
                                         <button
                                           type="button"
                                           onClick={() => handleFlagEscrowDispute(ord.id)}
-                                          className="px-2 py-1.5 rounded-lg border border-[#E11D48]/30 bg-[#E11D48]/10 hover:bg-[#E11D48]/15 text-[#E11D48] font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                                          className="px-2.5 py-1.5 rounded-full border border-[#FECDD3] dark:border-[#E11D48]/30 bg-[#FFF1F2] dark:bg-[#E11D48]/15 hover:bg-[#FFE4E6] text-[#E11D48] font-bold text-[11px] cursor-pointer whitespace-nowrap"
                                         >
                                           Dispute
                                         </button>
@@ -4129,7 +5039,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => handleTriggerWhatsAppReminder(ord)}
-                                          className="px-2.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer transition tactile-btn-shadow whitespace-nowrap"
+                                          className="px-3 py-1.5 rounded-full bg-[#10B981] hover:bg-[#059669] text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
                                         >
                                           <MessageCircle className="w-3 h-3" />
                                           <span>WhatsApp Reminder</span>
@@ -4137,14 +5047,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => handleMarkOrderPaid(ord.id)}
-                                          className="px-2 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F4F4F5] text-zinc-700 font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                                          className="px-2.5 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white font-bold text-[11px] cursor-pointer whitespace-nowrap"
                                         >
                                           Mark Paid
                                         </button>
                                       </>
                                     )}
                                     {!isPending && !isEscrowHeld && !isEscrowFrozen && (
-                                      <span className="font-mono text-[10px] text-[#10B981] font-bold whitespace-nowrap">
+                                      <span className="font-mono text-[10px] text-[#059669] dark:text-[#10B981] font-bold whitespace-nowrap">
                                         {isEscrowRefunded ? 'Refunded' : '✓ Settled / Completed'}
                                       </span>
                                     )}
@@ -4152,7 +5062,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                 </td>
                               </tr>
                               {isDispatchFormOpen && (
-                                <tr className="bg-[#2563EB]/[0.03] border-b border-[#E4E4E7]">
+                                <tr className="bg-lifi-routing-wash border-b border-[#E5E7EB] dark:border-[#262938]">
                                   <td colSpan={6} className="px-4 py-4 space-y-4">
                                     {/* Assign Independent Bike Rider (Tokenized No-App Web-Link) */}
                                     <form
@@ -4161,23 +5071,23 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         e.preventDefault();
                                         handleAssignIndependentBikeRider(ord);
                                       }}
-                                      className="p-3.5 rounded-xl bg-white border border-[#2563EB]/30 space-y-3"
+                                      className="p-4 rounded-2xl bg-white dark:bg-[#151823] border border-[#C7D2FE] dark:border-[#4635F5]/30 space-y-3"
                                     >
                                       <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div className="flex items-center gap-2">
-                                          <Truck className="w-4 h-4 text-[#2563EB]" />
-                                          <span className="text-xs font-extrabold tracking-tight text-[#09090B]">
+                                          <Truck className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8]" />
+                                          <span className="text-xs font-extrabold tracking-tight text-[#0E1015] dark:text-white">
                                             Assign Independent Bike Rider (No-App Web-Link)
                                           </span>
                                         </div>
-                                        <span className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                                        <span className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
                                           ZERO LOGIN · 4-DIGIT PIN RELEASE
                                         </span>
                                       </div>
 
                                       <div className="flex flex-wrap items-end gap-2.5 text-xs">
                                         <div className="min-w-[180px] flex-1">
-                                          <label className="block font-mono text-[10px] font-bold uppercase text-zinc-600 mb-1">
+                                          <label className="block font-mono text-[10px] font-bold uppercase text-[#4B5563] dark:text-slate-400 mb-1">
                                             Rider Name *
                                           </label>
                                           <input
@@ -4187,11 +5097,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                             value={riderNameInput}
                                             onChange={(e) => setRiderNameInput(e.target.value)}
                                             placeholder="e.g. Tunde Express Bike"
-                                            className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#2563EB] text-[#09090B]"
+                                            className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white"
                                           />
                                         </div>
                                         <div className="min-w-[190px] flex-1">
-                                          <label className="block font-mono text-[10px] font-bold uppercase text-zinc-600 mb-1">
+                                          <label className="block font-mono text-[10px] font-bold uppercase text-[#4B5563] dark:text-slate-400 mb-1">
                                             Rider WhatsApp / SMS Phone *
                                           </label>
                                           <input
@@ -4201,14 +5111,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                             value={riderPhoneInput}
                                             onChange={(e) => setRiderPhoneInput(e.target.value)}
                                             placeholder="e.g. 0809 551 0921"
-                                            className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white focus:outline-none focus:border-[#2563EB] font-mono text-[#09090B]"
+                                            className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono text-[#0E1015] dark:text-white"
                                           />
                                         </div>
                                         <button
                                           type="submit"
                                           data-testid="generate-rider-link-btn"
                                           disabled={riderDispatchBusy}
-                                          className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 text-white font-bold cursor-pointer tactile-btn-shadow whitespace-nowrap"
+                                          className="px-4 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] disabled:opacity-50 text-white font-bold cursor-pointer whitespace-nowrap"
                                         >
                                           {riderDispatchBusy
                                             ? 'Generating Link...'
@@ -4232,10 +5142,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                         });
                                         setInlineDispatchOrderId(null);
                                       }}
-                                      className="flex flex-wrap items-end gap-2.5 text-xs pt-2 border-t border-[#E4E4E7]"
+                                      className="flex flex-wrap items-end gap-2.5 text-xs pt-2 border-t border-[#E5E7EB] dark:border-[#262938]"
                                     >
                                       <div className="min-w-[160px] flex-1">
-                                        <label className="block font-mono text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                                        <label className="block font-mono text-[10px] font-bold uppercase text-[#4B5563] dark:text-slate-400 mb-1">
                                           Interstate Courier Partner
                                         </label>
                                         <input
@@ -4243,11 +5153,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           value={inlineCourierInput}
                                           onChange={(e) => setInlineCourierInput(e.target.value)}
                                           placeholder="e.g. GIG Logistics / DHL"
-                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-[#09090B]"
+                                          className="w-full px-3 py-1.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] text-[#0E1015] dark:text-white"
                                         />
                                       </div>
                                       <div className="min-w-[160px] flex-1">
-                                        <label className="block font-mono text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                                        <label className="block font-mono text-[10px] font-bold uppercase text-[#4B5563] dark:text-slate-400 mb-1">
                                           Tracking Waybill #
                                         </label>
                                         <input
@@ -4256,11 +5166,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           value={inlineWaybillInput}
                                           onChange={(e) => setInlineWaybillInput(e.target.value)}
                                           placeholder="e.g. GIG-LAG-992014"
-                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
+                                          className="w-full px-3 py-1.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] font-mono text-[#0E1015] dark:text-white"
                                         />
                                       </div>
                                       <div className="min-w-[150px] flex-1">
-                                        <label className="block font-mono text-[10px] font-bold uppercase text-zinc-500 mb-1">
+                                        <label className="block font-mono text-[10px] font-bold uppercase text-[#4B5563] dark:text-slate-400 mb-1">
                                           Dispatch Receipt Ref
                                         </label>
                                         <input
@@ -4268,23 +5178,83 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                           value={inlineReceiptInput}
                                           onChange={(e) => setInlineReceiptInput(e.target.value)}
                                           placeholder="e.g. RCP-DISPATCH-894"
-                                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
+                                          className="w-full px-3 py-1.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] font-mono text-[#0E1015] dark:text-white"
                                         />
                                       </div>
                                       <button
                                         type="submit"
-                                        className="px-3.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] font-bold cursor-pointer"
+                                        className="px-4 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white font-bold cursor-pointer"
                                       >
                                         Save Waybill
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setInlineDispatchOrderId(null)}
-                                        className="px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white text-zinc-600 font-bold cursor-pointer"
+                                        className="px-3.5 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] text-[#4B5563] dark:text-slate-400 font-bold cursor-pointer"
                                       >
                                         Close
                                       </button>
                                     </form>
+
+                                    {/* Pre-Shipment Proof & Serial/IMEI Lock */}
+                                    <div className="p-3.5 rounded-2xl bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] space-y-2.5 text-xs">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
+                                          PRE-SHIPMENT PROOF &amp; DEVICE SERIAL LOCK
+                                        </span>
+                                        {ord.preShipmentProof && (
+                                          <span className="font-mono text-[10px] font-bold text-[#059669] dark:text-[#10B981]">
+                                            ✓ Proof Saved ({ord.preShipmentProof.uploadedAt})
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                        <div>
+                                          <label className="block font-mono text-[10px] font-bold uppercase text-[#4B5563] dark:text-slate-400 mb-1">
+                                            Optional 15-Digit IMEI / Serial
+                                          </label>
+                                          <input
+                                            type="text"
+                                            value={inlineImeiInput}
+                                            onChange={(e) => {
+                                              setInlineImeiInput(e.target.value);
+                                              if (inlineProofError) setInlineProofError(null);
+                                            }}
+                                            placeholder="e.g. 358240051111110"
+                                            className="w-full px-3 py-1.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-mono text-[#0E1015] dark:text-white"
+                                          />
+                                        </div>
+                                        <div>
+                                          <label className="block font-mono text-[10px] font-bold uppercase text-[#4B5563] dark:text-slate-400 mb-1">
+                                            Sealed Parcel Photo Ref
+                                          </label>
+                                          <input
+                                            type="text"
+                                            value={inlineProofPhotoInput}
+                                            onChange={(e) => {
+                                              setInlineProofPhotoInput(e.target.value);
+                                              if (inlineProofError) setInlineProofError(null);
+                                            }}
+                                            placeholder="e.g. parcel-sealed-1.jpg"
+                                            className="w-full px-3 py-1.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-mono text-[#0E1015] dark:text-white"
+                                          />
+                                        </div>
+                                        <div className="flex items-end">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleSavePreShipmentProof(ord)}
+                                            className="w-full px-3.5 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-bold cursor-pointer"
+                                          >
+                                            Lock Pre-Shipment Proof
+                                          </button>
+                                        </div>
+                                      </div>
+                                      {inlineProofError && (
+                                        <div className="text-[11px] font-semibold text-[#E11D48]">
+                                          {inlineProofError}
+                                        </div>
+                                      )}
+                                    </div>
                                   </td>
                                 </tr>
                               )}
@@ -4305,17 +5275,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             <section aria-label="Currency and Crypto Settings" className="max-w-3xl space-y-6">
               <form
                 onSubmit={handleSaveCurrencyCryptoSettings}
-                className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-6 space-y-6 text-xs"
+                className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-6 space-y-6 text-xs shadow-xs"
               >
-                <div className="border-b border-[#E4E4E7] pb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="border-b border-[#E5E7EB] dark:border-[#262938] pb-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
-                      CROSS-BORDER CHECKOUT &amp; STABLECOIN RAILS
+                    <span className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
+                      //cross_border_rails
                     </span>
-                    <h2 className="text-base font-extrabold text-[#09090B]">
+                    <h2 className="text-base font-extrabold text-[#0E1015] dark:text-white">
                       Currency &amp; Crypto Payment Settings
                     </h2>
-                    <p className="text-xs text-zinc-500">
+                    <p className="text-xs text-[#4B5563] dark:text-slate-400">
                       Enable international buyers to switch fiat currencies and pay via USDT/USDC or Mobile Money.
                     </p>
                   </div>
@@ -4323,7 +5293,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
                 {/* Accepted Fiat Currencies */}
                 <div className="space-y-3">
-                  <div className="font-bold text-zinc-800">
+                  <div className="font-bold text-[#0E1015] dark:text-white">
                     Accepted Storefront Fiat Currencies
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -4339,23 +5309,23 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       return (
                         <label
                           key={item.code}
-                          className={`p-3 rounded-xl border cursor-pointer flex items-start gap-2.5 transition ${
+                          className={`p-3 rounded-2xl border cursor-pointer flex items-start gap-2.5 transition ${
                             checked
-                              ? 'border-emerald-500 bg-emerald-50/40'
-                              : 'border-[#E4E4E7] bg-[#F7F7F5]'
+                              ? 'border-[#4635F5] bg-[#EEF0FF]/70 dark:bg-[#4635F5]/15'
+                              : 'border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015]'
                           }`}
                         >
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => handleToggleAcceptedCurrency(item.code)}
-                            className="mt-0.5 accent-emerald-600"
+                            className="mt-0.5 accent-[#4635F5]"
                           />
                           <div>
-                            <div className="font-mono font-extrabold text-[#09090B]">
+                            <div className="font-mono font-extrabold text-[#0E1015] dark:text-white">
                               {item.label}
                             </div>
-                            <div className="text-[10px] text-zinc-500">{item.rateHint}</div>
+                            <div className="text-[10px] text-[#4B5563] dark:text-slate-400">{item.rateHint}</div>
                           </div>
                         </label>
                       );
@@ -4364,86 +5334,86 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 </div>
 
                 {/* Mobile Money Details */}
-                <div className="space-y-3 pt-4 border-t border-[#E4E4E7]">
-                  <div className="flex items-center gap-2 font-bold text-zinc-800">
-                    <Smartphone className="w-4 h-4 text-emerald-600" />
+                <div className="space-y-3 pt-4 border-t border-[#E5E7EB] dark:border-[#262938]">
+                  <div className="flex items-center gap-2 font-bold text-[#0E1015] dark:text-white">
+                    <Smartphone className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8]" />
                     <span>Mobile Money Collection Details (MoMo / M-Pesa)</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block font-bold text-zinc-700 mb-1">Provider</label>
+                      <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">Provider</label>
                       <input
                         type="text"
                         value={cfgMomoProvider}
                         onChange={(e) => setCfgMomoProvider(e.target.value)}
                         placeholder="MTN MoMo / M-Pesa"
-                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
+                        className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] text-[#0E1015] dark:text-white font-semibold"
                       />
                     </div>
                     <div>
-                      <label className="block font-bold text-zinc-700 mb-1">MoMo Number</label>
+                      <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">MoMo Number</label>
                       <input
                         type="text"
                         value={cfgMomoNumber}
                         onChange={(e) => setCfgMomoNumber(e.target.value)}
                         placeholder="+233 24 000 1122"
-                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-[#09090B]"
+                        className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] font-mono text-[#0E1015] dark:text-white"
                       />
                     </div>
                     <div>
-                      <label className="block font-bold text-zinc-700 mb-1">Registered Name</label>
+                      <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">Registered Name</label>
                       <input
                         type="text"
                         value={cfgMomoName}
                         onChange={(e) => setCfgMomoName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono uppercase text-[#09090B]"
+                        className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] font-mono uppercase text-[#0E1015] dark:text-white"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* USDT / USDC Stablecoin Settings */}
-                <div className="space-y-4 pt-4 border-t border-[#E4E4E7]">
+                <div className="space-y-4 pt-4 border-t border-[#E5E7EB] dark:border-[#262938]">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
-                      <Wallet className="w-4 h-4 text-emerald-600" />
+                      <Wallet className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8]" />
                       <div>
-                        <div className="font-bold text-[#09090B]">
+                        <div className="font-bold text-[#0E1015] dark:text-white">
                           USDT / USDC Stablecoin Payment Option
                         </div>
-                        <div className="text-[11px] text-zinc-500">
+                        <div className="text-[11px] text-[#4B5563] dark:text-slate-400">
                           Display your verified TRC20 / ERC20 wallet address at storefront checkout.
                         </div>
                       </div>
                     </div>
 
-                    <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] cursor-pointer font-bold">
+                    <label className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] cursor-pointer font-bold text-[#0E1015] dark:text-white">
                       <input
                         type="checkbox"
                         checked={cfgCryptoEnabled}
                         onChange={(e) => setCfgCryptoEnabled(e.target.checked)}
-                        className="accent-emerald-600"
+                        className="accent-[#4635F5]"
                       />
                       <span>{cfgCryptoEnabled ? 'Enabled on Checkout' : 'Disabled'}</span>
                     </label>
                   </div>
 
                   {cfgCryptoEnabled && (
-                    <div className="space-y-3 bg-[#F7F7F5] border border-[#E4E4E7] rounded-xl p-4">
+                    <div className="space-y-3 bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] rounded-2xl p-4">
                       <div>
-                        <label className="block font-bold text-zinc-700 mb-1">
+                        <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">
                           Preferred Default Network
                         </label>
-                        <div className="inline-flex rounded-lg border border-[#E4E4E7] bg-white p-0.5">
+                        <div className="inline-flex rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] p-0.5">
                           {(['TRC20', 'ERC20'] as const).map((net) => (
                             <button
                               key={net}
                               type="button"
                               onClick={() => setCfgPreferredNetwork(net)}
-                              className={`px-3 py-1 rounded-md font-mono text-xs font-bold cursor-pointer ${
+                              className={`px-3.5 py-1 rounded-full font-mono text-xs font-bold cursor-pointer ${
                                 cfgPreferredNetwork === net
-                                  ? 'bg-[#09090B] text-white'
-                                  : 'text-zinc-600'
+                                  ? 'bg-[#4635F5] text-white'
+                                  : 'text-[#4B5563] dark:text-slate-400'
                               }`}
                             >
                               {net}
@@ -4453,7 +5423,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       </div>
 
                       <div>
-                        <label className="block font-bold text-zinc-700 mb-1">
+                        <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">
                           USDT / USDC TRC20 (Tron) Wallet Address
                         </label>
                         <input
@@ -4461,12 +5431,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           value={cfgTrc20Address}
                           onChange={(e) => setCfgTrc20Address(e.target.value)}
                           placeholder="TX9qK7vP2mR8nL4xW6yZ1cB5hJ3dF8gA9wE"
-                          className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
+                          className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] font-mono text-[#0E1015] dark:text-white"
                         />
                       </div>
 
                       <div>
-                        <label className="block font-bold text-zinc-700 mb-1">
+                        <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">
                           USDT / USDC ERC20 (Ethereum) Wallet Address
                         </label>
                         <input
@@ -4474,7 +5444,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           value={cfgErc20Address}
                           onChange={(e) => setCfgErc20Address(e.target.value)}
                           placeholder="0x71C7656EC7ab88b098defB751B7401B5f6d8976F"
-                          className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-white font-mono text-[#09090B]"
+                          className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] font-mono text-[#0E1015] dark:text-white"
                         />
                       </div>
                     </div>
@@ -4484,7 +5454,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <div className="pt-2 flex items-center justify-end">
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-extrabold cursor-pointer transition"
+                    className="px-6 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-bold cursor-pointer transition"
                   >
                     Save Currency &amp; Crypto Settings
                   </button>
@@ -4502,14 +5472,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             >
               <form
                 onSubmit={handleSaveDeliveryZone}
-                className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 text-xs"
+                className="lg:col-span-5 bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-5 space-y-4 text-xs shadow-xs"
               >
-                <div className="border-b border-[#E4E4E7] pb-3 flex items-center justify-between">
+                <div className="border-b border-[#E5E7EB] dark:border-[#262938] pb-3 flex items-center justify-between">
                   <div>
-                    <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
-                      SHIPPING RATE ENGINE
+                    <span className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
+                      //shipping_engine
                     </span>
-                    <h2 className="text-sm font-extrabold text-[#09090B]">
+                    <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
                       {editingZoneId ? 'Edit Delivery Zone' : 'Add Custom Delivery Zone'}
                     </h2>
                   </div>
@@ -4522,7 +5492,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         setZoneDescInput('');
                         setZoneRateInput('2500');
                       }}
-                      className="text-xs font-bold text-rose-600 cursor-pointer"
+                      className="text-xs font-bold text-[#E11D48] cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -4530,19 +5500,19 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold text-zinc-700 mb-1">Zone Name *</label>
+                  <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">Zone Name *</label>
                   <input
                     type="text"
                     required
                     value={zoneNameInput}
                     onChange={(e) => setZoneNameInput(e.target.value)}
                     placeholder="e.g. Zone 4: Express Airport Dispatch"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] text-[#0E1015] dark:text-white font-semibold"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-zinc-700 mb-1">
+                  <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">
                     Coverage / Dispatch ETA Note
                   </label>
                   <input
@@ -4550,12 +5520,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     value={zoneDescInput}
                     onChange={(e) => setZoneDescInput(e.target.value)}
                     placeholder="e.g. Same-day rider within 3 hours"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B]"
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] text-[#0E1015] dark:text-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-zinc-700 mb-1">
+                  <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">
                     Flat Delivery Rate ({activeVendor.currency || 'NGN'}) *
                   </label>
                   <input
@@ -4564,35 +5534,35 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     min="0"
                     value={zoneRateInput}
                     onChange={(e) => setZoneRateInput(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono font-bold text-[#09090B]"
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] font-mono font-bold text-[#0E1015] dark:text-white"
                   />
                 </div>
 
-                <label className="flex items-center gap-2 font-bold text-zinc-700 cursor-pointer">
+                <label className="flex items-center gap-2 font-bold text-[#0E1015] dark:text-slate-200 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={zoneActiveInput}
                     onChange={(e) => setZoneActiveInput(e.target.checked)}
-                    className="accent-emerald-600"
+                    className="accent-[#4635F5]"
                   />
                   <span>Active on public storefront checkout</span>
                 </label>
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer transition"
+                  className="w-full py-2.5 px-4 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-bold cursor-pointer transition"
                 >
                   {editingZoneId ? 'Save Zone Changes' : 'Add Delivery Zone'}
                 </button>
               </form>
 
-              <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+              <div className="lg:col-span-7 bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] overflow-hidden shadow-xs">
+                <div className="px-5 py-4 border-b border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between">
                   <div>
-                    <h2 className="text-sm font-extrabold text-[#09090B]">
+                    <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
                       Configured Delivery Zones ({(activeVendor.deliveryZones || []).length})
                     </h2>
-                    <p className="text-xs text-zinc-500">
+                    <p className="text-xs text-[#4B5563] dark:text-slate-400">
                       Buyers pick a zone at checkout; fees auto-calculate and append to WhatsApp summaries.
                     </p>
                   </div>
@@ -4601,31 +5571,31 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
+                      <tr className="bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 uppercase font-mono text-[10px] border-b border-[#E5E7EB] dark:border-[#262938]">
                         <th className="py-2.5 px-4">Delivery Zone</th>
                         <th className="py-2.5 px-4 text-right">Flat Rate</th>
                         <th className="py-2.5 px-4 text-center">Status</th>
                         <th className="py-2.5 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E4E4E7]">
+                    <tbody className="divide-y divide-[#E5E7EB] dark:divide-[#262938]">
                       {(activeVendor.deliveryZones || []).map((zone) => (
-                        <tr key={zone.id} className="hover:bg-[#F7F7F5]">
+                        <tr key={zone.id} className="hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235]/40">
                           <td className="py-3 px-4">
-                            <div className="font-bold text-[#09090B]">{zone.name}</div>
-                            <div className="text-[11px] text-zinc-500">{zone.description}</div>
+                            <div className="font-bold text-[#0E1015] dark:text-white">{zone.name}</div>
+                            <div className="text-[11px] text-[#4B5563] dark:text-slate-400">{zone.description}</div>
                           </td>
-                          <td className="py-3 px-4 text-right font-mono font-extrabold text-[#09090B] tabular-nums whitespace-nowrap">
+                          <td className="py-3 px-4 text-right font-mono font-extrabold text-[#0E1015] dark:text-white tabular-nums whitespace-nowrap">
                             {formatCurrency(zone.flatRate, activeVendor.currency)}
                           </td>
                           <td className="py-3 px-4 text-center">
                             <button
                               type="button"
                               onClick={() => handleToggleZoneActive(zone.id)}
-                              className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border cursor-pointer ${
+                              className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase border cursor-pointer ${
                                 zone.isActive
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : 'bg-[#F4F4F5] text-zinc-500 border-[#E4E4E7]'
+                                  ? 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border-[#A7F3D0] dark:border-[#10B981]/30'
+                                  : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 border-[#E5E7EB] dark:border-[#262938]'
                               }`}
                             >
                               {zone.isActive ? 'ACTIVE' : 'PAUSED'}
@@ -4643,7 +5613,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                   setZoneRateInput(String(zone.flatRate));
                                   setZoneActiveInput(zone.isActive);
                                 }}
-                                className="p-1.5 rounded-lg border border-[#E4E4E7] hover:bg-[#F4F4F5] text-zinc-700 cursor-pointer"
+                                className="p-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235] text-[#4B5563] dark:text-slate-300 cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -4651,7 +5621,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                 type="button"
                                 aria-label={`Delete ${zone.name}`}
                                 onClick={() => handleDeleteZone(zone.id)}
-                                className="p-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                                className="p-1.5 rounded-full border border-[#FECDD3] dark:border-[#E11D48]/30 hover:bg-[#FFF1F2] dark:hover:bg-[#E11D48]/15 text-[#E11D48] cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -4673,26 +5643,26 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               {/* Top Card: Flash Sale Announcement Ticker Banner */}
               <form
                 onSubmit={handleSaveMarketingBanner}
-                className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 text-xs"
+                className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-5 space-y-4 text-xs shadow-xs"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E4E7] pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E7EB] dark:border-[#262938] pb-3">
                   <div className="flex items-center gap-2">
-                    <Zap className="w-4 h-4 text-amber-500" />
+                    <Zap className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8]" />
                     <div>
-                      <h2 className="text-sm font-extrabold text-[#09090B]">
+                      <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
                         Top Ticker Flash Sale Announcement Banner
                       </h2>
-                      <p className="text-[11px] text-zinc-500">
+                      <p className="text-[11px] text-[#4B5563] dark:text-slate-400">
                         Renders cleanly at the top of mbite.store/{activeVendor.storeSlug} to drive instant promo code conversions.
                       </p>
                     </div>
                   </div>
-                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] cursor-pointer font-bold">
+                  <label className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] cursor-pointer font-bold text-[#0E1015] dark:text-white">
                     <input
                       type="checkbox"
                       checked={mktBannerEnabled}
                       onChange={(e) => setMktBannerEnabled(e.target.checked)}
-                      className="accent-emerald-600"
+                      className="accent-[#4635F5]"
                     />
                     <span>{mktBannerEnabled ? 'Banner Live' : 'Banner Paused'}</span>
                   </label>
@@ -4704,18 +5674,18 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     value={mktBannerText}
                     onChange={(e) => setMktBannerText(e.target.value)}
                     placeholder="⚡ Weekend Clearance: Use code SAVE10 for 10% off!"
-                    className="flex-1 px-3 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-[#09090B] font-semibold"
+                    className="flex-1 px-4 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-[#0E1015] dark:text-white font-semibold"
                   />
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-extrabold cursor-pointer whitespace-nowrap"
+                    className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-bold cursor-pointer whitespace-nowrap"
                   >
                     Save Announcement Banner
                   </button>
                 </div>
 
                 {mktBannerEnabled && mktBannerText.trim() && (
-                  <div className="rounded-lg bg-emerald-950 text-emerald-100 px-4 py-2 text-center font-bold text-xs border border-emerald-800">
+                  <div className="rounded-full bg-[#0E1015] dark:bg-[#4635F5]/20 text-white px-4 py-2 text-center font-bold text-xs border border-[#262938] dark:border-[#4635F5]/40">
                     {mktBannerText}
                   </div>
                 )}
@@ -4725,38 +5695,38 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 {/* Create Coupon Form */}
                 <form
                   onSubmit={handleCreateCoupon}
-                  className="lg:col-span-5 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4 text-xs"
+                  className="lg:col-span-5 bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-5 space-y-4 text-xs shadow-xs"
                 >
-                  <div className="border-b border-[#E4E4E7] pb-3">
-                    <span className="font-mono text-[10px] font-bold uppercase text-emerald-700">
-                      PROMO CODE BUILDER
+                  <div className="border-b border-[#E5E7EB] dark:border-[#262938] pb-3">
+                    <span className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
+                      //promo_builder
                     </span>
-                    <h3 className="text-sm font-extrabold text-[#09090B]">
+                    <h3 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
                       Create Digital Discount Coupon
                     </h3>
                   </div>
 
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">Coupon Code *</label>
+                    <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">Coupon Code *</label>
                     <input
                       type="text"
                       required
                       value={cpnCodeInput}
                       onChange={(e) => setCpnCodeInput(e.target.value.toUpperCase())}
                       placeholder="e.g. DETTY20 or VIP5000"
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono font-bold uppercase text-[#09090B]"
+                      className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] font-mono font-bold uppercase text-[#0E1015] dark:text-white"
                     />
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-bold text-zinc-700 mb-1">Discount Type</label>
+                      <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">Discount Type</label>
                       <select
                         value={cpnTypeInput}
                         onChange={(e) =>
                           setCpnTypeInput(e.target.value as StandaloneMbiteCouponType)
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-bold text-[#09090B]"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-bold text-[#0E1015] dark:text-white"
                       >
                         <option value="percentage">Percentage (%)</option>
                         <option value="fixed">Fixed Amount ({activeVendor.currency})</option>
@@ -4765,7 +5735,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     </div>
 
                     <div>
-                      <label className="block font-bold text-zinc-700 mb-1">
+                      <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">
                         {cpnTypeInput === 'percentage'
                           ? 'Discount (%)'
                           : cpnTypeInput === 'fixed'
@@ -4778,13 +5748,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         disabled={cpnTypeInput === 'free_shipping'}
                         value={cpnTypeInput === 'free_shipping' ? '0' : cpnValueInput}
                         onChange={(e) => setCpnValueInput(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B] disabled:opacity-50"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-mono font-bold text-[#0E1015] dark:text-white disabled:opacity-50"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block font-bold text-zinc-700 mb-1">
+                    <label className="block font-bold text-[#4B5563] dark:text-slate-300 mb-1">
                       Minimum Order Subtotal ({activeVendor.currency})
                     </label>
                     <input
@@ -4792,22 +5762,22 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       min="0"
                       value={cpnMinOrderInput}
                       onChange={(e) => setCpnMinOrderInput(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] font-mono font-bold text-[#09090B]"
+                      className="w-full px-3.5 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-mono font-bold text-[#0E1015] dark:text-white"
                     />
                   </div>
 
                   <button
                     type="submit"
-                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer transition"
+                    className="w-full py-2.5 px-4 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-bold cursor-pointer transition"
                   >
                     Publish Coupon Code
                   </button>
                 </form>
 
                 {/* Coupons List Table */}
-                <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
-                    <h3 className="text-sm font-extrabold text-[#09090B]">
+                <div className="lg:col-span-7 bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] overflow-hidden shadow-xs">
+                  <div className="px-5 py-4 border-b border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between">
+                    <h3 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
                       Storefront Discount Coupons (
                       {(activeVendor.marketingConfig?.coupons || []).length})
                     </h3>
@@ -4816,7 +5786,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead>
-                        <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono text-[10px] border-b border-[#E4E4E7]">
+                        <tr className="bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 uppercase font-mono text-[10px] border-b border-[#E5E7EB] dark:border-[#262938]">
                           <th className="py-2.5 px-4">Code</th>
                           <th className="py-2.5 px-4">Reward Rule</th>
                           <th className="py-2.5 px-4 text-center">Redemptions</th>
@@ -4824,38 +5794,38 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           <th className="py-2.5 px-4 text-right">Delete</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#E4E4E7]">
+                      <tbody className="divide-y divide-[#E5E7EB] dark:divide-[#262938]">
                         {(activeVendor.marketingConfig?.coupons || []).map((cpn) => (
-                          <tr key={cpn.id} className="hover:bg-[#F7F7F5]">
-                            <td className="py-3 px-4 font-mono font-black text-[#09090B]">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F4F4F5] border border-[#E4E4E7]">
-                                <Tag className="w-3 h-3 text-emerald-600" />
+                          <tr key={cpn.id} className="hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235]/40">
+                            <td className="py-3 px-4 font-mono font-black text-[#0E1015] dark:text-white">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#EEF0FF] dark:bg-[#4635F5]/15 border border-[#C7D2FE] dark:border-[#4635F5]/30 text-[#4635F5] dark:text-[#818CF8]">
+                                <Tag className="w-3 h-3" />
                                 {cpn.code}
                               </span>
                             </td>
-                            <td className="py-3 px-4 text-zinc-700 font-semibold">
+                            <td className="py-3 px-4 text-[#0E1015] dark:text-slate-200 font-semibold">
                               {cpn.type === 'percentage'
                                 ? `${cpn.value}% Off Subtotal`
                                 : cpn.type === 'fixed'
                                 ? `${formatCurrency(cpn.value, activeVendor.currency)} Off`
                                 : 'Free Delivery Zone Fee'}
                               {cpn.minOrderAmount && cpn.minOrderAmount > 0 ? (
-                                <span className="block font-mono text-[10px] text-zinc-500">
+                                <span className="block font-mono text-[10px] text-[#4B5563] dark:text-slate-400">
                                   Min order: {formatCurrency(cpn.minOrderAmount, activeVendor.currency)}
                                 </span>
                               ) : null}
                             </td>
-                            <td className="py-3 px-4 text-center font-mono font-bold text-zinc-700 tabular-nums">
+                            <td className="py-3 px-4 text-center font-mono font-bold text-[#0E1015] dark:text-slate-200 tabular-nums">
                               {cpn.usageCount}
                             </td>
                             <td className="py-3 px-4 text-center">
                               <button
                                 type="button"
                                 onClick={() => handleToggleCoupon(cpn.id)}
-                                className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold uppercase border cursor-pointer ${
+                                className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase border cursor-pointer ${
                                   cpn.isActive
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : 'bg-[#F4F4F5] text-zinc-500 border-[#E4E4E7]'
+                                    ? 'bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border-[#A7F3D0] dark:border-[#10B981]/30'
+                                    : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 border-[#E5E7EB] dark:border-[#262938]'
                                 }`}
                               >
                                 {cpn.isActive ? 'ACTIVE' : 'PAUSED'}
@@ -4866,7 +5836,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                                 type="button"
                                 aria-label={`Delete coupon ${cpn.code}`}
                                 onClick={() => handleDeleteCoupon(cpn.id)}
-                                className="p-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                                className="p-1.5 rounded-full border border-[#FECDD3] dark:border-[#E11D48]/30 hover:bg-[#FFF1F2] dark:hover:bg-[#E11D48]/15 text-[#E11D48] cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -5041,17 +6011,19 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Send WhatsApp Cart Recovery Reminder"
-            className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-[#0E1015]/60 backdrop-blur-xs flex items-center justify-center p-4"
           >
-            <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl max-w-lg w-full overflow-hidden">
-              <div className="px-5 py-4 bg-[#09090B] text-white flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <MessageCircle className="w-5 h-5 text-emerald-400" />
+            <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] shadow-2xl max-w-lg w-full overflow-hidden">
+              <div className="px-5 py-4 bg-lifi-wash border-b border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-full bg-[#ECFDF5] dark:bg-[#10B981]/15 border border-[#A7F3D0] dark:border-[#10B981]/30 flex items-center justify-center">
+                    <MessageCircle className="w-4 h-4 text-[#059669] dark:text-[#10B981]" />
+                  </div>
                   <div>
-                    <span className="font-mono text-[10px] uppercase text-emerald-400 font-bold block">
-                      WHATSAPP CART RECOVERY
+                    <span className="font-mono text-[10px] uppercase text-[#4635F5] dark:text-[#818CF8] font-bold block">
+                      //whatsapp_cart_recovery
                     </span>
-                    <h3 className="text-sm font-extrabold">
+                    <h3 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
                       Follow Up on Order #{recoveryPreviewModal.order.orderRef}
                     </h3>
                   </div>
@@ -5059,25 +6031,25 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <button
                   type="button"
                   onClick={() => setRecoveryPreviewModal(null)}
-                  className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+                  className="w-8 h-8 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="p-5 space-y-4 text-xs">
-                <div className="text-zinc-600">
+                <div className="text-[#4B5563] dark:text-slate-400">
                   Prefilled recovery message for{' '}
-                  <strong className="text-[#09090B]">
+                  <strong className="text-[#0E1015] dark:text-white">
                     {recoveryPreviewModal.order.buyerName}
                   </strong>{' '}
                   ({recoveryPreviewModal.order.buyerPhone}):
                 </div>
-                <pre className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[11px] text-zinc-800 whitespace-pre-wrap leading-relaxed">
+                <pre className="p-3.5 rounded-2xl bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] font-mono text-[11px] text-[#0E1015] dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
                   {recoveryPreviewModal.messageText}
                 </pre>
 
-                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#E4E4E7]">
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#E5E7EB] dark:border-[#262938]">
                   <button
                     type="button"
                     onClick={() => {
@@ -5086,7 +6058,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         .catch(() => {});
                       showToast('✓ Recovery message copied to clipboard!');
                     }}
-                    className="px-3.5 py-2 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-4 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>Copy Message</span>
@@ -5095,7 +6067,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     href={recoveryPreviewModal.whatsappUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-4 py-2 rounded-full bg-[#10B981] hover:bg-[#059669] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Open WhatsApp (wa.me)</span>
@@ -5111,16 +6083,16 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           <div
             role="dialog"
             aria-label="Mbite Quick-Help Support Chat"
-            className="fixed bottom-20 right-6 z-40 w-[340px] max-w-[calc(100vw-3rem)] bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl overflow-hidden flex flex-col"
+            className="fixed bottom-20 right-6 z-40 w-[340px] max-w-[calc(100vw-3rem)] bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] shadow-2xl overflow-hidden flex flex-col"
           >
-            <div className="bg-[#09090B] text-white px-4 py-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-emerald-600 flex items-center justify-center">
+            <div className="bg-lifi-wash border-b border-[#E5E7EB] dark:border-[#262938] px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-full bg-[#4635F5] flex items-center justify-center">
                   <Headphones className="w-4 h-4 text-white" />
                 </div>
                 <div>
-                  <div className="text-xs font-extrabold">Mbite Quick-Help</div>
-                  <div className="font-mono text-[10px] text-emerald-300">
+                  <div className="text-xs font-extrabold text-[#0E1015] dark:text-white">Mbite Quick-Help</div>
+                  <div className="font-mono text-[10px] text-[#4635F5] dark:text-[#818CF8]">
                     Connected to Super Admin Inbox
                   </div>
                 </div>
@@ -5129,26 +6101,26 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 type="button"
                 aria-label="Close Quick-Help"
                 onClick={() => setQuickHelpOpen(false)}
-                className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+                className="p-1 text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-3.5 bg-[#F7F7F5] max-h-60 overflow-y-auto space-y-2.5 text-xs">
+            <div className="p-3.5 bg-[#F8F9FC] dark:bg-[#0E1015] max-h-60 overflow-y-auto space-y-2.5 text-xs">
               {activeMerchantTicket ? (
                 <>
-                  <div className="flex items-center justify-between font-mono text-[10px] text-zinc-500">
+                  <div className="flex items-center justify-between font-mono text-[10px] text-[#4B5563] dark:text-slate-400">
                     <span>Active Thread: #{activeMerchantTicket.ticketRef}</span>
-                    <span className="font-bold text-zinc-700">{activeMerchantTicket.status}</span>
+                    <span className="font-bold text-[#0E1015] dark:text-white">{activeMerchantTicket.status}</span>
                   </div>
                   {activeMerchantTicket.messages.slice(-3).map((m) => (
                     <div
                       key={m.id}
-                      className={`rounded-xl px-3 py-2 border ${
+                      className={`rounded-2xl px-3 py-2 border ${
                         m.senderRole === 'merchant'
-                          ? 'bg-[#09090B] text-white border-zinc-800 ml-6'
-                          : 'bg-white text-zinc-800 border-[#E4E4E7] mr-6'
+                          ? 'bg-[#4635F5] text-white border-[#4635F5] ml-6'
+                          : 'bg-white dark:bg-[#151823] text-[#0E1015] dark:text-slate-100 border-[#E5E7EB] dark:border-[#262938] mr-6'
                       }`}
                     >
                       <div className="font-mono text-[9px] opacity-75 mb-0.5">{m.senderName}</div>
@@ -5157,26 +6129,26 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   ))}
                 </>
               ) : (
-                <div className="text-zinc-600 bg-white border border-[#E4E4E7] rounded-xl p-3">
+                <div className="text-[#4B5563] dark:text-slate-300 bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] rounded-2xl p-3">
                   Need help with your store link, bank details, or catalog? Send a quick message below!
                 </div>
               )}
             </div>
 
-            <form onSubmit={handleQuickHelpSubmit} className="p-3 bg-white border-t border-[#E4E4E7] space-y-2">
+            <form onSubmit={handleQuickHelpSubmit} className="p-3 bg-white dark:bg-[#151823] border-t border-[#E5E7EB] dark:border-[#262938] space-y-2">
               <div className="flex gap-2">
                 <input
                   type="text"
                   placeholder="Ask Mbite support anything..."
                   value={quickHelpMessage}
                   onChange={(e) => setQuickHelpMessage(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
+                  className="flex-1 px-3.5 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                 />
                 <button
                   type="submit"
                   disabled={!quickHelpMessage.trim()}
                   aria-label="Send Quick-Help Message"
-                  className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white cursor-pointer"
+                  className="px-3.5 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] disabled:opacity-40 text-white cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                 </button>
@@ -5187,7 +6159,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   setQuickHelpOpen(false);
                   onNavigate('/mbite/dashboard/support');
                 }}
-                className="w-full py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-[#F4F4F5] text-[11px] font-bold text-zinc-700 cursor-pointer"
+                className="w-full py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] hover:bg-[#EEF0FF] dark:hover:bg-[#1E2235] text-[11px] font-bold text-[#0E1015] dark:text-white cursor-pointer"
               >
                 Open Full Support &amp; Help Inbox →
               </button>
@@ -5201,22 +6173,22 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Upgrade Mbite Storefront Plan"
-            className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-[#0E1015]/60 backdrop-blur-xs flex items-center justify-center p-4"
           >
-            <div className="bg-white rounded-2xl border border-[#E4E4E7] max-w-4xl w-full p-6 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
+            <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] max-w-4xl w-full p-6 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-[#E5E7EB] dark:border-[#262938] pb-3">
                 <div>
-                  <span className="font-mono text-[10px] font-bold uppercase text-indigo-700">
-                    MBITE MERCHANT UPGRADE PLANS
+                  <span className="font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
+                    //subscription_plans
                   </span>
-                  <h3 className="text-base font-extrabold text-[#09090B]">
+                  <h3 className="text-base font-extrabold text-[#0E1015] dark:text-white">
                     Switch or Upgrade Your Storefront Subscription
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowUpgradeModal(false)}
-                  className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                  className="w-8 h-8 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -5228,32 +6200,32 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   return (
                     <div
                       key={plan.id}
-                      className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between ${
+                      className={`rounded-[20px] border p-5 space-y-3 flex flex-col justify-between ${
                         isCurrent
-                          ? 'border-emerald-500 bg-emerald-50/30'
-                          : 'border-[#E4E4E7] bg-[#F7F7F5]'
+                          ? 'border-[#4635F5] bg-lifi-routing-wash'
+                          : 'border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015]'
                       }`}
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="font-mono text-xs font-bold uppercase text-zinc-700">
+                          <span className="font-mono text-xs font-bold uppercase text-[#0E1015] dark:text-white">
                             {plan.name}
                           </span>
                           {isCurrent && (
-                            <span className="px-2 py-0.5 rounded bg-emerald-600 text-white font-mono text-[10px] font-bold">
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#4635F5] text-white font-mono text-[10px] font-bold">
                               CURRENT
                             </span>
                           )}
                         </div>
                         <div className="font-mono">
-                          <span className="text-xl font-black text-[#09090B]">
+                          <span className="text-xl font-black text-[#0E1015] dark:text-white">
                             {formatCurrency(plan.monthlyPriceNgn, 'NGN')}
                           </span>
-                          <span className="text-xs text-zinc-500">
+                          <span className="text-xs text-[#4B5563] dark:text-slate-400">
                             /mo (${plan.monthlyPriceUsd}/mo)
                           </span>
                         </div>
-                        <div className="text-xs text-zinc-600 space-y-1 pt-2 border-t border-[#E4E4E7]">
+                        <div className="text-xs text-[#4B5563] dark:text-slate-300 space-y-1 pt-2 border-t border-[#E5E7EB] dark:border-[#262938]">
                           <div>• Max Products: {plan.maxProductsLimit.toLocaleString()} SKUs</div>
                           <div>
                             • Custom Domain: {plan.featureFlags.customDomainSupport ? 'Yes' : 'No'}
@@ -5275,7 +6247,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           setShowUpgradeModal(false);
                           showToast(`✓ Store switched to ${plan.name} (${plan.id} Tier)!`);
                         }}
-                        className="w-full py-2 px-3 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-extrabold cursor-pointer transition"
+                        className={`w-full py-2 px-4 rounded-full text-xs font-bold cursor-pointer transition ${
+                          isCurrent
+                            ? 'bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] text-[#0E1015] dark:text-white'
+                            : 'bg-[#4635F5] hover:bg-[#3B49DF] text-white'
+                        }`}
                       >
                         {isCurrent ? 'Active Plan' : `Select ${plan.id} Plan`}
                       </button>
@@ -5286,6 +6262,21 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             </div>
           </div>
         )}
+
+        <MbiteQuickEscrowDrawer
+          isOpen={quickEscrowDrawerOpen}
+          onClose={() => setQuickEscrowDrawerOpen(false)}
+          vendor={activeVendor}
+          recentLinks={quickEscrowLinks}
+          onCreateQuickEscrowLink={(newLink) => {
+            setQuickEscrowLinks((prev) => [newLink, ...prev]);
+            showToast(`✓ Created Quick Escrow Link ${newLink.dealCode}`);
+          }}
+          onOpenDealRoom={(code) => {
+            setQuickEscrowDrawerOpen(false);
+            onNavigate(`/deal/${code}`);
+          }}
+        />
       </>
     );
   }
@@ -5295,20 +6286,20 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // ============================================================================
   if (publicStoreVendor.status === 'Suspended') {
     return (
-      <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] flex flex-col justify-center items-center px-4 py-16">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-[#E4E4E7] p-8 text-center space-y-4 shadow-xs">
-          <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+      <div className="min-h-screen w-full overflow-x-hidden bg-lifi-canvas text-[#0E1015] dark:text-white flex flex-col justify-center items-center px-4 py-16">
+        <div className="max-w-md w-full bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-8 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 text-[#E11D48] flex items-center justify-center mx-auto">
             <Ban className="w-6 h-6" />
           </div>
-          <span className="font-mono text-[11px] font-semibold text-rose-700 inline-block">
-            [ STOREFRONT SUSPENDED ]
+          <span className="font-mono text-[11px] font-semibold text-[#E11D48] inline-block">
+            //storefront_suspended
           </span>
-          <h1 className="text-xl font-bold tracking-[-0.02em] text-[#09090B]">
+          <h1 className="text-xl font-bold tracking-[-0.02em] text-[#0E1015] dark:text-white">
             {publicStoreVendor.storeName} is Currently Unavailable
           </h1>
-          <p className="text-xs text-zinc-600 leading-relaxed">
+          <p className="text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
             Public access to{' '}
-            <span className="font-mono font-semibold text-[#09090B]">
+            <span className="font-mono font-semibold text-[#0E1015] dark:text-white">
               mbite.store/{publicStoreVendor.storeSlug}
             </span>{' '}
             has been temporarily paused by Mbite Trust &amp; Safety administration.
@@ -5317,14 +6308,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('/mbite')}
-              className="px-4 py-2.5 rounded-full bg-[#09090B] text-white text-xs font-semibold cursor-pointer"
+              className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-bold cursor-pointer"
             >
               Return to Mbite Home
             </button>
             <button
               type="button"
               onClick={() => onNavigate('/app/admin/mbite/stores')}
-              className="px-4 py-2.5 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] text-[#09090B] text-xs font-semibold cursor-pointer"
+              className="px-5 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#0E1015] dark:text-white text-xs font-bold cursor-pointer"
             >
               Super Admin
             </button>
@@ -5373,7 +6364,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       data-testid="public-storefront-root"
       data-brand-accent={activeBrandTheme.id}
       data-catalog-layout={storeCatalogLayout}
-      className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] flex flex-col"
+      className="min-h-screen w-full overflow-x-hidden bg-lifi-canvas text-[#0E1015] dark:text-white flex flex-col transition-colors"
     >
       {/* Slim Dismissible Announcement Ticker (<= 36px) */}
       {showAnnouncementBanner && (
@@ -5381,7 +6372,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           role="region"
           aria-label="Storefront Announcement"
           data-testid="storefront-announcement-ticker"
-          className="bg-[#09090B] text-zinc-100 border-b border-zinc-800 px-4 py-1.5 text-[11px] font-medium flex items-center justify-center relative"
+          className="bg-[#0E1015] dark:bg-[#151823] text-slate-100 border-b border-[#262938] px-4 py-1.5 text-[11px] font-medium flex items-center justify-center relative"
         >
           <div className="flex items-center gap-2 truncate pr-6">
             <span className="truncate tracking-tight">{announcementTickerText}</span>
@@ -5390,7 +6381,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             type="button"
             aria-label="Dismiss announcement"
             onClick={() => setBannerDismissed(true)}
-            className="absolute right-3 text-zinc-400 hover:text-white p-1 cursor-pointer transition-colors"
+            className="absolute right-3 text-slate-400 hover:text-white p-1 cursor-pointer transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -5401,11 +6392,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       <div className="sticky top-3 z-30 px-4 sm:px-6 mt-3">
         <header
           data-testid="floating-store-capsule"
-          className="max-w-6xl mx-auto rounded-full bg-white/85 backdrop-blur-md border border-[#E4E4E7] px-4 sm:px-5 py-2.5 shadow-sm flex items-center justify-between gap-3"
+          className="max-w-6xl mx-auto rounded-full bg-white/90 dark:bg-[#151823]/90 backdrop-blur-md border border-[#E5E7EB] dark:border-[#262938] px-4 sm:px-5 py-2.5 shadow-sm flex items-center justify-between gap-3"
         >
-          {/* Left: Circular Obsidian Monogram + Tight-Tracked Name + Signal Mint Escrow Verified */}
+          {/* Left: Circular Electric Indigo Monogram + Tight-Tracked Name + Signal Mint Escrow Verified */}
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-[#09090B] flex items-center justify-center text-white font-mono text-[11px] font-bold shrink-0">
+            <div className="w-8 h-8 rounded-full bg-[#4635F5] flex items-center justify-center text-white font-mono text-[11px] font-bold shrink-0">
               {publicStoreVendor.storeName
                 .trim()
                 .split(/\s+/)
@@ -5415,26 +6406,28 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 .toUpperCase()}
             </div>
             <div className="flex items-center gap-2.5 min-w-0">
-              <h1 className="text-sm sm:text-[15px] font-extrabold tracking-[-0.025em] text-[#09090B] truncate whitespace-nowrap">
+              <h1 className="text-sm sm:text-[15px] font-extrabold tracking-[-0.025em] text-[#0E1015] dark:text-white truncate whitespace-nowrap">
                 {publicStoreVendor.storeName}
               </h1>
               {publicStoreVendor.escrowEnabled && (
-                <span
+                <button
+                  type="button"
                   data-testid="capsule-escrow-badge"
-                  className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] font-mono text-[10px] font-semibold text-[#059669] tracking-tight whitespace-nowrap shrink-0"
+                  onClick={() => onNavigate(`/seller/${publicStoreVendor.storeSlug}`)}
+                  className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#ECFDF5] dark:bg-[#10B981]/15 border border-[#A7F3D0] dark:border-[#10B981]/30 font-mono text-[10px] font-semibold text-[#059669] dark:text-[#10B981] tracking-tight whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Check className="w-3 h-3" />
-                  <span>ESCROW VERIFIED</span>
-                </span>
+                  <span>ESCROW VERIFIED · SCORECARD</span>
+                </button>
               )}
             </div>
           </div>
 
-          {/* Right: Currency Switcher + Track Order + Obsidian Bag Drawer Pill with Live Total */}
+          {/* Right: Currency Switcher + Theme Toggle + Track Order + Electric Indigo Bag Drawer Pill */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {acceptedFiatList.length > 1 && (
-              <div className="inline-flex items-center gap-1 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] px-2.5 py-1.5">
-                <Globe className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+              <div className="inline-flex items-center gap-1 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] px-2.5 py-1.5">
+                <Globe className="w-3.5 h-3.5 text-[#4B5563] dark:text-slate-400 shrink-0" />
                 <label htmlFor="mbite-currency-select" className="sr-only">
                   Display Currency
                 </label>
@@ -5443,10 +6436,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   aria-label="Storefront Currency Switcher"
                   value={selectedStoreCurrency}
                   onChange={(e) => setSelectedStoreCurrency(e.target.value)}
-                  className="bg-transparent text-[#09090B] font-mono text-[11px] font-semibold focus:outline-none cursor-pointer"
+                  className="bg-transparent text-[#0E1015] dark:text-white font-mono text-[11px] font-semibold focus:outline-none cursor-pointer"
                 >
                   {acceptedFiatList.map((code) => (
-                    <option key={code} value={code} className="bg-white text-[#09090B]">
+                    <option key={code} value={code} className="bg-white dark:bg-[#151823] text-[#0E1015] dark:text-white">
                       {code}
                     </option>
                   ))}
@@ -5456,8 +6449,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
             <button
               type="button"
+              aria-label={isDarkTheme ? 'Switch to Light mode' : 'Switch to Dark mode'}
+              onClick={() => setIsDarkTheme((prev) => !prev)}
+              className="w-8 h-8 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-200 flex items-center justify-center cursor-pointer transition-colors shrink-0"
+            >
+              {isDarkTheme ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+
+            <button
+              type="button"
               onClick={() => onNavigate('/mbite/dashboard/analytics')}
-              className="hidden lg:inline-flex items-center text-xs font-medium text-zinc-500 hover:text-[#09090B] transition-colors cursor-pointer whitespace-nowrap px-1"
+              className="hidden lg:inline-flex items-center text-xs font-medium text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap px-1"
             >
               Dashboard
             </button>
@@ -5465,9 +6467,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             <button
               type="button"
               onClick={() => setTrackOrderModalOpen(true)}
-              className="px-3.5 py-1.5 rounded-full border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-[#09090B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
-              <PackageSearch className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+              <PackageSearch className="w-3.5 h-3.5 text-[#4B5563] dark:text-slate-400 shrink-0" />
               <span>Track Order</span>
             </button>
 
@@ -5475,12 +6477,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               type="button"
               data-testid="open-bag-drawer-btn"
               onClick={() => setCartDrawerOpen(true)}
-              className="px-4 py-2 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors shadow-xs whitespace-nowrap shrink-0"
+              className="px-4 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors shadow-xs whitespace-nowrap shrink-0"
             >
               <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
               <span>Bag ({buyerCartCount})</span>
               {buyerCartTotal > 0 && (
-                <span className="hidden sm:inline font-mono text-[11px] font-semibold text-zinc-200 tabular-nums border-l border-zinc-700 pl-2">
+                <span className="hidden sm:inline font-mono text-[11px] font-semibold text-indigo-100 tabular-nums border-l border-indigo-400/50 pl-2">
                   {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
                 </span>
               )}
@@ -5496,7 +6498,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           <section
             data-testid="storefront-header-banner"
             aria-label="Storefront Editorial Cover"
-            className="rounded-2xl border border-[#E4E4E7] bg-white overflow-hidden relative h-56 sm:h-72 shadow-2xs"
+            className="rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] overflow-hidden relative h-56 sm:h-72 shadow-xs"
           >
             <img
               src={customHeaderBannerUrl}
@@ -5504,10 +6506,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#09090B]/85 via-[#09090B]/45 to-[#09090B]/10 flex items-end p-6 sm:p-8">
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0E1015]/85 via-[#0E1015]/45 to-[#0E1015]/10 flex items-end p-6 sm:p-8">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 w-full">
                 <div className="space-y-1.5 max-w-2xl">
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-200 drop-shadow-xs">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-200 drop-shadow-xs">
                     <span>mbite.store/{publicStoreVendor.storeSlug}</span>
                     <span aria-hidden="true">·</span>
                     <span>KYC Verified Merchant</span>
@@ -5521,7 +6523,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   <h2 className="text-2xl sm:text-3xl font-extrabold tracking-[-0.03em] text-white text-balance">
                     {publicStoreVendor.storeName}
                   </h2>
-                  <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed line-clamp-2">
+                  <p className="text-xs sm:text-sm text-slate-200 leading-relaxed line-clamp-2">
                     {publicStoreVendor.tagline}
                   </p>
                 </div>
@@ -5529,8 +6531,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    onClick={() => onNavigate(`/seller/${publicStoreVendor.storeSlug}`)}
+                    className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white font-mono text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    Seller Scorecard
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setCartDrawerOpen(true)}
-                    className="px-4 py-2 rounded-full bg-white/95 hover:bg-white text-[#09090B] font-mono text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                    className="px-4 py-2 rounded-full bg-white/95 hover:bg-white text-[#0E1015] font-mono text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
                   >
                     Checkout · {formatCurrency(buyerCartTotal, selectedStoreCurrency)}
                   </button>
@@ -5541,29 +6550,38 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         ) : (
           <section
             aria-label="Storefront Brand Summary"
-            className="rounded-2xl border border-[#E4E4E7] bg-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4"
+            className="rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] bg-lifi-wash p-6 sm:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4"
           >
             <div className="space-y-1.5 max-w-2xl">
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500">
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
                 <span>mbite.store/{publicStoreVendor.storeSlug}</span>
                 <span aria-hidden="true">·</span>
                 <span>KYC Verified Merchant</span>
                 {publicStoreVendor.escrowEnabled && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-[#10B981] font-semibold">[ ESCROW VERIFIED ]</span>
+                    <span className="text-[#059669] dark:text-[#10B981] font-semibold">//escrow_verified</span>
                   </>
                 )}
               </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold tracking-[-0.03em] text-[#09090B] text-balance">
+              <h2 className="text-2xl sm:text-3xl font-extrabold tracking-[-0.03em] text-[#0E1015] dark:text-white text-balance">
                 {publicStoreVendor.storeName}
               </h2>
-              <p className="text-xs sm:text-sm text-zinc-500 leading-relaxed">
+              <p className="text-xs sm:text-sm text-[#4B5563] dark:text-slate-400 leading-relaxed">
                 {publicStoreVendor.tagline}
               </p>
             </div>
-            <div className="font-mono text-xs text-zinc-500 shrink-0">
-              {publicStoreProducts.length} curated items
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate(`/seller/${publicStoreVendor.storeSlug}`)}
+                className="px-4 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] font-mono text-[11px] font-semibold text-[#0E1015] dark:text-white hover:bg-[#F8F9FC] dark:hover:bg-[#1E2235] cursor-pointer"
+              >
+                Verified Scorecard
+              </button>
+              <span className="font-mono text-xs text-[#4B5563] dark:text-slate-400">
+                {publicStoreProducts.length} curated items
+              </span>
             </div>
           </section>
         )}
@@ -5582,10 +6600,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   key={cat}
                   type="button"
                   onClick={() => setStoreCategory(cat)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all whitespace-nowrap shrink-0 border ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all whitespace-nowrap shrink-0 border ${
                     isSelected
                       ? activeBrandTheme.activeTabClass
-                      : 'bg-white text-zinc-600 hover:text-[#09090B] border-[#E4E4E7] hover:border-zinc-300'
+                      : 'bg-white dark:bg-[#151823] text-[#4B5563] dark:text-slate-300 hover:text-[#0E1015] dark:hover:text-white border-[#E5E7EB] dark:border-[#262938] hover:border-[#4635F5]/40'
                   }`}
                 >
                   {cat}
@@ -5597,21 +6615,21 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           {/* Search Input & Grid/List Switcher */}
           <div className="flex items-center gap-2.5 shrink-0">
             <div className="relative flex-1 lg:w-52">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 aria-label="Search store products"
                 value={storeSearch}
                 onChange={(e) => setStoreSearch(e.target.value)}
                 placeholder="Search items or SKU..."
-                className="w-full pl-9 pr-3.5 py-2 rounded-full border border-[#E4E4E7] bg-white focus:outline-none focus:border-[#09090B] text-xs text-[#09090B] placeholder:text-zinc-400"
+                className="w-full pl-9 pr-3.5 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] focus:outline-none focus:border-[#4635F5] text-xs text-[#0E1015] dark:text-white placeholder:text-slate-400"
               />
             </div>
 
             <div
               role="group"
               aria-label="Catalog View Mode"
-              className="inline-flex items-center rounded-full border border-[#E4E4E7] bg-white p-1 shrink-0"
+              className="inline-flex items-center rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] p-1 shrink-0"
             >
               <button
                 type="button"
@@ -5620,8 +6638,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 title="Image-Forward Grid View"
                 className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
                   storeCatalogLayout === 'grid'
-                    ? 'bg-[#09090B] text-white'
-                    : 'text-zinc-500 hover:text-[#09090B]'
+                    ? 'bg-[#4635F5] text-white'
+                    : 'text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white'
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
@@ -5634,8 +6652,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 title="Compact List View"
                 className={`px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
                   storeCatalogLayout === 'list'
-                    ? 'bg-[#09090B] text-white'
-                    : 'text-zinc-500 hover:text-[#09090B]'
+                    ? 'bg-[#4635F5] text-white'
+                    : 'text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white'
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
@@ -5645,12 +6663,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           </div>
         </section>
 
-        {/* 3. Tactile Editorial Product Catalog (Grid vs. Compact List View) */}
+        {/* 3. Spatial Editorial Product Catalog (Grid vs. Compact List View) */}
         {filteredPublicProducts.length === 0 ? (
-          <div className="rounded-2xl border border-[#E4E4E7] bg-white p-12 text-center space-y-2">
-            <Package className="w-6 h-6 text-zinc-400 mx-auto" />
-            <h3 className="text-sm font-bold text-[#09090B]">No matching items</h3>
-            <p className="text-xs text-zinc-500">
+          <div className="rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] p-12 text-center space-y-2">
+            <Package className="w-6 h-6 text-slate-400 mx-auto" />
+            <h3 className="text-sm font-bold text-[#0E1015] dark:text-white">No matching items</h3>
+            <p className="text-xs text-[#4B5563] dark:text-slate-400">
               Try clearing your search filter or selecting another category above.
             </p>
             <button
@@ -5659,7 +6677,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 setStoreSearch('');
                 setStoreCategory('All');
               }}
-              className="mt-2 px-4 py-2 rounded-full bg-[#09090B] text-white text-xs font-semibold cursor-pointer"
+              className="mt-2 px-5 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-bold cursor-pointer"
             >
               Reset Filters
             </button>
@@ -5678,6 +6696,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 fromCurrency: publicStoreVendor.currency || 'NGN',
                 toCurrency: selectedStoreCurrency,
               });
+              const usdUnitEq = convertMbiteAmount({
+                amountInBase: prod.price,
+                fromCurrency: publicStoreVendor.currency || 'NGN',
+                toCurrency: 'USD',
+              });
               const isHighlightedItem =
                 Boolean(highlightedSku) &&
                 prod.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
@@ -5686,14 +6709,14 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <article
                   key={prod.id}
                   data-highlighted-sku={isHighlightedItem ? prod.sku : undefined}
-                  className={`bg-white rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm ${
+                  className={`bg-white dark:bg-[#151823] rounded-[20px] border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm ${
                     isHighlightedItem
                       ? 'border-[#10B981] ring-1 ring-[#10B981]/30'
-                      : 'border-[#E4E4E7]'
+                      : 'border-[#E5E7EB] dark:border-[#262938]'
                   }`}
                 >
                   <div className="flex items-center gap-4 min-w-0">
-                    <div className="w-16 h-20 rounded-xl bg-[#F3F3F0] border border-[#E4E4E7] overflow-hidden shrink-0 flex items-center justify-center">
+                    <div className="w-16 h-20 rounded-xl bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] overflow-hidden shrink-0 flex items-center justify-center">
                       {prod.imageUrl ? (
                         <img
                           src={prod.imageUrl}
@@ -5703,57 +6726,76 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                           loading="lazy"
                         />
                       ) : (
-                        <Package className="w-5 h-5 text-zinc-400" />
+                        <Package className="w-5 h-5 text-slate-400" />
                       )}
                     </div>
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                        <span className="text-zinc-500">{prod.sku}</span>
-                        <span className="text-zinc-300" aria-hidden="true">
+                        <span className="text-[#4B5563] dark:text-slate-400">{prod.sku}</span>
+                        <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
                           ·
                         </span>
-                        <span className="text-zinc-500">{prod.category}</span>
-                        <span className="text-zinc-300" aria-hidden="true">
+                        <span className="text-[#4B5563] dark:text-slate-400">{prod.category}</span>
+                        <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
                           ·
                         </span>
                         <span
                           className={`font-semibold uppercase ${
-                            available ? 'text-[#10B981]' : 'text-rose-600'
+                            available ? 'text-[#059669] dark:text-[#10B981]' : 'text-[#E11D48]'
                           }`}
                         >
                           {available ? `${prod.stock} IN STOCK` : 'OUT OF STOCK'}
                         </span>
+                        {prod.productType === 'digital_instant' && (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border border-[#A7F3D0] dark:border-[#10B981]/30">
+                            INSTANT KEY
+                          </span>
+                        )}
+                        {prod.productType === 'digital_milestone' && (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-[#EEF0FF] dark:bg-[#4635F5]/15 text-[#4635F5] dark:text-[#818CF8] border border-[#C7D2FE] dark:border-[#4635F5]/30">
+                            ESCROW VAULT
+                          </span>
+                        )}
                       </div>
-                      <h3 className="text-sm sm:text-[15px] font-bold tracking-[-0.015em] text-[#09090B] truncate">
+                      <h3 className="text-sm sm:text-[15px] font-bold tracking-[-0.015em] text-[#0E1015] dark:text-white truncate">
                         {prod.name}
                       </h3>
-                      <p className="text-xs text-zinc-500 line-clamp-1">{prod.description}</p>
+                      <p className="text-xs text-[#4B5563] dark:text-slate-400 line-clamp-1">
+                        {prod.description}
+                      </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-4 pt-3 sm:pt-0 border-t sm:border-t-0 border-[#E4E4E7] shrink-0">
-                    <span className="font-mono text-[15px] font-semibold text-[#09090B] tabular-nums">
-                      {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
-                    </span>
+                  <div className="flex items-center justify-between sm:justify-end gap-4 pt-3 sm:pt-0 border-t sm:border-t-0 border-[#E5E7EB] dark:border-[#262938] shrink-0">
+                    <div className="text-right">
+                      <div className="font-mono text-[15px] font-semibold text-[#0E1015] dark:text-white tabular-nums">
+                        {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
+                      </div>
+                      {selectedStoreCurrency !== 'USD' && (
+                        <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                          ≈ ${usdUnitEq.toFixed(2)} USD
+                        </div>
+                      )}
+                    </div>
 
                     {inCart ? (
-                      <div className="inline-flex items-center gap-1 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] p-1">
+                      <div className="inline-flex items-center gap-1 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] p-1">
                         <button
                           type="button"
                           aria-label={`Remove one ${prod.name}`}
                           onClick={() => updateBuyerCartQty(prod.id, -1)}
-                          className="w-7 h-7 rounded-full bg-white hover:bg-zinc-100 text-[#09090B] flex items-center justify-center cursor-pointer border border-[#E4E4E7]"
+                          className="w-7 h-7 rounded-full bg-white dark:bg-[#151823] hover:bg-[#EEF0FF] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white flex items-center justify-center cursor-pointer border border-[#E5E7EB] dark:border-[#262938]"
                         >
                           <Minus className="w-3 h-3" />
                         </button>
-                        <span className="font-mono text-xs font-bold text-[#09090B] w-6 text-center tabular-nums">
+                        <span className="font-mono text-xs font-bold text-[#0E1015] dark:text-white w-6 text-center tabular-nums">
                           {inCart.quantity}
                         </span>
                         <button
                           type="button"
                           aria-label={`Add one more ${prod.name}`}
                           onClick={() => updateBuyerCartQty(prod.id, 1)}
-                          className="w-7 h-7 rounded-full bg-white hover:bg-zinc-100 text-[#09090B] flex items-center justify-center cursor-pointer border border-[#E4E4E7]"
+                          className="w-7 h-7 rounded-full bg-white dark:bg-[#151823] hover:bg-[#EEF0FF] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white flex items-center justify-center cursor-pointer border border-[#E5E7EB] dark:border-[#262938]"
                         >
                           <Plus className="w-3 h-3" />
                         </button>
@@ -5766,7 +6808,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         className={`px-4 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                           available
                             ? `${activeBrandTheme.primaryButtonClass} text-white cursor-pointer`
-                            : 'bg-[#F4F4F5] text-zinc-500 border border-[#E4E4E7] cursor-not-allowed'
+                            : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-slate-400 border border-[#E5E7EB] dark:border-[#262938] cursor-not-allowed'
                         }`}
                       >
                         {available ? '+ Add' : 'Sold Out'}
@@ -5791,6 +6833,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 fromCurrency: publicStoreVendor.currency || 'NGN',
                 toCurrency: selectedStoreCurrency,
               });
+              const usdUnitEq = convertMbiteAmount({
+                amountInBase: prod.price,
+                fromCurrency: publicStoreVendor.currency || 'NGN',
+                toCurrency: 'USD',
+              });
+              const activeVariant =
+                selectedVariantsByProductId[prod.id] || prod.variants?.[0] || '';
               const isHighlightedItem =
                 Boolean(highlightedSku) &&
                 prod.sku.trim().toLowerCase() === highlightedSku?.trim().toLowerCase();
@@ -5799,16 +6848,16 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 <article
                   key={prod.id}
                   data-highlighted-sku={isHighlightedItem ? prod.sku : undefined}
-                  className={`group bg-white rounded-2xl border overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md shadow-[0_1px_2px_rgba(9,9,11,0.03)] ${
+                  className={`group bg-white dark:bg-[#151823] rounded-[24px] border overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${
                     isHighlightedItem
                       ? 'border-[#10B981] ring-1 ring-[#10B981]/30'
-                      : 'border-[#E4E4E7]'
+                      : 'border-[#E5E7EB] dark:border-[#262938]'
                   }`}
                 >
                   <div>
-                    {/* 4:5 Aspect-Ratio Editorial Photography inside Tactile Spatial Inset Frame */}
+                    {/* 4:5 Aspect-Ratio Editorial Photography inside LI.FI Inset Frame */}
                     <div className="p-3.5 pb-0">
-                      <div className="relative aspect-[4/5] w-full rounded-xl bg-[#F3F3F0] border border-[#E4E4E7]/70 overflow-hidden">
+                      <div className="relative aspect-[4/5] w-full rounded-2xl bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB]/80 dark:border-[#262938] overflow-hidden">
                         {prod.imageUrl ? (
                           <img
                             src={prod.imageUrl}
@@ -5818,10 +6867,24 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                             loading="lazy"
                           />
                         ) : (
-                          <div className="w-full h-full flex flex-col items-center justify-center text-zinc-400">
+                          <div className="w-full h-full flex flex-col items-center justify-center text-slate-400">
                             <Package className="w-8 h-8 mb-1.5" />
                             <span className="font-mono text-[11px]">{prod.category}</span>
                           </div>
+                        )}
+                        {(prod.productType === 'digital_instant' ||
+                          prod.productType === 'digital_milestone') && (
+                          <span
+                            className={`absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full font-mono text-[9px] font-bold uppercase backdrop-blur-xs border ${
+                              prod.productType === 'digital_instant'
+                                ? 'bg-[#10B981]/90 text-white border-[#10B981]'
+                                : 'bg-[#4635F5]/90 text-white border-[#4635F5]'
+                            }`}
+                          >
+                            {prod.productType === 'digital_instant'
+                              ? 'INSTANT DIGITAL'
+                              : 'ESCROW VAULT'}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -5829,48 +6892,79 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                     {/* Clean Editorial Metadata & Copy */}
                     <div className="px-4 pt-3.5 pb-4 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
-                        <span className="text-zinc-500 truncate">{prod.sku}</span>
+                        <span className="text-[#4B5563] dark:text-slate-400 truncate">{prod.sku}</span>
                         <span
                           className={`font-semibold uppercase shrink-0 ${
-                            available ? 'text-[#059669]' : 'text-rose-600'
+                            available ? 'text-[#059669] dark:text-[#10B981]' : 'text-[#E11D48]'
                           }`}
                         >
                           {available ? `${prod.stock} IN STOCK` : 'OUT OF STOCK'}
                         </span>
                       </div>
-                      <h3 className="text-[15px] font-bold tracking-[-0.015em] text-[#09090B] line-clamp-1">
+                      <h3 className="text-[15px] font-bold tracking-[-0.015em] text-[#0E1015] dark:text-white line-clamp-1">
                         {prod.name}
                       </h3>
-                      <p className="text-xs text-zinc-500 line-clamp-2 leading-relaxed">
+                      <p className="text-xs text-[#4B5563] dark:text-slate-400 line-clamp-2 leading-relaxed">
                         {prod.description}
                       </p>
+
+                      {prod.variants && prod.variants.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-1">
+                          {prod.variants.map((variant) => (
+                            <button
+                              key={variant}
+                              type="button"
+                              onClick={() =>
+                                setSelectedVariantsByProductId((prev) => ({
+                                  ...prev,
+                                  [prod.id]: variant,
+                                }))
+                              }
+                              className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold border cursor-pointer transition-colors ${
+                                activeVariant === variant
+                                  ? 'bg-[#4635F5] text-white border-[#4635F5]'
+                                  : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 border-[#E5E7EB] dark:border-[#262938]'
+                              }`}
+                            >
+                              {variant}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  {/* Tactile Footer: Tabular Price + Vendor Accent + Add to Bag */}
-                  <div className="px-4 pb-4 pt-3 border-t border-[#E4E4E7]/80 flex items-center justify-between gap-3">
-                    <span className="font-mono text-[15px] font-bold text-[#09090B] tabular-nums">
-                      {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
-                    </span>
+                  {/* Clean Footer: Tabular Price + Vendor Accent + Add to Bag */}
+                  <div className="px-4 pb-4 pt-3 border-t border-[#E5E7EB]/80 dark:border-[#262938] flex items-center justify-between gap-3">
+                    <div>
+                      <span className="font-mono text-[15px] font-bold text-[#0E1015] dark:text-white tabular-nums block">
+                        {formatCurrency(convertedUnitPrice, selectedStoreCurrency)}
+                      </span>
+                      {selectedStoreCurrency !== 'USD' && (
+                        <span className="font-mono text-[10px] text-slate-400 tabular-nums block">
+                          ≈ ${usdUnitEq.toFixed(2)} USD
+                        </span>
+                      )}
+                    </div>
 
                     {inCart ? (
-                      <div className="inline-flex items-center gap-1 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] p-1">
+                      <div className="inline-flex items-center gap-1 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] p-1">
                         <button
                           type="button"
                           aria-label={`Remove one ${prod.name}`}
                           onClick={() => updateBuyerCartQty(prod.id, -1)}
-                          className="w-7 h-7 rounded-full bg-white hover:bg-zinc-100 text-[#09090B] flex items-center justify-center cursor-pointer border border-[#E4E4E7]"
+                          className="w-7 h-7 rounded-full bg-white dark:bg-[#151823] hover:bg-[#EEF0FF] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white flex items-center justify-center cursor-pointer border border-[#E5E7EB] dark:border-[#262938]"
                         >
                           <Minus className="w-3 h-3" />
                         </button>
-                        <span className="font-mono text-xs font-bold text-[#09090B] w-6 text-center tabular-nums">
+                        <span className="font-mono text-xs font-bold text-[#0E1015] dark:text-white w-6 text-center tabular-nums">
                           {inCart.quantity}
                         </span>
                         <button
                           type="button"
                           aria-label={`Add one more ${prod.name}`}
                           onClick={() => updateBuyerCartQty(prod.id, 1)}
-                          className="w-7 h-7 rounded-full bg-white hover:bg-zinc-100 text-[#09090B] flex items-center justify-center cursor-pointer border border-[#E4E4E7]"
+                          className="w-7 h-7 rounded-full bg-white dark:bg-[#151823] hover:bg-[#EEF0FF] dark:hover:bg-[#1E2235] text-[#0E1015] dark:text-white flex items-center justify-center cursor-pointer border border-[#E5E7EB] dark:border-[#262938]"
                         >
                           <Plus className="w-3 h-3" />
                         </button>
@@ -5879,11 +6973,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                       <button
                         type="button"
                         disabled={!available}
-                        onClick={() => addToBuyerCart(prod)}
-                        className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                        onClick={() => addToBuyerCart(prod, activeVariant || undefined)}
+                        className={`px-4 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                           available
                             ? `${activeBrandTheme.primaryButtonClass} text-white cursor-pointer`
-                            : 'bg-[#F4F4F5] text-zinc-500 border border-[#E4E4E7] cursor-not-allowed'
+                            : 'bg-[#F8F9FC] dark:bg-[#0E1015] text-slate-400 border border-[#E5E7EB] dark:border-[#262938] cursor-not-allowed'
                         }`}
                       >
                         {available ? '+ Add to Bag' : 'Sold Out'}
@@ -5897,9 +6991,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         )}
 
         {/* Quiet Editorial Storefront Footer */}
-        <footer className="pt-8 border-t border-[#E4E4E7] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-zinc-500">
+        <footer className="pt-8 border-t border-[#E5E7EB] dark:border-[#262938] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#4B5563] dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-[#09090B]">{publicStoreVendor.storeName}</span>
+            <span className="font-semibold text-[#0E1015] dark:text-white">
+              {publicStoreVendor.storeName}
+            </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono text-[11px]">mbite.store/{publicStoreVendor.storeSlug}</span>
             <span aria-hidden="true">·</span>
@@ -5908,15 +7004,22 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           <div className="flex items-center gap-4">
             <button
               type="button"
+              onClick={() => onNavigate(`/seller/${publicStoreVendor.storeSlug}`)}
+              className="hover:text-[#0E1015] dark:hover:text-white font-medium cursor-pointer transition-colors"
+            >
+              Escrow Scorecard
+            </button>
+            <button
+              type="button"
               onClick={() => setTrackOrderModalOpen(true)}
-              className="hover:text-[#09090B] font-medium cursor-pointer transition-colors"
+              className="hover:text-[#0E1015] dark:hover:text-white font-medium cursor-pointer transition-colors"
             >
               Track an Order
             </button>
             <button
               type="button"
               onClick={() => onNavigate('/mbite/dashboard/analytics')}
-              className="hover:text-[#09090B] font-medium cursor-pointer transition-colors"
+              className="hover:text-[#0E1015] dark:hover:text-white font-medium cursor-pointer transition-colors"
             >
               Vendor Portal
             </button>
@@ -5968,6 +7071,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         platformEscrowAccounts={platformEscrowAccounts}
         buyerName={buyerName}
         onBuyerNameChange={setBuyerName}
+        buyerEmail={buyerEmail}
+        onBuyerEmailChange={setBuyerEmail}
         buyerPhone={buyerPhone}
         onBuyerPhoneChange={setBuyerPhone}
         buyerAddress={buyerAddress}
@@ -5984,6 +7089,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         }}
         escrowProofError={escrowProofError}
         onSubmitOrder={handleBuyerCompleteOrderViaWhatsApp}
+        onCompleteDirectGatewayCheckout={handleCompleteDirectGatewayCheckout}
+        effectiveCartCheckoutMode={effectiveCartModeInfo.mode}
+        checkoutModeOverrideReason={effectiveCartModeInfo.overrideReason}
         onSimulateInstantBankWebhook={handleSimulateInstantBankWebhook}
         webhookSimulating={webhookSimulating}
         webhookSimError={webhookSimError}
@@ -5997,17 +7105,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-[#09090B]/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#0E1015]/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-2xl max-w-lg w-full overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+          <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-4 bg-lifi-wash border-b border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <CheckCircle2 className="w-5 h-5 text-[#10B981]" />
                 <div>
-                  <span className="font-mono text-[10px] text-[#10B981] font-semibold block">
-                    [ WHATSAPP ORDER RECEIPT ]
+                  <span className="font-mono text-[10px] text-[#059669] dark:text-[#10B981] font-semibold block">
+                    //whatsapp_order_receipt
                   </span>
-                  <h3 className="text-sm font-bold text-[#09090B]">
+                  <h3 className="text-sm font-bold text-[#0E1015] dark:text-white">
                     Order {whatsappDispatchModal.orderRef} Ready
                   </h3>
                 </div>
@@ -6015,22 +7123,22 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
               <button
                 type="button"
                 onClick={() => setWhatsappDispatchModal(null)}
-                className="w-8 h-8 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] text-zinc-600 flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-6 space-y-4 text-xs">
-              <pre className="p-3.5 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-[11px] text-[#09090B] whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed">
+              <pre className="p-3.5 rounded-2xl bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] font-mono text-[11px] text-[#0E1015] dark:text-slate-200 whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed">
                 {whatsappDispatchModal.messageText}
               </pre>
 
-              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#E4E4E7]">
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#E5E7EB] dark:border-[#262938]">
                 <button
                   type="button"
                   onClick={() => setWhatsappDispatchModal(null)}
-                  className="px-4 py-2.5 rounded-xl border border-[#E4E4E7] bg-white text-zinc-700 font-semibold cursor-pointer"
+                  className="px-4 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] text-[#0E1015] dark:text-white font-semibold cursor-pointer"
                 >
                   Close
                 </button>
@@ -6038,9 +7146,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                   href={whatsappDispatchModal.whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-4 py-2.5 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <ExternalLink className="w-3.5 h-3.5 text-[#10B981]" />
+                  <ExternalLink className="w-3.5 h-3.5 text-[#6EE7B7]" />
                   <span>Send Order in WhatsApp</span>
                 </a>
               </div>

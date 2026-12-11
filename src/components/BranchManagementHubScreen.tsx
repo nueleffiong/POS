@@ -8,7 +8,13 @@ import {
   UiLanguage,
   buildReceiptDocumentLabels,
 } from '../i18n/translations';
-import type { Branch, BusinessTaxComponent, BusinessVerticalType } from '../types/paysync';
+import type {
+  BankAccount,
+  Branch,
+  BusinessTaxComponent,
+  BusinessVerticalType,
+  POSTerminalProvider,
+} from '../types/paysync';
 import {
   DateFormatStyle,
   GlobalCountryEntry,
@@ -26,12 +32,22 @@ import {
   getBusinessTypeLabel,
 } from '../utils/businessIsolationLogic';
 import {
+  NIGERIAN_CBN_BANKS,
+  findCbnBankByCodeOrName,
+  isValidNubanDigits,
+} from '../utils/mbiteNubanPayoutLogic';
+import { resolveEmployeeNubanSandboxPreview } from '../utils/hrPayrollLogic';
+import {
   Building2,
   Check,
   CheckCircle2,
+  CreditCard,
   Edit3,
+  FileCheck2,
   Globe,
+  Landmark,
   Languages,
+  Loader2,
   Mail,
   MapPin,
   MonitorSmartphone,
@@ -39,6 +55,8 @@ import {
   Plus,
   Power,
   Receipt,
+  Save,
+  ShieldCheck,
   Store,
   Tag,
   Trash2,
@@ -49,29 +67,66 @@ import { BusinessRulesPoliciesPanel } from './BusinessRulesPoliciesPanel';
 
 type WorkspaceTab =
   | 'branches'
+  | 'company_profile'
   | 'business_type'
   | 'categories_brands'
   | 'region_currency_tax'
   | 'rules_policies';
 
+const POS_PROVIDER_OPTIONS: POSTerminalProvider[] = [
+  'Moniepoint',
+  'OPay',
+  'Paystack',
+  'GTBank',
+  'PalmPay',
+  'Traditional Bank POS',
+  'Stripe Terminal',
+  'Other',
+];
+
+interface DraftBranchBankAccount {
+  tempId: string;
+  label: string;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  isDefaultForTransfers: boolean;
+  nubanVerified: boolean;
+}
+
+interface DraftBranchPosTerminal {
+  tempId: string;
+  label: string;
+  terminalId: string;
+  provider: POSTerminalProvider;
+  settlementBankRef: string;
+}
+
 interface BranchFormState {
   name: string;
+  code: string;
+  cityState: string;
   address: string;
   managerName: string;
   managerPhone: string;
   managerEmail: string;
   dailyTarget: string;
   terminalsCount: string;
+  isActive: boolean;
 }
 
 const EMPTY_FORM: BranchFormState = {
   name: '',
+  code: '',
+  cityState: '',
   address: '',
   managerName: '',
   managerPhone: '',
   managerEmail: '',
   dailyTarget: '2000000',
   terminalsCount: '2',
+  isActive: true,
 };
 
 export const BranchManagementHubScreen: React.FC = () => {
@@ -83,6 +138,17 @@ export const BranchManagementHubScreen: React.FC = () => {
     addBranch,
     updateBranch,
     deleteBranch,
+    updateBusinessProfile,
+    staffMembers,
+    bankAccounts,
+    posTerminals,
+    addBankAccount,
+    setDefaultTransferBankAccount,
+    toggleBankAccountActive,
+    deleteBankAccount,
+    addPosTerminal,
+    togglePosTerminalActive,
+    deletePosTerminal,
     businessVertical,
     setBusinessVertical,
     customCategories,
@@ -115,6 +181,7 @@ export const BranchManagementHubScreen: React.FC = () => {
     if (typeof window !== 'undefined') {
       if (window.location.hash === '#rules-policies') return 'rules_policies';
       if (window.location.hash === '#region-tax') return 'region_currency_tax';
+      if (window.location.hash === '#company-profile') return 'company_profile';
     }
     return 'branches';
   });
@@ -125,6 +192,8 @@ export const BranchManagementHubScreen: React.FC = () => {
         setActiveTab('rules_policies');
       } else if (window.location.hash === '#region-tax') {
         setActiveTab('region_currency_tax');
+      } else if (window.location.hash === '#company-profile') {
+        setActiveTab('company_profile');
       }
     };
     const openRulesListener = () => setActiveTab('rules_policies');
@@ -136,12 +205,82 @@ export const BranchManagementHubScreen: React.FC = () => {
     };
   }, []);
 
-  // Slide-over drawer for Add / Edit Branch
+  // Company Profile & Compliance Data form state (synced with activeBusiness)
+  const [companyForm, setCompanyForm] = useState({
+    legalName: activeBusiness.legalName || activeBusiness.name,
+    tradingName: activeBusiness.tradingName || activeBusiness.name,
+    cacNumber: activeBusiness.cacNumber || '',
+    taxRegistrationNumber: activeBusiness.taxRegistrationNumber || '',
+    primaryEmail: activeBusiness.primaryEmail || `ops@${activeBusiness.domain}`,
+    primaryPhone: activeBusiness.primaryPhone || '',
+    headOfficeAddress: activeBusiness.headOfficeAddress || '',
+    currencyCode: activeBusiness.currencyCode || 'NGN',
+    taxRatePercent: String(activeBusiness.taxRatePercent ?? 7.5),
+    receiptHeaderNote: activeBusiness.receiptHeaderNote || '',
+    receiptFooterNote: activeBusiness.receiptFooterNote || '',
+  });
+  const [companySavedFlash, setCompanySavedFlash] = useState(false);
+
+  useEffect(() => {
+    setCompanyForm({
+      legalName: activeBusiness.legalName || activeBusiness.name,
+      tradingName: activeBusiness.tradingName || activeBusiness.name,
+      cacNumber: activeBusiness.cacNumber || '',
+      taxRegistrationNumber: activeBusiness.taxRegistrationNumber || '',
+      primaryEmail: activeBusiness.primaryEmail || `ops@${activeBusiness.domain}`,
+      primaryPhone: activeBusiness.primaryPhone || '',
+      headOfficeAddress: activeBusiness.headOfficeAddress || '',
+      currencyCode: activeBusiness.currencyCode || 'NGN',
+      taxRatePercent: String(activeBusiness.taxRatePercent ?? 7.5),
+      receiptHeaderNote: activeBusiness.receiptHeaderNote || '',
+      receiptFooterNote: activeBusiness.receiptFooterNote || '',
+    });
+  }, [activeBusiness.id]);
+
+  const handleSaveCompanyProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateBusinessProfile({
+      legalName: companyForm.legalName,
+      tradingName: companyForm.tradingName,
+      name: companyForm.tradingName || companyForm.legalName,
+      cacNumber: companyForm.cacNumber,
+      taxRegistrationNumber: companyForm.taxRegistrationNumber,
+      primaryEmail: companyForm.primaryEmail,
+      primaryPhone: companyForm.primaryPhone,
+      headOfficeAddress: companyForm.headOfficeAddress,
+      currencyCode: companyForm.currencyCode,
+      taxRatePercent: Math.max(0, Number(companyForm.taxRatePercent) || 0),
+      receiptHeaderNote: companyForm.receiptHeaderNote,
+      receiptFooterNote: companyForm.receiptFooterNote,
+    });
+    setCompanySavedFlash(true);
+    setTimeout(() => setCompanySavedFlash(false), 3000);
+  };
+
+  // Slide-over drawer for Add / Edit Branch + Bank Accounts + POS Terminals
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
   const [form, setForm] = useState<BranchFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Draft / Inline Bank Account form inside Branch Drawer
+  const [draftBranchBanks, setDraftBranchBanks] = useState<DraftBranchBankAccount[]>([]);
+  const [draftBranchTerminals, setDraftBranchTerminals] = useState<DraftBranchPosTerminal[]>([]);
+  const [newBankLabel, setNewBankLabel] = useState('');
+  const [newBankCode, setNewBankCode] = useState('058');
+  const [newBankAccountNumber, setNewBankAccountNumber] = useState('');
+  const [newBankAccountName, setNewBankAccountName] = useState('');
+  const [newBankDefault, setNewBankDefault] = useState(true);
+  const [resolvingBranchNuban, setResolvingBranchNuban] = useState(false);
+  const [branchNubanVerified, setBranchNubanVerified] = useState(false);
+  const [branchNubanError, setBranchNubanError] = useState<string | null>(null);
+
+  // Inline Physical POS Terminal form inside Branch Drawer
+  const [newTermLabel, setNewTermLabel] = useState('');
+  const [newTermId, setNewTermId] = useState('');
+  const [newTermProvider, setNewTermProvider] = useState<POSTerminalProvider>('Moniepoint');
+  const [newTermSettlementBankId, setNewTermSettlementBankId] = useState('');
 
   // Delete confirmation modal
   const [branchPendingDelete, setBranchPendingDelete] = useState<Branch | null>(null);
@@ -247,9 +386,92 @@ export const BranchManagementHubScreen: React.FC = () => {
     });
   };
 
+  const resetBranchBankAndTerminalInputs = () => {
+    setNewBankLabel('');
+    setNewBankCode('058');
+    setNewBankAccountNumber('');
+    setNewBankAccountName('');
+    setNewBankDefault(false);
+    setBranchNubanVerified(false);
+    setBranchNubanError(null);
+    setResolvingBranchNuban(false);
+    setNewTermLabel('');
+    setNewTermId('');
+    setNewTermProvider('Moniepoint');
+    setNewTermSettlementBankId('');
+  };
+
+  // Auto-resolve 10-digit NUBAN inside Branch Bank Account setup
+  useEffect(() => {
+    const cleanDigits = newBankAccountNumber.replace(/\D/g, '');
+    if (cleanDigits.length !== 10) {
+      setBranchNubanVerified(false);
+      setBranchNubanError(null);
+      return;
+    }
+    let cancelled = false;
+    setResolvingBranchNuban(true);
+    setBranchNubanError(null);
+
+    const resolveAccount = async () => {
+      try {
+        const res = await fetch('/api/mbite/payouts/resolve-nuban', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            accountNumber: cleanDigits,
+            bankCode: newBankCode,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled && data?.accountName) {
+            setNewBankAccountName(String(data.accountName));
+            setBranchNubanVerified(true);
+            setResolvingBranchNuban(false);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to instant sandbox preview
+      }
+      if (cancelled) return;
+      const preview = resolveEmployeeNubanSandboxPreview({
+        bankCodeOrName: newBankCode,
+        accountNumber: cleanDigits,
+        employeeName: activeBusiness.legalName || activeBusiness.name,
+      });
+      if (preview.ok) {
+        setNewBankAccountName(preview.accountName);
+        setBranchNubanVerified(true);
+        setBranchNubanError(null);
+      } else {
+        setBranchNubanVerified(false);
+        setBranchNubanError(preview.error || 'Could not resolve NUBAN account.');
+      }
+      setResolvingBranchNuban(false);
+    };
+
+    resolveAccount();
+    return () => {
+      cancelled = true;
+    };
+  }, [newBankAccountNumber, newBankCode, activeBusiness.legalName, activeBusiness.name]);
+
+  const activeStaffCandidates = staffMembers.filter(
+    (s) =>
+      (s.status === 'active' || s.status === 'on_leave') &&
+      s.role !== 'sales_agent' &&
+      s.role !== 'paysyncos_internal_admin'
+  );
+
   const openAddDrawer = () => {
     setEditingBranch(null);
     setForm(EMPTY_FORM);
+    setDraftBranchBanks([]);
+    setDraftBranchTerminals([]);
+    resetBranchBankAndTerminalInputs();
+    setNewBankDefault(true);
     setFormError(null);
     setDrawerOpen(true);
   };
@@ -258,6 +480,8 @@ export const BranchManagementHubScreen: React.FC = () => {
     setEditingBranch(branch);
     setForm({
       name: branch.name,
+      code: branch.code || '',
+      cityState: branch.cityState || '',
       address: branch.address,
       managerName: branch.managerName,
       managerPhone: branch.managerPhone || branch.phone,
@@ -266,9 +490,109 @@ export const BranchManagementHubScreen: React.FC = () => {
         buildBusinessDomainEmail(branch.managerName, activeBusiness.domain),
       dailyTarget: String(branch.dailyTarget || 1500000),
       terminalsCount: String(branch.terminalsCount || 1),
+      isActive: branch.isActive !== false,
     });
+    setDraftBranchBanks([]);
+    setDraftBranchTerminals([]);
+    resetBranchBankAndTerminalInputs();
+    const existingBranchBanks = bankAccounts.filter((b) => b.branchId === branch.id);
+    setNewTermSettlementBankId(existingBranchBanks[0]?.id || '');
     setFormError(null);
     setDrawerOpen(true);
+  };
+
+  const handleAddBranchBankInline = () => {
+    const cleanDigits = newBankAccountNumber.replace(/\D/g, '');
+    if (!isValidNubanDigits(cleanDigits) || !newBankAccountName.trim()) {
+      setBranchNubanError('Enter a valid 10-digit NUBAN and confirm account name.');
+      return;
+    }
+    const matchedBank = findCbnBankByCodeOrName(newBankCode) || NIGERIAN_CBN_BANKS[0];
+    const label = newBankLabel.trim() || `${matchedBank.shortName} Counter`;
+
+    if (editingBranch) {
+      const created = addBankAccount({
+        branchId: editingBranch.id,
+        label,
+        bankName: matchedBank.name,
+        accountNumber: cleanDigits,
+        accountName: newBankAccountName.trim(),
+        currencyCode: activeCurrencyCode,
+        isDefaultForTransfers:
+          newBankDefault ||
+          bankAccounts.filter((b) => b.branchId === editingBranch.id).length === 0,
+        active: true,
+      });
+      if (!newTermSettlementBankId) setNewTermSettlementBankId(created.id);
+    } else {
+      const tempId = `draft-bank-${Date.now()}`;
+      setDraftBranchBanks((prev) => {
+        const shouldDefault = newBankDefault || prev.length === 0;
+        const normalized = shouldDefault
+          ? prev.map((b) => ({ ...b, isDefaultForTransfers: false }))
+          : prev;
+        return [
+          ...normalized,
+          {
+            tempId,
+            label,
+            bankCode: matchedBank.code,
+            bankName: matchedBank.name,
+            accountNumber: cleanDigits,
+            accountName: newBankAccountName.trim(),
+            isDefaultForTransfers: shouldDefault,
+            nubanVerified: branchNubanVerified,
+          },
+        ];
+      });
+      if (!newTermSettlementBankId) setNewTermSettlementBankId(tempId);
+    }
+    resetBranchBankAndTerminalInputs();
+  };
+
+  const handleAddBranchTerminalInline = () => {
+    if (!newTermLabel.trim() || !newTermId.trim()) return;
+    if (editingBranch) {
+      const branchBanks = bankAccounts.filter((b) => b.branchId === editingBranch.id);
+      const linkedBankId =
+        newTermSettlementBankId ||
+        branchBanks.find((b) => b.isDefaultForTransfers)?.id ||
+        branchBanks[0]?.id;
+      addPosTerminal({
+        branchId: editingBranch.id,
+        label: newTermLabel.trim(),
+        terminalId: newTermId.trim().toUpperCase(),
+        provider: newTermProvider,
+        settlementBankAccountId: linkedBankId,
+        active: true,
+      });
+      const currentCount = posTerminals.filter((t) => t.branchId === editingBranch.id).length + 1;
+      setForm((prev) => ({
+        ...prev,
+        terminalsCount: String(Math.max(Number(prev.terminalsCount) || 1, currentCount)),
+      }));
+    } else {
+      const tempId = `draft-term-${Date.now()}`;
+      setDraftBranchTerminals((prev) => {
+        const next = [
+          ...prev,
+          {
+            tempId,
+            label: newTermLabel.trim(),
+            terminalId: newTermId.trim().toUpperCase(),
+            provider: newTermProvider,
+            settlementBankRef: newTermSettlementBankId || draftBranchBanks[0]?.tempId || '',
+          },
+        ];
+        setForm((f) => ({
+          ...f,
+          terminalsCount: String(Math.max(Number(f.terminalsCount) || 1, next.length)),
+        }));
+        return next;
+      });
+    }
+    setNewTermLabel('');
+    setNewTermId('');
   };
 
   const handleSaveBranch = async (e: React.FormEvent) => {
@@ -290,27 +614,64 @@ export const BranchManagementHubScreen: React.FC = () => {
       if (editingBranch) {
         await updateBranch(editingBranch.id, {
           name: form.name.trim(),
+          code: form.code.trim().toUpperCase() || editingBranch.code,
+          cityState: form.cityState.trim(),
           address: form.address.trim(),
           managerName: form.managerName.trim(),
           managerPhone: form.managerPhone.trim(),
           managerEmail: cleanEmail,
           dailyTarget: parsedTarget,
           terminalsCount: parsedTerminals,
+          isActive: form.isActive,
         });
       } else {
-        await addBranch({
+        const createdBranch = await addBranch({
           name: form.name.trim(),
+          code: form.code.trim().toUpperCase() || undefined,
+          cityState: form.cityState.trim() || undefined,
           address: form.address.trim(),
           managerName: form.managerName.trim(),
           managerPhone: form.managerPhone.trim(),
           managerEmail: cleanEmail,
           dailyTarget: parsedTarget,
-          terminalsCount: parsedTerminals,
+          terminalsCount: Math.max(parsedTerminals, draftBranchTerminals.length || 1),
+          isActive: form.isActive,
         });
+
+        const bankIdMap = new Map<string, string>();
+        for (const draftBank of draftBranchBanks) {
+          const createdBank = addBankAccount({
+            branchId: createdBranch.id,
+            label: draftBank.label,
+            bankName: draftBank.bankName,
+            accountNumber: draftBank.accountNumber,
+            accountName: draftBank.accountName,
+            currencyCode: activeCurrencyCode,
+            isDefaultForTransfers: draftBank.isDefaultForTransfers,
+            active: true,
+          });
+          bankIdMap.set(draftBank.tempId, createdBank.id);
+        }
+
+        for (const draftTerm of draftBranchTerminals) {
+          addPosTerminal({
+            branchId: createdBranch.id,
+            label: draftTerm.label,
+            terminalId: draftTerm.terminalId,
+            provider: draftTerm.provider,
+            settlementBankAccountId:
+              bankIdMap.get(draftTerm.settlementBankRef) ||
+              Array.from(bankIdMap.values())[0] ||
+              '',
+            active: true,
+          });
+        }
       }
       setDrawerOpen(false);
       setEditingBranch(null);
       setForm(EMPTY_FORM);
+      setDraftBranchBanks([]);
+      setDraftBranchTerminals([]);
     } finally {
       setSaving(false);
     }
@@ -465,16 +826,16 @@ export const BranchManagementHubScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* 4 Real Working Horizontal Tabs */}
-        <div className="border-b border-[#E4E4E7] flex items-center gap-1 overflow-x-auto">
+        {/* Horizontal Tabs */}
+        <div className="border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center gap-1 overflow-x-auto">
           <button
             type="button"
             data-testid="tab-branches-managers"
             onClick={() => setActiveTab('branches')}
             className={`-mb-px px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'branches'
-                ? 'border-[#09090B] text-[#09090B]'
-                : 'border-transparent text-zinc-500 hover:text-[#09090B]'
+                ? 'border-[#09090B] dark:border-white text-[#09090B] dark:text-white'
+                : 'border-transparent text-zinc-500 hover:text-[#09090B] dark:hover:text-white'
             }`}
           >
             {t('workspace.tab.branches')}
@@ -483,12 +844,25 @@ export const BranchManagementHubScreen: React.FC = () => {
 
           <button
             type="button"
+            data-testid="tab-company-profile"
+            onClick={() => setActiveTab('company_profile')}
+            className={`-mb-px px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
+              activeTab === 'company_profile'
+                ? 'border-[#09090B] dark:border-white text-[#09090B] dark:text-white'
+                : 'border-transparent text-zinc-500 hover:text-[#09090B] dark:hover:text-white'
+            }`}
+          >
+            Company &amp; Compliance
+          </button>
+
+          <button
+            type="button"
             data-testid="tab-business-type"
             onClick={() => setActiveTab('business_type')}
             className={`-mb-px px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'business_type'
-                ? 'border-[#09090B] text-[#09090B]'
-                : 'border-transparent text-zinc-500 hover:text-[#09090B]'
+                ? 'border-[#09090B] dark:border-white text-[#09090B] dark:text-white'
+                : 'border-transparent text-zinc-500 hover:text-[#09090B] dark:hover:text-white'
             }`}
           >
             {t('workspace.tab.businessType')}
@@ -500,8 +874,8 @@ export const BranchManagementHubScreen: React.FC = () => {
             onClick={() => setActiveTab('categories_brands')}
             className={`-mb-px px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'categories_brands'
-                ? 'border-[#09090B] text-[#09090B]'
-                : 'border-transparent text-zinc-500 hover:text-[#09090B]'
+                ? 'border-[#09090B] dark:border-white text-[#09090B] dark:text-white'
+                : 'border-transparent text-zinc-500 hover:text-[#09090B] dark:hover:text-white'
             }`}
           >
             {t('workspace.tab.categoriesBrands')}
@@ -516,8 +890,8 @@ export const BranchManagementHubScreen: React.FC = () => {
             onClick={() => setActiveTab('region_currency_tax')}
             className={`-mb-px px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'region_currency_tax'
-                ? 'border-[#09090B] text-[#09090B]'
-                : 'border-transparent text-zinc-500 hover:text-[#09090B]'
+                ? 'border-[#09090B] dark:border-white text-[#09090B] dark:text-white'
+                : 'border-transparent text-zinc-500 hover:text-[#09090B] dark:hover:text-white'
             }`}
           >
             {t('workspace.tab.regionCurrencyTax')}
@@ -537,168 +911,510 @@ export const BranchManagementHubScreen: React.FC = () => {
             }}
             className={`-mb-px px-4 py-2.5 text-sm font-semibold border-b-2 whitespace-nowrap cursor-pointer ${
               activeTab === 'rules_policies'
-                ? 'border-[#09090B] text-[#09090B]'
-                : 'border-transparent text-zinc-500 hover:text-[#09090B]'
+                ? 'border-[#09090B] dark:border-white text-[#09090B] dark:text-white'
+                : 'border-transparent text-zinc-500 hover:text-[#09090B] dark:hover:text-white'
             }`}
           >
             Rules &amp; Policies
           </button>
         </div>
 
-        {/* TAB 1: BRANCHES & MANAGERS (FULL WIDTH — NO PERMANENT LEFT-COLUMN FORM) */}
+        {/* TAB 1: BRANCHES & MANAGERS */}
         {activeTab === 'branches' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4" data-testid="branches-card-grid">
-            {branches.map((branch) => {
-              const isSelected = activeBranchId === branch.id;
-              const isBranchActive = branch.isActive !== false;
-              const canDelete = branches.length > 1;
+          <div className="space-y-4">
+            {/* Compact Company Legal & Tax Identity Strip */}
+            <div
+              data-testid="company-identity-summary-strip"
+              className="bg-white dark:bg-[#111113] rounded-xl border border-[#E4E4E7] dark:border-[#27272A] px-4 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3"
+            >
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
+                <div>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400 block">
+                    Legal Entity
+                  </span>
+                  <span className="font-bold text-[#09090B] dark:text-white">
+                    {activeBusiness.legalName || activeBusiness.name}
+                  </span>
+                </div>
+                <div>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400 block">
+                    CAC / RC No.
+                  </span>
+                  <span className="font-mono font-semibold text-[#09090B] dark:text-zinc-200">
+                    {activeBusiness.cacNumber || 'Not set'}
+                  </span>
+                </div>
+                <div>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400 block">
+                    Federal TIN
+                  </span>
+                  <span className="font-mono font-semibold text-[#09090B] dark:text-zinc-200">
+                    {activeBusiness.taxRegistrationNumber || 'Not set'}
+                  </span>
+                </div>
+                <div>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400 block">
+                    Default VAT / Currency
+                  </span>
+                  <span className="font-mono font-semibold text-[#10B981]">
+                    {activeCurrencyCode} · {activeBusiness.taxRatePercent ?? 7.5}%
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="edit-company-profile-shortcut-btn"
+                onClick={() => setActiveTab('company_profile')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-zinc-900 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 text-xs font-semibold text-[#09090B] dark:text-white cursor-pointer shrink-0 self-start md:self-auto"
+              >
+                <FileCheck2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Edit Company &amp; Compliance</span>
+              </button>
+            </div>
 
-              return (
-                <div
-                  key={branch.id}
-                  data-testid={`branch-card-${branch.id}`}
-                  className={`bg-white rounded-xl border p-5 flex flex-col justify-between gap-4 transition-colors ${
-                    isSelected ? 'border-[#10B981]/60' : 'border-[#E4E4E7]'
-                  }`}
-                >
-                  <div className="space-y-4">
-                    {/* Card Top Row */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center flex-wrap gap-2">
-                          <h2 className="text-base font-bold text-[#09090B] truncate">
-                            {branch.name}
-                          </h2>
-                          <span className="font-mono text-[11px] font-semibold text-zinc-600 bg-[#F7F7F5] border border-[#E4E4E7] px-2 py-0.5 rounded-md">
-                            {branch.code}
-                          </span>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4" data-testid="branches-card-grid">
+              {branches.map((branch) => {
+                const isSelected = activeBranchId === branch.id;
+                const isBranchActive = branch.isActive !== false;
+                const canDelete = branches.length > 1;
+                const branchBankList = bankAccounts.filter((b) => b.branchId === branch.id);
+                const branchPosList = posTerminals.filter((t) => t.branchId === branch.id);
+
+                return (
+                  <div
+                    key={branch.id}
+                    data-testid={`branch-card-${branch.id}`}
+                    className={`bg-white dark:bg-[#111113] rounded-xl border p-5 flex flex-col justify-between gap-4 transition-colors ${
+                      isSelected
+                        ? 'border-[#10B981]/60'
+                        : 'border-[#E4E4E7] dark:border-[#27272A]'
+                    }`}
+                  >
+                    <div className="space-y-4">
+                      {/* Card Top Row */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center flex-wrap gap-2">
+                            <h2 className="text-base font-bold text-[#09090B] dark:text-white truncate">
+                              {branch.name}
+                            </h2>
+                            <span className="font-mono text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 bg-[#F7F7F5] dark:bg-zinc-900 border border-[#E4E4E7] dark:border-[#27272A] px-2 py-0.5 rounded-md">
+                              {branch.code}
+                            </span>
+                            {branch.cityState && (
+                              <span className="text-[11px] font-medium text-[#2563EB] bg-[#2563EB]/[0.06] border border-[#2563EB]/20 px-2 py-0.5 rounded-md">
+                                {branch.cityState}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1.5 flex items-start gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-zinc-400 shrink-0 mt-0.5" />
+                            <span>{branch.address}</span>
+                          </p>
                         </div>
-                        <p className="text-xs text-zinc-500 mt-1.5 flex items-start gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-zinc-400 shrink-0 mt-0.5" />
-                          <span>{branch.address}</span>
-                        </p>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {isSelected ? (
+                            <span
+                              data-testid={`active-branch-badge-${branch.id}`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#10B981]/10 text-[#10B981] text-xs font-semibold"
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                              Active Branch
+                            </span>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold ${
+                                isBranchActive
+                                  ? 'bg-[#10B981]/10 text-[#10B981]'
+                                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
+                              }`}
+                            >
+                              {isBranchActive ? 'Active' : 'Inactive'}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {isSelected ? (
-                          <span
-                            data-testid={`active-branch-badge-${branch.id}`}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#10B981]/10 text-[#10B981] text-xs font-semibold"
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                            Active Branch
+                      {/* Manager & Contact Details */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+                            Branch Manager
+                          </div>
+                          <div className="text-sm font-semibold text-[#09090B] dark:text-white flex items-center gap-1.5">
+                            <UserCheck className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                            <span className="truncate">{branch.managerName}</span>
+                          </div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-400 flex items-center gap-1.5 font-mono">
+                            <Phone className="w-3 h-3 text-zinc-400 shrink-0" />
+                            <span dir="ltr">{branch.managerPhone || branch.phone}</span>
+                          </div>
+                          <div className="text-xs text-zinc-600 dark:text-zinc-400 flex items-center gap-1.5 truncate">
+                            <Mail className="w-3 h-3 text-zinc-400 shrink-0" />
+                            <span dir="ltr" className="truncate">
+                              {branch.managerEmail ||
+                                buildBusinessDomainEmail(branch.managerName, activeBusiness.domain)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5 sm:border-s sm:border-[#E4E4E7] dark:sm:border-[#27272A] sm:ps-3">
+                          <div className="bg-[#F7F7F5] dark:bg-zinc-900 rounded-lg p-2.5 border border-[#E4E4E7]/80 dark:border-[#27272A]">
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium">
+                              Daily Target
+                            </div>
+                            <div dir="ltr" className="font-mono text-sm font-bold text-[#09090B] dark:text-white mt-1 text-start">
+                              {formatAmount(branch.dailyTarget)}
+                            </div>
+                          </div>
+                          <div className="bg-[#F7F7F5] dark:bg-zinc-900 rounded-lg p-2.5 border border-[#E4E4E7]/80 dark:border-[#27272A]">
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium">
+                              POS Terminals
+                            </div>
+                            <div className="font-mono text-sm font-bold text-[#09090B] dark:text-white mt-1 flex items-center gap-1.5">
+                              <MonitorSmartphone className="w-3.5 h-3.5 text-zinc-400" />
+                              <span dir="ltr">
+                                {Math.max(branch.terminalsCount || 0, branchPosList.length)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Mapped Bank Accounts & Physical POS Terminals Strip */}
+                      <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-2 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono uppercase text-[10px] font-bold text-zinc-400 inline-flex items-center gap-1 mr-1">
+                            <Landmark className="w-3 h-3 text-[#2563EB]" />
+                            Banks ({branchBankList.length}):
                           </span>
-                        ) : (
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold ${
-                              isBranchActive
-                                ? 'bg-[#10B981]/10 text-[#10B981]'
-                                : 'bg-zinc-100 text-zinc-500'
-                            }`}
-                          >
-                            {isBranchActive ? 'Active' : 'Inactive'}
+                          {branchBankList.length === 0 ? (
+                            <span className="text-zinc-400">No bank mapped yet</span>
+                          ) : (
+                            branchBankList.map((bank) => (
+                              <span
+                                key={bank.id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-zinc-900 font-mono text-[10px] text-[#09090B] dark:text-zinc-200"
+                              >
+                                <span>{bank.bankName}</span>
+                                <span className="text-zinc-400">·</span>
+                                <span>{bank.accountNumber}</span>
+                                {bank.isDefaultForTransfers && (
+                                  <span className="text-[#10B981] font-bold">Default</span>
+                                )}
+                              </span>
+                            ))
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono uppercase text-[10px] font-bold text-zinc-400 inline-flex items-center gap-1 mr-1">
+                            <CreditCard className="w-3 h-3 text-[#10B981]" />
+                            POS ({branchPosList.length}):
                           </span>
+                          {branchPosList.length === 0 ? (
+                            <span className="text-zinc-400">No physical POS mapped</span>
+                          ) : (
+                            branchPosList.map((term) => (
+                              <span
+                                key={term.id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-zinc-900 font-mono text-[10px] text-[#09090B] dark:text-zinc-200"
+                              >
+                                <span>{term.provider}</span>
+                                <span className="text-zinc-400">·</span>
+                                <span>{term.terminalId}</span>
+                              </span>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card Footer Actions */}
+                    <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        {!isSelected && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveBranchId(branch.id)}
+                            className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            Switch to Branch
+                          </button>
                         )}
-                      </div>
-                    </div>
-
-                    {/* Manager & Contact Details */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-[#E4E4E7]">
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-                          Branch Manager
-                        </div>
-                        <div className="text-sm font-semibold text-[#09090B] flex items-center gap-1.5">
-                          <UserCheck className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                          <span className="truncate">{branch.managerName}</span>
-                        </div>
-                        <div className="text-xs text-zinc-600 flex items-center gap-1.5 font-mono">
-                          <Phone className="w-3 h-3 text-zinc-400 shrink-0" />
-                          <span dir="ltr">{branch.managerPhone || branch.phone}</span>
-                        </div>
-                        <div className="text-xs text-zinc-600 flex items-center gap-1.5 truncate">
-                          <Mail className="w-3 h-3 text-zinc-400 shrink-0" />
-                          <span dir="ltr" className="truncate">
-                            {branch.managerEmail ||
-                              buildBusinessDomainEmail(branch.managerName, activeBusiness.domain)}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2.5 sm:border-s sm:border-[#E4E4E7] sm:ps-3">
-                        <div className="bg-[#F7F7F5] rounded-lg p-2.5 border border-[#E4E4E7]/80">
-                          <div className="text-[11px] text-zinc-500 font-medium">Daily Target</div>
-                          <div dir="ltr" className="font-mono text-sm font-bold text-[#09090B] mt-1 text-start">
-                            {formatAmount(branch.dailyTarget)}
-                          </div>
-                        </div>
-                        <div className="bg-[#F7F7F5] rounded-lg p-2.5 border border-[#E4E4E7]/80">
-                          <div className="text-[11px] text-zinc-500 font-medium">POS Terminals</div>
-                          <div className="font-mono text-sm font-bold text-[#09090B] mt-1 flex items-center gap-1.5">
-                            <MonitorSmartphone className="w-3.5 h-3.5 text-zinc-400" />
-                            <span dir="ltr">{branch.terminalsCount}</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card Footer Actions */}
-                  <div className="pt-3 border-t border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {!isSelected && (
                         <button
                           type="button"
-                          onClick={() => setActiveBranchId(branch.id)}
-                          className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                          data-testid={`edit-branch-${branch.id}`}
+                          onClick={() => openEditDrawer(branch)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-zinc-900 hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 text-xs font-semibold text-[#09090B] dark:text-white transition-colors cursor-pointer"
                         >
-                          Switch to Branch
+                          <Edit3 className="w-3.5 h-3.5 text-zinc-500" />
+                          <span>Edit Branch &amp; Terminals</span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => openEditDrawer(branch)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-xs font-semibold text-[#09090B] transition-colors cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5 text-zinc-500" />
-                        <span>Edit</span>
-                      </button>
-                    </div>
+                      </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => updateBranch(branch.id, { isActive: !isBranchActive })}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
-                      >
-                        <Power className="w-3.5 h-3.5 text-zinc-500" />
-                        <span>{isBranchActive ? 'Deactivate' : 'Activate'}</span>
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => updateBranch(branch.id, { isActive: !isBranchActive })}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-zinc-900 hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer"
+                        >
+                          <Power className="w-3.5 h-3.5 text-zinc-500" />
+                          <span>{isBranchActive ? 'Deactivate' : 'Activate'}</span>
+                        </button>
 
-                      <button
-                        type="button"
-                        disabled={!canDelete}
-                        onClick={() => setBranchPendingDelete(branch)}
-                        title={
-                          canDelete
-                            ? 'Delete branch'
-                            : 'At least one branch must remain active for this business'
-                        }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
-                          canDelete
-                            ? 'border-[#E4E4E7] bg-white hover:border-[#E11D48]/40 hover:bg-[#E11D48]/5 text-[#E11D48] cursor-pointer'
-                            : 'border-[#E4E4E7] bg-zinc-50 text-zinc-300 cursor-not-allowed'
-                        }`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
-                      </button>
+                        <button
+                          type="button"
+                          disabled={!canDelete}
+                          onClick={() => setBranchPendingDelete(branch)}
+                          title={
+                            canDelete
+                              ? 'Delete branch'
+                              : 'At least one branch must remain active for this business'
+                          }
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                            canDelete
+                              ? 'border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-zinc-900 hover:border-[#E11D48]/40 hover:bg-[#E11D48]/5 text-[#E11D48] cursor-pointer'
+                              : 'border-[#E4E4E7] dark:border-[#27272A] bg-zinc-50 dark:bg-zinc-900/50 text-zinc-300 dark:text-zinc-600 cursor-not-allowed'
+                          }`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
+        )}
+
+        {/* TAB 2: COMPANY PROFILE & COMPLIANCE DATA MANAGER */}
+        {activeTab === 'company_profile' && (
+          <form
+            onSubmit={handleSaveCompanyProfile}
+            data-testid="company-profile-compliance-panel"
+            className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 space-y-6"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E4E4E7] dark:border-[#27272A]">
+              <div>
+                <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#2563EB]">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>COMPANY IDENTITY &amp; STATUTORY COMPLIANCE</span>
+                </div>
+                <h2 className="text-lg font-bold text-[#09090B] dark:text-white mt-1">
+                  Company Profile &amp; Receipt Branding
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Configure legal registration details, tax defaults, head office contact info, and custom POS receipt headers &amp; footers.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {companySavedFlash && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/25 font-mono text-xs font-bold">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Saved</span>
+                  </span>
+                )}
+                <button
+                  type="submit"
+                  data-testid="save-company-profile-btn"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#09090B] dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-[#09090B] text-xs font-bold cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save Company Profile</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Legal Business Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  data-testid="company-legal-name-input"
+                  value={companyForm.legalName}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, legalName: e.target.value }))
+                  }
+                  placeholder="e.g. Eko Mega Supermarket Limited"
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Trading Name (Shown on POS &amp; Invoices)
+                </label>
+                <input
+                  type="text"
+                  required
+                  data-testid="company-trading-name-input"
+                  value={companyForm.tradingName}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, tradingName: e.target.value }))
+                  }
+                  placeholder="e.g. Eko Mega Supermarket Ltd"
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  CAC / RC Registration Number
+                </label>
+                <input
+                  type="text"
+                  data-testid="company-cac-input"
+                  value={companyForm.cacNumber}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, cacNumber: e.target.value }))
+                  }
+                  placeholder="e.g. RC 1849201"
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Federal TIN (Tax ID)
+                </label>
+                <input
+                  type="text"
+                  data-testid="company-tin-input"
+                  value={companyForm.taxRegistrationNumber}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, taxRegistrationNumber: e.target.value }))
+                  }
+                  placeholder="e.g. 24091822-0001"
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Primary Email
+                </label>
+                <input
+                  type="email"
+                  data-testid="company-email-input"
+                  value={companyForm.primaryEmail}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, primaryEmail: e.target.value }))
+                  }
+                  placeholder="accounts@company.ng"
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Primary Phone
+                </label>
+                <input
+                  type="tel"
+                  data-testid="company-phone-input"
+                  value={companyForm.primaryPhone}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, primaryPhone: e.target.value }))
+                  }
+                  placeholder="+234 803 000 0000"
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Head Office Address
+                </label>
+                <input
+                  type="text"
+                  data-testid="company-address-input"
+                  value={companyForm.headOfficeAddress}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, headOfficeAddress: e.target.value }))
+                  }
+                  placeholder="Full registered head office street, city & state"
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Default Currency
+                </label>
+                <select
+                  data-testid="company-currency-select"
+                  value={companyForm.currencyCode}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, currencyCode: e.target.value }))
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                >
+                  <option value="NGN">NGN (₦) — Nigerian Naira</option>
+                  <option value="USD">USD ($) — US Dollar</option>
+                  <option value="GBP">GBP (£) — British Pound</option>
+                  <option value="EUR">EUR (€) — Euro</option>
+                  <option value="GHS">GHS (₵) — Ghanaian Cedi</option>
+                  <option value="KES">KES (KSh) — Kenyan Shilling</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Default VAT %
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  data-testid="company-vat-input"
+                  value={companyForm.taxRatePercent}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, taxRatePercent: e.target.value }))
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Custom POS Receipt Header Note
+                </label>
+                <textarea
+                  rows={2}
+                  data-testid="company-receipt-header-input"
+                  value={companyForm.receiptHeaderNote}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, receiptHeaderNote: e.target.value }))
+                  }
+                  placeholder="Printed directly below business name on POS receipts"
+                  className="w-full p-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  Custom POS Receipt Footer Notes
+                </label>
+                <textarea
+                  rows={2}
+                  data-testid="company-receipt-footer-input"
+                  value={companyForm.receiptFooterNote}
+                  onChange={(e) =>
+                    setCompanyForm((prev) => ({ ...prev, receiptFooterNote: e.target.value }))
+                  }
+                  placeholder="Return policy, customer care line, or thank-you note"
+                  className="w-full p-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+            </div>
+          </form>
         )}
 
         {/* TAB 2: BUSINESS TYPE & RULES */}
@@ -1628,68 +2344,157 @@ export const BranchManagementHubScreen: React.FC = () => {
         )}
       </div>
 
-      {/* Slide-Over Modal: Add / Edit Branch */}
+      {/* Slide-Over Modal: Add / Edit Branch + Bank Accounts & POS Terminals */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex justify-end">
-          <div className="w-full max-w-md bg-white h-full border-s border-[#E4E4E7] shadow-2xl flex flex-col">
-            <div className="px-6 py-4 border-b border-[#E4E4E7] flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end">
+          <div className="w-full max-w-xl bg-white dark:bg-[#111113] h-full border-s border-[#E4E4E7] dark:border-[#27272A] shadow-2xl flex flex-col">
+            <div className="px-6 py-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
               <div>
-                <h2 className="text-base font-bold text-[#09090B]">
-                  {editingBranch ? 'Edit Branch' : 'Add Branch'}
+                <h2 className="text-base font-bold text-[#09090B] dark:text-white">
+                  {editingBranch ? `Edit Branch — ${editingBranch.name}` : 'Add New Branch'}
                 </h2>
-                <p className="text-xs text-zinc-500 mt-0.5">{activeBusiness.name}</p>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  {activeBusiness.name} · Branch details, settlement banks &amp; physical POS terminals
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                className="w-8 h-8 rounded-lg border border-[#E4E4E7] flex items-center justify-center text-zinc-500 hover:text-[#09090B] cursor-pointer"
+                className="w-8 h-8 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-center text-zinc-500 hover:text-[#09090B] dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveBranch} className="flex-1 overflow-y-auto p-6 space-y-4">
+            <form onSubmit={handleSaveBranch} className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
               {formError && (
                 <div className="p-3 rounded-lg bg-[#E11D48]/10 border border-[#E11D48]/30 text-xs font-medium text-[#E11D48]">
                   {formError}
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                  Branch Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                  placeholder="e.g. Surulere Flagship Store"
-                  className="w-full h-10 px-3 rounded-lg border border-[#E4E4E7] text-sm focus:outline-none focus:border-[#09090B]"
-                />
+              {/* Branch Identity */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                    Branch Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    data-testid="branch-name-input"
+                    value={form.name}
+                    onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                    placeholder="e.g. Surulere Flagship Store"
+                    className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                    Short Code
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="branch-code-input"
+                    value={form.code}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))
+                    }
+                    placeholder="IKJ-01"
+                    className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-sm uppercase text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                    State / City
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="branch-city-state-input"
+                    value={form.cityState}
+                    onChange={(e) => setForm((f) => ({ ...f, cityState: e.target.value }))}
+                    placeholder="e.g. Ikeja, Lagos"
+                    className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <label className="flex items-center justify-between w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] cursor-pointer">
+                    <span className="font-semibold text-[#09090B] dark:text-white">
+                      Branch Status
+                    </span>
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className={`font-mono text-[11px] font-bold ${
+                          form.isActive ? 'text-[#10B981]' : 'text-zinc-400'
+                        }`}
+                      >
+                        {form.isActive ? 'ACTIVE' : 'INACTIVE'}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={form.isActive}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, isActive: e.target.checked }))
+                        }
+                        className="accent-[#10B981]"
+                      />
+                    </span>
+                  </label>
+                </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
+                <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
                   Shop Address
                 </label>
                 <input
                   type="text"
                   required
+                  data-testid="branch-address-input"
                   value={form.address}
                   onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
                   placeholder="Street address, city, state"
-                  className="w-full h-10 px-3 rounded-lg border border-[#E4E4E7] text-sm focus:outline-none focus:border-[#09090B]"
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-sm text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
 
-              <div className="pt-2 border-t border-[#E4E4E7]">
-                <div className="text-xs font-semibold uppercase tracking-wide text-zinc-400 mb-3">
-                  Branch Manager Details
+              {/* Assigned Branch Manager */}
+              <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Assigned Branch Manager
+                  </div>
+                  <select
+                    aria-label="Pick manager from staff"
+                    defaultValue=""
+                    onChange={(e) => {
+                      const picked = activeStaffCandidates.find((s) => s.id === e.target.value);
+                      if (picked) {
+                        setForm((f) => ({
+                          ...f,
+                          managerName: picked.name,
+                          managerPhone: picked.phone,
+                          managerEmail: picked.email,
+                        }));
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] text-[11px] font-semibold text-[#2563EB] cursor-pointer"
+                  >
+                    <option value="">Autofill from Staff Directory...</option>
+                    {activeStaffCandidates.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.role})
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <div className="space-y-3">
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
+                    <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
                       Manager Full Name
                     </label>
                     <input
@@ -1698,12 +2503,12 @@ export const BranchManagementHubScreen: React.FC = () => {
                       value={form.managerName}
                       onChange={(e) => setForm((f) => ({ ...f, managerName: e.target.value }))}
                       placeholder="e.g. Chinedu Okafor"
-                      className="w-full h-10 px-3 rounded-lg border border-[#E4E4E7] text-sm focus:outline-none focus:border-[#09090B]"
+                      className="w-full h-9 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                      Manager Phone
+                    <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                      Branch / Manager Phone
                     </label>
                     <input
                       type="tel"
@@ -1711,40 +2516,41 @@ export const BranchManagementHubScreen: React.FC = () => {
                       value={form.managerPhone}
                       onChange={(e) => setForm((f) => ({ ...f, managerPhone: e.target.value }))}
                       placeholder="+234 803 000 0000"
-                      className="w-full h-10 px-3 rounded-lg border border-[#E4E4E7] text-sm font-mono focus:outline-none focus:border-[#09090B]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                      Manager Email
-                    </label>
-                    <input
-                      type="email"
-                      value={form.managerEmail}
-                      onChange={(e) => setForm((f) => ({ ...f, managerEmail: e.target.value }))}
-                      placeholder={`manager@${activeBusiness.domain}`}
-                      className="w-full h-10 px-3 rounded-lg border border-[#E4E4E7] text-sm focus:outline-none focus:border-[#09090B]"
+                      className="w-full h-9 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-xs text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>
                 </div>
+                <div>
+                  <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                    Manager Email
+                  </label>
+                  <input
+                    type="email"
+                    value={form.managerEmail}
+                    onChange={(e) => setForm((f) => ({ ...f, managerEmail: e.target.value }))}
+                    placeholder={`manager@${activeBusiness.domain}`}
+                    className="w-full h-9 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#E4E4E7]">
+              {/* Targets & Terminal Count */}
+              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                    Daily Sales Target
+                  <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                    Daily Sales Target ({activeCurrencyCode})
                   </label>
                   <input
                     type="number"
                     min="0"
                     value={form.dailyTarget}
                     onChange={(e) => setForm((f) => ({ ...f, dailyTarget: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-[#E4E4E7] text-sm font-mono focus:outline-none focus:border-[#09090B]"
+                    className="w-full h-9 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-xs text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                    POS Terminals
+                  <label className="block font-semibold text-zinc-700 dark:text-zinc-300 mb-1">
+                    POS Terminals Count
                   </label>
                   <input
                     type="number"
@@ -1752,25 +2558,336 @@ export const BranchManagementHubScreen: React.FC = () => {
                     max="25"
                     value={form.terminalsCount}
                     onChange={(e) => setForm((f) => ({ ...f, terminalsCount: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-[#E4E4E7] text-sm font-mono focus:outline-none focus:border-[#09090B]"
+                    className="w-full h-9 px-3 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-xs text-[#09090B] dark:text-white focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-[#E4E4E7] flex items-center justify-end gap-2">
+              {/* Mapped Bank Accounts Section */}
+              <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                    <Landmark className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>Branch Bank Accounts (NUBAN Verified)</span>
+                  </div>
+                  <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-white">
+                    {editingBranch
+                      ? bankAccounts.filter((b) => b.branchId === editingBranch.id).length
+                      : draftBranchBanks.length}{' '}
+                    linked
+                  </span>
+                </div>
+
+                {/* Existing / Draft Bank List */}
+                {editingBranch
+                  ? bankAccounts
+                      .filter((b) => b.branchId === editingBranch.id)
+                      .map((acct: BankAccount) => (
+                        <div
+                          key={acct.id}
+                          className="p-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5]/80 dark:bg-[#09090B]/60 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#09090B] dark:text-white truncate">
+                              {acct.label} · {acct.bankName}
+                            </div>
+                            <div className="font-mono text-[11px] text-zinc-500">
+                              {acct.accountNumber} — {acct.accountName}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setDefaultTransferBankAccount(acct.id)}
+                              className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold cursor-pointer ${
+                                acct.isDefaultForTransfers
+                                  ? 'bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/30'
+                                  : 'bg-white dark:bg-zinc-900 text-zinc-500 border border-[#E4E4E7] dark:border-[#27272A]'
+                              }`}
+                            >
+                              {acct.isDefaultForTransfers ? 'Default' : 'Set Default'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleBankAccountActive(acct.id)}
+                              className="px-2 py-1 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-zinc-900 font-mono text-[10px] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                            >
+                              {acct.active ? 'Active' : 'Off'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteBankAccount(acct.id)}
+                              className="p-1 text-zinc-400 hover:text-[#E11D48] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                  : draftBranchBanks.map((b) => (
+                      <div
+                        key={b.tempId}
+                        className="p-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5]/80 dark:bg-[#09090B]/60 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#09090B] dark:text-white truncate">
+                            {b.label} · {b.bankName}
+                          </div>
+                          <div className="font-mono text-[11px] text-zinc-500">
+                            {b.accountNumber} — {b.accountName}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftBranchBanks((prev) =>
+                              prev.filter((item) => item.tempId !== b.tempId)
+                            )
+                          }
+                          className="p-1 text-zinc-400 hover:text-[#E11D48] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+
+                {/* Inline Add Bank Account Sub-form */}
+                <div className="p-3 rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#27272A] space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      aria-label="Select Bank"
+                      value={newBankCode}
+                      onChange={(e) => setNewBankCode(e.target.value)}
+                      className="h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white"
+                    >
+                      {NIGERIAN_CBN_BANKS.map((bank) => (
+                        <option key={bank.code} value={bank.code}>
+                          {bank.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      maxLength={10}
+                      value={newBankAccountNumber}
+                      onChange={(e) =>
+                        setNewBankAccountNumber(e.target.value.replace(/\D/g, '').slice(0, 10))
+                      }
+                      placeholder="10-digit NUBAN"
+                      className="h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] font-mono text-xs text-[#09090B] dark:text-white"
+                    />
+                  </div>
+                  {resolvingBranchNuban && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-[#2563EB] font-medium">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>Resolving NUBAN account name...</span>
+                    </div>
+                  )}
+                  {branchNubanError && (
+                    <div className="text-[11px] font-medium text-[#E11D48]">{branchNubanError}</div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={newBankAccountName}
+                      onChange={(e) => setNewBankAccountName(e.target.value)}
+                      placeholder="Resolved Account Name"
+                      className="h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={newBankLabel}
+                      onChange={(e) => setNewBankLabel(e.target.value)}
+                      placeholder="Account label (e.g. Counter Till #1)"
+                      className="h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newBankDefault}
+                          onChange={(e) => setNewBankDefault(e.target.checked)}
+                          className="accent-[#10B981]"
+                        />
+                        <span>Default transfer account</span>
+                      </label>
+                      {branchNubanVerified && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#10B981]/10 text-[#10B981] font-mono text-[10px] font-bold">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Verified NUBAN
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="branch-drawer-add-bank-btn"
+                      onClick={handleAddBranchBankInline}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Bank</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Physical POS Terminals Section */}
+              <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A] space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                    <MonitorSmartphone className="w-3.5 h-3.5 text-[#10B981]" />
+                    <span>Physical POS Terminals</span>
+                  </div>
+                  <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-white">
+                    {editingBranch
+                      ? posTerminals.filter((t) => t.branchId === editingBranch.id).length
+                      : draftBranchTerminals.length}{' '}
+                    mapped
+                  </span>
+                </div>
+
+                {editingBranch
+                  ? posTerminals
+                      .filter((t) => t.branchId === editingBranch.id)
+                      .map((term) => (
+                        <div
+                          key={term.id}
+                          className="p-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5]/80 dark:bg-[#09090B]/60 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#09090B] dark:text-white truncate">
+                              {term.label} · {term.provider}
+                            </div>
+                            <div className="font-mono text-[11px] text-zinc-500">
+                              Terminal ID: {term.terminalId}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => togglePosTerminalActive(term.id)}
+                              className="px-2 py-1 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-zinc-900 font-mono text-[10px] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                            >
+                              {term.active ? 'Active' : 'Off'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deletePosTerminal(term.id)}
+                              className="p-1 text-zinc-400 hover:text-[#E11D48] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                  : draftBranchTerminals.map((term) => (
+                      <div
+                        key={term.tempId}
+                        className="p-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5]/80 dark:bg-[#09090B]/60 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#09090B] dark:text-white truncate">
+                            {term.label} · {term.provider}
+                          </div>
+                          <div className="font-mono text-[11px] text-zinc-500">
+                            Terminal ID: {term.terminalId}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftBranchTerminals((prev) =>
+                              prev.filter((t) => t.tempId !== term.tempId)
+                            )
+                          }
+                          className="p-1 text-zinc-400 hover:text-[#E11D48] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+
+                <div className="p-3 rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#27272A] space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={newTermLabel}
+                      onChange={(e) => setNewTermLabel(e.target.value)}
+                      placeholder="Label (e.g. Till #1 POS)"
+                      className="h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={newTermId}
+                      onChange={(e) => setNewTermId(e.target.value)}
+                      placeholder="Terminal ID (e.g. 2044MP08)"
+                      className="h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] font-mono text-xs text-[#09090B] dark:text-white"
+                    />
+                    <select
+                      aria-label="POS Provider"
+                      value={newTermProvider}
+                      onChange={(e) => setNewTermProvider(e.target.value as POSTerminalProvider)}
+                      className="h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white"
+                    >
+                      {POS_PROVIDER_OPTIONS.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <select
+                      aria-label="Settlement Bank Account"
+                      value={newTermSettlementBankId}
+                      onChange={(e) => setNewTermSettlementBankId(e.target.value)}
+                      className="flex-1 h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] text-xs text-[#09090B] dark:text-white"
+                    >
+                      <option value="">Link settlement bank (optional)</option>
+                      {editingBranch
+                        ? bankAccounts
+                            .filter((b) => b.branchId === editingBranch.id)
+                            .map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.label} ({b.accountNumber})
+                              </option>
+                            ))
+                        : draftBranchBanks.map((b) => (
+                            <option key={b.tempId} value={b.tempId}>
+                              {b.label} ({b.accountNumber})
+                            </option>
+                          ))}
+                    </select>
+                    <button
+                      type="button"
+                      data-testid="branch-drawer-add-terminal-btn"
+                      onClick={handleAddBranchTerminalInline}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#09090B] dark:bg-white text-white dark:text-[#09090B] text-[11px] font-bold cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add POS</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setDrawerOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-[#E4E4E7] bg-white text-sm font-semibold text-zinc-700 hover:bg-[#F7F7F5] cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-zinc-900 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
+                  data-testid="save-branch-drawer-btn"
                   disabled={saving}
-                  className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl bg-[#09090B] dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-[#09090B] text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
-                  {saving ? 'Saving...' : editingBranch ? 'Save Changes' : 'Create Branch'}
+                  {saving ? 'Saving...' : editingBranch ? 'Save Branch Changes' : 'Create Branch'}
                 </button>
               </div>
             </form>

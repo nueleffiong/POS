@@ -54,7 +54,6 @@ export const BookkeepingModule: React.FC = () => {
     customerDebts,
     recordDebtRepayment,
     markDebtSettled,
-    reconciliationRuns,
     orders,
     currentTenant,
     regionalTax,
@@ -375,19 +374,6 @@ export const BookkeepingModule: React.FC = () => {
         `Total Output VAT Collected,${totalVatCollected}`,
         `Total Recoverable Input VAT,${totalRecoverableInputVat}`,
         `Net VAT Payable to ${taxAuthorityShort},${Math.max(0, totalVatCollected - totalRecoverableInputVat)}`,
-        '',
-        'AGENT 4 — SIGNED-OFF BANK RECONCILIATION SUMMARY',
-        ...(reconciliationRuns.filter((r) => r.status === 'signed_off').length > 0
-          ? [
-              'Bank Account,Period,Signed Off By,Opening Balance,Closing Balance,Drift,Match Rate (%),Bank Credits,Bank Debits,Fee Variances',
-              ...reconciliationRuns
-                .filter((r) => r.status === 'signed_off')
-                .map(
-                  (r) =>
-                    `"${r.bankName} (${r.accountMasked})","${r.periodStart} to ${r.periodEnd}","${r.signedOffBy || 'Store Owner'}",${r.openingBalance},${r.closingBalance},${r.driftAmount},${r.summary.matchRatePercent},${r.summary.totalBankCredits},${r.summary.totalBankDebits},${r.summary.totalFeeVariancesAmount}`
-                ),
-            ]
-          : ['Status,No signed-off bank reconciliation periods recorded yet']),
       ].join('\n');
 
     const encodedUri = encodeURI(csvContent);

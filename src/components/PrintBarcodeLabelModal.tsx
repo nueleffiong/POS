@@ -46,6 +46,7 @@ interface PrintBarcodeLabelModalProps {
   storeName?: string;
   activeBranchId?: string;
   activeVertical?: BusinessVerticalType;
+  initialPresetId?: LabelPresetId;
   onAutoAssignBarcode?: (productId: string, newBarcode: string, newSku?: string) => void;
 }
 
@@ -57,10 +58,13 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
   storeName = 'MBITEOS RETAIL OUTLET',
   activeBranchId = 'all',
   activeVertical = 'supermarket',
+  initialPresetId,
   onAutoAssignBarcode,
 }) => {
   const { formatAmount, activeCurrencyCode } = usePaySync();
-  const [selectedPresetId, setSelectedPresetId] = useState<LabelPresetId>('thermal_40x30');
+  const [selectedPresetId, setSelectedPresetId] = useState<LabelPresetId>(
+    initialPresetId || 'thermal_40x30'
+  );
   const [metadataConfig, setMetadataConfig] = useState<StickerMetadataConfig>(
     DEFAULT_STICKER_METADATA_CONFIG
   );
@@ -82,6 +86,12 @@ export const PrintBarcodeLabelModal: React.FC<PrintBarcodeLabelModalProps> = ({
   useEffect(() => {
     setCustomStoreHeader(storeName.toUpperCase());
   }, [storeName]);
+
+  useEffect(() => {
+    if (isOpen && initialPresetId && LABEL_PAPER_PRESETS[initialPresetId]) {
+      setSelectedPresetId(initialPresetId);
+    }
+  }, [isOpen, initialPresetId]);
 
   useEffect(() => {
     if (!isOpen) return;

@@ -13,6 +13,18 @@ import type {
   MbiteRiderDispatchSummary,
   MbiteSettlementCurrency,
 } from './mbiteVirtualEscrowLogic';
+import type {
+  MbiteDirectGatewayId,
+  MbiteEscrowFeeSplitMode,
+  MbiteProductCheckoutModeOverride,
+  MbiteVendorDualCheckoutConfig,
+} from './mbiteDualCheckoutLogic';
+import type {
+  MbiteInternationalPayoutDestination,
+  MbiteVerifiedNgnPayoutAccount,
+  NubanVerificationProvider,
+  SellerIdentityMatchStatus,
+} from './mbiteNubanPayoutLogic';
 
 export type StandaloneMbitePlanTier = 'Free' | 'Starter' | 'Pro';
 export type StandaloneMbiteStoreStatus = 'Active' | 'Suspended' | 'Trial';
@@ -24,9 +36,13 @@ export type StandaloneMbitePaymentMethod =
 export type StandaloneMbiteCryptoNetwork = 'TRC20' | 'ERC20';
 
 export interface StandaloneMbiteBankDetails {
+  bankCode?: string;
   bankName: string;
   accountNumber: string;
   accountName: string;
+  verifiedNuban?: boolean;
+  verificationProvider?: NubanVerificationProvider;
+  identityMatchStatus?: SellerIdentityMatchStatus;
   verifiedAt?: string;
 }
 
@@ -151,6 +167,25 @@ export interface StandaloneMbiteVendor {
   marketingConfig?: StandaloneMbiteMarketingConfig;
   brandingConfig?: StandaloneMbiteBrandingConfig;
   escrowEnabled?: boolean;
+  dualCheckoutConfig?: MbiteVendorDualCheckoutConfig;
+  ngnPayoutAccounts?: MbiteVerifiedNgnPayoutAccount[];
+  internationalPayoutDestination?: MbiteInternationalPayoutDestination;
+}
+
+export type StandaloneMbiteProductType =
+  | 'physical'
+  | 'digital_instant'
+  | 'digital_milestone';
+
+export interface StandaloneMbiteDigitalConfig {
+  deliveryMode: 'download_link' | 'license_key' | 'milestone_vault';
+  fileName?: string;
+  fileSizeLabel?: string;
+  fileHash?: string;
+  watermarkText?: string;
+  downloadExpiryHours?: number;
+  licenseKeyPool?: string[];
+  dispensedKeys?: string[];
 }
 
 export interface StandaloneMbiteProduct {
@@ -165,11 +200,16 @@ export interface StandaloneMbiteProduct {
   description: string;
   imageUrl: string;
   isUnpublishedByAdmin?: boolean;
+  checkoutModeOverride?: MbiteProductCheckoutModeOverride;
+  productType?: StandaloneMbiteProductType;
+  variants?: string[];
+  digitalConfig?: StandaloneMbiteDigitalConfig;
 }
 
 export interface StandaloneMbiteCartItem {
   product: StandaloneMbiteProduct;
   quantity: number;
+  variantLabel?: string;
 }
 
 export type StandaloneMbiteOrderPaymentStatus =
@@ -279,6 +319,48 @@ export interface StandaloneMbiteOrder {
   settlementCurrency?: MbiteSettlementCurrency;
   riderDispatch?: MbiteRiderDispatchSummary;
   auditTrail?: MbiteAuditTrailEntry[];
+  // Dual Checkout Architecture (Merchant Direct Gateway vs Central Escrow + Global Buyer Identity)
+  checkoutModeUsed?: 'direct' | 'escrow';
+  directGatewayUsed?: MbiteDirectGatewayId;
+  directGatewayRef?: string;
+  buyerEmail?: string;
+  globalBuyerId?: string;
+  escrowDealId?: string;
+  escrowFeeSplitMode?: MbiteEscrowFeeSplitMode;
+  buyerEscrowFeeShare?: number;
+  sellerEscrowFeeShare?: number;
+  netMerchantPayout?: number;
+  // Pre-Shipment Proof, Digital Pre-Delivery Vault & Split-Settlement
+  inspectionWindowHours?: 24 | 48 | 72;
+  inspectionEndsAtIso?: string;
+  preShipmentProof?: {
+    itemPhotoName: string;
+    sealedPackagePhotoName: string;
+    imeiOrSerial?: string;
+    courierName?: string;
+    waybillNumber?: string;
+    uploadedAt: string;
+  };
+  digitalVault?: {
+    mode: 'digital_instant' | 'digital_milestone';
+    fileName?: string;
+    fileSizeLabel?: string;
+    fileHash?: string;
+    watermarkPreview?: string;
+    watermarkPreviewLabel?: string;
+    unlockedDownloadUrl?: string;
+    dispensedLicenseKey?: string;
+    uploadedAt?: string;
+    unlockedAt?: string;
+    isUnlocked?: boolean;
+  };
+  splitSettlement?: {
+    buyerRefundPercent: number;
+    buyerRefundAmount: number;
+    sellerReleaseAmount: number;
+    resolvedAt: string;
+    notes?: string;
+  };
 }
 
 export interface StandaloneMbitePricingPlan {
@@ -2219,6 +2301,57 @@ export const INITIAL_STANDALONE_PRODUCTS: StandaloneMbiteProduct[] = [
     description: 'High-strength hydroquinone formula flagged for NAFDAC compliance review.',
     imageUrl: 'https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=800&q=80',
   },
+  {
+    id: 'mb-prod-12',
+    vendorSlug: 'zara-luxe-lagos',
+    name: 'Luxury Fragrance Formulation & Brand Playbook (Digital Pack)',
+    sku: 'ZARA-DIG-01',
+    category: 'Digital Guides & Keys',
+    price: 35000,
+    stock: 48,
+    inStock: true,
+    productType: 'digital_instant',
+    checkoutModeOverride: 'buyer_choice',
+    description: 'Instant watermarked PDF guide + single-use supplier directory access key unlocked immediately on payment.',
+    imageUrl: '',
+    digitalConfig: {
+      deliveryMode: 'license_key',
+      fileName: 'Zara_Luxe_Scent_Formulation_Playbook.pdf',
+      fileSizeLabel: '18.4 MB PDF',
+      fileHash: 'sha256:9f4b2c1a88e0d7c4a12e559b2d3c4e6f8a01b2c3d4e5f60718293a4b5c6d7e8f',
+      watermarkText: 'Licensed strictly to verified buyer receipt',
+      downloadExpiryHours: 48,
+      licenseKeyPool: [
+        'ZARA-KEY-8841-A90C',
+        'ZARA-KEY-8842-B41D',
+        'ZARA-KEY-8843-C72E',
+        'ZARA-KEY-8844-D15F',
+      ],
+      dispensedKeys: [],
+    },
+  },
+  {
+    id: 'mb-prod-13',
+    vendorSlug: 'zara-luxe-lagos',
+    name: 'Bespoke Scent & Packaging Brand Identity Sprint (Milestone Escrow)',
+    sku: 'ZARA-MIL-01',
+    category: 'Digital Services',
+    price: 185000,
+    stock: 10,
+    inStock: true,
+    productType: 'digital_milestone',
+    checkoutModeOverride: 'escrow_only',
+    description: 'Protected milestone deliverable held in Mbite Encrypted Pre-Delivery Vault until final client release sign-off.',
+    imageUrl: '',
+    digitalConfig: {
+      deliveryMode: 'milestone_vault',
+      fileName: 'Brand_Identity_Master_Deliverables.zip',
+      fileSizeLabel: '142.8 MB Archive',
+      fileHash: 'sha256:4a1e9c2f7b03d85e16a4c9f2b7d0e3a8c5f1b4d7e0a3c6f9b2d5e8a1c4f7b0d3',
+      watermarkText: 'Encrypted Vault Preview — Releases on PIN confirmation',
+      downloadExpiryHours: 72,
+    },
+  },
 ];
 
 export const INITIAL_MBITE_MODERATION_QUEUE: StandaloneMbiteModerationItem[] = [
@@ -3324,6 +3457,7 @@ export function buildMbiteSocialCheckoutUrl(params: {
   sku: string;
   autocart?: boolean;
   baseOrigin?: string;
+  checkoutMode?: 'inherit' | 'direct_only' | 'escrow_only' | 'buyer_choice';
 }): string {
   const cleanSlug = sanitizeMbiteStoreSlug(params.storeSlug) || 'store';
   const cleanSku = params.sku.trim();
@@ -3331,18 +3465,25 @@ export function buildMbiteSocialCheckoutUrl(params: {
   const query = new URLSearchParams();
   if (cleanSku) query.set('sku', cleanSku);
   if (params.autocart !== false) query.set('autocart', 'true');
+  if (params.checkoutMode && params.checkoutMode !== 'inherit') {
+    query.set('checkoutMode', params.checkoutMode);
+  }
   return `${origin}/${cleanSlug}?${query.toString()}`;
 }
 
 export function buildMbiteLocalStorefrontAutocartPath(params: {
   storeSlug: string;
   sku: string;
+  checkoutMode?: 'inherit' | 'direct_only' | 'escrow_only' | 'buyer_choice';
 }): string {
   const cleanSlug = sanitizeMbiteStoreSlug(params.storeSlug) || 'store';
   const cleanSku = params.sku.trim();
   const query = new URLSearchParams();
   if (cleanSku) query.set('sku', cleanSku);
   query.set('autocart', 'true');
+  if (params.checkoutMode && params.checkoutMode !== 'inherit') {
+    query.set('checkoutMode', params.checkoutMode);
+  }
   return `/store/${cleanSlug}?${query.toString()}`;
 }
 
@@ -3373,23 +3514,35 @@ export function formatMbiteSocialDmSnippet(params: {
   channel?: MbiteSocialChannel;
   includeEscrowNote?: boolean;
   customIntro?: string;
+  checkoutModeOverride?: 'inherit' | 'direct_only' | 'escrow_only' | 'buyer_choice';
 }): MbiteSocialSnippetPayload {
-  const { product, vendor, channel = 'instagram', includeEscrowNote = true, customIntro } = params;
+  const {
+    product,
+    vendor,
+    channel = 'instagram',
+    includeEscrowNote = true,
+    customIntro,
+    checkoutModeOverride,
+  } = params;
   const directUrl = buildMbiteSocialCheckoutUrl({
     storeSlug: vendor.storeSlug,
     sku: product.sku,
     autocart: true,
+    checkoutMode: checkoutModeOverride,
   });
   const localPreviewPath = buildMbiteLocalStorefrontAutocartPath({
     storeSlug: vendor.storeSlug,
     sku: product.sku,
+    checkoutMode: checkoutModeOverride,
   });
 
   const symbol = getCurrencySymbolForSocialSnippet(vendor.currency || 'NGN');
   const formattedPrice = `${symbol}${Math.round(product.price).toLocaleString('en-US')}`;
 
   const orderVerb =
-    includeEscrowNote && vendor.escrowEnabled !== false
+    checkoutModeOverride === 'direct_only'
+      ? 'Tap here to pay directly & complete order:'
+      : includeEscrowNote && vendor.escrowEnabled !== false
       ? 'Tap here to order securely via Mbite Escrow & WhatsApp:'
       : 'Tap here to order directly via WhatsApp Checkout:';
 
@@ -3412,10 +3565,11 @@ export function formatMbiteSocialDmSnippet(params: {
 export interface MbiteStorefrontQueryParams {
   sku: string | null;
   autocart: boolean;
+  checkoutMode: 'direct_only' | 'escrow_only' | 'buyer_choice' | null;
 }
 
 export function parseMbiteStorefrontQueryParams(pathOrSearch: string): MbiteStorefrontQueryParams {
-  if (!pathOrSearch) return { sku: null, autocart: false };
+  if (!pathOrSearch) return { sku: null, autocart: false, checkoutMode: null };
   let queryString = '';
   const qIndex = pathOrSearch.indexOf('?');
   if (qIndex >= 0) {
@@ -3423,16 +3577,22 @@ export function parseMbiteStorefrontQueryParams(pathOrSearch: string): MbiteStor
   } else if (pathOrSearch.includes('=')) {
     queryString = pathOrSearch.replace(/^\?/, '');
   }
-  if (!queryString) return { sku: null, autocart: false };
+  if (!queryString) return { sku: null, autocart: false, checkoutMode: null };
 
   const searchParams = new URLSearchParams(queryString);
   const rawSku = searchParams.get('sku')?.trim() || null;
   const rawAutocart = searchParams.get('autocart')?.trim().toLowerCase() || '';
   const autocart = rawAutocart === 'true' || rawAutocart === '1' || rawAutocart === 'yes';
+  const rawMode = searchParams.get('checkoutMode')?.trim().toLowerCase() || '';
+  const checkoutMode =
+    rawMode === 'direct_only' || rawMode === 'escrow_only' || rawMode === 'buyer_choice'
+      ? rawMode
+      : null;
 
   return {
     sku: rawSku,
     autocart,
+    checkoutMode,
   };
 }
 
@@ -3450,4 +3610,24 @@ export function resolveMbiteAutocartProduct(
     products.find((p) => !p.isUnpublishedByAdmin && p.id.trim().toLowerCase() === target) || null
   );
 }
+
+export function filterStandaloneCatalogProducts(
+  products: StandaloneMbiteProduct[],
+  searchQuery: string
+): StandaloneMbiteProduct[] {
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return products;
+
+  return products.filter((prod) => {
+    const matchesName = prod.name.toLowerCase().includes(q);
+    const matchesSku = prod.sku.toLowerCase().includes(q);
+    const matchesCategory = prod.category.toLowerCase().includes(q);
+    const matchesDescription = Boolean(prod.description && prod.description.toLowerCase().includes(q));
+    const matchesVariants = Boolean(
+      prod.variants?.some((variant) => variant.toLowerCase().includes(q))
+    );
+    return matchesName || matchesSku || matchesCategory || matchesDescription || matchesVariants;
+  });
+}
+
 

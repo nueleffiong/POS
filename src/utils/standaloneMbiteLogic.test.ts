@@ -53,6 +53,7 @@ import {
   INITIAL_STOREFRONT_LOYALTY_HISTORY,
   getRecentStorefrontLoyaltyHistory,
   appendStorefrontLoyaltyTransactions,
+  filterStandaloneCatalogProducts,
 } from './standaloneMbiteLogic';
 import {
   DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
@@ -174,7 +175,7 @@ describe('Standalone Mbite Storefront SaaS & Anti-Fraud KYC Logic', () => {
     // 3 Active stores: 2 Pro (3500 * 2 = 7000) + 1 Starter (2000) = 9000 NGN MRR
     assert.equal(kpis.totalActiveStores, 3);
     assert.equal(kpis.monthlyRecurringRevenueNgn, 9000);
-    assert.equal(kpis.totalProductsHosted, 11);
+    assert.equal(kpis.totalProductsHosted, 13);
     assert.equal(kpis.pendingCustomDomainRequests, 3);
   });
 
@@ -979,7 +980,46 @@ describe('Standalone Mbite Storefront SaaS & Anti-Fraud KYC Logic', () => {
     assert.equal(latest5[1].points, 200);
     assert.equal(latest5[1].balanceAfter, 300);
   });
+
+  it('filters storefront catalog products in real time by name, SKU, category, and variants', () => {
+    const primarySlug = INITIAL_STANDALONE_VENDORS[0].storeSlug;
+    const zaraProducts = INITIAL_STANDALONE_PRODUCTS.filter(
+      (p) => p.vendorSlug === primarySlug
+    );
+    assert.ok(zaraProducts.length >= 2);
+    assert.equal(filterStandaloneCatalogProducts(zaraProducts, '').length, zaraProducts.length);
+    assert.equal(filterStandaloneCatalogProducts(zaraProducts, '   ').length, zaraProducts.length);
+
+    const first = zaraProducts[0];
+    const byName = filterStandaloneCatalogProducts(zaraProducts, first.name.slice(0, 5).toLowerCase());
+    assert.ok(byName.some((p) => p.id === first.id));
+
+    const bySku = filterStandaloneCatalogProducts(zaraProducts, `  ${first.sku.toLowerCase()}  `);
+    assert.ok(bySku.some((p) => p.id === first.id));
+
+    const byCategory = filterStandaloneCatalogProducts(zaraProducts, first.category.toUpperCase());
+    assert.ok(byCategory.some((p) => p.id === first.id));
+
+    const customWithVariant = [
+      ...zaraProducts,
+      {
+        ...first,
+        id: 'variant-test-1',
+        name: 'Amber Night Spray',
+        sku: 'ZARA-VAR-999',
+        category: 'Gift Sets',
+        variants: ['50ml Travel', 'Luxury Box'],
+      },
+    ];
+    const byVariant = filterStandaloneCatalogProducts(customWithVariant, 'luxury box');
+    assert.equal(byVariant.length, 1);
+    assert.equal(byVariant[0].id, 'variant-test-1');
+
+    const noMatch = filterStandaloneCatalogProducts(zaraProducts, 'nonexistent-xyz-999');
+    assert.equal(noMatch.length, 0);
+  });
 });
+
 
 
 

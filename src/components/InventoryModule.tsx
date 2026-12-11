@@ -56,11 +56,20 @@ import {
   isProductNearExpiry,
   getDaysUntilExpiry,
 } from '../utils/multiVerticalLogic';
-import { useUniversalScanner } from '../services/barcodeScannerEngine';
+import {
+  detectBarcodeSymbology,
+  useUniversalScanner,
+} from '../services/barcodeScannerEngine';
 import {
   generateStoreEan13Barcode,
   generateVerticalCode128,
+  LABEL_PAPER_PRESETS,
 } from '../utils/barcodeGenerator';
+import {
+  formatHardwareTimestamp,
+  formatScannerModeLabel,
+  useScopedHardwareProfile,
+} from '../utils/hardwareProfileLogic';
 import { evaluateSkuCapacityGuard } from '../utils/liteTierAndStorefrontLogic';
 import {
   formatDualPackStock,
@@ -127,6 +136,13 @@ export const InventoryModule: React.FC = () => {
   const isStoreOwner = !currentUser || currentUser.role === 'owner';
   const skuCapacity = evaluateSkuCapacityGuard(subscription.tier, products.length, 1);
 
+  const effectiveHwBranchId =
+    activeBranchId === 'all' ? branches[0]?.id || 'ikeja' : activeBranchId;
+  const {
+    profile: hardwareProfile,
+    updateInventoryHardware,
+  } = useScopedHardwareProfile(effectiveHwBranchId, 'counter-1');
+
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -134,6 +150,8 @@ export const InventoryModule: React.FC = () => {
   const [damagedOnlyFilter, setDamagedOnlyFilter] = useState(false);
   const [transferError, setTransferError] = useState<string | null>(null);
   const searchBarRef = useRef<HTMLInputElement | null>(null);
+  const f2ShortcutEnabledRef = useRef<boolean>(hardwareProfile.inventory.f2ShortcutEnabled);
+  f2ShortcutEnabledRef.current = hardwareProfile.inventory.f2ShortcutEnabled;
 
   // Header Action Dropdowns
   const [importExportMenuOpen, setImportExportMenuOpen] = useState(false);
@@ -294,7 +312,7 @@ export const InventoryModule: React.FC = () => {
       if ((e.altKey || e.ctrlKey) && (e.key === 'n' || e.key === 'N')) {
         e.preventDefault();
         handleOpenAddProduct();
-      } else if (e.key === 'F2') {
+      } else if (e.key === 'F2' && f2ShortcutEnabledRef.current) {
         e.preventDefault();
         searchBarRef.current?.focus();
       } else if ((e.altKey || e.ctrlKey) && (e.key === 'i' || e.key === 'I')) {
@@ -318,10 +336,20 @@ export const InventoryModule: React.FC = () => {
   }, []);
 
   // Universal Barcode Scanner Listener for Inventory (/app/dashboard/inventory)
-  useUniversalScanner({
+  const { setActiveScope: setScannerScope, recordExternalScan } = useUniversalScanner({
     scope: 'inventory',
     enabled: true,
     onScan: (scannedCode, event) => {
+      const now = Date.now();
+      updateInventoryHardware({
+        lastScannerTestStatus: `Scanned ${event.symbology} (${scannedCode})`,
+        lastInventoryScan: {
+          code: scannedCode,
+          symbology: event.symbology,
+          timestamp: now,
+          modeLabel: formatScannerModeLabel(hardwareProfile.inventory.receivingScannerMode),
+        },
+      });
       if (productModalOpen || cameraScannerOpen) {
         setProductForm((prev) => ({
           ...prev,
@@ -345,6 +373,10 @@ export const InventoryModule: React.FC = () => {
       }
     },
   });
+
+  useEffect(() => {
+    setScannerScope(effectiveHwBranchId, 'counter-1');
+  }, [effectiveHwBranchId, setScannerScope]);
 
   const handleOpenAddProduct = () => {
     if (!skuCapacity.allowed) {
@@ -769,31 +801,60 @@ export const InventoryModule: React.FC = () => {
           </div>
         </div>
 
-        {/* Single Horizontal Action Strip: Left = Branch Selector | Right = Import/Export, More, + Add Product */}
+        {/* Single Horizontal Action Strip: Left = Branch Selector + Station Hardware Status | Right = Import/Export, More, + Add Product */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Left: Compact Branch Selector */}
-          <div className="inline-flex items-center gap-2 bg-white border border-[#E4E4E7] rounded-lg px-3 py-2">
-            <MapPin className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-            {isLiteTier ? (
-              <span className="text-xs font-semibold text-[#09090B] whitespace-nowrap">
-                {branches[0]?.name || activeBranch.name}
+          {/* Left: Compact Branch Selector & Live Station Hardware Pill */}
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="inline-flex items-center gap-2 bg-white border border-[#E4E4E7] rounded-lg px-3 py-2">
+              <MapPin className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+              {isLiteTier ? (
+                <span className="text-xs font-semibold text-[#09090B] whitespace-nowrap">
+                  {branches[0]?.name || activeBranch.name}
+                </span>
+              ) : (
+                <select
+                  aria-label="Select branch"
+                  data-testid="inventory-branch-selector"
+                  value={activeBranchId}
+                  onChange={(e) => setActiveBranchId(e.target.value)}
+                  className="text-xs font-semibold text-[#09090B] bg-transparent focus:outline-none cursor-pointer pr-1"
+                >
+                  <option value="all">All Branches</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <button
+              type="button"
+              data-testid="inventory-hardware-status-pill"
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  window.location.hash = '#inventory-hardware';
+                }
+                navigateTo('/app/dashboard/settings/hardware', 'hardware_hub');
+              }}
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-xs font-medium text-[#09090B] transition cursor-pointer min-w-0"
+              title={
+                hardwareProfile.inventory.lastInventoryScan
+                  ? `Last scan: ${hardwareProfile.inventory.lastInventoryScan.code} @ ${formatHardwareTimestamp(
+                      hardwareProfile.inventory.lastInventoryScan.timestamp
+                    )}`
+                  : 'Configure Inventory Receiving Scanner & Label Printer'
+              }
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" />
+              <span className="truncate">
+                Scanner: {formatScannerModeLabel(hardwareProfile.inventory.receivingScannerMode)} ·{' '}
+                Label:{' '}
+                {LABEL_PAPER_PRESETS[hardwareProfile.inventory.labelPresetId]?.shortTitle ||
+                  hardwareProfile.inventory.labelPrinterWidth}
               </span>
-            ) : (
-              <select
-                aria-label="Select branch"
-                data-testid="inventory-branch-selector"
-                value={activeBranchId}
-                onChange={(e) => setActiveBranchId(e.target.value)}
-                className="text-xs font-semibold text-[#09090B] bg-transparent focus:outline-none cursor-pointer pr-1"
-              >
-                <option value="all">All Branches</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            )}
+            </button>
           </div>
 
           {/* Right: Import/Export Dropdown, More Dropdown, + Add Product (only solid Obsidian primary button) */}
@@ -1197,8 +1258,18 @@ export const InventoryModule: React.FC = () => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by name, SKU, barcode, or IMEI/Serial..."
-                className="w-full pl-9 pr-3 py-2 bg-white border border-[#E4E4E7] rounded-lg text-xs text-[#09090B] placeholder:text-zinc-400 focus:border-[#09090B] focus:outline-none"
+                className="w-full pl-9 pr-8 py-2 bg-white border border-[#E4E4E7] rounded-lg text-xs text-[#09090B] placeholder:text-zinc-400 focus:border-[#09090B] focus:outline-none"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear product search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-zinc-400 hover:text-[#09090B] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <select
@@ -2923,11 +2994,22 @@ export const InventoryModule: React.FC = () => {
         onClose={() => setVoiceModalOpen(false)}
       />
 
-      {/* Module 11: Barcode Camera Scanner Modal (for onboarding SKU) */}
+      {/* Module 11: Barcode Camera Scanner Modal (for onboarding SKU or catalog filter) */}
       <CameraBarcodeScannerModal
         isOpen={cameraScannerOpen}
         onClose={() => setCameraScannerOpen(false)}
         onScan={(scannedCode) => {
+          const sym = detectBarcodeSymbology(scannedCode);
+          recordExternalScan(scannedCode, 'camera', true);
+          updateInventoryHardware({
+            lastScannerTestStatus: `Camera ${sym} (${scannedCode})`,
+            lastInventoryScan: {
+              code: scannedCode,
+              symbology: sym,
+              timestamp: Date.now(),
+              modeLabel: 'Camera',
+            },
+          });
           setProductForm((prev) => ({ ...prev, barcode: scannedCode }));
           setCameraScannerOpen(false);
         }}
@@ -2951,6 +3033,7 @@ export const InventoryModule: React.FC = () => {
         }
         activeBranchId={activeBranchId}
         activeVertical={businessVertical}
+        initialPresetId={hardwareProfile.inventory.labelPresetId}
         onAutoAssignBarcode={(productId, newBarcode, newSku) => {
           const target = products.find((p) => p.id === productId);
           if (target) {

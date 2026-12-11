@@ -238,6 +238,7 @@ export type MbiteDashboardTabKey =
   | 'customers'
   | 'domain'
   | 'team'
+  | 'gateways'
   | 'wallet';
 
 export function canRoleAccessMbiteTab(
@@ -264,10 +265,10 @@ export function canRoleAccessMbiteTab(
       allowed: true, // Can view read-only wallet ledger/status, but withdrawals are strictly blocked
     };
   }
-  if (tab === 'payments') {
+  if (tab === 'payments' || tab === 'gateways') {
     return {
       allowed: false,
-      reason: 'Payment Account Settings & payout rails are restricted to the Store Owner.',
+      reason: 'Payment Account & Direct Gateway Settings are restricted to the Store Owner.',
     };
   }
   if (!perms.canManageCatalog && tab === 'products') {

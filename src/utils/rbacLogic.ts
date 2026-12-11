@@ -275,8 +275,8 @@ export function canAccessRoute(
     };
   }
 
-  // B2B Invoices & Quotes and Bank Reconciliation require Store Owner or Manager
-  if (route === '/finance/reconciliation' || route === '/finance/invoices') {
+  // B2B Invoices & Quotes require Store Owner or Manager
+  if (route === '/finance/invoices') {
     if (
       role === 'owner' ||
       role === 'manager' ||
@@ -287,10 +287,7 @@ export function canAccessRoute(
     return {
       allowed: false,
       redirectTo: '/app/pos',
-      reason:
-        route === '/finance/invoices'
-          ? 'Invoices & Quotes requires Store Owner or Manager privileges.'
-          : 'Bank & Sales Reconciliation requires Store Owner or Manager privileges.',
+      reason: 'Invoices & Quotes requires Store Owner or Manager privileges.',
     };
   }
 
@@ -434,7 +431,6 @@ export function canAccessModule(
       module === 'business_wizard' ||
       module === 'hardware_hub' ||
       ((module === 'bank_accounts' ||
-        module === 'bank_reconciliation' ||
         module === 'invoices_hub' ||
         module === 'campaigns_hub' ||
         module === 'ai_sentinel') &&
@@ -514,7 +510,6 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'shifts_hub',
       'invoices_hub',
       'bank_accounts',
-      'bank_reconciliation',
       'campaigns_hub',
       'ai_sentinel',
       'hardware_hub',
@@ -540,7 +535,6 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'shifts_hub',
       'invoices_hub',
       'bank_accounts',
-      'bank_reconciliation',
       'campaigns_hub',
       'ai_sentinel',
       'hardware_hub',
@@ -567,7 +561,6 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     'shifts_hub',
     'invoices_hub',
     'bank_accounts',
-    'bank_reconciliation',
     'campaigns_hub',
     'ai_sentinel',
     'hardware_hub',
@@ -723,47 +716,6 @@ export function verifyStaffPin(
   return {
     isValid: true,
     staff: { id: match.id, name: match.name, role: match.role },
-  };
-}
-
-export interface Agent4ReconciliationPermissions {
-  canView: boolean;
-  canUploadAndInspect: boolean;
-  canSignOffAndLock: boolean;
-  canResolveMissingCredit: boolean;
-}
-
-/**
- * Agent 4: Bank & Sales Reconciliation RBAC Guardrails
- * - Store Owner (owner / paysyncos_internal_admin): Full access including Sign Off & Lock and Mark Missing Credit Resolved.
- * - Admin / Manager (manager): Can upload statements, inspect exceptions, and stage draft notes,
- *   but Sign Off & Lock and Mark Missing Credit Resolved are locked (Store Owner approval required).
- * - Cashier / Supervisor / Fulfillment / Dispatch: Completely hidden.
- */
-export function getAgent4Permissions(
-  role?: StaffRole | null
-): Agent4ReconciliationPermissions {
-  if (role === 'owner' || role === 'paysyncos_internal_admin') {
-    return {
-      canView: true,
-      canUploadAndInspect: true,
-      canSignOffAndLock: true,
-      canResolveMissingCredit: true,
-    };
-  }
-  if (role === 'manager') {
-    return {
-      canView: true,
-      canUploadAndInspect: true,
-      canSignOffAndLock: false,
-      canResolveMissingCredit: false,
-    };
-  }
-  return {
-    canView: false,
-    canUploadAndInspect: false,
-    canSignOffAndLock: false,
-    canResolveMissingCredit: false,
   };
 }
 

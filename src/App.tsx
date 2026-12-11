@@ -13,7 +13,6 @@ import { RegionalPaymentSetupScreen } from './components/RegionalPaymentSetupScr
 import { TeamRolesManagementScreen } from './components/TeamRolesManagementScreen';
 import { HrPayrollModule } from './components/HrPayrollModule';
 import { MerchantBankAccountsScreen } from './components/MerchantBankAccountsScreen';
-import { BankReconciliationAgentScreen } from './components/BankReconciliationAgentScreen';
 import { SalesAndShiftHistoryModule } from './components/SalesAndShiftHistoryModule';
 import { LoyaltyCampaignsScreen } from './components/LoyaltyCampaignsScreen';
 import { AIAutopilotWatchtowerScreen } from './components/AIAutopilotWatchtowerScreen';
@@ -151,7 +150,10 @@ function AppContent() {
   // Standalone Mbite Storefront SaaS & Mbite Super Admin Control Tower (/mbite/*, /app/admin/mbite/*, /admin/mbite/*, /app/admin/escrow, /app/admin/disputes, /app/dashboard/support, /app/admin/support, /app/dashboard/{orders,settings,delivery,marketing})
   if (
     currentRoute === '/mbite' ||
+    currentRoute === '/storefront' ||
     currentRoute.startsWith('/mbite/') ||
+    currentRoute.startsWith('/deal/') ||
+    currentRoute.startsWith('/seller/') ||
     currentRoute.startsWith('/order/') ||
     currentRoute.startsWith('/dispatch/') ||
     currentRoute.startsWith('/app/admin/mbite') ||
@@ -477,7 +479,6 @@ function AppContent() {
               activeModule === 'business_wizard') && <BranchManagementHubScreen />}
             {activeModule === 'shifts_hub' && <SalesAndShiftHistoryModule />}
             {activeModule === 'bank_accounts' && <MerchantBankAccountsScreen />}
-            {activeModule === 'bank_reconciliation' && <BankReconciliationAgentScreen />}
             {activeModule === 'campaigns_hub' && <LoyaltyCampaignsScreen />}
             {activeModule === 'ai_sentinel' && <AIAutopilotWatchtowerScreen />}
             {activeModule === 'hardware_hub' && <HardwarePeripheralsHubScreen />}

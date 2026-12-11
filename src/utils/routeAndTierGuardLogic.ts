@@ -183,7 +183,7 @@ export function evaluateProtectedRouteGuard(params: {
     return { allowed: true };
   }
 
-  // 4. Protected Dashboard & POS routes require an active subscription or 14-day free trial
+  // 4. Protected Dashboard & POS routes require an active subscription or 30-day free trial
   const isProtectedWorkspace =
     route === '/app/pos' ||
     route.startsWith('/app/dashboard') ||

@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Banknote,
   Building2,
@@ -9,7 +10,9 @@ import {
   Edit3,
   FileSpreadsheet,
   FileText,
+  KeyRound,
   Landmark,
+  Loader2,
   Lock,
   Plus,
   Printer,
@@ -17,30 +20,106 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Upload,
+  UserPlus,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
 import type {
+  EmployeeDepartment,
+  EmployeeDirectoryStatus,
+  EmployeeEmploymentType,
+  EmployeeGender,
+  EmployeeHrDocumentItem,
   PayCadence,
+  PayStructureMode,
   PayrollLineAdjustmentItem,
   PayrollRun,
   PayrollRunItem,
   StaffMember,
+  StaffRole,
 } from '../types/paysync';
 import {
+  EMPLOYEE_DEPARTMENTS,
+  EMPLOYEE_EMPLOYMENT_TYPES,
+  EMPLOYEE_STATUS_OPTIONS,
   buildDefaultCompensationProfile,
+  buildDefaultHrDocuments,
   canManageHrPayroll,
+  computeNigerianStatutoryDeductions,
   computePayrollLineTotals,
+  exportStaffRosterCsv,
   generateBankPayoutCsv,
+  generateEmployeeImportTemplateCsv,
+  generateUniqueFourDigitPin,
+  getDefaultDepartmentForRole,
   getDefaultJobTitleForRole,
   getPayCadenceLabel,
+  isPosPinUniqueAmongActiveStaff,
+  maskComplianceId,
+  parseAndValidateEmployeeImportCsv,
+  resolveEmployeeNubanSandboxPreview,
   sumLineItems,
 } from '../utils/hrPayrollLogic';
+import {
+  NIGERIAN_CBN_BANKS,
+  findCbnBankByCodeOrName,
+  isValidNubanDigits,
+} from '../utils/mbiteNubanPayoutLogic';
 import { getReceiptPrintPageCssRule, triggerIsolatedDomPrint } from '../utils/printIsolation';
 
 type HrTab = 'payroll' | 'roster';
+type EmployeeDrawerTab = 'personal' | 'job_pos' | 'comp_bank' | 'compliance_docs';
+
+interface EmployeeDrawerFormState {
+  id?: string;
+  // Tab 1: Personal & Emergency
+  name: string;
+  email: string;
+  phone: string;
+  gender: EmployeeGender;
+  dateOfBirth: string;
+  residentialAddress: string;
+  emergencyContactName: string;
+  emergencyContactRelationship: string;
+  emergencyContactPhone: string;
+  guarantorVerified: boolean;
+  // Tab 2: Job, Branch & POS Access
+  jobTitle: string;
+  department: EmployeeDepartment;
+  branchId: string;
+  secondaryBranchId: string;
+  employmentType: EmployeeEmploymentType;
+  hireDate: string;
+  status: EmployeeDirectoryStatus;
+  role: StaffRole;
+  pin: string;
+  // Tab 3: Compensation & Bank Payout
+  payStructure: PayStructureMode;
+  payCadence: PayCadence;
+  basePay: string;
+  housingAllowance: string;
+  transportAllowance: string;
+  posSalesCommissionPercent: string;
+  applyPayeTax: boolean;
+  applyPension: boolean;
+  applyNhf: boolean;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  nubanVerified: boolean;
+  nubanVerifiedAt?: string;
+  // Tab 4: Compliance & Docs
+  ninInput: string;
+  bvnInput: string;
+  taxId: string;
+  pensionPfa: string;
+  rsaPin: string;
+  hrDocuments: EmployeeHrDocumentItem[];
+}
 
 export const HrPayrollModule: React.FC = () => {
   const {
@@ -64,12 +143,16 @@ export const HrPayrollModule: React.FC = () => {
     approvePayrollRun,
     markPayrollRunPaid,
     deletePayrollRun,
+    saveEmployeeRecord,
+    bulkImportEmployees,
   } = usePaySync();
 
   const hasAccess = canManageHrPayroll(currentUser?.role);
 
   const [activeTab, setActiveTab] = useState<HrTab>('payroll');
   const [branchFilter, setBranchFilter] = useState<string>('all');
+  const [departmentFilter, setDepartmentFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
   const [rosterSearch, setRosterSearch] = useState('');
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
@@ -162,39 +245,125 @@ export const HrPayrollModule: React.FC = () => {
   } | null>(null);
   const payslipPrintRef = useRef<HTMLDivElement | null>(null);
 
-  // Scoped active staff (exclude sales agents & internal admins from store payroll)
-  const payrollEligibleStaff = useMemo(
+  // Employee 4-Tab Onboarding & Full Profile Drawer state
+  const [employeeDrawerOpen, setEmployeeDrawerOpen] = useState(false);
+  const [employeeDrawerTab, setEmployeeDrawerTab] = useState<EmployeeDrawerTab>('personal');
+  const [employeeDrawerError, setEmployeeDrawerError] = useState<string | null>(null);
+  const [nubanResolving, setNubanResolving] = useState(false);
+  const [nubanLookupError, setNubanLookupError] = useState<string | null>(null);
+  const [employeeForm, setEmployeeForm] = useState<EmployeeDrawerFormState>(() => ({
+    name: '',
+    email: '',
+    phone: '',
+    gender: 'Prefer not to say',
+    dateOfBirth: '',
+    residentialAddress: '',
+    emergencyContactName: '',
+    emergencyContactRelationship: '',
+    emergencyContactPhone: '',
+    guarantorVerified: false,
+    jobTitle: 'POS Cashier',
+    department: 'POS & Cashiers',
+    branchId: branches[0]?.id || 'ikeja',
+    secondaryBranchId: '',
+    employmentType: 'Full-Time',
+    hireDate: todayIso,
+    status: 'active',
+    role: 'cashier',
+    pin: '1000',
+    payStructure: 'monthly_salary',
+    payCadence: 'monthly',
+    basePay: '85000',
+    housingAllowance: '5000',
+    transportAllowance: '10000',
+    posSalesCommissionPercent: '0',
+    applyPayeTax: false,
+    applyPension: false,
+    applyNhf: false,
+    bankCode: NIGERIAN_CBN_BANKS[0].code,
+    bankName: NIGERIAN_CBN_BANKS[0].name,
+    accountNumber: '',
+    accountName: '',
+    nubanVerified: false,
+    ninInput: '',
+    bvnInput: '',
+    taxId: '',
+    pensionPfa: '',
+    rsaPin: '',
+    hrDocuments: buildDefaultHrDocuments(),
+  }));
+
+  // Bulk CSV Employee Import Modal state
+  const [bulkCsvModalOpen, setBulkCsvModalOpen] = useState(false);
+  const [bulkCsvText, setBulkCsvText] = useState('');
+  const [bulkCsvFileName, setBulkCsvFileName] = useState('');
+
+  // All store staff visible in Staff Directory (excludes external sales_agent & internal admin)
+  const directoryStaff = useMemo(
     () =>
       staffMembers.filter(
-        (s) =>
-          s.status === 'active' &&
-          s.role !== 'sales_agent' &&
-          s.role !== 'paysyncos_internal_admin'
+        (s) => s.role !== 'sales_agent' && s.role !== 'paysyncos_internal_admin'
       ),
     [staffMembers]
   );
 
+  // Scoped active staff for payroll calculation & advance assignment
+  const payrollEligibleStaff = useMemo(
+    () => directoryStaff.filter((s) => s.status === 'active'),
+    [directoryStaff]
+  );
+
   const filteredRosterStaff = useMemo(() => {
     const q = rosterSearch.trim().toLowerCase();
-    return payrollEligibleStaff.filter((s) => {
-      if (branchFilter !== 'all' && s.branchId !== branchFilter) return false;
+    return directoryStaff.filter((s) => {
+      if (
+        branchFilter !== 'all' &&
+        s.branchId !== branchFilter &&
+        s.secondaryBranchId !== branchFilter
+      ) {
+        return false;
+      }
+      const dept = s.department || getDefaultDepartmentForRole(s.role);
+      if (departmentFilter !== 'all' && dept !== departmentFilter) return false;
+      if (statusFilter !== 'all' && s.status !== statusFilter) return false;
       if (!q) return true;
       const profile =
         hrCompensationProfiles.find((p) => p.staffId === s.id) ||
         buildDefaultCompensationProfile(s, activeBusiness.id);
       return (
         s.name.toLowerCase().includes(q) ||
-        (profile.jobTitle || '').toLowerCase().includes(q) ||
-        (profile.bankName || '').toLowerCase().includes(q)
+        (s.email || '').toLowerCase().includes(q) ||
+        (s.phone || '').toLowerCase().includes(q) ||
+        (s.jobTitle || profile.jobTitle || '').toLowerCase().includes(q) ||
+        dept.toLowerCase().includes(q) ||
+        (profile.bankName || '').toLowerCase().includes(q) ||
+        (profile.accountNumber || '').toLowerCase().includes(q)
       );
     });
   }, [
-    payrollEligibleStaff,
+    directoryStaff,
     branchFilter,
+    departmentFilter,
+    statusFilter,
     rosterSearch,
     hrCompensationProfiles,
     activeBusiness.id,
   ]);
+
+  const parsedBulkCsvRows = useMemo(
+    () =>
+      parseAndValidateEmployeeImportCsv({
+        csvText: bulkCsvText,
+        branches,
+        existingStaff: staffMembers,
+      }),
+    [bulkCsvText, branches, staffMembers]
+  );
+
+  const validBulkCsvRows = useMemo(
+    () => parsedBulkCsvRows.filter((r) => r.valid),
+    [parsedBulkCsvRows]
+  );
 
   const filteredRuns = useMemo(() => {
     if (branchFilter === 'all') return payrollRuns;
@@ -269,7 +438,369 @@ export const HrPayrollModule: React.FC = () => {
     return { monthly, biWeekly };
   }, [payrollEligibleStaff, hrCompensationProfiles, activeBusiness.id]);
 
+  // Automatic NUBAN Lookup inside Employee Drawer when 10 digits are entered
+  useEffect(() => {
+    if (!employeeDrawerOpen) return;
+    const cleanDigits = employeeForm.accountNumber.replace(/\D/g, '');
+    if (!isValidNubanDigits(cleanDigits)) {
+      setNubanResolving(false);
+      setNubanLookupError(null);
+      return;
+    }
+
+    let cancelled = false;
+    const resolveNuban = async () => {
+      setNubanResolving(true);
+      setNubanLookupError(null);
+      try {
+        const res = await fetch('/api/mbite/payouts/resolve-nuban', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bankCode: employeeForm.bankCode,
+            accountNumber: cleanDigits,
+            sellerName: employeeForm.name.trim() || undefined,
+          }),
+        });
+        const data = res.ok ? await res.json() : null;
+        if (cancelled) return;
+        if (data?.ok && data.accountName) {
+          setEmployeeForm((prev) => ({
+            ...prev,
+            accountName: String(data.accountName),
+            nubanVerified: true,
+            nubanVerifiedAt: new Date().toISOString().slice(0, 10),
+          }));
+          setNubanResolving(false);
+          return;
+        }
+      } catch {
+        // Fallback smoothly to deterministic sandbox NUBAN resolver
+      }
+
+      if (cancelled) return;
+      const preview = resolveEmployeeNubanSandboxPreview({
+        bankCodeOrName: employeeForm.bankCode || employeeForm.bankName,
+        accountNumber: cleanDigits,
+        employeeName: employeeForm.name,
+      });
+      if (preview.ok) {
+        setEmployeeForm((prev) => ({
+          ...prev,
+          bankCode: preview.bankCode,
+          bankName: preview.bankName,
+          accountName: preview.accountName,
+          nubanVerified: true,
+          nubanVerifiedAt: new Date().toISOString().slice(0, 10),
+        }));
+        setNubanLookupError(null);
+      } else {
+        setEmployeeForm((prev) => ({
+          ...prev,
+          nubanVerified: false,
+          accountName: '',
+        }));
+        setNubanLookupError(preview.error || 'Could not resolve NUBAN account.');
+      }
+      setNubanResolving(false);
+    };
+
+    const timer = setTimeout(resolveNuban, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    employeeDrawerOpen,
+    employeeForm.accountNumber,
+    employeeForm.bankCode,
+    employeeForm.bankName,
+    employeeForm.name,
+  ]);
+
   // Handlers
+  const openCreateEmployeeDrawer = () => {
+    const defaultBranchId =
+      branchFilter !== 'all' ? branchFilter : branches[0]?.id || 'ikeja';
+    const uniquePin = generateUniqueFourDigitPin(staffMembers);
+    const defaultBank = NIGERIAN_CBN_BANKS[0];
+    setEmployeeDrawerError(null);
+    setNubanLookupError(null);
+    setEmployeeDrawerTab('personal');
+    setEmployeeForm({
+      id: undefined,
+      name: '',
+      email: '',
+      phone: '',
+      gender: 'Prefer not to say',
+      dateOfBirth: '',
+      residentialAddress: '',
+      emergencyContactName: '',
+      emergencyContactRelationship: '',
+      emergencyContactPhone: '',
+      guarantorVerified: false,
+      jobTitle: 'POS Cashier',
+      department: 'POS & Cashiers',
+      branchId: defaultBranchId,
+      secondaryBranchId: '',
+      employmentType: 'Full-Time',
+      hireDate: todayIso,
+      status: 'active',
+      role: 'cashier',
+      pin: uniquePin,
+      payStructure: 'monthly_salary',
+      payCadence: 'monthly',
+      basePay: '85000',
+      housingAllowance: '5000',
+      transportAllowance: '10000',
+      posSalesCommissionPercent: '0',
+      applyPayeTax: false,
+      applyPension: false,
+      applyNhf: false,
+      bankCode: defaultBank.code,
+      bankName: defaultBank.name,
+      accountNumber: '',
+      accountName: '',
+      nubanVerified: false,
+      ninInput: '',
+      bvnInput: '',
+      taxId: '',
+      pensionPfa: '',
+      rsaPin: '',
+      hrDocuments: buildDefaultHrDocuments(),
+    });
+    setEmployeeDrawerOpen(true);
+  };
+
+  const openEditEmployeeDrawer = (staff: StaffMember) => {
+    const profile = getProfileForStaff(staff);
+    const matchedBank =
+      findCbnBankByCodeOrName(profile.bankCode || profile.bankName || '') ||
+      NIGERIAN_CBN_BANKS[0];
+    setEmployeeDrawerError(null);
+    setNubanLookupError(null);
+    setEmployeeDrawerTab('personal');
+    setEmployeeForm({
+      id: staff.id,
+      name: staff.name,
+      email: staff.email || '',
+      phone: staff.phone || '',
+      gender: staff.gender || 'Prefer not to say',
+      dateOfBirth: staff.dateOfBirth || '',
+      residentialAddress: staff.residentialAddress || '',
+      emergencyContactName: staff.emergencyContactName || '',
+      emergencyContactRelationship: staff.emergencyContactRelationship || '',
+      emergencyContactPhone: staff.emergencyContactPhone || '',
+      guarantorVerified: Boolean(staff.guarantorVerified),
+      jobTitle: profile.jobTitle || staff.jobTitle || getDefaultJobTitleForRole(staff.role),
+      department: staff.department || getDefaultDepartmentForRole(staff.role),
+      branchId: profile.branchId || staff.branchId || branches[0]?.id || 'ikeja',
+      secondaryBranchId: staff.secondaryBranchId || '',
+      employmentType: staff.employmentType || 'Full-Time',
+      hireDate: staff.hireDate || todayIso,
+      status: staff.status || 'active',
+      role: staff.role,
+      pin: staff.pin || generateUniqueFourDigitPin(staffMembers, staff.id),
+      payStructure: profile.payStructure || 'monthly_salary',
+      payCadence: profile.payCadence === 'bi_weekly' ? 'bi_weekly' : 'monthly',
+      basePay: String(profile.basePay ?? 0),
+      housingAllowance: String(profile.housingAllowance ?? 0),
+      transportAllowance: String(profile.transportAllowance ?? 0),
+      posSalesCommissionPercent: String(profile.posSalesCommissionPercent ?? 0),
+      applyPayeTax: Boolean(profile.applyPayeTax),
+      applyPension: Boolean(profile.applyPension),
+      applyNhf: Boolean(profile.applyNhf),
+      bankCode: matchedBank.code,
+      bankName: profile.bankName || matchedBank.name,
+      accountNumber: profile.accountNumber || '',
+      accountName: profile.accountName || staff.name,
+      nubanVerified: Boolean(profile.nubanVerified),
+      nubanVerifiedAt: profile.nubanVerifiedAt,
+      ninInput: staff.ninMasked || '',
+      bvnInput: staff.bvnMasked || '',
+      taxId: staff.taxId || '',
+      pensionPfa: staff.pensionPfa || '',
+      rsaPin: staff.rsaPin || '',
+      hrDocuments: buildDefaultHrDocuments(staff.hrDocuments),
+    });
+    setEmployeeDrawerOpen(true);
+  };
+
+  const handleSaveEmployeeDrawer = (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmployeeDrawerError(null);
+
+    if (!employeeForm.name.trim()) {
+      setEmployeeDrawerTab('personal');
+      setEmployeeDrawerError('Full Name is required.');
+      return;
+    }
+    if (!employeeForm.email.trim() && !employeeForm.phone.trim()) {
+      setEmployeeDrawerTab('personal');
+      setEmployeeDrawerError('Provide at least an Email or Phone Number.');
+      return;
+    }
+
+    const pinCheck = isPosPinUniqueAmongActiveStaff({
+      pin: employeeForm.pin,
+      staffMembers,
+      excludeStaffId: employeeForm.id,
+    });
+    if (!pinCheck.valid) {
+      setEmployeeDrawerTab('job_pos');
+      setEmployeeDrawerError(pinCheck.error || 'Invalid 4-digit POS Register PIN.');
+      return;
+    }
+
+    const cleanAcct = employeeForm.accountNumber.replace(/\D/g, '');
+    if (cleanAcct && !isValidNubanDigits(cleanAcct)) {
+      setEmployeeDrawerTab('comp_bank');
+      setEmployeeDrawerError('Bank account number must be a valid 10-digit NUBAN.');
+      return;
+    }
+
+    const housing = Math.max(0, Number(employeeForm.housingAllowance) || 0);
+    const transport = Math.max(0, Number(employeeForm.transportAllowance) || 0);
+    const allowanceItems: PayrollLineAdjustmentItem[] = [
+      ...(transport > 0
+        ? [{ id: `alw-tr-${employeeForm.id || 'new'}`, label: 'Transport Allowance', amount: transport }]
+        : []),
+      ...(housing > 0
+        ? [{ id: `alw-hs-${employeeForm.id || 'new'}`, label: 'Housing Allowance', amount: housing }]
+        : []),
+    ];
+
+    const res = saveEmployeeRecord({
+      id: employeeForm.id,
+      staff: {
+        name: employeeForm.name.trim(),
+        email:
+          employeeForm.email.trim() ||
+          `${employeeForm.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '.')}@store.ng`,
+        phone: employeeForm.phone.trim() || '0800-000-0000',
+        gender: employeeForm.gender,
+        dateOfBirth: employeeForm.dateOfBirth || undefined,
+        residentialAddress: employeeForm.residentialAddress.trim() || undefined,
+        emergencyContactName: employeeForm.emergencyContactName.trim() || undefined,
+        emergencyContactRelationship:
+          employeeForm.emergencyContactRelationship.trim() || undefined,
+        emergencyContactPhone: employeeForm.emergencyContactPhone.trim() || undefined,
+        guarantorVerified: employeeForm.guarantorVerified,
+        jobTitle:
+          employeeForm.jobTitle.trim() || getDefaultJobTitleForRole(employeeForm.role),
+        department: employeeForm.department,
+        branchId: employeeForm.branchId || branches[0]?.id || 'ikeja',
+        secondaryBranchId: employeeForm.secondaryBranchId || undefined,
+        employmentType: employeeForm.employmentType,
+        hireDate: employeeForm.hireDate || todayIso,
+        status: employeeForm.status,
+        role: employeeForm.role,
+        pin: employeeForm.pin.trim(),
+        ninMasked: employeeForm.ninInput.trim()
+          ? maskComplianceId(employeeForm.ninInput.trim())
+          : undefined,
+        bvnMasked: employeeForm.bvnInput.trim()
+          ? maskComplianceId(employeeForm.bvnInput.trim())
+          : undefined,
+        taxId: employeeForm.taxId.trim() || undefined,
+        pensionPfa: employeeForm.pensionPfa.trim() || undefined,
+        rsaPin: employeeForm.rsaPin.trim() || undefined,
+        hrDocuments: employeeForm.hrDocuments,
+      },
+      compensation: {
+        branchId: employeeForm.branchId || branches[0]?.id || 'ikeja',
+        jobTitle:
+          employeeForm.jobTitle.trim() || getDefaultJobTitleForRole(employeeForm.role),
+        payCadence: employeeForm.payCadence,
+        payStructure: employeeForm.payStructure,
+        basePay: Math.max(0, Number(employeeForm.basePay) || 0),
+        housingAllowance: housing,
+        transportAllowance: transport,
+        posSalesCommissionPercent: Math.max(
+          0,
+          Number(employeeForm.posSalesCommissionPercent) || 0
+        ),
+        applyPayeTax: employeeForm.applyPayeTax,
+        applyPension: employeeForm.applyPension,
+        applyNhf: employeeForm.applyNhf,
+        allowanceItems,
+        fixedAllowance: sumLineItems(allowanceItems),
+        defaultTaxOrDeduction: 0,
+        bankCode: employeeForm.bankCode,
+        bankName: employeeForm.bankName,
+        accountNumber: cleanAcct,
+        accountName: employeeForm.accountName.trim() || employeeForm.name.trim(),
+        nubanVerified: Boolean(cleanAcct && employeeForm.nubanVerified),
+        nubanVerifiedAt: employeeForm.nubanVerifiedAt,
+      },
+    });
+
+    if (!res.ok) {
+      setEmployeeDrawerError(res.error || 'Could not save employee record.');
+      return;
+    }
+
+    setEmployeeDrawerOpen(false);
+  };
+
+  const handleDownloadSampleEmployeeCsv = () => {
+    const csv = generateEmployeeImportTemplateCsv();
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mbiteos-employee-import-template.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportStaffRosterCsv = () => {
+    const csv = exportStaffRosterCsv({
+      staffMembers: directoryStaff,
+      compensationProfiles: hrCompensationProfiles,
+      branches,
+      businessName: activeBusiness.name,
+      currencyCode: activeCurrencyCode,
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mbiteos-staff-directory-${todayIso}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleBulkCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBulkCsvFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setBulkCsvText(reader.result);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleCommitBulkCsvImport = () => {
+    if (validBulkCsvRows.length === 0) return;
+    bulkImportEmployees(
+      validBulkCsvRows.map((row) => ({
+        staff: row.staff,
+        compensation: row.compensation,
+      }))
+    );
+    setBulkCsvModalOpen(false);
+    setBulkCsvText('');
+    setBulkCsvFileName('');
+  };
+
   const openCompensationEditor = (staff: StaffMember) => {
     const profile = getProfileForStaff(staff);
     setEditingStaffComp(staff);
@@ -579,14 +1110,14 @@ export const HrPayrollModule: React.FC = () => {
 
         <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-4 spatial-card">
           <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            <span>Compensation Roster</span>
+            <span>Staff Directory</span>
             <Users className="w-4 h-4 text-[#09090B] dark:text-[#FAFAFA]" />
           </div>
           <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
-            {payrollEligibleStaff.length} Staff
+            {directoryStaff.length} Staff
           </div>
           <div className="mt-1.5 text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-            {cadenceSummary.monthly} Monthly · {cadenceSummary.biWeekly} Bi-Weekly
+            {payrollEligibleStaff.length} Active · {cadenceSummary.monthly} Monthly
           </div>
         </div>
 
@@ -631,7 +1162,7 @@ export const HrPayrollModule: React.FC = () => {
           }`}
         >
           <Users className="w-3.5 h-3.5" />
-          <span>Compensation Roster ({filteredRosterStaff.length})</span>
+          <span>Staff Directory ({filteredRosterStaff.length})</span>
         </button>
       </div>
 
@@ -937,22 +1468,81 @@ export const HrPayrollModule: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: EMPLOYEE COMPENSATION ROSTER */}
+      {/* TAB 2: STAFF DIRECTORY & ONBOARDING */}
       {activeTab === 'roster' && (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative max-w-sm w-full">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={rosterSearch}
-                onChange={(e) => setRosterSearch(e.target.value)}
-                placeholder="Search employee, job title, or bank..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] text-xs text-[#09090B] dark:text-[#FAFAFA] focus:outline-none focus:border-[#2563EB]"
-              />
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1">
+              <div className="relative min-w-[240px] flex-1 max-w-xs">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={rosterSearch}
+                  onChange={(e) => setRosterSearch(e.target.value)}
+                  placeholder="Search name, phone, title, bank..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] text-xs text-[#09090B] dark:text-[#FAFAFA] focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <select
+                aria-label="Filter by Department"
+                value={departmentFilter}
+                onChange={(e) => setDepartmentFilter(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer focus:outline-none focus:border-[#2563EB]"
+              >
+                <option value="all">All Departments</option>
+                {EMPLOYEE_DEPARTMENTS.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by Employment Status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer focus:outline-none focus:border-[#2563EB]"
+              >
+                <option value="all">All Statuses</option>
+                {EMPLOYEE_STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
-              Showing {filteredRosterStaff.length} salaried employee{filteredRosterStaff.length === 1 ? '' : 's'}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="hr-export-staff-csv-btn"
+                onClick={handleExportStaffRosterCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] hover:bg-[#F7F7F5] dark:hover:bg-zinc-900 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-zinc-500" />
+                <span>Export Staff Roster (CSV)</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="hr-bulk-import-csv-btn"
+                onClick={() => setBulkCsvModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] hover:bg-[#F7F7F5] dark:hover:bg-zinc-900 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Bulk Import CSV</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="hr-add-employee-btn"
+                onClick={openCreateEmployeeDrawer}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 text-white dark:text-[#09090B] text-xs font-bold cursor-pointer tactile-btn-shadow"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Add Employee</span>
+              </button>
             </div>
           </div>
 
@@ -961,96 +1551,172 @@ export const HrPayrollModule: React.FC = () => {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B]/60 font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    <th className="py-3 px-4">Employee &amp; Job Title</th>
+                    <th className="py-3 px-4">Employee &amp; Status</th>
+                    <th className="py-3 px-3">Job, Dept &amp; POS PIN</th>
                     <th className="py-3 px-3">Branch Assignment</th>
-                    <th className="py-3 px-3">Pay Frequency</th>
-                    <th className="py-3 px-3 text-right">Base Salary</th>
-                    <th className="py-3 px-3 text-right">Default Allowances</th>
-                    <th className="py-3 px-3">Bank Payout Details</th>
+                    <th className="py-3 px-3 text-right">Pay Structure &amp; Base</th>
+                    <th className="py-3 px-3">Bank Payout &amp; Docs</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A] text-xs">
-                  {filteredRosterStaff.map((staff) => {
-                    const profile = getProfileForStaff(staff);
-                    const staffPending = pendingAdvances.filter(
-                      (a) => a.staffId === staff.id
-                    );
-                    const staffPendingSum = staffPending.reduce((s, a) => s + a.amount, 0);
+                  {filteredRosterStaff.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                        No employees match your current search or filter selection.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredRosterStaff.map((staff) => {
+                      const profile = getProfileForStaff(staff);
+                      const staffPending = pendingAdvances.filter((a) => a.staffId === staff.id);
+                      const staffPendingSum = staffPending.reduce((s, a) => s + a.amount, 0);
+                      const dept = staff.department || getDefaultDepartmentForRole(staff.role);
+                      const docsUploadedCount = buildDefaultHrDocuments(staff.hrDocuments).filter(
+                        (d) => d.status === 'uploaded'
+                      ).length;
 
-                    return (
-                      <tr
-                        key={staff.id}
-                        className="hover:bg-[#F7F7F5]/60 dark:hover:bg-zinc-900/40 transition-colors"
-                      >
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                            {staff.name}
-                          </div>
-                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            {profile.jobTitle || getDefaultJobTitleForRole(staff.role)}
-                          </div>
-                          {staffPending.length > 0 && (
-                            <div className="mt-1 font-mono text-[10px] font-bold text-[#E11D48]">
-                              {staffPending.length} pending advance/deduction (-{formatAmount(staffPendingSum)})
+                      return (
+                        <tr
+                          key={staff.id}
+                          className="hover:bg-[#F7F7F5]/60 dark:hover:bg-zinc-900/40 transition-colors"
+                        >
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                                {staff.name}
+                              </span>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[9.5px] font-bold uppercase border ${
+                                  staff.status === 'active'
+                                    ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#10B981]'
+                                    : staff.status === 'on_leave'
+                                    ? 'bg-[#2563EB]/10 border-[#2563EB]/30 text-[#2563EB]'
+                                    : staff.status === 'suspended'
+                                    ? 'bg-[#E11D48]/10 border-[#E11D48]/30 text-[#E11D48]'
+                                    : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-500'
+                                }`}
+                              >
+                                {EMPLOYEE_STATUS_OPTIONS.find((o) => o.value === staff.status)?.label ||
+                                  staff.status}
+                              </span>
                             </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-3 text-zinc-700 dark:text-zinc-300 font-medium">
-                          {getBranchName(profile.branchId || staff.branchId)}
-                        </td>
-                        <td className="py-3.5 px-3">
-                          <span className="font-mono text-[11px] font-semibold text-[#2563EB]">
-                            {getPayCadenceLabel(profile.payCadence)}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono tabular-nums font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                          {formatAmount(profile.basePay)}
-                        </td>
-                        <td className="py-3.5 px-3 text-right">
-                          <div className="font-mono tabular-nums font-semibold text-[#10B981]">
-                            +{formatAmount(profile.fixedAllowance)}
-                          </div>
-                          {profile.allowanceItems && profile.allowanceItems.length > 0 && (
-                            <div className="font-mono text-[10px] text-zinc-400 mt-0.5">
-                              {profile.allowanceItems
-                                .map((a) => `${a.label}: ${formatAmount(a.amount)}`)
-                                .join(' · ')}
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 font-mono">
+                              {staff.phone} {staff.email ? `· ${staff.email}` : ''}
                             </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-3">
-                          <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                            {profile.bankName || 'Bank pending'}
-                          </div>
-                          <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                            {profile.accountNumber || 'No account number'}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openAdvanceModal(staff.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] hover:border-[#E11D48]/50 text-[11px] font-semibold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer"
-                            >
-                              <CreditCard className="w-3 h-3 text-[#E11D48]" />
-                              <span>Advance / Deduction</span>
-                            </button>
-                            <button
-                              type="button"
-                              data-testid={`edit-comp-${staff.id}`}
-                              onClick={() => openCompensationEditor(staff)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] text-[11px] font-bold hover:opacity-90 cursor-pointer"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              <span>Configure Pay</span>
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                            {staffPending.length > 0 && (
+                              <div className="mt-1 font-mono text-[10px] font-bold text-[#E11D48]">
+                                {staffPending.length} pending advance/deduction (-
+                                {formatAmount(staffPendingSum)})
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="py-3.5 px-3">
+                            <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                              {profile.jobTitle || staff.jobTitle || getDefaultJobTitleForRole(staff.role)}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span className="px-2 py-0.5 rounded-md bg-[#F7F7F5] dark:bg-zinc-800 border border-[#E4E4E7] dark:border-[#27272A] text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
+                                {dept}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-[#2563EB]/10 text-[#2563EB] font-mono text-[10px] font-bold">
+                                PIN: {staff.pin}
+                              </span>
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-3">
+                            <div className="font-semibold text-zinc-800 dark:text-zinc-200">
+                              {getBranchName(profile.branchId || staff.branchId)}
+                            </div>
+                            {staff.secondaryBranchId && (
+                              <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                                + {getBranchName(staff.secondaryBranchId)}
+                              </div>
+                            )}
+                            <div className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                              {staff.employmentType || 'Full-Time'}
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-3 text-right">
+                            <div className="font-mono tabular-nums font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                              {formatAmount(profile.basePay)}
+                              <span className="text-[10px] font-normal text-zinc-400 ml-1">
+                                {profile.payStructure === 'daily_shift_rate' ? '/day' : '/mo'}
+                              </span>
+                            </div>
+                            <div className="font-mono tabular-nums text-[10.5px] text-[#10B981] font-semibold mt-0.5">
+                              +{formatAmount(profile.fixedAllowance)} allow ·{' '}
+                              <span className="text-[#2563EB]">
+                                {getPayCadenceLabel(profile.payCadence)}
+                              </span>
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-3">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                                {profile.bankName || 'Bank pending'}
+                              </span>
+                              {profile.nubanVerified && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#10B981]/10 border border-[#10B981]/30 text-[9.5px] font-mono font-bold text-[#10B981]">
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                  Verified NUBAN
+                                </span>
+                              )}
+                            </div>
+                            <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                              {profile.accountNumber || 'No account number'}
+                            </div>
+                            <div className="font-mono text-[10px] mt-0.5">
+                              <span
+                                className={
+                                  docsUploadedCount === 3
+                                    ? 'text-[#10B981] font-semibold'
+                                    : 'text-zinc-400'
+                                }
+                              >
+                                HR Docs: {docsUploadedCount}/3
+                              </span>
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-4 text-right">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                data-testid={`edit-employee-profile-${staff.id}`}
+                                onClick={() => openEditEmployeeDrawer(staff)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] text-[11px] font-bold hover:opacity-90 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Edit Profile</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`edit-comp-${staff.id}`}
+                                onClick={() => openCompensationEditor(staff)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] hover:border-[#2563EB] text-[11px] font-semibold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer"
+                              >
+                                <Wallet className="w-3 h-3 text-[#2563EB]" />
+                                <span>Pay Setup</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openAdvanceModal(staff.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] hover:border-[#E11D48]/50 text-[11px] font-semibold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer"
+                                title="Record Salary Advance or Deduction"
+                              >
+                                <CreditCard className="w-3 h-3 text-[#E11D48]" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -2157,6 +2823,1176 @@ export const HrPayrollModule: React.FC = () => {
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DRAWER: 4-TAB COMPLETE EMPLOYEE ONBOARDING & PROFILE EDITOR */}
+      {employeeDrawerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex justify-end">
+          <div
+            data-testid="employee-profile-drawer"
+            className="bg-white dark:bg-[#111113] border-l border-[#E4E4E7] dark:border-[#27272A] max-w-2xl w-full h-full flex flex-col shadow-2xl"
+          >
+            {/* Drawer Header */}
+            <div className="px-6 py-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between shrink-0">
+              <div>
+                <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#2563EB]">
+                  {employeeForm.id ? 'EMPLOYEE MASTER RECORD' : 'NEW EMPLOYEE ONBOARDING'}
+                </div>
+                <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA] mt-0.5">
+                  {employeeForm.id
+                    ? `Edit Profile — ${employeeForm.name || 'Employee'}`
+                    : 'Onboard New Store Employee'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEmployeeDrawerOpen(false)}
+                className="p-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] text-zinc-500 hover:text-[#09090B] dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 4-Tab Bar */}
+            <div className="px-6 pt-3 pb-2 border-b border-[#E4E4E7] dark:border-[#27272A] flex flex-wrap gap-1.5 shrink-0 bg-[#F7F7F5]/60 dark:bg-[#09090B]/40">
+              {(
+                [
+                  { id: 'personal', label: '1. Personal & Emergency' },
+                  { id: 'job_pos', label: '2. Job, Branch & POS' },
+                  { id: 'comp_bank', label: '3. Pay & Bank Payout' },
+                  { id: 'compliance_docs', label: '4. Compliance & Docs' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={`employee-drawer-tab-${tab.id}`}
+                  onClick={() => setEmployeeDrawerTab(tab.id)}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                    employeeDrawerTab === tab.id
+                      ? 'bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B]'
+                      : 'bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] text-zinc-600 dark:text-zinc-300 hover:border-[#2563EB]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Form Content */}
+            <form
+              onSubmit={handleSaveEmployeeDrawer}
+              className="flex-1 overflow-y-auto px-6 py-5 space-y-5 text-xs"
+            >
+              {employeeDrawerError && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#E11D48]/10 border border-[#E11D48]/30 text-[#E11D48] font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{employeeDrawerError}</span>
+                </div>
+              )}
+
+              {/* TAB 1: PERSONAL & EMERGENCY */}
+              {employeeDrawerTab === 'personal' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Full Legal Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={employeeForm.name}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, name: e.target.value }))
+                        }
+                        placeholder="e.g., Chinedu Okafor"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Email Address *
+                      </label>
+                      <input
+                        type="email"
+                        value={employeeForm.email}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, email: e.target.value }))
+                        }
+                        placeholder="staff@company.ng"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Phone Number *
+                      </label>
+                      <input
+                        type="tel"
+                        value={employeeForm.phone}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, phone: e.target.value }))
+                        }
+                        placeholder="0803 123 4567"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Gender
+                      </label>
+                      <select
+                        value={employeeForm.gender}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            gender: e.target.value as EmployeeGender,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      >
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="Other">Other</option>
+                        <option value="Prefer not to say">Prefer not to say</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Date of Birth
+                      </label>
+                      <input
+                        type="date"
+                        value={employeeForm.dateOfBirth}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, dateOfBirth: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Residential Address
+                      </label>
+                      <input
+                        type="text"
+                        value={employeeForm.residentialAddress}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            residentialAddress: e.target.value,
+                          }))
+                        }
+                        placeholder="Street address, area & city"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Emergency Contact / Guarantor */}
+                  <div className="rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5]/60 dark:bg-[#09090B]/40 p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                        Emergency Contact &amp; Guarantor
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-[#10B981] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={employeeForm.guarantorVerified}
+                          onChange={(e) =>
+                            setEmployeeForm((prev) => ({
+                              ...prev,
+                              guarantorVerified: e.target.checked,
+                            }))
+                          }
+                          className="rounded accent-[#10B981]"
+                        />
+                        <span>Guarantor Verified</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                          Guarantor / Contact Name
+                        </label>
+                        <input
+                          type="text"
+                          value={employeeForm.emergencyContactName}
+                          onChange={(e) =>
+                            setEmployeeForm((prev) => ({
+                              ...prev,
+                              emergencyContactName: e.target.value,
+                            }))
+                          }
+                          placeholder="Full name"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] text-[#09090B] dark:text-[#FAFAFA]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                          Relationship
+                        </label>
+                        <input
+                          type="text"
+                          value={employeeForm.emergencyContactRelationship}
+                          onChange={(e) =>
+                            setEmployeeForm((prev) => ({
+                              ...prev,
+                              emergencyContactRelationship: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g., Spouse, Sibling"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] text-[#09090B] dark:text-[#FAFAFA]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                          Contact Phone
+                        </label>
+                        <input
+                          type="tel"
+                          value={employeeForm.emergencyContactPhone}
+                          onChange={(e) =>
+                            setEmployeeForm((prev) => ({
+                              ...prev,
+                              emergencyContactPhone: e.target.value,
+                            }))
+                          }
+                          placeholder="0802 000 0000"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: JOB, BRANCH & POS ACCESS */}
+              {employeeDrawerTab === 'job_pos' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Job Title
+                      </label>
+                      <input
+                        type="text"
+                        value={employeeForm.jobTitle}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, jobTitle: e.target.value }))
+                        }
+                        placeholder="e.g., Senior POS Cashier"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Department
+                      </label>
+                      <select
+                        value={employeeForm.department}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            department: e.target.value as EmployeeDepartment,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      >
+                        {EMPLOYEE_DEPARTMENTS.map((dept) => (
+                          <option key={dept} value={dept}>
+                            {dept}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Primary Branch
+                      </label>
+                      <select
+                        value={employeeForm.branchId}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, branchId: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      >
+                        {branches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name} ({b.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Secondary Branch (Optional)
+                      </label>
+                      <select
+                        value={employeeForm.secondaryBranchId}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            secondaryBranchId: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      >
+                        <option value="">None (Primary branch only)</option>
+                        {branches
+                          .filter((b) => b.id !== employeeForm.branchId)
+                          .map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name} ({b.code})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Employment Type
+                      </label>
+                      <select
+                        value={employeeForm.employmentType}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            employmentType: e.target.value as EmployeeEmploymentType,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      >
+                        {EMPLOYEE_EMPLOYMENT_TYPES.map((type) => (
+                          <option key={type} value={type}>
+                            {type}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Hire Date
+                      </label>
+                      <input
+                        type="date"
+                        value={employeeForm.hireDate}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, hireDate: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Employment Status
+                      </label>
+                      <select
+                        value={employeeForm.status}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            status: e.target.value as EmployeeDirectoryStatus,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      >
+                        {EMPLOYEE_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        RBAC System Role
+                      </label>
+                      <select
+                        value={employeeForm.role}
+                        onChange={(e) => {
+                          const nextRole = e.target.value as StaffRole;
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            role: nextRole,
+                            department: getDefaultDepartmentForRole(nextRole),
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      >
+                        <option value="cashier">POS Cashier</option>
+                        <option value="supervisor">Shift Supervisor</option>
+                        <option value="manager">Branch Manager</option>
+                        <option value="stock_manager">Inventory &amp; Stock Lead</option>
+                        <option value="hr_payroll">People Ops / HR</option>
+                        <option value="owner">Owner / Admin</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* 4-Digit POS Register PIN */}
+                  {(() => {
+                    const pinStatus = isPosPinUniqueAmongActiveStaff({
+                      pin: employeeForm.pin,
+                      staffMembers,
+                      excludeStaffId: employeeForm.id,
+                    });
+                    return (
+                      <div className="rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5]/60 dark:bg-[#09090B]/40 p-4 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-bold text-[#09090B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                            <KeyRound className="w-3.5 h-3.5 text-[#2563EB]" />
+                            <span>4-Digit POS Register PIN</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEmployeeForm((prev) => ({
+                                ...prev,
+                                pin: generateUniqueFourDigitPin(staffMembers, prev.id),
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] text-[11px] font-bold text-[#2563EB] hover:border-[#2563EB] cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>Auto-Generate Unique PIN</span>
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={4}
+                          value={employeeForm.pin}
+                          onChange={(e) =>
+                            setEmployeeForm((prev) => ({
+                              ...prev,
+                              pin: e.target.value.replace(/\D/g, '').slice(0, 4),
+                            }))
+                          }
+                          placeholder="4 digits (e.g., 4192)"
+                          className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] font-mono text-sm font-bold tracking-[0.25em] text-[#09090B] dark:text-[#FAFAFA]"
+                        />
+                        <div
+                          className={`text-[11px] font-semibold flex items-center gap-1.5 ${
+                            pinStatus.valid ? 'text-[#10B981]' : 'text-[#E11D48]'
+                          }`}
+                        >
+                          {pinStatus.valid ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Unique POS Register PIN ready for cashier terminal sign-in.</span>
+                            </>
+                          ) : (
+                            <>
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>{pinStatus.error}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* TAB 3: COMPENSATION & VERIFIED BANK PAYOUT */}
+              {employeeDrawerTab === 'comp_bank' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Pay Structure
+                      </label>
+                      <select
+                        value={employeeForm.payStructure}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            payStructure: e.target.value as PayStructureMode,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      >
+                        <option value="monthly_salary">Monthly Salary</option>
+                        <option value="daily_shift_rate">Daily Shift Rate</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Pay Cadence
+                      </label>
+                      <select
+                        value={employeeForm.payCadence}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            payCadence: e.target.value as PayCadence,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      >
+                        <option value="monthly">Monthly</option>
+                        <option value="bi_weekly">Bi-Weekly</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        {employeeForm.payStructure === 'daily_shift_rate'
+                          ? `Daily Shift Rate (${activeCurrencyCode})`
+                          : `Base Salary (${activeCurrencyCode})`}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={employeeForm.basePay}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, basePay: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        POS Sales Commission (%)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.1"
+                        value={employeeForm.posSalesCommissionPercent}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            posSalesCommissionPercent: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Housing Allowance ({activeCurrencyCode})
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={employeeForm.housingAllowance}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            housingAllowance: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Transport Allowance ({activeCurrencyCode})
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={employeeForm.transportAllowance}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({
+                            ...prev,
+                            transportAllowance: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Statutory Toggles + Live Breakdown */}
+                  {(() => {
+                    const monthlyBase =
+                      employeeForm.payStructure === 'daily_shift_rate'
+                        ? (Number(employeeForm.basePay) || 0) * 22
+                        : Number(employeeForm.basePay) || 0;
+                    const housingVal = Math.max(0, Number(employeeForm.housingAllowance) || 0);
+                    const transportVal = Math.max(0, Number(employeeForm.transportAllowance) || 0);
+                    const stat = computeNigerianStatutoryDeductions({
+                      basicSalary: monthlyBase,
+                      housingAllowance: housingVal,
+                      transportAllowance: transportVal,
+                      applyPayeTax: employeeForm.applyPayeTax,
+                      applyPension: employeeForm.applyPension,
+                      applyNhf: employeeForm.applyNhf,
+                    });
+                    const estGross = monthlyBase + housingVal + transportVal;
+                    const estNet = Math.max(0, estGross - stat.totalStatutoryDeductions);
+
+                    return (
+                      <div className="rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5]/60 dark:bg-[#09090B]/40 p-4 space-y-3">
+                        <div className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                          Nigerian Statutory Deductions
+                        </div>
+                        <div className="flex flex-wrap gap-4">
+                          <label className="inline-flex items-center gap-2 font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={employeeForm.applyPayeTax}
+                              onChange={(e) =>
+                                setEmployeeForm((prev) => ({
+                                  ...prev,
+                                  applyPayeTax: e.target.checked,
+                                }))
+                              }
+                              className="rounded accent-[#2563EB]"
+                            />
+                            <span>Apply PAYE Tax</span>
+                          </label>
+                          <label className="inline-flex items-center gap-2 font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={employeeForm.applyPension}
+                              onChange={(e) =>
+                                setEmployeeForm((prev) => ({
+                                  ...prev,
+                                  applyPension: e.target.checked,
+                                }))
+                              }
+                              className="rounded accent-[#2563EB]"
+                            />
+                            <span>Apply Pension (8% Employee)</span>
+                          </label>
+                          <label className="inline-flex items-center gap-2 font-semibold text-zinc-700 dark:text-zinc-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={employeeForm.applyNhf}
+                              onChange={(e) =>
+                                setEmployeeForm((prev) => ({
+                                  ...prev,
+                                  applyNhf: e.target.checked,
+                                }))
+                              }
+                              className="rounded accent-[#2563EB]"
+                            />
+                            <span>Apply NHF (2.5%)</span>
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px]">
+                          <div>
+                            <div className="text-zinc-400 text-[10px]">EST. MONTHLY GROSS</div>
+                            <div className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                              {formatAmount(estGross)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-zinc-400 text-[10px]">PAYE / PENSION / NHF</div>
+                            <div className="font-bold text-[#E11D48]">
+                              -{formatAmount(stat.totalStatutoryDeductions)}
+                            </div>
+                          </div>
+                          <div className="sm:col-span-2 sm:text-right">
+                            <div className="text-zinc-400 text-[10px]">EST. MONTHLY NET PAY</div>
+                            <div className="font-bold text-sm text-[#10B981]">
+                              {formatAmount(estNet)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Bank Payout & Automatic 10-Digit NUBAN Resolver */}
+                  <div className="rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-bold text-[#09090B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                        <Landmark className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <span>Verified Bank Payout Destination (NUBAN)</span>
+                      </div>
+                      {nubanResolving ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-[#2563EB]">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Verifying account name...</span>
+                        </span>
+                      ) : employeeForm.nubanVerified ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#10B981]/10 border border-[#10B981]/30 text-[10px] font-mono font-bold text-[#10B981]">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Verified NUBAN</span>
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                          Nigerian Bank (CBN)
+                        </label>
+                        <select
+                          value={employeeForm.bankCode}
+                          onChange={(e) => {
+                            const selected = NIGERIAN_CBN_BANKS.find(
+                              (b) => b.code === e.target.value
+                            );
+                            setEmployeeForm((prev) => ({
+                              ...prev,
+                              bankCode: e.target.value,
+                              bankName: selected?.name || prev.bankName,
+                              nubanVerified: false,
+                            }));
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                        >
+                          {NIGERIAN_CBN_BANKS.map((bank) => (
+                            <option key={bank.code} value={bank.code}>
+                              {bank.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                          10-Digit NUBAN Account Number
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={10}
+                          value={employeeForm.accountNumber}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                            setEmployeeForm((prev) => ({
+                              ...prev,
+                              accountNumber: digits,
+                              nubanVerified: false,
+                            }));
+                          }}
+                          placeholder="Enter 10-digit NUBAN"
+                          className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-zinc-500 mb-1">
+                        Resolved Account Holder Name
+                      </label>
+                      <input
+                        type="text"
+                        value={employeeForm.accountName}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, accountName: e.target.value }))
+                        }
+                        placeholder="Auto-resolved when 10 digits are entered"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-semibold text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                      {nubanLookupError && (
+                        <div className="mt-1 text-[11px] font-semibold text-[#E11D48]">
+                          {nubanLookupError}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: COMPLIANCE IDS & HR DOCUMENTS */}
+              {employeeDrawerTab === 'compliance_docs' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        NIN (National ID Number)
+                      </label>
+                      <input
+                        type="text"
+                        value={employeeForm.ninInput}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, ninInput: e.target.value }))
+                        }
+                        placeholder="11-digit NIN"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                      {employeeForm.ninInput.trim() && (
+                        <div className="mt-1 font-mono text-[10px] text-zinc-500">
+                          Stored masked preview: {maskComplianceId(employeeForm.ninInput)}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        BVN (Bank Verification Number)
+                      </label>
+                      <input
+                        type="text"
+                        value={employeeForm.bvnInput}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, bvnInput: e.target.value }))
+                        }
+                        placeholder="11-digit BVN"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                      {employeeForm.bvnInput.trim() && (
+                        <div className="mt-1 font-mono text-[10px] text-zinc-500">
+                          Stored masked preview: {maskComplianceId(employeeForm.bvnInput)}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Tax ID (TIN)
+                      </label>
+                      <input
+                        type="text"
+                        value={employeeForm.taxId}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, taxId: e.target.value }))
+                        }
+                        placeholder="FIRS / State PAYE TIN"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Pension PFA Name
+                      </label>
+                      <input
+                        type="text"
+                        value={employeeForm.pensionPfa}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, pensionPfa: e.target.value }))
+                        }
+                        placeholder="e.g., Stanbic IBTC Pension, ARM"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                        Pension RSA PIN
+                      </label>
+                      <input
+                        type="text"
+                        value={employeeForm.rsaPin}
+                        onChange={(e) =>
+                          setEmployeeForm((prev) => ({ ...prev, rsaPin: e.target.value }))
+                        }
+                        placeholder="e.g., PEN100492817412"
+                        className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[#09090B] dark:text-[#FAFAFA]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* HR Documents Checklist */}
+                  <div className="rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-4 space-y-3">
+                    <div className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      HR Onboarding Documents Checklist
+                    </div>
+                    <div className="space-y-2.5">
+                      {employeeForm.hrDocuments.map((doc) => (
+                        <div
+                          key={doc.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A]"
+                        >
+                          <div>
+                            <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                              {doc.label}
+                            </div>
+                            <div className="font-mono text-[10px] text-zinc-500 mt-0.5">
+                              {doc.status === 'uploaded'
+                                ? `${doc.fileName || 'Document attached'} · Uploaded ${doc.uploadedAt || todayIso}`
+                                : 'Awaiting upload or verification'}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase border ${
+                                doc.status === 'uploaded'
+                                  ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#10B981]'
+                                  : 'bg-[#E11D48]/10 border-[#E11D48]/30 text-[#E11D48]'
+                              }`}
+                            >
+                              {doc.status === 'uploaded' ? 'Uploaded' : 'Missing'}
+                            </span>
+
+                            <label className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] text-[11px] font-semibold text-[#2563EB] hover:border-[#2563EB] cursor-pointer">
+                              <span>Upload File</span>
+                              <input
+                                type="file"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  setEmployeeForm((prev) => ({
+                                    ...prev,
+                                    hrDocuments: prev.hrDocuments.map((d) =>
+                                      d.key === doc.key
+                                        ? {
+                                            ...d,
+                                            status: 'uploaded',
+                                            fileName: f.name,
+                                            uploadedAt: todayIso,
+                                          }
+                                        : d
+                                    ),
+                                  }));
+                                }}
+                              />
+                            </label>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEmployeeForm((prev) => ({
+                                  ...prev,
+                                  hrDocuments: prev.hrDocuments.map((d) =>
+                                    d.key === doc.key
+                                      ? {
+                                          ...d,
+                                          status:
+                                            d.status === 'uploaded' ? 'missing' : 'uploaded',
+                                          fileName:
+                                            d.status === 'uploaded'
+                                              ? undefined
+                                              : `${doc.key}.pdf`,
+                                          uploadedAt:
+                                            d.status === 'uploaded' ? undefined : todayIso,
+                                        }
+                                      : d
+                                  ),
+                                }))
+                              }
+                              className="px-2 py-1 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] text-[10.5px] font-semibold text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                            >
+                              {doc.status === 'uploaded' ? 'Clear' : 'Mark On File'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Drawer Sticky Bottom Bar */}
+              <div className="pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  {employeeDrawerTab !== 'personal' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const order: EmployeeDrawerTab[] = [
+                          'personal',
+                          'job_pos',
+                          'comp_bank',
+                          'compliance_docs',
+                        ];
+                        const idx = order.indexOf(employeeDrawerTab);
+                        if (idx > 0) setEmployeeDrawerTab(order[idx - 1]);
+                      }}
+                      className="px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] text-xs font-semibold text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                    >
+                      Previous
+                    </button>
+                  )}
+                  {employeeDrawerTab !== 'compliance_docs' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const order: EmployeeDrawerTab[] = [
+                          'personal',
+                          'job_pos',
+                          'comp_bank',
+                          'compliance_docs',
+                        ];
+                        const idx = order.indexOf(employeeDrawerTab);
+                        if (idx < order.length - 1) setEmployeeDrawerTab(order[idx + 1]);
+                      }}
+                      className="px-3 py-2 rounded-xl border border-[#2563EB]/30 bg-[#2563EB]/10 text-[#2563EB] text-xs font-bold cursor-pointer"
+                    >
+                      Next Section
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEmployeeDrawerOpen(false)}
+                    className="px-4 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] font-semibold text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="save-employee-profile-btn"
+                    className="px-5 py-2 rounded-full bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] font-bold cursor-pointer tactile-btn-shadow"
+                  >
+                    Save Employee Record
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: BULK CSV EMPLOYEE IMPORT */}
+      {bulkCsvModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            data-testid="bulk-csv-employee-modal"
+            className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
+          >
+            <div className="px-6 py-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+              <div>
+                <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#2563EB]">
+                  BULK EMPLOYEE ONBOARDING
+                </div>
+                <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA] mt-0.5">
+                  Bulk Import Employees via CSV
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkCsvModalOpen(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-[#09090B] dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A]">
+                <div className="space-y-0.5">
+                  <div className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    1. Download CSV Template or Upload Your Sheet
+                  </div>
+                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Supports branch codes, departments, 4-digit POS PINs, salary structures, and 10-digit NUBANs.
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadSampleEmployeeCsv}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] font-semibold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>Download Sample CSV Template</span>
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{bulkCsvFileName ? bulkCsvFileName : 'Upload CSV File'}</span>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      onChange={handleBulkCsvFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
+                  Paste CSV Data (or preview uploaded file)
+                </label>
+                <textarea
+                  rows={5}
+                  value={bulkCsvText}
+                  onChange={(e) => setBulkCsvText(e.target.value)}
+                  placeholder="Full Name,Email,Phone,Department,Branch Code,RBAC Role,POS PIN,Base Salary,Bank Name,Account Number..."
+                  className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[11px] text-[#09090B] dark:text-[#FAFAFA]"
+                />
+              </div>
+
+              {/* Validation Preview Table */}
+              {parsedBulkCsvRows.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Validation Preview ({parsedBulkCsvRows.length} rows)
+                    </span>
+                    <div className="flex items-center gap-2 font-mono text-[11px]">
+                      <span className="text-[#10B981] font-bold">
+                        {validBulkCsvRows.length} Valid
+                      </span>
+                      <span className="text-zinc-400">·</span>
+                      <span className="text-[#E11D48] font-bold">
+                        {parsedBulkCsvRows.length - validBulkCsvRows.length} Errors
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] overflow-x-auto max-h-64">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#09090B] font-mono text-[10px] font-bold uppercase text-zinc-500">
+                          <th className="py-2 px-3">Row</th>
+                          <th className="py-2 px-3">Employee</th>
+                          <th className="py-2 px-3">Branch &amp; Dept</th>
+                          <th className="py-2 px-3">PIN</th>
+                          <th className="py-2 px-3 text-right">Base Pay</th>
+                          <th className="py-2 px-3">Validation Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A] text-[11px]">
+                        {parsedBulkCsvRows.map((row) => (
+                          <tr key={row.rowNumber}>
+                            <td className="py-2 px-3 font-mono text-zinc-500">
+                              #{row.rowNumber}
+                            </td>
+                            <td className="py-2 px-3 font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                              {row.staff.name || 'Missing Name'}
+                            </td>
+                            <td className="py-2 px-3 text-zinc-600 dark:text-zinc-300">
+                              {getBranchName(row.staff.branchId)} · {row.staff.department}
+                            </td>
+                            <td className="py-2 px-3 font-mono">{row.staff.pin}</td>
+                            <td className="py-2 px-3 text-right font-mono">
+                              {formatAmount(row.compensation.basePay)}
+                            </td>
+                            <td className="py-2 px-3">
+                              {row.valid ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#10B981]/10 text-[#10B981] font-mono font-bold text-[10px]">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Ready
+                                </span>
+                              ) : (
+                                <span className="text-[#E11D48] font-semibold">
+                                  {row.errors.join(' ')}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-end gap-2 bg-[#F7F7F5]/60 dark:bg-[#09090B]/40">
+              <button
+                type="button"
+                onClick={() => setBulkCsvModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] font-semibold text-zinc-600 dark:text-zinc-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={validBulkCsvRows.length === 0}
+                onClick={handleCommitBulkCsvImport}
+                data-testid="commit-bulk-csv-import-btn"
+                className="px-5 py-2 rounded-full bg-[#09090B] dark:bg-[#FAFAFA] disabled:opacity-40 text-white dark:text-[#09090B] text-xs font-bold cursor-pointer"
+              >
+                Import {validBulkCsvRows.length} Valid Employee
+                {validBulkCsvRows.length === 1 ? '' : 's'}
+              </button>
             </div>
           </div>
         </div>

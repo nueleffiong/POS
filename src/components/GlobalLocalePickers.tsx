@@ -383,7 +383,7 @@ export const TopBarLocaleQuickSwitcher: React.FC<TopBarLocaleQuickSwitcherProps>
       {open && (
         <div
           data-testid="topbar-locale-popover"
-          className="absolute end-0 mt-1.5 w-80 bg-white border border-[#E4E4E7] rounded-xl shadow-2xl z-50 overflow-hidden"
+          className="absolute end-0 mt-1.5 w-80 max-w-[calc(100vw-24px)] bg-white border border-[#E4E4E7] rounded-xl shadow-2xl z-50 overflow-hidden"
         >
           {/* Mode Segmented Toggle */}
           <div className="p-2 border-b border-[#E4E4E7] bg-[#F7F7F5]/70 flex items-center gap-1">
@@ -590,7 +590,7 @@ export const TopBarLanguageSwitcher: React.FC<TopBarLanguageSwitcherProps> = ({
       {open && (
         <div
           data-testid="topbar-language-popover"
-          className="absolute end-0 mt-1.5 w-72 bg-white border border-[#E4E4E7] rounded-xl shadow-2xl z-50 overflow-hidden text-xs divide-y divide-[#E4E4E7]"
+          className="absolute end-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] bg-white border border-[#E4E4E7] rounded-xl shadow-2xl z-50 overflow-hidden text-xs divide-y divide-[#E4E4E7]"
         >
           {/* UI Language Section */}
           <div className="p-2">

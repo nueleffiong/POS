@@ -791,6 +791,11 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
                 {activeBusiness.taxRegistrationNumber || 'On File'} •{' '}
                 {printFormat.toUpperCase()} ({is58mm ? '32c' : isA4 ? 'A4' : '48c'})
               </p>
+              {activeBusiness.receiptHeaderNote?.trim() && (
+                <p className="text-[10px] text-slate-600 mt-1 px-2 leading-snug">
+                  {activeBusiness.receiptHeaderNote.trim()}
+                </p>
+              )}
               {isPartOrCredit && (
                 <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#2563EB] text-white font-bold text-[10px] uppercase tracking-wider">
                   <span>

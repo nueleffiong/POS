@@ -70,7 +70,8 @@ function evaluatePasswordStrength(pw: string): {
 }
 
 export const SignupView: React.FC = () => {
-  const { signup, navigateTo } = usePaySync();
+  const { signup, navigateTo, platformBillingConfig } = usePaySync();
+  const trialDays = Math.max(1, platformBillingConfig?.trialPolicy?.trialDays || 30);
 
   // Only auto-expand & pre-fill referral code if ?ref= or ?referral= is actually present in the URL
   const urlReferralCode = useMemo(() => {
@@ -210,7 +211,7 @@ export const SignupView: React.FC = () => {
               Create your MbiteOS account
             </h1>
             <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
-              Start your 14-day free trial. Configure your country, industry, and workspace in under 3 minutes.
+              Start your {trialDays}-day free trial. Configure your country, industry, and workspace in under 3 minutes.
             </p>
             {selectedPlanMeta && (
               <p
@@ -219,7 +220,7 @@ export const SignupView: React.FC = () => {
               >
                 Selected plan: {selectedPlanMeta.planName} ·{' '}
                 {selectedPlanMeta.billingCycle === 'annual' ? 'Annual (Save 20%)' : 'Monthly'} (
-                {selectedPlanMeta.currency}) — 14-day free trial
+                {selectedPlanMeta.currency}) — {trialDays}-day free trial
               </p>
             )}
           </div>
@@ -500,7 +501,7 @@ export const SignupView: React.FC = () => {
           <div className="pt-4 border-t border-[#E4E4E7] dark:border-[#27272A] flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
             <span className="inline-flex items-center gap-1.5">
               <Check className="w-3.5 h-3.5 text-[#10B981]" />
-              <span>14-day free trial · No credit card required</span>
+              <span>{trialDays}-day free trial · No credit card required</span>
             </span>
             <button
               type="button"
@@ -556,7 +557,7 @@ export const SignupView: React.FC = () => {
                     1. Workspace Access &amp; Free Trial
                   </p>
                   <p>
-                    Your MbiteOS account includes a 14-day free trial with full access to invoicing, inventory, point-of-sale, and bookkeeping tools. You remain the sole owner of all business records, customer lists, invoices, and financial ledgers entered into your workspace.
+                    Your MbiteOS account includes a {trialDays}-day free trial with full access to invoicing, inventory, point-of-sale, and bookkeeping tools. You remain the sole owner of all business records, customer lists, invoices, and financial ledgers entered into your workspace.
                   </p>
                   <p className="font-semibold text-[#09090B] dark:text-white">
                     2. Account Security &amp; Roles

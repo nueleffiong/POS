@@ -23,7 +23,7 @@ test('MbiteOS sidebar navigation groups into 4 sections and enforces Cashier RBA
   const ownerLabels = ownerSections.flatMap((s) => s.items.map((i) => i.label));
   assert.equal(ownerLabels.includes('Sales & Shifts'), false);
   assert.equal(ownerLabels.includes('Transfer Reconciliation'), false);
-  assert.ok(ownerLabels.includes('Bank Reconciliation'));
+  assert.equal(ownerLabels.includes('Bank Reconciliation'), false);
   assert.ok(ownerLabels.includes('Suppliers & Restock'));
   assert.ok(ownerLabels.includes('Business & Branches'));
   assert.ok(ownerLabels.includes('Sales & Reports'));
@@ -36,7 +36,6 @@ test('MbiteOS sidebar navigation groups into 4 sections and enforces Cashier RBA
       'Invoices & Quotes',
       'Sales & Reports',
       'Bookkeeping & Expenses',
-      'Bank Reconciliation',
     ]
   );
 

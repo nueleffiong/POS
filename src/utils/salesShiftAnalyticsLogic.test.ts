@@ -9,6 +9,8 @@ import {
   exportAnalyticsBundleCsv,
   exportShiftItemsCsv,
   exportShiftZReportPdf,
+  formatAnalyticsYAxisTick,
+  formatPeriodComparison,
   recomputeShiftMetrics,
   resolvePeriodRange,
 } from './salesShiftAnalyticsLogic';
@@ -150,3 +152,37 @@ test('CSV and PDF exporters generate valid non-empty outputs without DOM depende
   });
   assert.ok(bundleCsv.includes('Gross Profit'));
 });
+
+test('formatPeriodComparison caps extreme percentages and labels empty prior periods cleanly', () => {
+  const capped = formatPeriodComparison({
+    currentSales: 14_452_639,
+    previousSales: 277_887,
+    vsLabel: 'vs last month',
+  });
+  assert.ok(capped);
+  assert.equal(capped.isCapped, true);
+  assert.equal(capped.label, '+999%+ vs last month');
+
+  const newActive = formatPeriodComparison({
+    currentSales: 450_000,
+    previousSales: 0,
+    vsLabel: 'vs last month',
+  });
+  assert.ok(newActive);
+  assert.equal(newActive.label, 'New active period');
+
+  const normalNegative = formatPeriodComparison({
+    currentSales: 80_000,
+    previousSales: 100_000,
+    vsLabel: 'vs last week',
+  });
+  assert.ok(normalNegative);
+  assert.equal(normalNegative.tone, 'negative');
+  assert.equal(normalNegative.label, '-20.0% vs last week');
+
+  assert.equal(formatAnalyticsYAxisTick(0, '₦'), '₦0');
+  assert.equal(formatAnalyticsYAxisTick(2_500_000, '₦'), '₦2.5M');
+  assert.equal(formatAnalyticsYAxisTick(10_000_000, '₦'), '₦10.0M');
+  assert.equal(formatAnalyticsYAxisTick(45_000, '₦'), '₦45k');
+});
+

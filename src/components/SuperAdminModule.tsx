@@ -845,7 +845,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                           ...prev,
                           trialPolicy: {
                             ...prev.trialPolicy,
-                            trialDays: Math.max(1, Number(e.target.value) || 14),
+                            trialDays: Math.max(1, Number(e.target.value) || 30),
                           },
                         }))
                       }

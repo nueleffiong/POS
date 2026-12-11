@@ -25,6 +25,7 @@ import {
   RotateCcw,
   CheckCircle2,
   AlertTriangle,
+  Calendar,
 } from 'lucide-react';
 import { useMbiteCore } from '../context/MbiteCoreContext';
 import { useI18n } from '../context/I18nContext';
@@ -37,6 +38,8 @@ import {
   exportAnalyticsBundleCsv,
   exportShiftItemsCsv,
   exportShiftZReportPdf,
+  formatAnalyticsYAxisTick,
+  formatPeriodComparison,
   getOrderChannel,
   getOrderDisplayStatus,
   getPreviousPeriodRange,
@@ -129,6 +132,20 @@ function formatPlainDateTime(ts: number): string {
   return `${datePart}, ${timePart}`;
 }
 
+function renderMoneyWithMutedDecimals(
+  formatted: string,
+  decimalClassName = 'text-zinc-400 dark:text-zinc-500 text-[0.75em] font-semibold'
+): React.ReactNode {
+  const match = formatted.match(/^(.*?)(\.\d{2})$/);
+  if (!match) return formatted;
+  return (
+    <>
+      <span>{match[1]}</span>
+      <span className={decimalClassName}>{match[2]}</span>
+    </>
+  );
+}
+
 export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
   defaultTab = 'overview',
   showTerminalSetupAction,
@@ -194,6 +211,11 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
   // Overview state
   const [showAllTopItems, setShowAllTopItems] = useState<boolean>(false);
   const [imeiLookupQuery, setImeiLookupQuery] = useState<string>('');
+  const [selectedChartPoint, setSelectedChartPoint] = useState<{
+    label: string;
+    revenue: number;
+    transactions: number;
+  } | null>(null);
 
   // Staff & Shifts state
   const [staffFilter, setStaffFilter] = useState<string>('all');
@@ -453,11 +475,6 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
       )
       .reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
 
-    if (prevSales <= 0) {
-      return null;
-    }
-
-    const pct = Number((((snapshot.kpis.netSales - prevSales) / prevSales) * 100).toFixed(1));
     const vsMap: Record<SimpleTimeFilter, string> = {
       today: 'vs yesterday',
       yesterday: 'vs day before',
@@ -466,11 +483,12 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
       year_12m: 'vs last year',
       custom: 'vs previous dates',
     };
-    const sign = pct > 0 ? '+' : '';
-    return {
-      pct,
-      label: `${sign}${pct.toFixed(1)}% ${vsMap[timeFilter]}`,
-    };
+
+    return formatPeriodComparison({
+      currentSales: snapshot.kpis.netSales,
+      previousSales: prevSales,
+      vsLabel: vsMap[timeFilter],
+    });
   }, [snapshot.window, snapshot.kpis.netSales, scopedOrders, timeFilter]);
 
   const whatsAppSummaryText = useMemo(() => {
@@ -552,25 +570,25 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 text-[#09090B] dark:text-zinc-100">
-      {/* Clean Header + Quiet Shop Type & Time Filter */}
-      <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5 text-[#09090B] dark:text-zinc-100">
+      {/* Clean Header + Single-Line Sub-Tabs & Date Filter Bar */}
+      <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold tracking-tight text-[#09090B] dark:text-white">
               {t('sales.title')}
             </h1>
-            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+            <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
               {t('sales.subtitlePrefix')} {currentTenant.businessName} · {activeBranch.name}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {showTerminalSetupAction && !isCashierOnly && (
               <button
                 type="button"
                 onClick={showTerminalSetupAction}
-                className="px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 border border-[#E4E4E7] dark:border-[#27272A] text-xs font-semibold text-[#09090B] dark:text-zinc-100 transition cursor-pointer"
+                className="px-3.5 py-2 rounded-full bg-white dark:bg-zinc-900 hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 border border-[#E4E4E7] dark:border-[#27272A] text-xs font-semibold text-[#09090B] dark:text-zinc-100 transition cursor-pointer whitespace-nowrap"
               >
                 {t('sales.bankTerminalSetup')}
               </button>
@@ -579,20 +597,20 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
             <button
               type="button"
               onClick={() => setWhatsAppSummaryOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 border border-[#E4E4E7] dark:border-[#27272A] text-xs font-semibold text-[#09090B] dark:text-zinc-100 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-zinc-900 hover:bg-[#F7F7F5] dark:hover:bg-zinc-800 border border-[#E4E4E7] dark:border-[#27272A] text-xs font-semibold text-[#09090B] dark:text-zinc-100 transition cursor-pointer whitespace-nowrap"
             >
-              <Send className="w-3.5 h-3.5 text-[#10B981]" />
+              <Send className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
               <span>{t('sales.whatsappSummary')}</span>
             </button>
 
             <button
               type="button"
               onClick={handleExportReport}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#09090B] dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-[#09090B] text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#09090B] dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-[#09090B] text-xs font-semibold transition cursor-pointer whitespace-nowrap tactile-btn-shadow"
             >
               {exportConfirmed ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                  <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                   <span>{t('sales.reportExported')}</span>
                 </>
               ) : (
@@ -602,13 +620,13 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
           </div>
         </div>
 
-        {/* Simple Time Filter + Primary Tab Switcher */}
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-4 border-t border-[#E4E4E7] dark:border-zinc-800">
-          {/* Primary Tabs (POS Receipts, Shift Cash Reports, Returns & Analytics) */}
+        {/* Toolbar Row: Single-line Sub-Tabs & Single-line Date Filter Bar */}
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 pt-4 border-t border-[#E4E4E7] dark:border-zinc-800">
+          {/* Primary Tabs */}
           <div
             role="tablist"
             aria-label="Sales and Reports tabs"
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F7F7F5] dark:bg-zinc-900 border border-[#E4E4E7] dark:border-zinc-800 self-start"
+            className="inline-flex flex-nowrap items-center gap-1 p-1 rounded-xl bg-[#F4F4F5] dark:bg-zinc-900 border border-[#E4E4E7] dark:border-zinc-800 overflow-x-auto no-scrollbar max-w-full shrink-0"
           >
             {(
               [
@@ -632,22 +650,22 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                 data-testid={`sales-tab-${tab.id}`}
                 aria-selected={activeTab === tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                   activeTab === tab.id
-                    ? 'bg-[#09090B] dark:bg-white text-white dark:text-[#09090B]'
+                    ? 'bg-[#09090B] dark:bg-white text-white dark:text-[#09090B] shadow-xs'
                     : 'text-zinc-600 dark:text-zinc-400 hover:text-[#09090B] dark:hover:text-white'
                 }`}
               >
                 <span>{tab.label}</span>
                 {tab.id === 'expiring_soon' && unacknowledgedExpiryCount > 0 && activeTab !== 'expiring_soon' && (
-                  <span className="w-2 h-2 rounded-full bg-[#E11D48]" aria-hidden="true" />
+                  <span className="w-2 h-2 rounded-full bg-[#E11D48] shrink-0" aria-hidden="true" />
                 )}
               </button>
             ))}
           </div>
 
-          {/* Simple Top Time Filter (shown on POS Analytics/Receipts tabs) */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Date Filter Bar */}
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full shrink-0">
             {(
               [
                 { id: 'today', label: t('sales.filter.today') },
@@ -661,68 +679,84 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setTimeFilter(opt.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap border ${
+                onClick={() => {
+                  setTimeFilter(opt.id);
+                  setSelectedChartPoint(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 border ${
                   timeFilter === opt.id
                     ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                    : 'bg-white text-zinc-600 border-[#E4E4E7] hover:text-[#09090B] hover:bg-[#F7F7F5]'
+                    : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border-[#E4E4E7] dark:border-[#27272A] hover:text-[#09090B] dark:hover:text-white hover:bg-[#F7F7F5] dark:hover:bg-zinc-800'
                 }`}
               >
-                {opt.label}
+                {opt.id === 'custom' && <Calendar className="w-3.5 h-3.5 shrink-0" />}
+                <span>{opt.label}</span>
               </button>
             ))}
-
-            {timeFilter === 'custom' && (
-              <div className="flex items-center gap-1.5 ms-1">
-                <input
-                  type="date"
-                  aria-label="Start date"
-                  value={customStart}
-                  onChange={(e) => setCustomStart(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-xs"
-                />
-                <span className="text-zinc-400 text-xs">to</span>
-                <input
-                  type="date"
-                  aria-label="End date"
-                  value={customEnd}
-                  onChange={(e) => setCustomEnd(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7] font-mono text-xs"
-                />
-              </div>
-            )}
           </div>
         </div>
+
+        {/* Custom Date Range Sub-Bar (keeps Pick Dates button on single toolbar line above) */}
+        {timeFilter === 'custom' && (
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-dashed border-[#E4E4E7] dark:border-zinc-800">
+            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              Custom Range:
+            </span>
+            <input
+              type="date"
+              aria-label="Start date"
+              value={customStart}
+              onChange={(e) => {
+                setCustomStart(e.target.value);
+                setSelectedChartPoint(null);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-[#F7F7F5] dark:bg-zinc-900 border border-[#E4E4E7] dark:border-[#27272A] font-mono text-xs text-[#09090B] dark:text-zinc-100"
+            />
+            <span className="text-zinc-400 text-xs">to</span>
+            <input
+              type="date"
+              aria-label="End date"
+              value={customEnd}
+              onChange={(e) => {
+                setCustomEnd(e.target.value);
+                setSelectedChartPoint(null);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-[#F7F7F5] dark:bg-zinc-900 border border-[#E4E4E7] dark:border-[#27272A] font-mono text-xs text-[#09090B] dark:text-zinc-100"
+            />
+          </div>
+        )}
       </div>
 
       {/* ===================================================================== */}
       {/* TAB 1: OVERVIEW ("How is the business doing?")                        */}
       {/* ===================================================================== */}
       {activeTab === 'overview' && (
-        <div className="space-y-6">
-          {/* 4 Big, Easy-to-Read Number Cards (3 cards for Cashiers & Managers; 4 with Profit for Owner) */}
+        <div className="space-y-5">
+          {/* 4-Column Responsive KPI Cards (Zero Overflow) */}
           <div
             className={`grid grid-cols-1 sm:grid-cols-2 ${
               isStoreOwner ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
             } gap-4`}
           >
             {/* Card 1: Total Sales */}
-            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-2">
-              <div className="text-xs font-semibold text-zinc-500">{t('sales.kpi.totalSales')}</div>
+            <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 space-y-2 min-w-0">
+              <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                {t('sales.kpi.totalSales')}
+              </div>
               <div
                 dir="ltr"
-                className="font-mono text-3xl font-extrabold text-[#09090B] tabular-nums tracking-tight inline-block [unicode-bidi:isolate]"
+                className="font-mono text-[clamp(1.25rem,1.8vw,1.65rem)] leading-tight font-extrabold text-[#09090B] dark:text-white tabular-nums tracking-tight whitespace-nowrap [unicode-bidi:isolate]"
               >
-                {formatAmount(snapshot.kpis.netSales)}
+                {renderMoneyWithMutedDecimals(formatAmount(snapshot.kpis.netSales))}
               </div>
               {periodDelta && (
                 <div
                   className={`text-xs font-semibold ${
-                    periodDelta.pct > 0
+                    periodDelta.tone === 'positive'
                       ? 'text-[#10B981]'
-                      : periodDelta.pct < 0
+                      : periodDelta.tone === 'negative'
                       ? 'text-[#E11D48]'
-                      : 'text-zinc-500'
+                      : 'text-zinc-500 dark:text-zinc-400'
                   }`}
                 >
                   {periodDelta.label}
@@ -731,30 +765,34 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
             </div>
 
             {/* Card 2: Items Sold */}
-            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-2">
-              <div className="text-xs font-semibold text-zinc-500">Items Sold</div>
-              <div className="font-mono text-3xl font-extrabold text-[#09090B] tabular-nums tracking-tight">
+            <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 space-y-2 min-w-0">
+              <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                Items Sold
+              </div>
+              <div className="font-mono text-[clamp(1.25rem,1.8vw,1.65rem)] leading-tight font-extrabold text-[#09090B] dark:text-white tabular-nums tracking-tight whitespace-nowrap">
                 {snapshot.kpis.unitsSold.toLocaleString()}
               </div>
-              <div className="text-xs text-zinc-500">
+              <div className="text-xs text-zinc-500 dark:text-zinc-400">
                 Across {snapshot.kpis.transactions}{' '}
                 {snapshot.kpis.transactions === 1 ? 'sale' : 'sales'} · Avg:{' '}
-                <span className="font-mono font-semibold text-[#09090B] tabular-nums">
+                <span className="font-mono font-semibold text-[#09090B] dark:text-zinc-100 tabular-nums whitespace-nowrap">
                   {formatAmount(snapshot.kpis.aov)}
                 </span>
               </div>
             </div>
 
             {/* Card 3: Money Split */}
-            <div className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-3">
-              <div className="text-xs font-semibold text-zinc-500">Money Split</div>
-              <div className="space-y-2">
+            <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 space-y-2.5 min-w-0">
+              <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                Money Split
+              </div>
+              <div className="space-y-1.5">
                 {paymentBreakdown.splitRows.map((row, idx) => (
                   <div
                     key={row.id}
                     className="flex items-center justify-between gap-2 text-xs"
                   >
-                    <span className="inline-flex items-center gap-2 text-zinc-600 font-medium">
+                    <span className="inline-flex items-center gap-2 text-zinc-600 dark:text-zinc-300 font-medium shrink-0">
                       <span
                         className="w-2 h-2 rounded-full shrink-0"
                         style={{ backgroundColor: row.color }}
@@ -762,13 +800,13 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                       <span>{row.label}</span>
                     </span>
                     <span
-                      className={`font-mono tabular-nums ${
+                      className={`font-mono tabular-nums whitespace-nowrap truncate ${
                         idx === 0 && row.amount > 0
-                          ? 'font-bold text-[#09090B]'
-                          : 'font-semibold text-zinc-700'
+                          ? 'font-bold text-[#09090B] dark:text-white'
+                          : 'font-semibold text-zinc-700 dark:text-zinc-300'
                       }`}
                     >
-                      {formatAmount(row.amount)}
+                      {renderMoneyWithMutedDecimals(formatAmount(row.amount))}
                     </span>
                   </div>
                 ))}
@@ -777,39 +815,71 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
 
             {/* Card 4: Profit (Store Owner Only) */}
             {isStoreOwner && (
-              <div className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-2">
-                <div className="text-xs font-semibold text-zinc-500">Profit</div>
-                <div className="font-mono text-3xl font-extrabold text-[#10B981] tabular-nums tracking-tight">
-                  {formatAmount(snapshot.kpis.grossProfit)}
+              <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 space-y-2 min-w-0">
+                <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                  Profit
                 </div>
-                <div className="text-xs text-zinc-500">
+                <div
+                  dir="ltr"
+                  className="font-mono text-[clamp(1.25rem,1.8vw,1.65rem)] leading-tight font-extrabold text-[#10B981] tabular-nums tracking-tight whitespace-nowrap [unicode-bidi:isolate]"
+                >
+                  {renderMoneyWithMutedDecimals(formatAmount(snapshot.kpis.grossProfit))}
+                </div>
+                <div className="text-xs text-zinc-500 dark:text-zinc-400">
                   Sales minus item cost ({snapshot.kpis.grossMarginPct}% margin)
                 </div>
               </div>
             )}
           </div>
 
-          {/* One Clean Sales Bar Chart (No Dual-Axis, No Heatmap) */}
-          <div className="bg-white rounded-2xl border border-[#E4E4E7] p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Upgraded Sales Over Time Bar Chart */}
+          <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-[#09090B]">Sales Over Time</h2>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Hover any bar to see total money made and number of sales
+                <h2 className="text-base font-bold text-[#09090B] dark:text-white">
+                  Sales Over Time
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Hover or tap any bar to inspect revenue, sales count, and average ticket size
                 </p>
               </div>
-              <div className="text-xs font-mono text-zinc-500">
-                {snapshot.kpis.transactions} completed sales
+              <div className="flex items-center gap-3">
+                {selectedChartPoint && (
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#F4F4F5] dark:bg-zinc-900 border border-[#E4E4E7] dark:border-[#27272A] text-xs">
+                    <span className="font-semibold text-[#09090B] dark:text-white">
+                      {selectedChartPoint.label}:
+                    </span>
+                    <span className="font-mono font-bold text-[#2563EB] tabular-nums">
+                      {formatAmount(selectedChartPoint.revenue)}
+                    </span>
+                    <span className="text-zinc-500 dark:text-zinc-400">
+                      ({selectedChartPoint.transactions}{' '}
+                      {selectedChartPoint.transactions === 1 ? 'sale' : 'sales'})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedChartPoint(null)}
+                      aria-label="Clear selected day"
+                      className="text-zinc-400 hover:text-[#09090B] dark:hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+                <div className="text-xs font-mono text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
+                  {snapshot.kpis.transactions} completed{' '}
+                  {snapshot.kpis.transactions === 1 ? 'sale' : 'sales'}
+                </div>
               </div>
             </div>
 
-            <div className="h-[260px] w-full">
+            <div className="h-[268px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={snapshot.trendSeries}
-                  margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                  margin={{ top: 10, right: 8, left: 0, bottom: 0 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E4E4E7" vertical={false} />
+                  <CartesianGrid strokeDasharray="4 4" stroke="#E4E4E7" vertical={false} />
                   <XAxis
                     dataKey="label"
                     tick={{ fontSize: 11, fill: '#71717A', fontFamily: 'JetBrains Mono' }}
@@ -817,33 +887,37 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                     tickLine={false}
                   />
                   <YAxis
+                    width={58}
                     tick={{ fontSize: 11, fill: '#71717A', fontFamily: 'JetBrains Mono' }}
                     axisLine={false}
                     tickLine={false}
-                    tickFormatter={(val) =>
-                      val >= 1_000_000
-                        ? `${currencySymbol}${(val / 1_000_000).toFixed(1)}M`
-                        : val >= 1000
-                        ? `${currencySymbol}${Math.round(val / 1000)}k`
-                        : `${currencySymbol}${val}`
-                    }
+                    tickFormatter={(val) => formatAnalyticsYAxisTick(Number(val), currencySymbol)}
                   />
                   <Tooltip
-                    cursor={{ fill: '#F7F7F5' }}
+                    cursor={{ fill: 'rgba(244, 244, 245, 0.85)' }}
                     content={({ active, payload, label }) => {
                       if (!active || !payload || payload.length === 0) return null;
                       const pt = payload[0].payload as {
                         revenue: number;
                         transactions: number;
                       };
+                      const avgTicket = pt.transactions > 0 ? pt.revenue / pt.transactions : 0;
                       return (
-                        <div className="bg-[#09090B] text-white px-3.5 py-2.5 rounded-xl text-xs shadow-lg">
-                          <div className="font-semibold">
-                            {label} —{' '}
-                            <span className="font-mono font-bold">
-                              {formatAmount(pt.revenue)}
-                            </span>{' '}
-                            • {pt.transactions} {pt.transactions === 1 ? 'sale' : 'sales'}
+                        <div className="bg-[#09090B] text-white px-3.5 py-2.5 rounded-xl border border-zinc-800 shadow-lg text-xs space-y-1 min-w-[180px]">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="font-semibold text-zinc-300">{label}</span>
+                            <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                              {pt.transactions} {pt.transactions === 1 ? 'sale' : 'sales'}
+                            </span>
+                          </div>
+                          <div className="font-mono text-sm font-bold text-white tabular-nums">
+                            {formatAmount(pt.revenue)}
+                          </div>
+                          <div className="flex items-center justify-between gap-3 pt-1 border-t border-zinc-800 text-[11px] text-zinc-400">
+                            <span>Avg Ticket</span>
+                            <span className="font-mono font-semibold text-zinc-200 tabular-nums">
+                              {formatAmount(avgTicket)}
+                            </span>
                           </div>
                         </div>
                       );
@@ -851,9 +925,28 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
                   />
                   <Bar
                     dataKey="revenue"
-                    fill="#09090B"
+                    fill="#2563EB"
+                    activeBar={{ fill: '#1D4ED8' }}
                     radius={[6, 6, 0, 0]}
-                    maxBarSize={38}
+                    maxBarSize={36}
+                    minPointSize={(value) => (value && value > 0 ? 4 : 0)}
+                    className="cursor-pointer"
+                    onClick={(barData) => {
+                      const pt = barData?.payload as
+                        | { label?: string; revenue?: number; transactions?: number }
+                        | undefined;
+                      if (pt?.label) {
+                        setSelectedChartPoint((prev) =>
+                          prev?.label === pt.label
+                            ? null
+                            : {
+                                label: pt.label!,
+                                revenue: Number(pt.revenue || 0),
+                                transactions: Number(pt.transactions || 0),
+                              }
+                        );
+                      }
+                    }}
                   />
                 </BarChart>
               </ResponsiveContainer>

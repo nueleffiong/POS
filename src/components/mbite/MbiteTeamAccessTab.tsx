@@ -103,22 +103,22 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
   return (
     <section aria-label="Team Invites, Access and Role-Based Permissions" className="space-y-6 pb-16">
       {/* Header Bar */}
-      <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-lifi-routing-wash rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_1px_2px_rgba(14,16,21,0.03)] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="font-mono text-[11px] font-semibold text-zinc-500">
-            Access Control
+          <div className="font-mono text-[11px] font-bold text-[#4635F5] dark:text-[#818CF8]">
+            //team_rbac · Access Control
           </div>
-          <h1 className="text-lg font-extrabold text-[#09090B]">
+          <h1 className="text-lg font-extrabold tracking-[-0.02em] text-[#0E1015] dark:text-white">
             Team Invites, Access &amp; Role-Based Permissions
           </h1>
-          <p className="text-xs text-zinc-500 max-w-2xl">
+          <p className="text-xs text-[#4B5563] dark:text-slate-400 max-w-2xl">
             Delegate catalog, marketing, shipping, and buyer chat operations safely while locking escrow wallet withdrawals strictly to the Store Owner.
           </p>
         </div>
 
         {/* Active Role Preview Switcher */}
-        <div className="rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] p-3 space-y-1.5 shrink-0">
-          <div className="text-[11px] font-bold text-zinc-600">
+        <div className="rounded-[18px] border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] p-3 space-y-1.5 shrink-0">
+          <div className="text-[11px] font-bold text-[#4B5563] dark:text-slate-400">
             Active Dashboard Session Role (RBAC Guard Preview)
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -131,10 +131,10 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onChangeActiveTeamRole(roleKey)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition whitespace-nowrap ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition whitespace-nowrap ${
                     active
-                      ? 'bg-[#09090B] text-white'
-                      : 'bg-white border border-[#E4E4E7] text-zinc-700 hover:bg-[#F4F4F5]'
+                      ? 'bg-[#4635F5] text-white'
+                      : 'bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] text-[#0E1015] dark:text-slate-200 hover:bg-[#EEF0FF] dark:hover:bg-[#1B1F2E]'
                   }`}
                 >
                   {info.label}
@@ -149,27 +149,27 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left 4 Cols: Invite Member Form + Role Matrix */}
         <div className="lg:col-span-4 space-y-5">
-          <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-4">
-            <div className="border-b border-[#E4E4E7] pb-3.5 flex items-center justify-between">
+          <div className="bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_1px_2px_rgba(14,16,21,0.03)] p-5 space-y-4">
+            <div className="border-b border-[#E5E7EB] dark:border-[#262938] pb-3.5 flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-extrabold text-[#09090B]">Invite Team Member</h2>
-                <p className="text-xs text-zinc-500 mt-0.5">
+                <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white">Invite Team Member</h2>
+                <p className="text-xs text-[#4B5563] dark:text-slate-400 mt-0.5">
                   Send dashboard access via Email or WhatsApp.
                 </p>
               </div>
-              <UserPlus className="w-4 h-4 text-zinc-400" />
+              <UserPlus className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8]" />
             </div>
 
             {!canManageTeam ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-1.5">
-                <div className="font-bold flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 text-amber-700" />
+              <div className="rounded-[16px] border border-[#C7D2FE] dark:border-[#4635F5]/35 bg-[#EEF0FF] dark:bg-[#4635F5]/10 p-4 text-xs text-[#0E1015] dark:text-white space-y-1.5">
+                <div className="font-bold flex items-center gap-1.5 text-[#4635F5] dark:text-[#818CF8]">
+                  <Lock className="w-3.5 h-3.5" />
                   <span>Owner Permission Required</span>
                 </div>
-                <p>
+                <p className="text-[#4B5563] dark:text-slate-300">
                   You are currently previewing as{' '}
-                  <strong>{MBITE_TEAM_ROLE_PERMISSIONS[activeTeamRole].label}</strong>. Switch back to{' '}
-                  <strong>Store Owner</strong> above to invite or revoke team members.
+                  <strong className="text-[#0E1015] dark:text-white">{MBITE_TEAM_ROLE_PERMISSIONS[activeTeamRole].label}</strong>. Switch back to{' '}
+                  <strong className="text-[#0E1015] dark:text-white">Store Owner</strong> above to invite or revoke team members.
                 </p>
               </div>
             ) : (
@@ -177,7 +177,7 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
                 <div className="space-y-1.5">
                   <label
                     htmlFor="team-invite-name"
-                    className="block text-xs font-bold text-zinc-800"
+                    className="block text-xs font-bold text-[#0E1015] dark:text-slate-200"
                   >
                     Full Name
                   </label>
@@ -190,14 +190,14 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
                       if (inviteError) setInviteError(null);
                     }}
                     placeholder="e.g. Tunde Balogun"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
 
                 <div className="space-y-1.5">
                   <label
                     htmlFor="team-invite-contact"
-                    className="block text-xs font-bold text-zinc-800"
+                    className="block text-xs font-bold text-[#0E1015] dark:text-slate-200"
                   >
                     Email Address or WhatsApp Number
                   </label>
@@ -210,14 +210,14 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
                       if (inviteError) setInviteError(null);
                     }}
                     placeholder="e.g. tunde@brandname.com or +234 803 000 1111"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-xs text-[#09090B]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
 
                 <div className="space-y-1.5">
                   <label
                     htmlFor="team-invite-role"
-                    className="block text-xs font-bold text-zinc-800"
+                    className="block text-xs font-bold text-[#0E1015] dark:text-slate-200"
                   >
                     Assigned Role
                   </label>
@@ -227,7 +227,7 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
                     onChange={(e) =>
                       setInviteRole(e.target.value as Exclude<MbiteTeamRole, 'owner'>)
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs font-semibold text-[#09090B]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] text-xs font-semibold text-[#0E1015] dark:text-white"
                   >
                     <option value="admin_manager">
                       Admin / Manager (No Withdrawals)
@@ -238,15 +238,15 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
                   </select>
                 </div>
 
-                <div className="rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] p-3 text-[11px] text-zinc-600 leading-relaxed">
-                  <span className="font-bold text-zinc-800">Role Scope: </span>
+                <div className="rounded-2xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] p-3 text-[11px] text-[#4B5563] dark:text-slate-400 leading-relaxed">
+                  <span className="font-bold text-[#0E1015] dark:text-white">Role Scope: </span>
                   {MBITE_TEAM_ROLE_PERMISSIONS[inviteRole].description}
                 </div>
 
                 {inviteError && (
                   <div
                     role="alert"
-                    className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold flex items-center gap-2"
+                    className="p-3 rounded-2xl border border-[#FECDD3] dark:border-[#E11D48]/40 bg-[#FFF1F2] dark:bg-[#E11D48]/15 text-[#E11D48] text-xs font-semibold flex items-center gap-2"
                   >
                     <ShieldAlert className="w-4 h-4 shrink-0" />
                     <span>{inviteError}</span>
@@ -255,9 +255,9 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-lg bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  className="w-full py-2.5 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
                 >
-                  <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
+                  <UserPlus className="w-3.5 h-3.5 text-[#10B981]" />
                   <span>Send Team Invite</span>
                 </button>
               </form>
@@ -265,20 +265,20 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
           </div>
 
           {/* Role Permission Matrix */}
-          <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-3">
-            <h3 className="text-xs font-extrabold text-[#09090B]">
+          <div className="bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_1px_2px_rgba(14,16,21,0.03)] p-5 space-y-3">
+            <h3 className="text-xs font-extrabold text-[#0E1015] dark:text-white">
               Permission Guardrails Summary
             </h3>
-            <div className="divide-y divide-[#E4E4E7] text-xs">
+            <div className="divide-y divide-[#E5E7EB] dark:divide-[#262938] text-xs">
               <div className="py-2.5 space-y-0.5">
-                <div className="font-bold text-[#09090B]">Admin / Manager</div>
-                <div className="text-zinc-500">
+                <div className="font-bold text-[#0E1015] dark:text-white">Admin / Manager</div>
+                <div className="text-[#4B5563] dark:text-slate-400">
                   Manage catalog, orders, social links, and marketing campaigns. Strictly restricted from triggering Escrow Wallet withdrawals or modifying settlement bank rails.
                 </div>
               </div>
               <div className="py-2.5 space-y-0.5">
-                <div className="font-bold text-[#09090B]">Fulfillment / Support</div>
-                <div className="text-zinc-500">
+                <div className="font-bold text-[#0E1015] dark:text-white">Fulfillment / Support</div>
+                <div className="text-[#4B5563] dark:text-slate-400">
                   View incoming orders, update courier dispatch &amp; shipping status, and reply to buyer order-locked chats only. All financial, catalog, and settings routes are blocked.
                 </div>
               </div>
@@ -287,14 +287,14 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
         </div>
 
         {/* Right 8 Cols: Active Team Table */}
-        <div className="lg:col-span-8 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
-          <div className="p-5 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3">
+        <div className="lg:col-span-8 bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_1px_2px_rgba(14,16,21,0.03)] overflow-hidden">
+          <div className="p-5 border-b border-[#E5E7EB] dark:border-[#262938] flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-extrabold text-[#09090B] flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-zinc-600" />
+              <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8]" />
                 <span>Active Team Directory</span>
               </h2>
-              <p className="text-xs text-zinc-500 mt-0.5 font-mono">
+              <p className="text-xs text-[#4B5563] dark:text-slate-400 mt-0.5 font-mono">
                 {activeCount} Active · {pendingCount} Invite Pending · {vendorMembers.length} Total
               </p>
             </div>
@@ -303,32 +303,32 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E4E4E7] bg-[#F7F7F5] text-[11px] font-bold text-zinc-500">
+                <tr className="border-b border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[11px] font-bold text-[#4B5563] dark:text-slate-400">
                   <th className="py-3 px-3.5">Member Name</th>
                   <th className="py-3 px-3">Role</th>
                   <th className="py-3 px-3">Status</th>
                   <th className="py-3 px-3.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E4E4E7] text-xs">
+              <tbody className="divide-y divide-[#E5E7EB] dark:divide-[#262938] text-xs">
                 {vendorMembers.map((member) => {
                   const isOwner = member.role === 'owner';
                   const isPending = member.status === 'Invite Pending';
                   const roleMeta = MBITE_TEAM_ROLE_PERMISSIONS[member.role];
 
                   return (
-                    <tr key={member.id} className="hover:bg-[#F7F7F5]/70 transition-colors">
+                    <tr key={member.id} className="hover:bg-[#F8F9FC] dark:hover:bg-[#0E1015]/60 transition-colors">
                       <td className="py-3.5 px-3.5 max-w-[200px]">
-                        <div className="font-bold text-[#09090B] truncate">{member.name}</div>
-                        <div className="font-mono text-[11px] text-zinc-500 mt-0.5 truncate">
+                        <div className="font-bold text-[#0E1015] dark:text-white truncate">{member.name}</div>
+                        <div className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400 mt-0.5 truncate">
                           {member.contact}
                         </div>
                       </td>
 
                       <td className="py-3.5 px-3 whitespace-nowrap">
                         {isOwner ? (
-                          <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#09090B]">
-                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#0E1015] dark:text-white">
+                            <ShieldCheck className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                             <span>Store Owner</span>
                           </span>
                         ) : canManageTeam ? (
@@ -341,13 +341,13 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
                                 e.target.value as Exclude<MbiteTeamRole, 'owner'>
                               )
                             }
-                            className="px-2 py-1.5 rounded-md border border-[#E4E4E7] bg-white text-[11px] font-semibold text-zinc-800 cursor-pointer max-w-[155px]"
+                            className="px-2.5 py-1.5 rounded-lg border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[11px] font-semibold text-[#0E1015] dark:text-white cursor-pointer max-w-[155px]"
                           >
                             <option value="admin_manager">Admin / Manager</option>
                             <option value="fulfillment_support">Fulfillment / Support</option>
                           </select>
                         ) : (
-                          <span className="text-xs font-semibold text-zinc-700">
+                          <span className="text-xs font-semibold text-[#4B5563] dark:text-slate-300">
                             {roleMeta.label}
                           </span>
                         )}
@@ -355,17 +355,17 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
 
                       <td className="py-3.5 px-3 whitespace-nowrap">
                         {isPending ? (
-                          <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
+                          <span className="inline-flex items-center gap-1 text-[#4635F5] dark:text-[#818CF8] font-semibold">
                             <Clock className="w-3.5 h-3.5 shrink-0" />
                             <span>Invite Pending</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                          <span className="inline-flex items-center gap-1 text-[#10B981] font-semibold">
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                             <span>Active</span>
                           </span>
                         )}
-                        <div className="font-mono text-[10px] text-zinc-400 mt-0.5">
+                        <div className="font-mono text-[10px] text-[#4B5563] dark:text-slate-500 mt-0.5">
                           {member.lastActiveAt
                             ? `Active ${member.lastActiveAt}`
                             : `Invited ${member.invitedAt}`}
@@ -374,14 +374,14 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
 
                       <td className="py-3.5 px-3.5 text-right whitespace-nowrap">
                         {isOwner ? (
-                          <span className="font-mono text-[11px] text-zinc-400">Primary</span>
+                          <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-500">Primary</span>
                         ) : canManageTeam ? (
                           <div className="inline-flex items-center justify-end gap-1.5">
                             {isPending && (
                               <button
                                 type="button"
                                 onClick={() => handleAcceptPendingInvite(member)}
-                                className="px-2.5 py-1.5 rounded-md border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-[#F4F4F5] text-zinc-700 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                                className="px-3 py-1 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] hover:bg-[#EEF0FF] text-[#0E1015] dark:text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
                               >
                                 Activate
                               </button>
@@ -390,14 +390,14 @@ export const MbiteTeamAccessTab: React.FC<MbiteTeamAccessTabProps> = ({
                               type="button"
                               aria-label={`Revoke access for ${member.name}`}
                               onClick={() => handleRevoke(member)}
-                              className="px-2.5 py-1.5 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                              className="px-3 py-1 rounded-full border border-[#FECDD3] dark:border-[#E11D48]/30 bg-[#FFF1F2] dark:bg-[#E11D48]/15 hover:bg-[#FFE4E6] text-[#E11D48] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                             >
                               <Trash2 className="w-3 h-3 shrink-0" />
                               <span>Revoke</span>
                             </button>
                           </div>
                         ) : (
-                          <span className="font-mono text-[11px] text-zinc-400">Read-only</span>
+                          <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-500">Read-only</span>
                         )}
                       </td>
                     </tr>

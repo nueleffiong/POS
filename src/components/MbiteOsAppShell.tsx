@@ -42,9 +42,9 @@ import {
   Plus,
   Printer,
   Radar,
-  Scale,
   Search,
   ShieldAlert,
+  ShieldCheck,
   ShoppingCart,
   Store,
   Truck,
@@ -62,40 +62,40 @@ interface MbiteOsAppShellProps {
 }
 
 const getNavIcon = (item: MbiteOsNavItem) => {
-  if (item.actionHint === 'open_held_carts') return <PauseCircle className="w-4 h-4 shrink-0" />;
+  if (item.actionHint === 'open_held_carts') {
+    return <PauseCircle className="w-4 h-4 shrink-0 stroke-[1.75]" />;
+  }
   switch (item.id) {
     case 'cashier':
-      return <ShoppingCart className="w-4 h-4 shrink-0" />;
+      return <ShoppingCart className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'shifts_hub':
-      return <Clock className="w-4 h-4 shrink-0" />;
+      return <Clock className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'inventory':
-      return <Package className="w-4 h-4 shrink-0" />;
+      return <Package className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'suppliers_restock':
-      return <Truck className="w-4 h-4 shrink-0" />;
+      return <Truck className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'branches_hub':
-      return <Building2 className="w-4 h-4 shrink-0" />;
+      return <Building2 className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'storefront_settings':
-      return <Store className="w-4 h-4 shrink-0" />;
+      return <Store className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'invoices_hub':
-      return <FileText className="w-4 h-4 shrink-0" />;
+      return <FileText className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'bookkeeping':
-      return <BookOpen className="w-4 h-4 shrink-0" />;
-    case 'bank_reconciliation':
-      return <Scale className="w-4 h-4 shrink-0" />;
+      return <BookOpen className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'bank_accounts':
-      return <Landmark className="w-4 h-4 shrink-0" />;
+      return <Landmark className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'owner':
-      return <BarChart3 className="w-4 h-4 shrink-0" />;
+      return <BarChart3 className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'campaigns_hub':
-      return <Users className="w-4 h-4 shrink-0" />;
+      return <Users className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'team_roles':
-      return <Users className="w-4 h-4 shrink-0" />;
+      return <ShieldCheck className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'hr_payroll':
-      return <Briefcase className="w-4 h-4 shrink-0" />;
+      return <Briefcase className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'hardware_hub':
-      return <Printer className="w-4 h-4 shrink-0" />;
+      return <Printer className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     default:
-      return <Store className="w-4 h-4 shrink-0" />;
+      return <Store className="w-4 h-4 shrink-0 stroke-[1.75]" />;
   }
 };
 
@@ -158,7 +158,6 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
       suppliers_restock: 'nav.item.suppliers_restock',
       storefront_settings: 'nav.item.storefront_settings',
       bookkeeping: 'nav.item.bookkeeping',
-      bank_reconciliation: 'nav.item.bank_reconciliation',
       owner: 'nav.item.owner',
       branches_hub: 'nav.item.branches_hub',
       campaigns_hub: 'nav.item.campaigns_hub',
@@ -271,7 +270,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
   const renderSidebarContent = (collapsed: boolean) => (
     <div className="flex flex-col h-full">
       {/* Top Brand Header & Collapse Control */}
-      <div className="h-14 px-3.5 border-b border-[#E4E4E7] flex items-center justify-between gap-2 shrink-0">
+      <div className="h-14 px-3.5 border-b border-[#E4E7EC] dark:border-[#27272A] flex items-center justify-between gap-2 shrink-0 bg-white dark:bg-[#111113]">
         <MbiteOsLogo
           compact={collapsed}
           badge={collapsed ? null : MBITE_OS_RETAIL_BADGE}
@@ -281,43 +280,43 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
           type="button"
           onClick={() => setSidebarCollapsed((c) => !c)}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="hidden lg:inline-flex w-7 h-7 rounded-lg border border-[#E4E4E7] bg-white hover:bg-zinc-100 text-zinc-600 hover:text-[#09090B] items-center justify-center cursor-pointer transition-colors shrink-0"
+          className="hidden lg:inline-flex w-7 h-7 rounded-lg border border-[#E4E7EC] dark:border-[#27272A] bg-white dark:bg-zinc-900 hover:bg-[#F8F9FC] dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-[#0E1015] dark:hover:text-white items-center justify-center cursor-pointer transition-colors shrink-0"
         >
           {collapsed ? (
-            <ChevronRight className={`w-3.5 h-3.5 ${isRtl ? 'rotate-180' : ''}`} />
+            <ChevronRight className={`w-3.5 h-3.5 stroke-[1.75] ${isRtl ? 'rotate-180' : ''}`} />
           ) : (
-            <ChevronLeft className={`w-3.5 h-3.5 ${isRtl ? 'rotate-180' : ''}`} />
+            <ChevronLeft className={`w-3.5 h-3.5 stroke-[1.75] ${isRtl ? 'rotate-180' : ''}`} />
           )}
         </button>
         <button
           type="button"
           onClick={() => setMobileDrawerOpen(false)}
           aria-label="Close navigation sidebar"
-          className="lg:hidden w-7 h-7 rounded-lg border border-[#E4E4E7] bg-white text-zinc-600 flex items-center justify-center cursor-pointer"
+          className="lg:hidden w-7 h-7 rounded-lg border border-[#E4E7EC] dark:border-[#27272A] bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 flex items-center justify-center cursor-pointer"
         >
-          <X className="w-4 h-4" />
+          <X className="w-4 h-4 stroke-[1.75]" />
         </button>
       </div>
 
       {/* Pinned Store / Branch Switcher Card with Live Network Status */}
       {!collapsed && (
-        <div className="p-3 border-b border-[#E4E4E7] shrink-0 relative">
-          <div className="w-full rounded-xl bg-white border border-[#E4E4E7] hover:border-[#09090B]/40 spatial-card transition-colors overflow-hidden">
+        <div className="p-2.5 border-b border-[#E4E7EC] dark:border-[#27272A] shrink-0 relative">
+          <div className="w-full rounded-2xl bg-white dark:bg-[#111113] border border-[#E4E7EC] dark:border-[#27272A] hover:border-[#0E1015]/30 dark:hover:border-zinc-700 spatial-card transition-colors overflow-hidden">
             <button
               type="button"
               data-testid="sidebar-branch-switcher"
               onClick={() => setBranchMenuOpen((o) => !o)}
-              className="w-full text-start px-3 pt-3 pb-2.5 cursor-pointer flex items-center justify-between gap-2 hover:bg-[#F7F7F5]/60 transition-colors"
+              className="w-full text-start p-3 pb-2.5 cursor-pointer flex items-center justify-between gap-2 hover:bg-[#F8F9FC] dark:hover:bg-zinc-900/60 transition-colors"
             >
               <div className="min-w-0">
-                <div className="text-xs font-bold text-[#09090B] tracking-tight truncate">
+                <div className="text-xs font-bold text-[#0E1015] dark:text-white tracking-tight truncate">
                   {currentTenant?.businessName || 'MbiteOS Retail'}
                 </div>
-                <div className="text-[11px] text-zinc-500 truncate mt-0.5">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                   {activeBranchId === 'all' ? t('shell.allBranches') : activeBranch.name}
                 </div>
               </div>
-              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <ChevronDown className="w-3.5 h-3.5 stroke-[1.75] text-zinc-400 shrink-0" />
             </button>
 
             <button
@@ -328,7 +327,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                 setOfflineSyncModalOpen(true);
               }}
               title="View offline sales sync queue"
-              className="w-full px-3 py-2 border-t border-[#E4E4E7]/80 flex items-center justify-between gap-2 hover:bg-[#F7F7F5] transition-colors cursor-pointer"
+              className="w-full px-3 py-2 border-t border-[#E4E7EC] dark:border-[#27272A] flex items-center justify-between gap-2 hover:bg-[#F8F9FC] dark:hover:bg-zinc-900/60 transition-colors cursor-pointer"
             >
               <span
                 className={`font-mono text-[10px] font-bold uppercase inline-flex items-center gap-1.5 ${
@@ -340,7 +339,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                 }`}
               >
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                     isOffline
                       ? 'bg-[#E11D48]'
                       : pendingSyncCount > 0
@@ -354,14 +353,14 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   ? `${pendingSyncCount} ${t('shell.pendingSync')}`
                   : t('shell.onlineSynced')}
               </span>
-              <span dir="ltr" className="font-mono text-[10px] text-zinc-500">
+              <span dir="ltr" className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
                 {activeBranchId === 'all' ? 'ALL' : activeBranch.code}
               </span>
             </button>
           </div>
 
           {branchMenuOpen && (
-            <div className="absolute inset-x-3 mt-1.5 bg-white border border-[#E4E4E7] rounded-xl shadow-xl py-1.5 z-50 text-xs divide-y divide-[#E4E4E7]">
+            <div className="absolute inset-x-2.5 mt-1.5 bg-white dark:bg-[#111113] border border-[#E4E7EC] dark:border-[#27272A] rounded-2xl shadow-xl py-1.5 z-50 text-xs divide-y divide-[#E4E7EC] dark:divide-[#27272A]">
               {/* Switch Business Section */}
               <div>
                 <div className="px-3 py-1.5 flex items-center justify-between">
@@ -510,17 +509,18 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
       {/* 4 Grouped Sidebar Navigation Sections */}
       <nav
         aria-label="MbiteOS Workspace Navigation"
-        className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5"
+        className="flex-1 overflow-y-auto scrollbar-thin px-2.5 py-2.5"
       >
         {sidebarSections.map((section) => (
-          <div key={section.id} className="space-y-1">
+          <div key={section.id} className="mt-4 first:mt-0 space-y-0.5">
             {!collapsed && (
-              <div className="px-2.5 pb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400 text-start">
+              <div className="px-3 mb-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400 dark:text-zinc-500 text-start">
                 {getSectionLabel(section.id, section.title)}
               </div>
             )}
             {section.items.map((item) => {
               const isHeldCartsItem = item.actionHint === 'open_held_carts';
+              const isStorefrontSync = item.id === 'storefront_settings';
               const isActive = isHeldCartsItem
                 ? currentRoute === '/app/pos/queue'
                 : activeModule === item.id && currentRoute !== '/app/pos/queue';
@@ -535,16 +535,22 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   }
                   title={collapsed ? localizedLabel : undefined}
                   onClick={() => handleNavClick(item)}
-                  className={`w-full flex items-center text-start ${
-                    collapsed ? 'justify-center px-2' : 'justify-between px-2.5'
-                  } py-2 rounded-xl text-[13px] font-medium transition-all cursor-pointer ${
+                  className={`group w-full flex items-center text-start ${
+                    collapsed ? 'justify-center px-2' : 'justify-between px-3'
+                  } py-2 rounded-xl text-[13.5px] font-medium transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-[#09090B] text-white font-semibold tactile-btn-shadow'
-                      : 'text-zinc-700 hover:bg-white hover:text-[#09090B] hover:border-[#E4E4E7]'
+                      ? 'bg-[#0E1015] dark:bg-white text-white dark:text-[#0E1015] font-semibold tactile-btn-shadow'
+                      : 'text-zinc-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900 hover:text-[#0E1015] dark:hover:text-white'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <span className={isActive ? 'text-white' : 'text-zinc-500'}>
+                    <span
+                      className={
+                        isActive
+                          ? 'text-white dark:text-[#0E1015]'
+                          : 'text-zinc-500 dark:text-zinc-400 group-hover:text-[#0E1015] dark:group-hover:text-white'
+                      }
+                    >
                       {getNavIcon(item)}
                     </span>
                     {!collapsed && <span className="truncate">{localizedLabel}</span>}
@@ -552,14 +558,24 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   {!collapsed && isHeldCartsItem && parkedOrders.length > 0 && (
                     <span
                       dir="ltr"
-                      className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                      className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
                         isActive
-                          ? 'bg-white/20 text-white'
+                          ? 'bg-white/20 dark:bg-[#0E1015]/15 text-white dark:text-[#0E1015]'
                           : 'bg-[#2563EB]/10 text-[#2563EB]'
                       }`}
                     >
                       {parkedOrders.length}
                     </span>
+                  )}
+                  {!collapsed && isStorefrontSync && (
+                    <ArrowUpRight
+                      aria-hidden="true"
+                      className={`w-3.5 h-3.5 shrink-0 stroke-[1.75] transition-colors ${
+                        isActive
+                          ? 'text-zinc-300 dark:text-zinc-600'
+                          : 'text-zinc-400 group-hover:text-[#2563EB]'
+                      } ${isRtl ? '-scale-x-100' : ''}`}
+                    />
                   )}
                 </button>
               );
@@ -569,8 +585,8 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
 
         {/* Secondary / Admin Utilities */}
         {!collapsed && visibleSecondaryItems.length > 0 && (
-          <div className="space-y-1 pt-3 border-t border-[#E4E4E7]">
-            <div className="px-2.5 pb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-zinc-400 text-start">
+          <div className="mt-4 pt-3 border-t border-[#E4E7EC] dark:border-[#27272A] space-y-0.5">
+            <div className="px-3 mb-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400 dark:text-zinc-500 text-start">
               {t('nav.section.extensions')}
             </div>
             {visibleSecondaryItems.map((item) => {
@@ -580,22 +596,22 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   key={item.id}
                   type="button"
                   onClick={() => handleSecondaryClick(item.id, item.route)}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-start transition-colors cursor-pointer ${
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13.5px] font-medium text-start transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-[#2563EB] text-white font-semibold'
-                      : 'text-zinc-600 hover:bg-white hover:text-[#09090B]'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-white dark:hover:bg-zinc-900 hover:text-[#0E1015] dark:hover:text-white'
                   }`}
                 >
                   {item.id === 'ai_sentinel' ? (
-                    <Radar className="w-3.5 h-3.5 shrink-0" />
+                    <Radar className="w-4 h-4 shrink-0 stroke-[1.75]" />
                   ) : item.id === 'billing' ? (
-                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                    <CreditCard className="w-4 h-4 shrink-0 stroke-[1.75]" />
                   ) : item.id === 'regional_setup' ? (
-                    <Globe className="w-3.5 h-3.5 shrink-0" />
+                    <Globe className="w-4 h-4 shrink-0 stroke-[1.75]" />
                   ) : item.id === 'superadmin' ? (
-                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                    <ShieldAlert className="w-4 h-4 shrink-0 stroke-[1.75]" />
                   ) : (
-                    <Users className="w-3.5 h-3.5 shrink-0" />
+                    <Users className="w-4 h-4 shrink-0 stroke-[1.75]" />
                   )}
                   <span className="truncate">{getItemLabel(item)}</span>
                 </button>
@@ -605,8 +621,8 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
         )}
       </nav>
 
-      {/* Bottom Active User & RBAC Role Switcher */}
-      <div className="p-3 border-t border-[#E4E4E7] shrink-0 relative space-y-2">
+      {/* Docked Unified Bottom Utility Footer (Help & Support + User Card) */}
+      <div className="border-t border-[#E4E7EC] dark:border-[#27272A] bg-white dark:bg-[#111113] shrink-0 relative">
         <button
           type="button"
           data-testid="sidebar-help-support-btn"
@@ -615,121 +631,128 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
             setMerchantSupportOpen(true);
           }}
           className={`w-full flex items-center ${
-            collapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2'
-          } rounded-xl border border-[#E4E4E7] bg-white/70 hover:bg-white hover:border-[#2563EB] text-xs font-semibold text-[#09090B] transition-colors cursor-pointer`}
+            collapsed ? 'justify-center p-2.5' : 'justify-between px-3.5 py-2.5'
+          } hover:bg-[#F8F9FC] dark:hover:bg-zinc-900/60 text-xs font-semibold text-[#0E1015] dark:text-zinc-100 transition-colors cursor-pointer`}
           title="Help & Support"
         >
-          <span className="flex items-center gap-2 min-w-0">
-            <LifeBuoy className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+          <span className="flex items-center gap-2.5 min-w-0">
+            <LifeBuoy className="w-4 h-4 stroke-[1.75] text-[#2563EB] shrink-0" />
             {!collapsed && <span className="truncate">Help &amp; Support</span>}
           </span>
           {!collapsed && (
             <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" aria-hidden="true" />
           )}
         </button>
-        {isAuthenticated && currentUser ? (
-          <>
-            <button
-              type="button"
-              data-testid="sidebar-user-switcher"
-              onClick={() => setUserMenuOpen((o) => !o)}
-              className={`w-full flex items-center ${
-                collapsed ? 'justify-center p-2' : 'justify-between p-2.5'
-              } rounded-xl bg-white border border-[#E4E4E7] hover:border-[#09090B]/40 transition-colors cursor-pointer`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-[#09090B] text-white font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
-                  {currentUser.name
-                    .split(' ')
-                    .map((n) => n[0])
-                    .join('')
-                    .slice(0, 2)
-                    .toUpperCase()}
+
+        <div className="border-t border-[#E4E7EC] dark:border-[#27272A]">
+          {isAuthenticated && currentUser ? (
+            <>
+              <button
+                type="button"
+                data-testid="sidebar-user-switcher"
+                onClick={() => setUserMenuOpen((o) => !o)}
+                className={`w-full flex items-center ${
+                  collapsed ? 'justify-center p-2.5' : 'justify-between px-3.5 py-2.5'
+                } hover:bg-[#F8F9FC] dark:hover:bg-zinc-900/60 transition-colors cursor-pointer`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-[#0E1015] dark:bg-white text-white dark:text-[#0E1015] font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                    {currentUser.name
+                      .split(' ')
+                      .map((n) => n[0])
+                      .join('')
+                      .slice(0, 2)
+                      .toUpperCase()}
+                  </div>
+                  {!collapsed && (
+                    <div className="min-w-0 text-start">
+                      <div className="text-xs font-bold text-[#0E1015] dark:text-white truncate">
+                        {currentUser.name}
+                      </div>
+                      <div className="font-mono text-[10px] uppercase text-[#2563EB] font-semibold truncate">
+                        {currentUser.role === 'paysyncos_internal_admin'
+                          ? 'SUPER ADMIN'
+                          : currentUser.role}
+                      </div>
+                    </div>
+                  )}
                 </div>
                 {!collapsed && (
-                  <div className="min-w-0 text-start">
-                    <div className="text-xs font-bold text-[#09090B] truncate">
-                      {currentUser.name}
-                    </div>
-                    <div className="font-mono text-[10px] uppercase text-[#2563EB] font-semibold truncate">
-                      {currentUser.role === 'paysyncos_internal_admin'
-                        ? 'SUPER ADMIN'
-                        : currentUser.role}
-                    </div>
-                  </div>
+                  <ChevronDown className="w-3.5 h-3.5 stroke-[1.75] text-zinc-400 shrink-0" />
                 )}
-              </div>
-              {!collapsed && <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />}
-            </button>
+              </button>
 
-            {userMenuOpen && (
-              <div className="absolute inset-x-3 bottom-16 bg-white border border-[#E4E4E7] rounded-xl shadow-2xl py-1.5 z-50 text-xs divide-y divide-[#E4E4E7]">
-                <div className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase text-zinc-500 text-start">
-                  {t('shell.switchRole')}
-                </div>
-                <div className="py-1">
-                  {[
-                    { role: 'owner' as const, name: 'Chief Emeka Okafor', sub: 'Owner · Full Access' },
-                    { role: 'supervisor' as const, name: 'Babatunde Adeleke', sub: 'Supervisor · PIN 4829' },
-                    { role: 'cashier' as const, name: 'Blessing Okon', sub: 'Cashier · Till #01' },
-                    { role: 'sales_agent' as const, name: 'Tunde Bakare', sub: 'Sales Agent · Partner' },
-                    {
-                      role: 'paysyncos_internal_admin' as const,
-                      name: 'MbiteOS Platform Admin',
-                      sub: 'Super Admin Tower',
-                    },
-                  ].map((acct) => (
+              {userMenuOpen && (
+                <div className="absolute inset-x-2.5 bottom-14 bg-white dark:bg-[#111113] border border-[#E4E7EC] dark:border-[#27272A] rounded-2xl shadow-2xl py-1.5 z-50 text-xs divide-y divide-[#E4E7EC] dark:divide-[#27272A]">
+                  <div className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase text-zinc-500 text-start">
+                    {t('shell.switchRole')}
+                  </div>
+                  <div className="py-1">
+                    {[
+                      { role: 'owner' as const, name: 'Chief Emeka Okafor', sub: 'Owner · Full Access' },
+                      { role: 'supervisor' as const, name: 'Babatunde Adeleke', sub: 'Supervisor · PIN 4829' },
+                      { role: 'cashier' as const, name: 'Blessing Okon', sub: 'Cashier · Till #01' },
+                      { role: 'sales_agent' as const, name: 'Tunde Bakare', sub: 'Sales Agent · Partner' },
+                      {
+                        role: 'paysyncos_internal_admin' as const,
+                        name: 'MbiteOS Platform Admin',
+                        sub: 'Super Admin Tower',
+                      },
+                    ].map((acct) => (
+                      <button
+                        key={acct.role}
+                        type="button"
+                        onClick={() => {
+                          loginWithDemoAccount(acct.role as any);
+                          setUserMenuOpen(false);
+                        }}
+                        className="w-full text-start px-3 py-2 hover:bg-[#F8F9FC] dark:hover:bg-zinc-900 transition-colors cursor-pointer"
+                      >
+                        <div className="font-semibold text-[#0E1015] dark:text-white">{acct.name}</div>
+                        <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">{acct.sub}</div>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="pt-1">
                     <button
-                      key={acct.role}
                       type="button"
                       onClick={() => {
-                        loginWithDemoAccount(acct.role as any);
+                        logout();
                         setUserMenuOpen(false);
                       }}
-                      className="w-full text-start px-3 py-2 hover:bg-[#F7F7F5] transition-colors cursor-pointer"
+                      className="w-full text-start px-3 py-2 text-[#E11D48] hover:bg-[#E11D48]/[0.05] flex items-center gap-2 font-semibold cursor-pointer"
                     >
-                      <div className="font-semibold text-[#09090B]">{acct.name}</div>
-                      <div className="font-mono text-[10px] text-zinc-500">{acct.sub}</div>
+                      <LogOut className="w-3.5 h-3.5 stroke-[1.75]" />
+                      <span>{t('shell.signOut')}</span>
                     </button>
-                  ))}
+                  </div>
                 </div>
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      logout();
-                      setUserMenuOpen(false);
-                    }}
-                    className="w-full text-start px-3 py-2 text-[#E11D48] hover:bg-[#E11D48]/[0.05] flex items-center gap-2 font-semibold cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>{t('shell.signOut')}</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => navigateTo('/login')}
-            className="w-full py-2 px-3 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer tactile-btn-shadow"
-          >
-            <LogIn className="w-3.5 h-3.5" />
-            {!collapsed && <span>{t('shell.signIn')}</span>}
-          </button>
-        )}
+              )}
+            </>
+          ) : (
+            <div className="p-2.5">
+              <button
+                type="button"
+                onClick={() => navigateTo('/login')}
+                className="w-full py-2 px-3 rounded-xl bg-[#0E1015] dark:bg-white hover:bg-zinc-800 dark:hover:bg-zinc-200 text-white dark:text-[#0E1015] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer tactile-btn-shadow"
+              >
+                <LogIn className="w-3.5 h-3.5 stroke-[1.75]" />
+                {!collapsed && <span>{t('shell.signIn')}</span>}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen w-full bg-[#F7F7F5] text-[#09090B] flex overflow-x-hidden">
-      {/* Desktop Collapsible 240px Sidebar Rail (RTL-safe border-e) */}
+    <div className="min-h-screen w-full max-w-full bg-[#F8F9FC] dark:bg-[#09090B] text-[#0E1015] dark:text-zinc-100 flex overflow-x-hidden">
+      {/* Desktop Collapsible Sidebar Rail (RTL-safe border-e) */}
       <aside
         data-testid="mbiteos-sidebar-rail"
-        className={`hidden lg:flex flex-col shrink-0 bg-[#F7F7F5] border-e border-[#E4E4E7] sticky top-0 h-screen transition-[width] duration-200 ${
-          sidebarCollapsed ? 'w-[72px]' : 'w-[240px]'
+        className={`hidden lg:flex flex-col shrink-0 bg-[#F8F9FC] dark:bg-[#09090B] border-e border-[#E4E7EC] dark:border-[#27272A] sticky top-0 h-screen transition-[width] duration-200 ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-[252px]'
         }`}
       >
         {renderSidebarContent(sidebarCollapsed)}
@@ -741,36 +764,36 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
           role="dialog"
           aria-modal="true"
           aria-label="MbiteOS Mobile Navigation"
-          className="lg:hidden fixed inset-0 z-50 flex bg-[#09090B]/40 backdrop-blur-[2px]"
+          className="lg:hidden fixed inset-0 z-50 flex bg-[#0E1015]/40 backdrop-blur-[2px]"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMobileDrawerOpen(false);
           }}
         >
-          <aside className="w-[260px] max-w-[85vw] h-full bg-[#F7F7F5] border-e border-[#E4E4E7] shadow-2xl">
+          <aside className="w-[260px] max-w-[85vw] h-full bg-[#F8F9FC] dark:bg-[#09090B] border-e border-[#E4E7EC] dark:border-[#27272A] shadow-2xl">
             {renderSidebarContent(false)}
           </aside>
         </div>
       )}
 
       {/* Right Main Column: 56px Floating Top Command Bar + Active Workspace View */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 max-w-full flex flex-col">
         <header
           data-testid="mbiteos-top-command-bar"
-          className="sticky top-0 z-30 h-14 bg-white/80 backdrop-blur-md border-b border-[#E4E4E7] px-4 sm:px-6 flex items-center justify-between gap-3 shrink-0"
+          className="sticky top-0 z-30 h-14 w-full bg-white/85 dark:bg-[#111113]/85 backdrop-blur-md border-b border-[#E4E4E7] dark:border-[#27272A] px-3 sm:px-6 flex items-center justify-between gap-2 shrink-0"
         >
           {/* Left: Mobile Drawer Button + Current Breadcrumb Path */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden w-9 h-9 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] flex items-center justify-center cursor-pointer shrink-0"
+              className="lg:hidden w-9 h-9 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-zinc-900 hover:bg-zinc-200/70 text-[#09090B] dark:text-zinc-100 flex items-center justify-center cursor-pointer shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-1.5 text-xs min-w-0 whitespace-nowrap">
-              <span className="hidden sm:inline font-mono text-[11px] uppercase text-zinc-400">
+            <div className="flex items-center gap-1.5 text-xs min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+              <span className="hidden sm:inline font-mono text-[11px] uppercase text-zinc-400 shrink-0">
                 {(() => {
                   const sectionMap: Record<string, Parameters<typeof t>[0]> = {
                     'POINT OF SALE': 'nav.section.point_of_sale',
@@ -783,8 +806,8 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   return key ? t(key) : breadcrumb.section;
                 })()}
               </span>
-              <span className="hidden sm:inline text-zinc-300">/</span>
-              <span className="font-bold tracking-tight text-[#09090B] truncate">
+              <span className="hidden sm:inline text-zinc-300 shrink-0">/</span>
+              <span className="font-bold tracking-tight text-[#09090B] dark:text-white truncate block min-w-0">
                 {getItemLabel({
                   id: activeModule,
                   label: breadcrumb.page,
@@ -795,17 +818,17 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
           </div>
 
           {/* Right: ⌘K Quick Search, Offline Queue Telemetry, Language, Currency, Open Register CTA */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {activeModule !== 'cashier' && (
               <button
                 type="button"
                 data-testid="cmd-k-trigger"
                 onClick={() => setQuickSearchOpen(true)}
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/60 border border-[#E4E4E7] text-xs text-zinc-600 hover:text-[#09090B] transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/60 border border-[#E4E4E7] text-xs text-zinc-600 hover:text-[#09090B] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                 <span className="hidden xl:inline">{t('shell.quickSearch')}</span>
-                <kbd dir="ltr" className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-[#E4E4E7] text-zinc-500">
+                <kbd dir="ltr" className="hidden sm:inline font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-[#E4E4E7] text-zinc-500">
                   ⌘K
                 </kbd>
               </button>
@@ -817,7 +840,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               data-testid="topbar-sync-indicator"
               onClick={() => setOfflineSyncModalOpen(true)}
               title="View offline sales sync queue"
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-[10px] font-bold uppercase cursor-pointer transition-colors whitespace-nowrap ${
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-[10px] font-bold uppercase cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 isOffline
                   ? 'bg-[#E11D48]/[0.06] border-[#E11D48]/30 text-[#E11D48]'
                   : pendingSyncCount > 0
@@ -907,9 +930,10 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                 type="button"
                 data-testid="topbar-open-register-btn"
                 onClick={() => navigateTo('/app/pos', 'cashier')}
-                className="px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors tactile-btn-shadow whitespace-nowrap shrink-0"
+                className="px-2.5 sm:px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer transition-colors tactile-btn-shadow whitespace-nowrap shrink-0"
               >
-                <span>{t('shell.openRegister')}</span>
+                <span className="hidden min-[380px]:inline">{t('shell.openRegister')}</span>
+                <span className="min-[380px]:hidden">POS</span>
                 <ArrowUpRight className={`w-3.5 h-3.5 ${isRtl ? '-scale-x-100' : ''}`} />
               </button>
             )}
@@ -921,7 +945,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
           dismissedAnnouncementAt !== platformBillingConfig.announcement.updatedAt && (
             <div
               role="status"
-              className={`border-b px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs ${
+              className={`border-b px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs ${
                 platformBillingConfig.announcement.tone === 'alert'
                   ? 'bg-[#E11D48]/10 border-[#E11D48]/25 text-[#BE123C]'
                   : platformBillingConfig.announcement.tone === 'success'
@@ -949,9 +973,9 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
           )}
 
         {/* Main Active Content Surface */}
-        <main className={`flex-1 w-full min-w-0 overflow-x-clip ${activeModule === 'cashier' ? 'pb-0' : 'pb-24'}`}>
+        <main className={`flex-1 w-full max-w-full min-w-0 overflow-x-hidden ${activeModule === 'cashier' ? 'pb-0' : 'pb-24'}`}>
           {activeBusiness?.hasSampleData && !activeBusiness.sampleDataBannerDismissed && (
-            <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+            <div className="max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-4">
               <SampleDataBanner />
             </div>
           )}

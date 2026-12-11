@@ -6,23 +6,27 @@ import {
   ClipboardList,
   Coins,
   Copy,
+  CreditCard,
   Globe,
   Headphones,
   Landmark,
   LogOut,
   Megaphone,
   Menu,
+  Moon,
   Package,
   Palette,
   Search,
   Share2,
   ShieldCheck,
   Sparkles,
+  Sun,
   Truck,
   UserCheck,
   Users,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import { formatCurrency } from '../../utils/currency';
 import { getCurrencySymbol } from '../../utils/formatMoney';
@@ -37,6 +41,7 @@ export type MbiteDashboardTabId =
   | 'orders'
   | 'products'
   | 'payments'
+  | 'gateways'
   | 'settings'
   | 'delivery'
   | 'marketing'
@@ -57,7 +62,7 @@ interface NavItemDef {
   section: 'CORE COMMERCE' | 'ESCROW & TREASURY' | 'GROWTH & WORKSPACE' | 'SETTINGS & SUPPORT';
   icon: React.ReactNode;
   badgeText?: string;
-  badgeTone?: 'cobalt' | 'mint' | 'amber';
+  badgeTone?: 'cobalt' | 'mint' | 'crimson';
 }
 
 interface MbiteDashboardWorkspaceShellProps {
@@ -76,6 +81,7 @@ interface MbiteDashboardWorkspaceShellProps {
   onExitImpersonation: () => void;
   onCopyStoreUrl: () => void;
   onOpenUpgradeModal: () => void;
+  onOpenQuickEscrow?: () => void;
   onSignOut: () => void;
   children: React.ReactNode;
 }
@@ -118,12 +124,29 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
   onExitImpersonation,
   onCopyStoreUrl,
   onOpenUpgradeModal,
+  onOpenQuickEscrow,
   onSignOut,
   children,
 }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const [quickJumpQuery, setQuickJumpQuery] = useState('');
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
+    if (typeof document === 'undefined') return false;
+    return document.documentElement.classList.contains('dark');
+  });
+
+  const handleToggleTheme = () => {
+    if (typeof document === 'undefined') return;
+    const nextDark = !document.documentElement.classList.contains('dark');
+    document.documentElement.classList.toggle('dark', nextDark);
+    setIsDarkTheme(nextDark);
+    try {
+      window.localStorage.setItem('mbite_theme', nextDark ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const ordersBadgeTotal = pendingOrdersCount + unreadChatsCount;
 
@@ -178,10 +201,18 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
       {
         id: 'payments',
         label: 'Payout Accounts',
-        breadcrumb: 'Verified Payout Accounts',
+        breadcrumb: 'Settings · Payout & Settlement Accounts',
         route: '/mbite/dashboard/payments',
         section: 'ESCROW & TREASURY',
         icon: <Landmark className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: 'gateways',
+        label: 'Payment & Collection Rails',
+        breadcrumb: 'Settings · Payment & Collection Rails',
+        route: '/mbite/dashboard/gateways',
+        section: 'ESCROW & TREASURY',
+        icon: <CreditCard className="w-4 h-4 shrink-0" />,
       },
       {
         id: 'social',
@@ -218,7 +249,7 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
           activeTeamRole !== 'owner'
             ? MBITE_TEAM_ROLE_PERMISSIONS[activeTeamRole].shortLabel
             : undefined,
-        badgeTone: 'amber',
+        badgeTone: 'cobalt',
       },
       {
         id: 'customers',
@@ -260,7 +291,7 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
         section: 'SETTINGS & SUPPORT',
         icon: <Headphones className="w-4 h-4 shrink-0" />,
         badgeText: activeSupportCount > 0 ? String(activeSupportCount) : undefined,
-        badgeTone: 'amber',
+        badgeTone: 'crimson',
       },
     ],
     [
@@ -311,7 +342,7 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
 
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full">
-      {/* Top Store Identity Card (Matches Reference Screenshot 2) */}
+      {/* Top Store Identity Card */}
       <div className="p-3.5 pb-2">
         <button
           type="button"
@@ -319,17 +350,16 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
             onNavigate('/mbite/dashboard/analytics');
             setMobileNavOpen(false);
           }}
-          className="w-full p-2.5 rounded-2xl bg-white border border-[#E4E4E7] hover:border-zinc-300 transition-colors flex items-center gap-3 text-left cursor-pointer shadow-[0_1px_2px_rgba(9,9,11,0.03)]"
+          className="w-full p-2.5 rounded-2xl bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] hover:border-[#4635F5]/40 transition-colors flex items-center gap-3 text-left cursor-pointer"
         >
-          <span className="w-9 h-9 rounded-xl bg-[#09090B] text-white font-mono text-xs font-bold flex items-center justify-center shrink-0">
+          <span className="w-9 h-9 rounded-full bg-[#4635F5] text-white font-mono text-xs font-bold flex items-center justify-center shrink-0">
             {getStoreMonogram(vendor.storeName)}
           </span>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-bold text-[#09090B] truncate">
+            <div className="text-xs font-bold text-[#0E1015] dark:text-[#FAFAFA] truncate">
               {vendor.storeName}
             </div>
-            <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold text-[#059669] mt-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" aria-hidden="true" />
+            <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold text-[#10B981] mt-0.5">
               <span className="truncate">KYC {vendor.kycStatus.toUpperCase()}</span>
             </div>
           </div>
@@ -342,7 +372,7 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
           const items = navItems.filter((item) => item.section === section);
           return (
             <div key={section} className="space-y-1">
-              <div className="px-2.5 font-mono text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+              <div className="px-2.5 font-mono text-[10px] font-semibold tracking-wider text-[#4B5563] dark:text-zinc-500 uppercase">
                 {section}
               </div>
               <div className="space-y-0.5">
@@ -357,31 +387,31 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
                         setMobileNavOpen(false);
                       }}
                       aria-current={isActive ? 'page' : undefined}
-                      className={`w-full px-2.5 py-2 rounded-xl text-[13px] flex items-center justify-between gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                      className={`w-full px-3 py-2 rounded-xl text-[13px] flex items-center justify-between gap-2 transition-all cursor-pointer whitespace-nowrap ${
                         isActive
-                          ? 'bg-white border border-[#E4E4E7] text-[#09090B] font-semibold shadow-[0_1px_2px_rgba(9,9,11,0.04)]'
-                          : 'border border-transparent text-zinc-600 hover:text-[#09090B] hover:bg-white/60 font-medium'
+                          ? 'bg-[#EEF0FF] dark:bg-[#4635F5]/20 border border-[#4635F5]/25 text-[#4635F5] dark:text-[#A5B4FC] font-semibold'
+                          : 'border border-transparent text-[#4B5563] dark:text-zinc-400 hover:text-[#0E1015] dark:hover:text-[#FAFAFA] hover:bg-white dark:hover:bg-[#151823] font-medium'
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <span className={isActive ? 'text-[#09090B]' : 'text-zinc-400'}>
+                        <span className={isActive ? 'text-[#4635F5] dark:text-[#A5B4FC]' : 'text-[#4B5563] dark:text-zinc-500'}>
                           {item.icon}
                         </span>
                         <span className="truncate">{item.label}</span>
                       </span>
 
                       {item.badgeText && item.badgeTone === 'cobalt' && (
-                        <span className="px-1.5 py-0.5 rounded-md bg-[#2563EB] text-white font-mono text-[10px] font-bold tabular-nums shrink-0">
+                        <span className="px-2 py-0.5 rounded-full bg-[#4635F5] text-white font-mono text-[10px] font-bold tabular-nums shrink-0">
                           {item.badgeText}
                         </span>
                       )}
                       {item.badgeText && item.badgeTone === 'mint' && (
-                        <span className="font-mono text-[11px] font-semibold text-[#059669] tabular-nums shrink-0">
+                        <span className="font-mono text-[11px] font-semibold text-[#10B981] tabular-nums shrink-0">
                           {item.badgeText}
                         </span>
                       )}
-                      {item.badgeText && item.badgeTone === 'amber' && (
-                        <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-mono text-[10px] font-bold shrink-0">
+                      {item.badgeText && item.badgeTone === 'crimson' && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-[#E11D48]/15 text-[#E11D48] border border-rose-200 dark:border-[#E11D48]/30 font-mono text-[10px] font-bold shrink-0">
                           {item.badgeText}
                         </span>
                       )}
@@ -395,22 +425,22 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
       </nav>
 
       {/* Bottom Workspace Controls */}
-      <div className="p-3 border-t border-[#E4E4E7] space-y-1.5">
+      <div className="p-3 border-t border-[#E5E7EB] dark:border-[#262938] space-y-1.5">
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
             onClick={onOpenUpgradeModal}
-            className="px-2.5 py-2 rounded-xl bg-white border border-[#E4E4E7] hover:border-zinc-300 text-[#09090B] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+            className="px-2.5 py-2 rounded-full bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] hover:border-[#4635F5] text-[#0E1015] dark:text-[#FAFAFA] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
           >
-            <Sparkles className="w-3 h-3 text-[#2563EB]" />
+            <Sparkles className="w-3 h-3 text-[#4635F5]" />
             <span>{vendor.planTier || 'Pro'} Plan</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('/app/admin/escrow')}
-            className="px-2.5 py-2 rounded-xl bg-white border border-[#E4E4E7] hover:border-zinc-300 text-zinc-700 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+            className="px-2.5 py-2 rounded-full bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] hover:border-[#4635F5] text-[#4B5563] dark:text-zinc-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
           >
-            <ShieldCheck className="w-3 h-3 text-zinc-500" />
+            <ShieldCheck className="w-3 h-3 text-[#4B5563] dark:text-zinc-400" />
             <span>Admin</span>
           </button>
         </div>
@@ -418,7 +448,7 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
         <button
           type="button"
           onClick={onSignOut}
-          className="w-full px-2.5 py-1.5 rounded-xl text-zinc-500 hover:text-rose-600 hover:bg-rose-50/70 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          className="w-full px-2.5 py-1.5 rounded-full text-[#4B5563] dark:text-zinc-400 hover:text-[#E11D48] hover:bg-rose-50/70 dark:hover:bg-[#E11D48]/10 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>Sign Out</span>
@@ -428,11 +458,11 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
   );
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] flex flex-col">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#FFFFFF] dark:bg-[#0E1015] text-[#0E1015] dark:text-[#FAFAFA] flex flex-col">
       {isImpersonatingStore && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-2 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-[#EEF0FF] dark:bg-[#4635F5]/15 border-b border-[#4635F5]/25 text-[#0E1015] dark:text-[#FAFAFA] px-4 py-2 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <UserCheck className="w-4 h-4 text-amber-700 shrink-0" />
+            <UserCheck className="w-4 h-4 text-[#4635F5] shrink-0" />
             <span>
               Super Admin Impersonation: Viewing{' '}
               <strong>{vendor.storeName}</strong> (mbite.store/{vendor.storeSlug})
@@ -441,7 +471,7 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
           <button
             type="button"
             onClick={onExitImpersonation}
-            className="px-3 py-1 rounded-lg bg-[#09090B] text-white font-mono text-[11px] font-semibold cursor-pointer"
+            className="px-3.5 py-1 rounded-full bg-[#4635F5] text-white font-mono text-[11px] font-semibold cursor-pointer"
           >
             Exit to Super Admin Tower
           </button>
@@ -450,7 +480,7 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
 
       <div className="flex flex-1 min-h-0">
         {/* Desktop Fixed Spatial Sidebar */}
-        <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:shrink-0 bg-[#F7F7F5] border-r border-[#E4E4E7] sticky top-0 h-screen">
+        <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:shrink-0 bg-[#F8F9FC] dark:bg-[#11131B] border-r border-[#E5E7EB] dark:border-[#262938] sticky top-0 h-screen">
           {renderSidebarContent()}
         </aside>
 
@@ -462,16 +492,16 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
               onClick={() => setMobileNavOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-10 w-72 max-w-[85vw] bg-[#F7F7F5] border-r border-[#E4E4E7] h-full flex flex-col shadow-xl">
+            <aside className="relative z-10 w-72 max-w-[85vw] bg-[#F8F9FC] dark:bg-[#11131B] border-r border-[#E5E7EB] dark:border-[#262938] h-full flex flex-col shadow-xl">
               <div className="flex items-center justify-between px-4 pt-3">
-                <span className="font-mono text-[11px] font-semibold text-zinc-500 uppercase">
+                <span className="font-mono text-[11px] font-semibold text-[#4B5563] dark:text-zinc-400 uppercase">
                   Workspace Menu
                 </span>
                 <button
                   type="button"
                   aria-label="Close workspace navigation"
                   onClick={() => setMobileNavOpen(false)}
-                  className="p-1.5 rounded-lg hover:bg-white text-zinc-500 cursor-pointer"
+                  className="p-1.5 rounded-full hover:bg-white dark:hover:bg-[#151823] text-[#4B5563] dark:text-zinc-400 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -482,15 +512,15 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
         )}
 
         {/* Right Main Content Column */}
-        <div className="flex-1 min-w-0 flex flex-col">
-          {/* Top Spatial Breadcrumb Bar (Matches Reference Screenshot 2) */}
-          <header className="sticky top-0 z-30 h-16 bg-[#F7F7F5]/90 backdrop-blur-md border-b border-[#E4E4E7] px-4 sm:px-6 flex items-center justify-between gap-3">
+        <div className="flex-1 min-w-0 flex flex-col bg-lifi-canvas">
+          {/* Top Spatial Breadcrumb Bar */}
+          <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#0E1015]/95 backdrop-blur-md border-b border-[#E5E7EB] dark:border-[#262938] px-4 sm:px-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 aria-label="Open workspace navigation"
                 onClick={() => setMobileNavOpen(true)}
-                className="lg:hidden p-2 rounded-xl bg-white border border-[#E4E4E7] text-[#09090B] cursor-pointer shrink-0"
+                className="lg:hidden p-2 rounded-full bg-[#F8F9FC] dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] text-[#0E1015] dark:text-[#FAFAFA] cursor-pointer shrink-0"
               >
                 <Menu className="w-4 h-4" />
               </button>
@@ -499,49 +529,71 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
                 <button
                   type="button"
                   onClick={() => onNavigate('/mbite/dashboard/analytics')}
-                  className="text-zinc-400 hover:text-zinc-600 font-medium cursor-pointer shrink-0"
+                  className="text-[#4B5563] hover:text-[#0E1015] dark:hover:text-zinc-200 font-medium cursor-pointer shrink-0"
                 >
                   Workspace
                 </button>
-                <span className="text-zinc-300" aria-hidden="true">
+                <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">
                   /
                 </span>
-                <h1 className="font-bold tracking-[-0.015em] text-[#09090B] truncate">
+                <h1 className="font-bold tracking-[-0.02em] text-[#0E1015] dark:text-[#FAFAFA] truncate">
                   {activeNavItem.breadcrumb}
                 </h1>
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setQuickJumpOpen(true)}
                 aria-label="Quick Jump Navigation"
-                className="hidden sm:inline-flex items-center justify-between gap-4 px-3 py-1.5 rounded-xl bg-white border border-[#E4E4E7] hover:border-zinc-300 text-zinc-500 text-xs cursor-pointer transition-colors min-w-[164px]"
+                className="hidden sm:inline-flex items-center justify-between gap-4 px-3.5 py-1.5 rounded-full bg-[#F8F9FC] dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] hover:border-[#4635F5] text-[#4B5563] dark:text-zinc-400 text-xs cursor-pointer transition-colors min-w-[152px]"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <Search className="w-3.5 h-3.5 text-zinc-400" />
+                  <Search className="w-3.5 h-3.5 text-[#4B5563]" />
                   <span>Quick Jump...</span>
                 </span>
-                <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-500">
+                <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] text-[#4B5563] dark:text-zinc-400">
                   ⌘K
                 </kbd>
+              </button>
+
+              {onOpenQuickEscrow && (
+                <button
+                  type="button"
+                  onClick={onOpenQuickEscrow}
+                  className="px-4 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Quick Escrow Link</span>
+                  <span className="md:hidden">Escrow Link</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                aria-label={isDarkTheme ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={isDarkTheme ? 'Switch to light mode' : 'Switch to dark mode'}
+                className="p-2 rounded-full bg-[#F8F9FC] dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] hover:border-[#4635F5] text-[#4B5563] dark:text-zinc-300 cursor-pointer transition-colors shrink-0"
+              >
+                {isDarkTheme ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
               </button>
 
               <button
                 type="button"
                 onClick={onCopyStoreUrl}
                 title="Copy storefront link"
-                className="hidden xl:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E4E4E7] hover:border-zinc-300 text-xs font-medium text-zinc-700 cursor-pointer transition-colors whitespace-nowrap"
+                className="hidden xl:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#F8F9FC] dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] hover:border-[#4635F5] text-xs font-medium text-[#0E1015] dark:text-zinc-300 cursor-pointer transition-colors whitespace-nowrap"
               >
                 {copiedStoreUrl ? (
                   <>
                     <Check className="w-3.5 h-3.5 text-[#10B981]" />
-                    <span className="text-[#059669]">Copied</span>
+                    <span className="text-[#10B981]">Copied</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                    <Copy className="w-3.5 h-3.5 text-[#4B5563]" />
                     <span>Copy Link</span>
                   </>
                 )}
@@ -550,7 +602,7 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
               <button
                 type="button"
                 onClick={() => onNavigate(`/store/${vendor.storeSlug}`)}
-                className="px-3.5 sm:px-4 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                className="px-4 py-2 rounded-full bg-[#0E1015] dark:bg-[#FAFAFA] hover:opacity-90 text-white dark:text-[#0E1015] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               >
                 <span>Open Storefront</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -571,28 +623,28 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
           role="dialog"
           aria-modal="true"
           aria-label="Quick Jump Command Palette"
-          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-[#09090B]/35 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-[#0E1015]/35 backdrop-blur-xs"
           onClick={() => setQuickJumpOpen(false)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl bg-white border border-[#E4E4E7] shadow-2xl overflow-hidden"
+            className="w-full max-w-lg rounded-[20px] bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3 border-b border-[#E4E4E7] flex items-center gap-2.5">
-              <Search className="w-4 h-4 text-zinc-400 shrink-0" />
+            <div className="px-4 py-3 border-b border-[#E5E7EB] dark:border-[#262938] flex items-center gap-2.5">
+              <Search className="w-4 h-4 text-[#4B5563] dark:text-slate-400 shrink-0" />
               <input
                 type="text"
                 autoFocus
                 value={quickJumpQuery}
                 onChange={(e) => setQuickJumpQuery(e.target.value)}
                 placeholder="Jump to workspace view (Orders, Wallet, Branding, Domain...)"
-                className="w-full text-sm text-[#09090B] placeholder:text-zinc-400 focus:outline-none bg-transparent"
+                className="w-full text-sm text-[#0E1015] dark:text-white placeholder:text-slate-400 focus:outline-none bg-transparent"
               />
               <button
                 type="button"
                 aria-label="Close Quick Jump"
                 onClick={() => setQuickJumpOpen(false)}
-                className="p-1 rounded-lg hover:bg-[#F7F7F5] text-zinc-400 cursor-pointer"
+                className="p-1.5 rounded-full hover:bg-[#F8F9FC] dark:hover:bg-[#1B1F2E] text-[#4B5563] dark:text-slate-400 cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -607,24 +659,24 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
                     setQuickJumpOpen(false);
                     setQuickJumpQuery('');
                   }}
-                  className="w-full px-3 py-2.5 rounded-xl hover:bg-[#F7F7F5] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+                  className="w-full px-3 py-2.5 rounded-xl hover:bg-[#EEF0FF] dark:hover:bg-[#1B1F2E] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-zinc-500">{item.icon}</span>
+                    <span className="text-[#4B5563] dark:text-slate-400">{item.icon}</span>
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#09090B] truncate">
+                      <div className="text-xs font-semibold text-[#0E1015] dark:text-white truncate">
                         {item.label}
                       </div>
-                      <div className="font-mono text-[10px] text-zinc-400 truncate">
+                      <div className="font-mono text-[10px] text-[#4B5563] dark:text-slate-400 truncate">
                         {item.section}
                       </div>
                     </div>
                   </div>
-                  <ArrowUpRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <ArrowUpRight className="w-3.5 h-3.5 text-[#4B5563] dark:text-slate-400 shrink-0" />
                 </button>
               ))}
               {filteredQuickJumpItems.length === 0 && (
-                <div className="py-8 text-center text-xs text-zinc-500">
+                <div className="py-8 text-center text-xs text-[#4B5563] dark:text-slate-400">
                   No matching workspace views for &ldquo;{quickJumpQuery}&rdquo;
                 </div>
               )}

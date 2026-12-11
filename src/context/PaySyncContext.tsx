@@ -59,9 +59,6 @@ import {
   AnalyticsVerticalId,
   CashierShift,
   ReceiptCustomerDetails,
-  ReconciliationRun,
-  BankStatementLine,
-  MissingBankCreditFlag,
   QuoteDocument,
   QuoteLineItem,
   ExpiryNotification,
@@ -99,9 +96,13 @@ import {
 } from '../types/paysync';
 import {
   buildDefaultCompensationProfile,
+  buildDefaultHrDocuments,
   buildDraftPayrollRun,
   buildPayrollBookkeepingExpensePayload,
   canManageHrPayroll,
+  getDefaultDepartmentForRole,
+  getDefaultJobTitleForRole,
+  isPosPinUniqueAmongActiveStaff,
   recalculatePayrollRunTotals,
   sumLineItems,
 } from '../utils/hrPayrollLogic';
@@ -162,10 +163,6 @@ import {
   getEffectiveBaseUnitLabel,
   getEffectiveBulkConfig,
 } from '../utils/wholesaleDistributionLogic';
-import {
-  recomputeReconciliationSummary,
-} from '../utils/reconciliationEngine';
-import { getAgent4Permissions } from '../utils/rbacLogic';
 import {
   StorefrontLoyaltyTransaction,
   INITIAL_STOREFRONT_LOYALTY_HISTORY,
@@ -1064,37 +1061,6 @@ interface PaySyncContextType {
   addCustomerDebt: (debt: CustomerDebt) => void;
   recordDebtRepayment: (debtId: string, amount: number) => void;
   markDebtSettled: (debtId: string) => void;
-  // Agent 4: Bank & Sales Reconciliation
-  reconciliationRuns: ReconciliationRun[];
-  activeReconciliationRunId: string | null;
-  setActiveReconciliationRunId: (runId: string | null) => void;
-  saveReconciliationRun: (run: ReconciliationRun) => void;
-  updateReconciliationRun: (run: ReconciliationRun) => void;
-  signOffReconciliationRun: (runId: string) => { ok: boolean; error?: string };
-  applyReconciledCreditToDebtor: (params: { runId: string; lineId: string; debtorId: string }) => void;
-  logMissedPosSaleFromReconciliation: (params: {
-    runId: string;
-    lineId: string;
-    customerName?: string;
-    note?: string;
-  }) => Order | null;
-  postReconciledFeeToExpenses: (params: { runId: string; lineId: string }) => void;
-  postReconciledDebitToExpenses: (params: {
-    runId: string;
-    lineId: string;
-    vendorName: string;
-    category: string;
-    customCategory?: string;
-    hasVatInvoice: boolean;
-  }) => void;
-  bulkApproveBankChargesInReconciliation: (runId: string) => number;
-  excludeReconciledLine: (params: { runId: string; lineId: string; reason: string }) => void;
-  resolveOrEscalateMissingCredit: (params: {
-    runId: string;
-    flagId: string;
-    action: 'escalated_fake_alert' | 'manually_verified';
-    note: string;
-  }) => { ok: boolean; error?: string };
   pnlMetrics: {
     grossRevenue: number;
     cogs: number;
@@ -1156,19 +1122,24 @@ interface PaySyncContextType {
   activeBranch: Branch;
   addBranch: (input: {
     name: string;
+    code?: string;
     address: string;
+    cityState?: string;
     managerName: string;
     managerPhone: string;
     managerEmail?: string;
     dailyTarget?: number;
     terminalsCount?: number;
     type?: string;
+    isActive?: boolean;
   }) => Promise<Branch>;
   updateBranch: (
     branchId: string,
     updates: {
       name?: string;
+      code?: string;
       address?: string;
+      cityState?: string;
       managerName?: string;
       managerPhone?: string;
       managerEmail?: string;
@@ -1178,6 +1149,20 @@ interface PaySyncContextType {
     }
   ) => Promise<void>;
   deleteBranch: (branchId: string) => Promise<void>;
+  updateBusinessProfile: (updates: {
+    name?: string;
+    legalName?: string;
+    tradingName?: string;
+    cacNumber?: string;
+    taxRegistrationNumber?: string;
+    primaryEmail?: string;
+    primaryPhone?: string;
+    headOfficeAddress?: string;
+    currencyCode?: string;
+    taxRatePercent?: number;
+    receiptHeaderNote?: string;
+    receiptFooterNote?: string;
+  }) => void;
 
   // Business Type, Workspace Mode, Categories & Brands (Scoped Per Business)
   businessVertical: BusinessVerticalType;
@@ -1200,6 +1185,17 @@ interface PaySyncContextType {
   addStaffMember: (staff: Omit<StaffMember, 'id' | 'lastActive'>) => void;
   updateStaffMember: (id: string, updates: Partial<StaffMember>) => void;
   deleteStaffMember: (id: string) => void;
+  saveEmployeeRecord: (params: {
+    id?: string;
+    staff: Omit<StaffMember, 'id' | 'lastActive'>;
+    compensation: Omit<StaffCompensationProfile, 'staffId' | 'businessId' | 'updatedAt'>;
+  }) => { ok: boolean; staff?: StaffMember; error?: string };
+  bulkImportEmployees: (
+    rows: Array<{
+      staff: Omit<StaffMember, 'id' | 'lastActive'>;
+      compensation: Omit<StaffCompensationProfile, 'staffId' | 'businessId' | 'updatedAt'>;
+    }>
+  ) => { importedCount: number };
 
   // Inter-Branch Stock Transfers
   stockTransfers: StockTransfer[];
@@ -1254,7 +1250,12 @@ interface PaySyncContextType {
   openCashierShift: (
     openingFloat: number,
     registerName?: string,
-    settlement?: { bankAccountId?: string; posTerminalId?: string | null }
+    settlement?: {
+      bankAccountId?: string;
+      posTerminalId?: string | null;
+      cashierId?: string;
+      cashierName?: string;
+    }
   ) => CashierShift;
   updateActiveShiftSettlement: (settlement: {
     bankAccountId?: string;
@@ -1578,9 +1579,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (window.location.pathname === '/app/dashboard/settings/bank-accounts') {
         return 'bank_accounts';
       }
-      if (window.location.pathname === '/finance/reconciliation') {
-        return 'bank_reconciliation';
-      }
       if (window.location.pathname === '/app/dashboard/settings/terminals') {
         return 'terminals_hub';
       }
@@ -1659,6 +1657,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (stored) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed) && parsed.length > 0) {
+            const migratedKey = 'mbiteos_trial_30d_plans_migrated_v1';
+            const alreadyMigrated = localStorage.getItem(migratedKey) === '1';
+            if (!alreadyMigrated) {
+              localStorage.setItem(migratedKey, '1');
+              return parsed.map((plan: PublishedSubscriptionPlan) =>
+                plan.id === 'free_trial' &&
+                (plan.planName.includes('14') || plan.badgeText.includes('14'))
+                  ? {
+                      ...plan,
+                      planName: 'Free Trial (30 Days)',
+                      badgeText: '30-DAY FREE TRIAL',
+                      description: plan.description.replace(/14-day/gi, '30-day'),
+                      featuresList: plan.featuresList.map((f) =>
+                        f.replace(/14-Day/gi, '30-Day')
+                      ),
+                    }
+                  : plan
+              );
+            }
             return parsed;
           }
         }
@@ -1690,10 +1707,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
                   },
                 };
               }),
-              trialPolicy: {
-                ...DEFAULT_PLATFORM_BILLING_CONFIG.trialPolicy,
-                ...(parsed.trialPolicy || {}),
-              },
+              trialPolicy: (() => {
+                const merged = {
+                  ...DEFAULT_PLATFORM_BILLING_CONFIG.trialPolicy,
+                  ...(parsed.trialPolicy || {}),
+                };
+                const migratedKey = 'mbiteos_trial_30d_policy_migrated_v1';
+                if (
+                  merged.trialDays === 14 &&
+                  localStorage.getItem(migratedKey) !== '1'
+                ) {
+                  localStorage.setItem(migratedKey, '1');
+                  return { ...merged, trialDays: 30 };
+                }
+                return merged;
+              })(),
               receivingPaymentConfig: {
                 nigeriaLocal: {
                   ...DEFAULT_PLATFORM_BILLING_CONFIG.receivingPaymentConfig.nigeriaLocal,
@@ -1870,7 +1898,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path === '/app/dashboard/ai-sentinel' ||
         path === '/app/dashboard/settings/bank-accounts' ||
         path === '/finance/invoices' ||
-        path === '/finance/reconciliation' ||
         path === '/app/dashboard/settings/hardware' ||
         path === '/app/dashboard/settings/regional-setup' ||
         path === '/app/dashboard/settings/team-roles' ||
@@ -1978,8 +2005,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveModule('bank_accounts');
     } else if (route === '/finance/invoices') {
       setActiveModule('invoices_hub');
-    } else if (route === '/finance/reconciliation') {
-      setActiveModule('bank_reconciliation');
     } else if (
       route === '/app/dashboard/settings/hardware' ||
       route === '/app/dashboard/settings/hardware-payments'
@@ -2056,7 +2081,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/pos/queue',
           '/app/dashboard/settings/bank-accounts',
           '/finance/invoices',
-          '/finance/reconciliation',
           '/app/dashboard/settings/hardware',
           '/app/dashboard/settings/regional-setup',
           '/app/dashboard/settings/team-roles',
@@ -2110,8 +2134,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setActiveModule('bank_accounts');
         } else if (path === '/finance/invoices') {
           setActiveModule('invoices_hub');
-        } else if (path === '/finance/reconciliation') {
-          setActiveModule('bank_reconciliation');
         } else if (path === '/app/dashboard/settings/hardware') {
           setActiveModule('hardware_hub');
         } else if (path === '/app/dashboard/settings/regional-setup') {
@@ -2276,12 +2298,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .catch(() => {});
   }, []);
 
-  // Multi-Business Isolation State (merged with persisted receipt branding & fee rules)
+  // Multi-Business Isolation State (merged with persisted company profiles, receipt branding & fee rules)
   const [businesses, setBusinesses] = useState<BusinessEntity[]>(() => {
     if (typeof window === 'undefined') return INITIAL_BUSINESSES;
     try {
       const savedRaw = localStorage.getItem('mbiteos_business_receipt_prefs_v1');
       const savedFeeRaw = localStorage.getItem('mbiteos_business_payment_fee_rules_v1');
+      const savedProfileRaw = localStorage.getItem('mbiteos_business_profiles_v1');
       const savedMap = savedRaw
         ? (JSON.parse(savedRaw) as Record<
             string,
@@ -2299,12 +2322,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             Partial<Record<PaymentRailFeeKey, ProcessingFeeRule>>
           >)
         : null;
+      const savedProfileMap = savedProfileRaw
+        ? (JSON.parse(savedProfileRaw) as Record<string, Partial<BusinessEntity>>)
+        : null;
       return INITIAL_BUSINESSES.map((b) => {
         const prefs = savedMap && typeof savedMap === 'object' ? savedMap[b.id] : undefined;
         const feeRules =
           savedFeeMap && typeof savedFeeMap === 'object' ? savedFeeMap[b.id] : undefined;
+        const profile =
+          savedProfileMap && typeof savedProfileMap === 'object'
+            ? savedProfileMap[b.id]
+            : undefined;
         return {
           ...b,
+          ...(profile || {}),
           ...(prefs?.logoDataUrl !== undefined
             ? { logoDataUrl: prefs.logoDataUrl || undefined }
             : {}),
@@ -2878,16 +2909,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [rawCashierShifts, orders, bankAccounts, posTerminals]
   );
 
-  const activeCashierShift: CashierShift | null = React.useMemo(() => {
-    const openForUser = cashierShifts.find(
-      (s) =>
-        s.status === 'open' &&
-        (s.cashierId === currentUser?.id ||
-          s.cashierName.toLowerCase() === (currentUser?.name || '').toLowerCase())
-    );
-    return openForUser || cashierShifts.find((s) => s.status === 'open') || null;
-  }, [cashierShifts, currentUser]);
-
   const [transfers, setTransfers] = useState<IncomingTransfer[]>(INITIAL_TRANSFERS);
   const [virtualAccounts, setVirtualAccounts] = useState<VirtualAccount[]>(INITIAL_VIRTUAL_ACCOUNTS);
   const [settlementAccounts, setSettlementAccounts] = useState<MerchantSettlementAccount[]>(INITIAL_SETTLEMENT_ACCOUNTS);
@@ -3158,49 +3179,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [inventoryMovements, setInventoryMovements] = useState<InventoryMovement[]>([]);
   const [activePrescription, setActivePrescription] = useState<PharmacyPrescription | null>(null);
 
-  // Agent 4: Bank & Sales Reconciliation Runs (persisted to localStorage, ready for Supabase)
-  const [reconciliationRuns, setReconciliationRuns] = useState<ReconciliationRun[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const raw = window.localStorage.getItem('mbite_reconciliation_runs_v1');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) return parsed;
-        }
-      } catch {
-        // Ignore malformed cache
-      }
-    }
-    return [];
-  });
-  const [activeReconciliationRunId, setActiveReconciliationRunId] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const raw = window.localStorage.getItem('mbite_reconciliation_runs_v1');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed[0]?.id) return parsed[0].id;
-        }
-      } catch {
-        // Ignore
-      }
-    }
-    return null;
-  });
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(
-          'mbite_reconciliation_runs_v1',
-          JSON.stringify(reconciliationRuns.slice(0, 20))
-        );
-      } catch {
-        // Ignore storage quota errors
-      }
-    }
-  }, [reconciliationRuns]);
-
   // Hardware & Bank Health
   const [terminals, setTerminals] = useState<TerminalDevice[]>(INITIAL_TERMINALS);
   const [bankRails, setBankRails] = useState<BankRailHealth[]>(INITIAL_BANK_HEALTH);
@@ -3225,8 +3203,32 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     recommendedAction: 'Direct cardholders to Moniepoint or OPay POS terminal.',
   });
 
-  // Multi-Branch Context (Strictly Scoped Per Active Business)
-  const [allBranches, setBranches] = useState<Branch[]>(INITIAL_BRANCHES);
+  // Multi-Branch Context (Strictly Scoped Per Active Business, Persisted to localStorage)
+  const [allBranches, setBranches] = useState<Branch[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('mbiteos_branches_v1');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return INITIAL_BRANCHES;
+  });
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_branches_v1', JSON.stringify(allBranches));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  }, [allBranches]);
+
   const branches = useMemo(
     () => scopeByBusinessId(allBranches, activeBusinessId),
     [allBranches, activeBusinessId]
@@ -3322,15 +3324,106 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setTimeout(() => setSyncToast(null), 3500);
   };
 
+  const updateBusinessProfile = (updates: {
+    name?: string;
+    legalName?: string;
+    tradingName?: string;
+    cacNumber?: string;
+    taxRegistrationNumber?: string;
+    primaryEmail?: string;
+    primaryPhone?: string;
+    headOfficeAddress?: string;
+    currencyCode?: string;
+    taxRatePercent?: number;
+    receiptHeaderNote?: string;
+    receiptFooterNote?: string;
+  }) => {
+    const resolvedTradingName =
+      updates.tradingName?.trim() || updates.name?.trim() || activeBusiness.tradingName || activeBusiness.name;
+    const resolvedProfileUpdates: Partial<BusinessEntity> = {
+      ...(updates.name !== undefined || updates.tradingName !== undefined
+        ? { name: resolvedTradingName, tradingName: resolvedTradingName }
+        : {}),
+      ...(updates.legalName !== undefined ? { legalName: updates.legalName.trim() } : {}),
+      ...(updates.cacNumber !== undefined ? { cacNumber: updates.cacNumber.trim() } : {}),
+      ...(updates.taxRegistrationNumber !== undefined
+        ? { taxRegistrationNumber: updates.taxRegistrationNumber.trim() }
+        : {}),
+      ...(updates.primaryEmail !== undefined ? { primaryEmail: updates.primaryEmail.trim() } : {}),
+      ...(updates.primaryPhone !== undefined ? { primaryPhone: updates.primaryPhone.trim() } : {}),
+      ...(updates.headOfficeAddress !== undefined
+        ? { headOfficeAddress: updates.headOfficeAddress.trim() }
+        : {}),
+      ...(updates.currencyCode !== undefined ? { currencyCode: updates.currencyCode.trim().toUpperCase() } : {}),
+      ...(updates.taxRatePercent !== undefined
+        ? { taxRatePercent: Math.max(0, Number(updates.taxRatePercent) || 0) }
+        : {}),
+      ...(updates.receiptHeaderNote !== undefined
+        ? { receiptHeaderNote: updates.receiptHeaderNote.trim() }
+        : {}),
+      ...(updates.receiptFooterNote !== undefined
+        ? { receiptFooterNote: updates.receiptFooterNote.trim() }
+        : {}),
+    };
+
+    setBusinesses((prev) =>
+      prev.map((b) => (b.id === activeBusinessId ? { ...b, ...resolvedProfileUpdates } : b))
+    );
+
+    if (resolvedProfileUpdates.name) {
+      setCurrentTenant((prev) => ({
+        ...prev,
+        businessName: resolvedProfileUpdates.name || prev.businessName,
+        ...(resolvedProfileUpdates.headOfficeAddress
+          ? { location: resolvedProfileUpdates.headOfficeAddress }
+          : {}),
+      }));
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        const existingRaw = localStorage.getItem('mbiteos_business_profiles_v1');
+        const existingMap = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+        existingMap[activeBusinessId] = {
+          ...(typeof existingMap[activeBusinessId] === 'object' && existingMap[activeBusinessId]
+            ? existingMap[activeBusinessId]
+            : {}),
+          ...resolvedProfileUpdates,
+        };
+        localStorage.setItem('mbiteos_business_profiles_v1', JSON.stringify(existingMap));
+
+        if (updates.receiptFooterNote !== undefined) {
+          const prefsRaw = localStorage.getItem('mbiteos_business_receipt_prefs_v1');
+          const prefsMap = prefsRaw ? (JSON.parse(prefsRaw) as Record<string, unknown>) : {};
+          prefsMap[activeBusinessId] = {
+            ...(typeof prefsMap[activeBusinessId] === 'object' && prefsMap[activeBusinessId]
+              ? prefsMap[activeBusinessId]
+              : {}),
+            receiptFooterNote: resolvedProfileUpdates.receiptFooterNote,
+          };
+          localStorage.setItem('mbiteos_business_receipt_prefs_v1', JSON.stringify(prefsMap));
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+
+    setSyncToast(`Company profile & compliance details saved for ${resolvedTradingName}.`);
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
   const addBranch = async (input: {
     name: string;
+    code?: string;
     address: string;
+    cityState?: string;
     managerName: string;
     managerPhone: string;
     managerEmail?: string;
     dailyTarget?: number;
     terminalsCount?: number;
     type?: string;
+    isActive?: boolean;
   }): Promise<Branch> => {
     const cleanId = `${input.name
       .toLowerCase()
@@ -3340,17 +3433,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const cleanEmail =
       input.managerEmail?.trim() ||
       buildBusinessDomainEmail(input.managerName, activeBusiness.domain);
+    const cleanCode =
+      input.code?.trim().toUpperCase() ||
+      `${input.name.trim().slice(0, 3).toUpperCase().replace(/[^A-Z]/g, 'B')}-${Math.floor(10 + Math.random() * 89)}`;
     const newBranch: Branch = {
       id: cleanId,
       businessId: activeBusinessId,
       name: input.name.trim(),
-      code: `${input.name.trim().slice(0, 3).toUpperCase().replace(/[^A-Z]/g, 'B')}-${Math.floor(10 + Math.random() * 89)}`,
+      code: cleanCode,
       address: input.address.trim(),
+      cityState: input.cityState?.trim() || undefined,
       phone: input.managerPhone.trim(),
       managerName: input.managerName.trim(),
       managerPhone: input.managerPhone.trim(),
       managerEmail: cleanEmail,
-      isActive: true,
+      isActive: input.isActive !== false,
       type: input.type || businessVertical,
       terminalsCount: input.terminalsCount ?? 2,
       activeCashiers: 2,
@@ -3369,7 +3466,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           managerName: newBranch.managerName,
           managerPhone: newBranch.managerPhone,
           managerEmail: newBranch.managerEmail,
-          isActive: true,
+          isActive: newBranch.isActive,
         }),
       });
     } catch {
@@ -3384,7 +3481,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     branchId: string,
     updates: {
       name?: string;
+      code?: string;
       address?: string;
+      cityState?: string;
       managerName?: string;
       managerPhone?: string;
       managerEmail?: string;
@@ -3405,7 +3504,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return {
           ...b,
           name: updates.name ?? b.name,
+          code: updates.code !== undefined ? updates.code.trim().toUpperCase() || b.code : b.code,
           address: updates.address ?? b.address,
+          cityState: updates.cityState !== undefined ? updates.cityState.trim() : b.cityState,
           phone: nextManagerPhone,
           managerName: nextManagerName,
           managerPhone: nextManagerPhone,
@@ -3766,6 +3867,22 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     status: 'active',
   });
 
+  const activeCashierShift: CashierShift | null = React.useMemo(() => {
+    if (activeShiftSession?.id) {
+      const matchedActive = cashierShifts.find(
+        (s) => s.id === activeShiftSession.id && s.status === 'open'
+      );
+      if (matchedActive) return matchedActive;
+    }
+    const openForUser = cashierShifts.find(
+      (s) =>
+        s.status === 'open' &&
+        (s.cashierId === currentUser?.id ||
+          s.cashierName.toLowerCase() === (currentUser?.name || '').toLowerCase())
+    );
+    return openForUser || cashierShifts.find((s) => s.status === 'open') || null;
+  }, [cashierShifts, currentUser, activeShiftSession?.id]);
+
   const [shiftSessions, setShiftSessions] = useState<ShiftSession[]>([
     {
       id: 'shf-sess-prev-01',
@@ -3852,7 +3969,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       transactionCount: 0,
       unitsSoldCount: 0,
     };
-    setRawCashierShifts((prev) => [syncedCashierShift, ...prev]);
+    setRawCashierShifts((prev) => {
+      const justCreated = prev.some(
+        (s) =>
+          s.status === 'open' &&
+          s.cashierId === newSession.cashierId &&
+          Math.abs(s.openedAt - newSession.clockInTime) < 2500
+      );
+      return justCreated ? prev : [syncedCashierShift, ...prev];
+    });
     setSyncToast(
       `Shift Active: ${newSession.cashierName} bound to ${terminalLabel} & ${newSession.assignedBankName} (${newSession.assignedBankAccountNumber}) • Float ₦${params.startingFloat.toLocaleString()}`
     );
@@ -3980,12 +4105,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const openCashierShift = (
     openingFloat: number,
     registerName?: string,
-    settlement?: { bankAccountId?: string; posTerminalId?: string | null }
+    settlement?: {
+      bankAccountId?: string;
+      posTerminalId?: string | null;
+      cashierId?: string;
+      cashierName?: string;
+    }
   ): CashierShift => {
     const cleanFloat = Math.max(0, Number(openingFloat) || 0);
-    const cashierId = currentUser?.id || 'stf-1';
-    const cashierName = currentUser?.name || 'Blessing Okon';
+    const cashierId = settlement?.cashierId || currentUser?.id || 'stf-1';
     const staffRecord = staffMembers.find((s) => s.id === cashierId);
+    const cashierName =
+      settlement?.cashierName?.trim() || staffRecord?.name || currentUser?.name || 'Blessing Okon';
     const resolvedDefaults = resolveCashierDefaultSettlement({
       staffMember: staffRecord,
       branchId: activeBranchId,
@@ -7050,411 +7181,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const target = customerDebts.find((d) => d.id === debtId);
     if (!target || target.balanceDue <= 0) return;
     recordDebtRepayment(debtId, target.balanceDue);
-  };
-
-  // ============================================================================
-  // AGENT 4: BANK & SALES RECONCILIATION ACTIONS (1-CLICK LEDGER RESOLUTIONS)
-  // ============================================================================
-  const mutateReconciliationRun = (
-    runId: string,
-    updater: (run: ReconciliationRun) => ReconciliationRun
-  ) => {
-    setReconciliationRuns((prev) =>
-      prev.map((run) => {
-        if (run.id !== runId) return run;
-        const next = updater(run);
-        const summary = recomputeReconciliationSummary(next.lines, next.missingPosReceipts);
-        return {
-          ...next,
-          summary,
-        };
-      })
-    );
-  };
-
-  const saveReconciliationRun = (run: ReconciliationRun) => {
-    setReconciliationRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
-    setActiveReconciliationRunId(run.id);
-    setSyncToast(
-      `Reconciliation run loaded (${run.lines.length} statement lines • ${run.summary.matchRatePercent}% matched).`
-    );
-    setTimeout(() => setSyncToast(null), 4000);
-  };
-
-  const updateReconciliationRun = (run: ReconciliationRun) => {
-    setReconciliationRuns((prev) => prev.map((r) => (r.id === run.id ? run : r)));
-  };
-
-  const signOffReconciliationRun = (runId: string): { ok: boolean; error?: string } => {
-    const perms = getAgent4Permissions(currentUser?.role);
-    if (!perms.canSignOffAndLock) {
-      return {
-        ok: false,
-        error: 'Store Owner approval required to sign off and lock a reconciliation period.',
-      };
-    }
-    const target = reconciliationRuns.find((r) => r.id === runId);
-    if (!target) return { ok: false, error: 'Reconciliation run not found.' };
-    if (!target.balanceIntegrityPassed) {
-      return {
-        ok: false,
-        error: 'Resolve the statement balance mismatch (drift must be 0.00) before signing off.',
-      };
-    }
-
-    const signerName = currentUser?.name || 'Store Owner';
-    mutateReconciliationRun(runId, (run) => ({
-      ...run,
-      status: 'signed_off',
-      signedOffBy: signerName,
-      signedOffAt: Date.now(),
-    }));
-    setSyncToast(`Reconciliation period (${target.periodStart} to ${target.periodEnd}) signed off & locked.`);
-    setTimeout(() => setSyncToast(null), 4500);
-    return { ok: true };
-  };
-
-  const applyReconciledCreditToDebtor = (params: {
-    runId: string;
-    lineId: string;
-    debtorId: string;
-  }) => {
-    const run = reconciliationRuns.find((r) => r.id === params.runId);
-    const line = run?.lines.find((l) => l.id === params.lineId);
-    const debtor = customerDebts.find((d) => d.id === params.debtorId);
-    if (!run || !line || !debtor || line.credit <= 0) return;
-
-    recordDebtRepayment(debtor.id, line.credit);
-
-    mutateReconciliationRun(params.runId, (curr) => ({
-      ...curr,
-      lines: curr.lines.map((l): BankStatementLine =>
-        l.id === params.lineId
-          ? {
-              ...l,
-              matchStatus: 'matched',
-              matchTier: 'tier_3_split_or_debtor',
-              matchedDebtorId: debtor.id,
-              resolved: true,
-              resolvedTargetId: debtor.id,
-              resolvedBy: currentUser?.name || 'Store Owner',
-              resolvedAt: Date.now(),
-              resolvedActionNote: `Applied to Agent 3 Debtor: ${debtor.customerName}`,
-            }
-          : l
-      ),
-    }));
-
-    setSyncToast(
-      `Applied ${formatAmount(line.credit)} to ${debtor.customerName} in Agent 3 Debt Recovery.`
-    );
-    setTimeout(() => setSyncToast(null), 4000);
-  };
-
-  const logMissedPosSaleFromReconciliation = (params: {
-    runId: string;
-    lineId: string;
-    customerName?: string;
-    note?: string;
-  }): Order | null => {
-    const run = reconciliationRuns.find((r) => r.id === params.runId);
-    const line = run?.lines.find((l) => l.id === params.lineId);
-    if (!run || !line || line.credit <= 0) return null;
-
-    const receiptNum = `MBT-REC-${Date.now().toString().slice(-5)}`;
-    const customerLabel = params.customerName?.trim() || 'Bank Transfer Customer';
-    const newOrder: Order = {
-      id: `ord-rec-${Date.now()}`,
-      receiptNumber: receiptNum,
-      items: [],
-      subtotal: line.credit,
-      vatAmount: 0,
-      totalAmount: line.credit,
-      isVatApplied: false,
-      paymentMethod: 'bank_transfer',
-      status: 'paid',
-      createdAt: Date.parse(`${line.date}T12:00:00Z`) || Date.now(),
-      cashierName: currentUser?.name || 'Store Owner',
-      terminalId: 'agent4-reconciler',
-      sessionId: line.reference,
-      webhookReference: line.reference,
-      senderName: customerLabel,
-      senderBank: run.bankName,
-      posFee: 0,
-      netSettlement: line.credit,
-      cogsAmount: Math.round(line.credit * 0.65),
-      grossProfit: Math.round(line.credit * 0.35),
-      customerName: customerLabel,
-      customerDetails: {
-        fullName: customerLabel,
-        receiptNote: params.note || `Logged from Agent 4 bank reconciliation (${line.reference})`,
-      },
-      channel: 'mbite_pos',
-    };
-
-    setOrders((prev) => [newOrder, ...prev]);
-
-    const entry: LedgerEntry = {
-      id: `ledg-rec-sale-${Date.now()}`,
-      date: Date.now(),
-      refId: receiptNum,
-      description: `Reconciled Bank Sale (${customerLabel}) — ${line.narration.slice(0, 48)}`,
-      account: run.bankSource === 'OPay' ? 'OPay Merchant' : 'Moniepoint MFB',
-      type: 'sale',
-      debit: 0,
-      credit: line.credit,
-      netBalance: 1450000 + line.credit,
-    };
-    setLedgerEntries((prev) => [entry, ...prev]);
-
-    mutateReconciliationRun(params.runId, (curr) => ({
-      ...curr,
-      lines: curr.lines.map((l): BankStatementLine =>
-        l.id === params.lineId
-          ? {
-              ...l,
-              matchStatus: 'matched',
-              matchedOrderIds: [newOrder.id],
-              resolved: true,
-              resolvedTargetId: newOrder.id,
-              resolvedBy: currentUser?.name || 'Store Owner',
-              resolvedAt: Date.now(),
-              resolvedActionNote: `Logged missed POS sale ${receiptNum}`,
-            }
-          : l
-      ),
-    }));
-
-    setSyncToast(`Missed POS sale ${receiptNum} (${formatAmount(line.credit)}) logged & reconciled.`);
-    setTimeout(() => setSyncToast(null), 4000);
-    return newOrder;
-  };
-
-  const postReconciledFeeToExpenses = (params: { runId: string; lineId: string }) => {
-    const run = reconciliationRuns.find((r) => r.id === params.runId);
-    const line = run?.lines.find((l) => l.id === params.lineId);
-    if (!run || !line || !line.feeVarianceAmount || line.feeVarianceAmount <= 0) return;
-
-    const vendor = line.suggestedAction?.vendorName || `${run.bankName} Settlement Fee`;
-    recordExpense({
-      category: 'Others',
-      customCategory: 'Bank & PSP Settlement Fees',
-      description: `PSP settlement fee variance on ${line.reference} (${line.matchedOrderIds.length} orders)`,
-      amount: line.feeVarianceAmount,
-      accountPaidFrom: run.bankSource === 'OPay' ? 'OPay Merchant' : 'Moniepoint MFB',
-      recordedBy: currentUser?.name || 'Store Owner',
-      beneficiary: vendor,
-      receiptNumber: line.reference,
-      hasVatInvoice: false,
-      inputVatAmount: 0,
-    });
-
-    mutateReconciliationRun(params.runId, (curr) => ({
-      ...curr,
-      lines: curr.lines.map((l): BankStatementLine =>
-        l.id === params.lineId
-          ? {
-              ...l,
-              resolved: true,
-              resolvedBy: currentUser?.name || 'Store Owner',
-              resolvedAt: Date.now(),
-              resolvedActionNote: `Fee ${formatAmount(line.feeVarianceAmount || 0)} posted to Bank & PSP Settlement Fees`,
-            }
-          : l
-      ),
-    }));
-
-    setSyncToast(
-      `Posted ${formatAmount(line.feeVarianceAmount)} settlement fee to Bookkeeping & Expenses.`
-    );
-    setTimeout(() => setSyncToast(null), 4000);
-  };
-
-  const postReconciledDebitToExpenses = (params: {
-    runId: string;
-    lineId: string;
-    vendorName: string;
-    category: string;
-    customCategory?: string;
-    hasVatInvoice: boolean;
-  }) => {
-    const run = reconciliationRuns.find((r) => r.id === params.runId);
-    const line = run?.lines.find((l) => l.id === params.lineId);
-    if (!run || !line || line.debit <= 0) return;
-
-    const inputVatAmount = params.hasVatInvoice
-      ? Math.round((line.debit - line.debit / 1.075) * 100) / 100
-      : 0;
-
-    recordExpense({
-      category: params.category || 'Others',
-      customCategory: params.category === 'Others' ? params.customCategory || 'Bank Charges & Stamp Duty' : undefined,
-      description: `${params.vendorName}: ${line.narration}`,
-      amount: line.debit,
-      accountPaidFrom: run.bankSource === 'OPay' ? 'OPay Merchant' : 'Moniepoint MFB',
-      recordedBy: currentUser?.name || 'Store Owner',
-      beneficiary: params.vendorName,
-      receiptNumber: line.reference,
-      hasVatInvoice: params.hasVatInvoice,
-      inputVatAmount,
-    });
-
-    mutateReconciliationRun(params.runId, (curr) => ({
-      ...curr,
-      lines: curr.lines.map((l): BankStatementLine =>
-        l.id === params.lineId
-          ? {
-              ...l,
-              matchStatus: 'matched',
-              matchTier: 'tier_4_expense',
-              resolved: true,
-              resolvedBy: currentUser?.name || 'Store Owner',
-              resolvedAt: Date.now(),
-              resolvedActionNote: `Posted to Expenses (${params.category === 'Others' ? params.customCategory || 'Others' : params.category})`,
-            }
-          : l
-      ),
-    }));
-
-    setSyncToast(`Posted ${formatAmount(line.debit)} (${params.vendorName}) to Record Expenses.`);
-    setTimeout(() => setSyncToast(null), 4000);
-  };
-
-  const bulkApproveBankChargesInReconciliation = (runId: string): number => {
-    const run = reconciliationRuns.find((r) => r.id === runId);
-    if (!run) return 0;
-
-    const bankChargeLines = run.lines.filter(
-      (l) =>
-        l.matchStatus === 'unlogged_debit' &&
-        !l.resolved &&
-        l.debit > 0 &&
-        l.suggestedAction?.customCategory === 'Bank Charges & Stamp Duty'
-    );
-    if (bankChargeLines.length === 0) return 0;
-
-    const chargeIds = new Set(bankChargeLines.map((l) => l.id));
-    let totalCharges = 0;
-
-    bankChargeLines.forEach((line) => {
-      totalCharges += line.debit;
-      recordExpense({
-        category: 'Others',
-        customCategory: 'Bank Charges & Stamp Duty',
-        description: `${line.suggestedAction?.vendorName || 'Bank Charge'}: ${line.narration}`,
-        amount: line.debit,
-        accountPaidFrom: run.bankSource === 'OPay' ? 'OPay Merchant' : 'Moniepoint MFB',
-        recordedBy: currentUser?.name || 'Store Owner',
-        beneficiary: line.suggestedAction?.vendorName || 'Bank & NIBSS Charges',
-        receiptNumber: line.reference,
-        hasVatInvoice: false,
-        inputVatAmount: 0,
-      });
-    });
-
-    mutateReconciliationRun(runId, (curr) => ({
-      ...curr,
-      lines: curr.lines.map((l): BankStatementLine =>
-        chargeIds.has(l.id)
-          ? {
-              ...l,
-              matchStatus: 'matched',
-              matchTier: 'tier_4_expense',
-              resolved: true,
-              resolvedBy: currentUser?.name || 'Store Owner',
-              resolvedAt: Date.now(),
-              resolvedActionNote: 'Bulk approved into Bank Charges & Stamp Duty',
-            }
-          : l
-      ),
-    }));
-
-    setSyncToast(
-      `Approved ${bankChargeLines.length} bank charges (${formatAmount(totalCharges)}) into Expenses.`
-    );
-    setTimeout(() => setSyncToast(null), 4000);
-    return bankChargeLines.length;
-  };
-
-  const excludeReconciledLine = (params: { runId: string; lineId: string; reason: string }) => {
-    mutateReconciliationRun(params.runId, (curr) => ({
-      ...curr,
-      lines: curr.lines.map((l): BankStatementLine =>
-        l.id === params.lineId
-          ? {
-              ...l,
-              matchStatus: 'excluded',
-              resolved: true,
-              resolvedBy: currentUser?.name || 'Store Owner',
-              resolvedAt: Date.now(),
-              resolvedActionNote: params.reason || 'Excluded (Owner Capital / Non-Sales)',
-            }
-          : l
-      ),
-    }));
-
-    setSyncToast('Statement entry marked as Excluded (Non-Sales / Owner Capital).');
-    setTimeout(() => setSyncToast(null), 3500);
-  };
-
-  const resolveOrEscalateMissingCredit = (params: {
-    runId: string;
-    flagId: string;
-    action: 'escalated_fake_alert' | 'manually_verified';
-    note: string;
-  }): { ok: boolean; error?: string } => {
-    const perms = getAgent4Permissions(currentUser?.role);
-    if (params.action === 'manually_verified' && !perms.canResolveMissingCredit) {
-      return {
-        ok: false,
-        error: 'Store Owner approval required to mark a missing bank credit as manually verified.',
-      };
-    }
-    const run = reconciliationRuns.find((r) => r.id === params.runId);
-    const targetFlag = run?.missingPosReceipts.find((m) => m.id === params.flagId);
-    if (!run || !targetFlag) {
-      return { ok: false, error: 'Missing credit alert not found.' };
-    }
-
-    mutateReconciliationRun(params.runId, (curr) => ({
-      ...curr,
-      missingPosReceipts: curr.missingPosReceipts.map((m): MissingBankCreditFlag =>
-        m.id === params.flagId
-          ? {
-              ...m,
-              status: params.action,
-              resolutionNote: params.note.trim() || (params.action === 'escalated_fake_alert' ? 'Escalated to Cashier / Fake Alert investigation' : 'Manually verified by Store Owner'),
-              resolvedBy: currentUser?.name || 'Store Owner',
-              resolvedAt: Date.now(),
-            }
-          : m
-      ),
-    }));
-
-    if (params.action === 'escalated_fake_alert') {
-      const anomaly: CashierAnomalyAlert = {
-        id: `anom-fake-${Date.now()}`,
-        type: 'shift_shortage_deviation',
-        title: `Fake Transfer Alert Escalated (${targetFlag.receiptNumber})`,
-        cashierName: targetFlag.cashierName,
-        counterName: 'Bank Reconciliation Radar',
-        branchId: activeBranchId,
-        branchName: activeBranch?.name || 'Main Branch',
-        timestamp: Date.now(),
-        riskLevel: 'High Priority Audit Required',
-        description: `POS receipt ${targetFlag.receiptNumber} (${formatAmount(targetFlag.amount)}) was marked paid via ${targetFlag.paymentMethod}, but no matching credit appeared on ${run.bankName} statement (${run.periodStart} to ${run.periodEnd}). Note: ${params.note || 'Escalated for cashier verification.'}`,
-        metricLabel: 'Missing Bank Credit',
-        metricValue: formatAmount(targetFlag.amount),
-        estimatedExposure: targetFlag.amount,
-        status: 'investigating',
-      };
-      setCashierAnomalies((prev) => [anomaly, ...prev]);
-      setSyncToast(`Escalated ${targetFlag.receiptNumber} as suspected Fake Alert to cashier audit queue.`);
-    } else {
-      setSyncToast(`Marked ${targetFlag.receiptNumber} as manually verified by Store Owner.`);
-    }
-    setTimeout(() => setSyncToast(null), 4000);
-    return { ok: true };
   };
 
   // HARDWARE TERMINAL BINDING
@@ -10840,11 +10566,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     setCurrentUser(newUser);
     setIsAuthenticated(true);
-    // Automatically start 14-Day Full-Access Free Trial and redirect to Onboarding Wizard (/onboarding)
+    // Automatically start 30-Day Full-Access Free Trial and redirect to Onboarding Wizard (/onboarding)
+    const trialDays = Math.max(1, platformBillingConfig?.trialPolicy?.trialDays || 30);
     setSubscription({
       tier: 'Growth',
       status: 'trial',
-      expiresAt: Date.now() + 14 * 24 * 60 * 60 * 1000,
+      expiresAt: Date.now() + trialDays * 24 * 60 * 60 * 1000,
       monthlyPrice: 15000,
       terminalsIncluded: 6,
       branchesIncluded: 5,
@@ -13172,6 +12899,192 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
   };
 
+  const syncOpenDraftPayrollRuns = (
+    nextStaffList: StaffMember[],
+    nextCompProfiles: StaffCompensationProfile[]
+  ) => {
+    setRawPayrollRuns((prev) =>
+      prev.map((run) => {
+        if (run.businessId !== activeBusinessId || run.status !== 'draft') return run;
+        return buildDraftPayrollRun({
+          id: run.id,
+          businessId: run.businessId,
+          branchId: run.branchId,
+          payPeriodLabel: run.payPeriodLabel,
+          payPeriodStart: run.payPeriodStart,
+          payPeriodEnd: run.payPeriodEnd,
+          staffMembers: nextStaffList,
+          compensationProfiles: nextCompProfiles,
+          pendingAdvancesAndDeductions: staffAdvancesAndDeductions,
+          existingRun: run,
+        });
+      })
+    );
+  };
+
+  const saveEmployeeRecord = (params: {
+    id?: string;
+    staff: Omit<StaffMember, 'id' | 'lastActive'>;
+    compensation: Omit<StaffCompensationProfile, 'staffId' | 'businessId' | 'updatedAt'>;
+  }): { ok: boolean; staff?: StaffMember; error?: string } => {
+    if (!canManageHrPayroll(currentUser?.role)) {
+      return {
+        ok: false,
+        error: 'Access denied: Strictly Owner or Admin can create or edit employee records.',
+      };
+    }
+
+    const pinCheck = isPosPinUniqueAmongActiveStaff({
+      pin: params.staff.pin,
+      staffMembers,
+      excludeStaffId: params.id,
+    });
+    if (!pinCheck.valid) {
+      return { ok: false, error: pinCheck.error || 'Invalid or duplicate 4-digit POS PIN.' };
+    }
+
+    const nowMs = Date.now();
+    const existingStaff = params.id ? staffMembers.find((s) => s.id === params.id) : undefined;
+    const staffId = existingStaff?.id || `stf-${nowMs}`;
+
+    const savedStaff: StaffMember = {
+      ...(existingStaff || {}),
+      ...params.staff,
+      id: staffId,
+      businessId: activeBusinessId,
+      jobTitle:
+        params.staff.jobTitle?.trim() ||
+        params.compensation.jobTitle?.trim() ||
+        getDefaultJobTitleForRole(params.staff.role),
+      department: params.staff.department || getDefaultDepartmentForRole(params.staff.role),
+      hrDocuments: buildDefaultHrDocuments(params.staff.hrDocuments),
+      lastActive: existingStaff ? 'Profile updated' : 'Just onboarded',
+    };
+
+    const nextStaffList = existingStaff
+      ? staffMembers.map((s) => (s.id === staffId ? savedStaff : s))
+      : [savedStaff, ...staffMembers];
+    setStaffMembers(nextStaffList);
+
+    const housing = roundCurrency2(Math.max(0, Number(params.compensation.housingAllowance) || 0));
+    const transport = roundCurrency2(
+      Math.max(0, Number(params.compensation.transportAllowance) || 0)
+    );
+    const customAllowances = (params.compensation.allowanceItems || []).filter(
+      (a) =>
+        a.label !== 'Housing Allowance' &&
+        a.label !== 'Transport Allowance' &&
+        (a.label.trim() || Number(a.amount) > 0)
+    );
+    const allowanceItems: PayrollLineAdjustmentItem[] = [
+      ...(transport > 0
+        ? [{ id: `alw-tr-${staffId}`, label: 'Transport Allowance', amount: transport }]
+        : []),
+      ...(housing > 0
+        ? [{ id: `alw-hs-${staffId}`, label: 'Housing Allowance', amount: housing }]
+        : []),
+      ...customAllowances,
+    ];
+
+    const savedProfile: StaffCompensationProfile = {
+      ...params.compensation,
+      staffId,
+      businessId: activeBusinessId,
+      branchId: params.compensation.branchId || savedStaff.branchId,
+      jobTitle: savedStaff.jobTitle || getDefaultJobTitleForRole(savedStaff.role),
+      payCadence: params.compensation.payCadence === 'bi_weekly' ? 'bi_weekly' : 'monthly',
+      payStructure:
+        params.compensation.payStructure === 'daily_shift_rate'
+          ? 'daily_shift_rate'
+          : 'monthly_salary',
+      basePay: roundCurrency2(Math.max(0, Number(params.compensation.basePay) || 0)),
+      housingAllowance: housing,
+      transportAllowance: transport,
+      posSalesCommissionPercent: Math.max(
+        0,
+        Number(params.compensation.posSalesCommissionPercent) || 0
+      ),
+      allowanceItems,
+      fixedAllowance: sumLineItems(allowanceItems),
+      defaultTaxOrDeduction: roundCurrency2(
+        Math.max(0, Number(params.compensation.defaultTaxOrDeduction) || 0)
+      ),
+      updatedAt: nowMs,
+    };
+
+    const nextProfilesList = rawHrCompensationProfiles.some(
+      (p) => p.staffId === staffId && p.businessId === activeBusinessId
+    )
+      ? rawHrCompensationProfiles.map((p) =>
+          p.staffId === staffId && p.businessId === activeBusinessId ? savedProfile : p
+        )
+      : [savedProfile, ...rawHrCompensationProfiles];
+    setRawHrCompensationProfiles(nextProfilesList);
+
+    syncOpenDraftPayrollRuns(
+      nextStaffList,
+      nextProfilesList.filter((p) => p.businessId === activeBusinessId)
+    );
+
+    setSyncToast(
+      existingStaff
+        ? `Updated ${savedStaff.name}'s full HR profile & synced payroll.`
+        : `Onboarded ${savedStaff.name} (PIN ${savedStaff.pin}) & synced to POS + Payroll.`
+    );
+    setTimeout(() => setSyncToast(null), 3500);
+    return { ok: true, staff: savedStaff };
+  };
+
+  const bulkImportEmployees = (
+    rows: Array<{
+      staff: Omit<StaffMember, 'id' | 'lastActive'>;
+      compensation: Omit<StaffCompensationProfile, 'staffId' | 'businessId' | 'updatedAt'>;
+    }>
+  ): { importedCount: number } => {
+    if (!canManageHrPayroll(currentUser?.role) || rows.length === 0) {
+      return { importedCount: 0 };
+    }
+    const nowMs = Date.now();
+    const newStaffEntries: StaffMember[] = [];
+    const newCompProfiles: StaffCompensationProfile[] = [];
+
+    rows.forEach((row, idx) => {
+      const staffId = `stf-csv-${nowMs}-${idx}`;
+      const staffEntry: StaffMember = {
+        ...row.staff,
+        id: staffId,
+        businessId: activeBusinessId,
+        hrDocuments: buildDefaultHrDocuments(row.staff.hrDocuments),
+        lastActive: 'Imported via CSV',
+      };
+      newStaffEntries.push(staffEntry);
+      newCompProfiles.push({
+        ...row.compensation,
+        staffId,
+        businessId: activeBusinessId,
+        branchId: row.compensation.branchId || staffEntry.branchId,
+        jobTitle: row.staff.jobTitle || getDefaultJobTitleForRole(staffEntry.role),
+        updatedAt: nowMs,
+      });
+    });
+
+    const nextStaffList = [...newStaffEntries, ...staffMembers];
+    const nextProfilesList = [...newCompProfiles, ...rawHrCompensationProfiles];
+    setStaffMembers(nextStaffList);
+    setRawHrCompensationProfiles(nextProfilesList);
+
+    syncOpenDraftPayrollRuns(
+      nextStaffList,
+      nextProfilesList.filter((p) => p.businessId === activeBusinessId)
+    );
+
+    setSyncToast(
+      `Imported ${newStaffEntries.length} employee${newStaffEntries.length === 1 ? '' : 's'} into Staff Directory, POS Register & Payroll.`
+    );
+    setTimeout(() => setSyncToast(null), 4000);
+    return { importedCount: newStaffEntries.length };
+  };
+
   return (
     <PaySyncContext.Provider
       value={{
@@ -13381,19 +13294,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addCustomerDebt,
         recordDebtRepayment,
         markDebtSettled,
-        reconciliationRuns,
-        activeReconciliationRunId,
-        setActiveReconciliationRunId,
-        saveReconciliationRun,
-        updateReconciliationRun,
-        signOffReconciliationRun,
-        applyReconciledCreditToDebtor,
-        logMissedPosSaleFromReconciliation,
-        postReconciledFeeToExpenses,
-        postReconciledDebitToExpenses,
-        bulkApproveBankChargesInReconciliation,
-        excludeReconciledLine,
-        resolveOrEscalateMissingCredit,
         pnlMetrics,
         terminals,
         bindTerminal,
@@ -13430,6 +13330,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addBranch,
         updateBranch,
         deleteBranch,
+        updateBusinessProfile,
         businessVertical,
         setBusinessVertical,
         workspaceMode,
@@ -13445,6 +13346,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addStaffMember,
         updateStaffMember,
         deleteStaffMember,
+        saveEmployeeRecord,
+        bulkImportEmployees,
         stockTransfers,
         transferStockBetweenBranches,
         shiftReports,

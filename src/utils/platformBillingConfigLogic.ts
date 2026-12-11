@@ -188,7 +188,7 @@ export const DEFAULT_PLATFORM_BILLING_CONFIG: PlatformBillingConfig = {
   internationalCurrency: 'USD',
   acceptStablecoinsInternationally: true,
   trialPolicy: {
-    trialDays: 14,
+    trialDays: 30,
     gracePeriodDays: 5,
     requireCardUpfront: false,
     defaultTrialBranches: 1,

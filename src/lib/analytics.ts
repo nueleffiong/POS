@@ -11,7 +11,8 @@ export type AnalyticsEventName =
   | 'faq_expand'
   | 'onboarding_step_view'
   | 'onboarding_business_launched'
-  | 'support_hub_open';
+  | 'support_hub_open'
+  | 'social_link_click';
 
 const CONSENT_STORAGE_KEY = 'mbite_analytics_consent';
 const GTAG_SCRIPT_ID = 'mbite-ga4-gtag-script';

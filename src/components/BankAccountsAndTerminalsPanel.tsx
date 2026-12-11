@@ -636,7 +636,7 @@ export const BankAccountsAndTerminalsSection: React.FC<{
                 Bank Accounts for Transfers
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Shown to cashiers at checkout and tracked automatically in Bank Reconciliation.
+                Shown to cashiers at checkout and assigned directly to branch POS shifts.
               </p>
             </div>
           </div>

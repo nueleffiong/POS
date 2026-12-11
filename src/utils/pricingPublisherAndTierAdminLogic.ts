@@ -35,12 +35,12 @@ export const DEFAULT_PUBLISHED_SUBSCRIPTION_PLANS: PublishedSubscriptionPlan[] =
   {
     id: 'free_trial',
     tierKey: 'FreeTrial',
-    planName: 'Free Trial (14 Days)',
-    badgeText: '14-DAY FREE TRIAL',
+    planName: 'Free Trial (30 Days)',
+    badgeText: '30-DAY FREE TRIAL',
     monthlyPriceNgn: 0,
     annualPriceNgn: 0,
     description:
-      'Full 14-day evaluation access for new retail stores to test POS checkout, shift bank binding, and barcode printing.',
+      'Full 30-day evaluation access for new retail stores to test POS checkout, shift bank binding, and barcode printing.',
     maxBranchesAllowed: 1,
     maxCashierLogins: 2,
     maxSkus: 300,
@@ -51,7 +51,7 @@ export const DEFAULT_PUBLISHED_SUBSCRIPTION_PLANS: PublishedSubscriptionPlan[] =
       has_multi_branch: false,
     },
     featuresList: [
-      '14-Day Zero-Cost Evaluation Access',
+      '30-Day Zero-Cost Evaluation Access',
       '1 Store Branch & up to 2 Cashier Logins',
       'Up to 300 Inventory SKUs & CSV Import',
       'Shift Bank Account & Physical POS Terminal Binding',

@@ -27,6 +27,7 @@ import {
   setAnalyticsConsent,
   trackEvent,
 } from '../lib/analytics';
+import { MbiteSocialLinks } from './MbiteSocialLinks';
 
 // ============================================================================
 // SINGLE EDITABLE GLOBAL PRICING MATRIX
@@ -499,7 +500,7 @@ export const LandingPage: React.FC = () => {
               onClick={() => handleStartTrial('header')}
               className="px-4 py-2 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <span>Start 14-Day Free Trial</span>
+              <span>Start {platformBillingConfig.trialPolicy.trialDays}-Day Free Trial</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -584,7 +585,7 @@ export const LandingPage: React.FC = () => {
                   onClick={() => handleStartTrial('mobile_drawer')}
                   className="w-full py-3 px-4 rounded-xl bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <span>Start 14-Day Free Trial</span>
+                  <span>Start {platformBillingConfig.trialPolicy.trialDays}-Day Free Trial</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
@@ -637,7 +638,7 @@ export const LandingPage: React.FC = () => {
                 onClick={() => handleStartTrial('hero')}
                 className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
               >
-                <span>Start 14-Day Free Trial</span>
+                <span>Start {platformBillingConfig.trialPolicy.trialDays}-Day Free Trial</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
@@ -1548,14 +1549,14 @@ export const LandingPage: React.FC = () => {
                     <Landmark className="w-4 h-4 text-[#2563EB]" />
                   </div>
                   <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                    Audit-Ready Bookkeeping, Bank Reconciliation &amp; Parsing Inbox
+                    Audit-Ready Bookkeeping, Expenses &amp; Parsing Inbox
                   </h3>
                   <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
                     Capture off-counter WhatsApp expenses, receipt photos, or voice notes into a
-                    human-approved Parsing Inbox; reconcile bank inflows per account, POS machine,
-                    and cashier; track Turnover vs. True Net Margin; clear gaps in the weekly Audit
-                    Tray; share time-limited read-only Accountant Links or export directly to Xero
-                    &amp; QuickBooks.
+                    human-approved Parsing Inbox; monitor card &amp; bank fees per POS terminal and
+                    settlement account; track Turnover vs. True Net Margin; clear gaps in the weekly
+                    Audit Tray; share time-limited read-only Accountant Links or export directly to
+                    Xero &amp; QuickBooks.
                   </p>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex flex-wrap items-center justify-between gap-2">
@@ -2244,7 +2245,7 @@ export const LandingPage: React.FC = () => {
                   onClick={() => handleStartTrial('final_cta')}
                   className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] text-sm font-bold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                 >
-                  <span>Start Your 14-Day Free Trial</span>
+                  <span>Start Your {platformBillingConfig.trialPolicy.trialDays}-Day Free Trial</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
@@ -2431,6 +2432,38 @@ export const LandingPage: React.FC = () => {
             </ul>
           </div>
         </div>
+
+        {/* Ecosystem & Community Footer Strip */}
+        <div className="border-t border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row justify-between items-center gap-4 text-center sm:text-left">
+            <div className="flex flex-col sm:flex-row items-center gap-1.5 sm:gap-2.5 text-xs text-[#4B5563] dark:text-zinc-400">
+              <span className="font-semibold text-[#0E1015] dark:text-[#FAFAFA]">
+                Part of the Mbite Ecosystem
+              </span>
+              <span className="hidden sm:inline text-[#D1D5DB] dark:text-zinc-600" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono text-[11px]">
+                MbiteOS TradeOS &amp; Mbite Storefront Escrow
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#4B5563] dark:text-zinc-400">
+                Community
+              </span>
+              <MbiteSocialLinks
+                location="landing_footer"
+                onSocialClick={(network) =>
+                  trackEvent('social_link_click', {
+                    network,
+                    location: 'landing_footer',
+                  })
+                }
+              />
+            </div>
+          </div>
+        </div>
       </footer>
 
       {/* =================================================================== */}
@@ -2475,10 +2508,10 @@ export const LandingPage: React.FC = () => {
               {legalModal === 'terms' ? (
                 <>
                   <p className="font-semibold text-[#09090B] dark:text-white">
-                    1. Workspace Ownership &amp; 14-Day Trial
+                    1. Workspace Ownership &amp; {platformBillingConfig.trialPolicy.trialDays}-Day Trial
                   </p>
                   <p>
-                    Every new MbiteOS account includes a 14-day free trial with full access to
+                    Every new MbiteOS account includes a {platformBillingConfig.trialPolicy.trialDays}-day free trial with full access to
                     counter checkout, FIFO inventory, B2B invoicing, and bookkeeping tools. You
                     retain full ownership of all customer records, receipts, invoices, and ledgers
                     entered into your business workspace.

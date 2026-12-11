@@ -10,7 +10,6 @@ import {
   EyeOff,
   Store,
   ArrowLeft,
-  Sparkles,
   Briefcase,
   ShieldAlert,
 } from 'lucide-react';
@@ -25,10 +24,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
     login,
     loginAsInternalSuperAdmin,
     loginAsSalesAgent,
-    loginWithDemoAccount,
     loginWithGooglePopup,
     navigateTo,
-    salesAgents,
   } = usePaySync();
 
   const isSuperAdminPortal = mode === 'admin' || currentRoute === '/admin/login';
@@ -90,7 +87,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
 
     const success = login({ emailOrPhone, password, destination });
     if (!success) {
-      setError('Invalid login credentials. Try one of the 1-click demo accounts below.');
+      setError('Invalid login credentials. Please check your email and password.');
     }
   };
 
@@ -172,71 +169,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
               <Briefcase className="w-3.5 h-3.5" />
               <span>Field Sales Agent</span>
             </button>
-          </div>
-        )}
-
-        {/* Quick Demo Access Bar */}
-        {!isSuperAdminPortal && portalTab === 'merchant' && (
-          <div className="mb-4 bg-white rounded-2xl p-3.5 border border-[#E4E4E7] spatial-card">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[#09090B] mb-2">
-              <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>1-Click Merchant & Staff Demo Sign-In</span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => loginWithDemoAccount('owner')}
-                className="p-2 bg-[#F7F7F5] hover:bg-[#09090B] hover:text-white rounded-xl border border-[#E4E4E7] text-[#09090B] text-[11px] font-semibold text-center transition group cursor-pointer"
-              >
-                <div className="font-mono text-[9px] uppercase text-[#2563EB] group-hover:text-blue-300 font-bold">
-                  Store Owner
-                </div>
-                <div className="truncate mt-0.5">Chief Emeka</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => loginWithDemoAccount('supervisor')}
-                className="p-2 bg-[#F7F7F5] hover:bg-[#09090B] hover:text-white rounded-xl border border-[#E4E4E7] text-[#09090B] text-[11px] font-semibold text-center transition group cursor-pointer"
-              >
-                <div className="font-mono text-[9px] uppercase text-zinc-500 group-hover:text-zinc-300 font-bold">
-                  Supervisor
-                </div>
-                <div className="truncate mt-0.5">Babatunde</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => loginWithDemoAccount('cashier')}
-                className="p-2 bg-[#F7F7F5] hover:bg-[#09090B] hover:text-white rounded-xl border border-[#E4E4E7] text-[#09090B] text-[11px] font-semibold text-center transition group cursor-pointer"
-              >
-                <div className="font-mono text-[9px] uppercase text-[#10B981] group-hover:text-emerald-300 font-bold">
-                  Cashier POS
-                </div>
-                <div className="truncate mt-0.5">Blessing</div>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {!isSuperAdminPortal && portalTab === 'agent' && (
-          <div className="mb-4 bg-white rounded-2xl p-3.5 border border-[#E4E4E7] spatial-card">
-            <div className="text-xs font-bold text-[#09090B] mb-2">
-              1-Click Field Sales Rep Credentials
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {salesAgents.slice(0, 3).map((ag) => (
-                <button
-                  key={ag.id}
-                  type="button"
-                  onClick={() => loginAsSalesAgent(ag.referralCode)}
-                  className="p-2 bg-[#F7F7F5] hover:bg-[#09090B] hover:text-white rounded-xl border border-[#E4E4E7] text-[#09090B] text-[11px] font-semibold text-center transition group cursor-pointer"
-                >
-                  <div className="text-[10px] font-mono text-[#10B981] group-hover:text-emerald-300">
-                    {ag.referralCode}
-                  </div>
-                  <div className="truncate">{ag.fullName.split(' ')[0]}</div>
-                </button>
-              ))}
-            </div>
           </div>
         )}
 
@@ -429,7 +361,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                   onClick={() => navigateTo('/register')}
                   className="font-bold text-[#2563EB] hover:text-blue-800 cursor-pointer"
                 >
-                  Register &amp; Start 14-Day Free Trial
+                  Register &amp; Start 30-Day Free Trial
                 </button>
               </p>
             )}

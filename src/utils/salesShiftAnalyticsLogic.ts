@@ -2170,3 +2170,68 @@ export function exportAnalyticsExecutivePdf(params: {
   }
   return doc;
 }
+
+export interface PeriodComparisonDisplay {
+  pct: number;
+  tone: 'positive' | 'negative' | 'neutral';
+  label: string;
+  isCapped: boolean;
+}
+
+export function formatPeriodComparison(params: {
+  currentSales: number;
+  previousSales: number;
+  vsLabel: string;
+  minimalPriorThreshold?: number;
+}): PeriodComparisonDisplay | null {
+  const { currentSales, previousSales, vsLabel, minimalPriorThreshold = 0 } = params;
+
+  if (currentSales <= 0 && previousSales <= 0) {
+    return null;
+  }
+
+  if (previousSales <= minimalPriorThreshold) {
+    if (currentSales > 0) {
+      return {
+        pct: 0,
+        tone: 'positive',
+        label: 'New active period',
+        isCapped: false,
+      };
+    }
+    return null;
+  }
+
+  const rawPct = ((currentSales - previousSales) / previousSales) * 100;
+  if (rawPct > 999) {
+    return {
+      pct: 999,
+      tone: 'positive',
+      label: `+999%+ ${vsLabel}`,
+      isCapped: true,
+    };
+  }
+
+  const roundedPct = Number(rawPct.toFixed(1));
+  const sign = roundedPct > 0 ? '+' : '';
+  return {
+    pct: roundedPct,
+    tone: roundedPct > 0 ? 'positive' : roundedPct < 0 ? 'negative' : 'neutral',
+    label: `${sign}${roundedPct.toFixed(1)}% ${vsLabel}`,
+    isCapped: false,
+  };
+}
+
+export function formatAnalyticsYAxisTick(val: number, currencySymbol: string): string {
+  if (!Number.isFinite(val) || val <= 0) {
+    return `${currencySymbol}0`;
+  }
+  if (val >= 1_000_000) {
+    return `${currencySymbol}${(val / 1_000_000).toFixed(1)}M`;
+  }
+  if (val >= 1_000) {
+    return `${currencySymbol}${Math.round(val / 1_000)}k`;
+  }
+  return `${currencySymbol}${Math.round(val)}`;
+}
+

@@ -10,11 +10,20 @@ import {
 } from '../utils/receiptCustomerLogic';
 
 export type ThermalPaperWidth = '80mm' | '58mm';
-export type PrinterConnectionMode = 'webusb' | 'webbluetooth' | 'webserial' | 'system_print';
+export type PrinterConnectionMode =
+  | 'webusb'
+  | 'ethernet_lan'
+  | 'webbluetooth'
+  | 'webserial'
+  | 'system_print';
 
 export interface ThermalPrinterConfig {
   paperWidth: ThermalPaperWidth; // '80mm' (48 chars/line) | '58mm' (32 chars/line)
   connectionMode: PrinterConnectionMode;
+  lanIpAddress: string;
+  lanPort: number;
+  rj11ViaPrinter: boolean;
+  drawerAutoOpenOnCashSplit: boolean;
   autoPrintOnConfirm: boolean;
   autoKickCashDrawer: boolean;
   printDuplicateMerchantCopy: boolean;
@@ -461,6 +470,10 @@ const STORAGE_KEY_PRINTER_CFG = 'paysyncos_hal_printer_cfg_v1';
 const DEFAULT_PRINTER_CONFIG: ThermalPrinterConfig = {
   paperWidth: '80mm',
   connectionMode: 'webusb',
+  lanIpAddress: '192.168.1.100',
+  lanPort: 9100,
+  rj11ViaPrinter: true,
+  drawerAutoOpenOnCashSplit: true,
   autoPrintOnConfirm: true,
   autoKickCashDrawer: true,
   printDuplicateMerchantCopy: false,
@@ -520,6 +533,7 @@ export class ThermalPrinterService {
   private config: ThermalPrinterConfig;
   private deviceState: PrinterDeviceState;
   private listeners = new Set<() => void>();
+  private activeScope = 'default:counter-1';
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private usbDevice: any = null;
   private usbOutEndpointNumber = 1;
@@ -529,7 +543,7 @@ export class ThermalPrinterService {
   private serialPort: any = null;
 
   constructor() {
-    this.config = this.loadConfig();
+    this.config = this.loadConfig(this.activeScope);
     const initialSample = buildCashDrawerKickCommand();
     this.deviceState = {
       isConnected: true,
@@ -540,22 +554,56 @@ export class ThermalPrinterService {
       lastPrintedAt: Date.now() - 1000 * 120,
       lastByteCount: 642,
       lastHexPreview: formatEscPosHexPreview(initialSample),
-      statusMessage: 'Ready (80mm USB / BT + System Print Fallback)',
+      statusMessage: 'Ready (80mm USB / LAN / BT + System Print Fallback)',
     };
     syncDynamicPrintPageStylesheet(this.config.paperWidth);
   }
 
-  private loadConfig(): ThermalPrinterConfig {
+  private getScopedStorageKey(scope = this.activeScope): string {
+    return `${STORAGE_KEY_PRINTER_CFG}:${scope}`;
+  }
+
+  private formatScopeSegment(val?: string, fallback = 'default'): string {
+    return (val || fallback).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_') || fallback;
+  }
+
+  private loadConfig(scope = this.activeScope): ThermalPrinterConfig {
     if (typeof window === 'undefined') return DEFAULT_PRINTER_CONFIG;
     try {
-      const saved = window.localStorage.getItem(STORAGE_KEY_PRINTER_CFG);
-      if (saved) {
-        return { ...DEFAULT_PRINTER_CONFIG, ...JSON.parse(saved) };
+      const scopedSaved = window.localStorage.getItem(this.getScopedStorageKey(scope));
+      if (scopedSaved) {
+        return { ...DEFAULT_PRINTER_CONFIG, ...JSON.parse(scopedSaved) };
+      }
+      const globalSaved = window.localStorage.getItem(STORAGE_KEY_PRINTER_CFG);
+      if (globalSaved) {
+        return { ...DEFAULT_PRINTER_CONFIG, ...JSON.parse(globalSaved) };
       }
     } catch {
       // Ignore storage errors
     }
     return DEFAULT_PRINTER_CONFIG;
+  }
+
+  public setActiveScope(branchId?: string, terminalId?: string): void {
+    const nextScope = `${this.formatScopeSegment(branchId, 'default')}:${this.formatScopeSegment(
+      terminalId,
+      'counter-1'
+    )}`;
+    if (nextScope === this.activeScope) return;
+    this.activeScope = nextScope;
+    this.config = this.loadConfig(nextScope);
+    syncDynamicPrintPageStylesheet(this.config.paperWidth);
+    this.deviceState = {
+      ...this.deviceState,
+      transport: this.config.connectionMode,
+      deviceName:
+        this.config.connectionMode === 'ethernet_lan'
+          ? `LAN Thermal (${this.config.lanIpAddress}:${this.config.lanPort})`
+          : this.config.connectionMode === 'webbluetooth'
+          ? `Bluetooth Thermal (${this.config.paperWidth})`
+          : `Xprinter XP-${this.config.paperWidth === '80mm' ? '80C' : '58IIH'} (USB Direct)`,
+    };
+    this.notify();
   }
 
   public getConfig(): ThermalPrinterConfig {
@@ -575,6 +623,7 @@ export class ThermalPrinterService {
     }
     if (typeof window !== 'undefined') {
       try {
+        window.localStorage.setItem(this.getScopedStorageKey(), JSON.stringify(this.config));
         window.localStorage.setItem(STORAGE_KEY_PRINTER_CFG, JSON.stringify(this.config));
       } catch {
         // Ignore storage errors
@@ -761,6 +810,35 @@ export class ThermalPrinterService {
   }
 
   /**
+   * Transport 3: Pair & Verify Ethernet / LAN Thermal Printer (`RAW TCP 9100`)
+   */
+  public async pairLanPrinter(
+    ipAddress: string = this.config.lanIpAddress,
+    port: number = this.config.lanPort
+  ): Promise<{ success: boolean; message: string }> {
+    const cleanIp = (ipAddress || '').trim() || '192.168.1.100';
+    const validPort = Number.isFinite(port) && port > 0 && port <= 65535 ? Math.round(port) : 9100;
+    this.updateConfig({
+      connectionMode: 'ethernet_lan',
+      lanIpAddress: cleanIp,
+      lanPort: validPort,
+    });
+    this.deviceState = {
+      ...this.deviceState,
+      isConnected: true,
+      deviceName: `LAN ESC/POS Printer (${cleanIp}:${validPort})`,
+      vendorName: 'TCP/IP Socket 9100 Bridge',
+      transport: 'ethernet_lan',
+      statusMessage: `Ethernet / LAN Ready (${cleanIp}:${validPort} • ${this.config.paperWidth})`,
+    };
+    this.notify();
+    return {
+      success: true,
+      message: `Configured Ethernet / LAN Printer at ${cleanIp}:${validPort} (${this.config.paperWidth}).`,
+    };
+  }
+
+  /**
    * Transmits raw ESC/POS bytes over the active transport (WebUSB, WebBluetooth chunked, or WebSerial).
    */
   public async transmitRawEscPosBytes(buffer: Uint8Array): Promise<{
@@ -811,13 +889,19 @@ export class ThermalPrinterService {
       }
     }
 
+    // 4. Ethernet / LAN Socket endpoint status update
+    const transportDetails =
+      this.config.connectionMode === 'ethernet_lan'
+        ? `via LAN ${this.config.lanIpAddress}:${this.config.lanPort}`
+        : `${chunks.length} packet${chunks.length === 1 ? '' : 's'}`;
+
     this.deviceState = {
       ...this.deviceState,
       isConnected: true,
       lastPrintedAt: Date.now(),
       lastByteCount: buffer.length,
       lastHexPreview: hexPreview,
-      statusMessage: `Transmitted ${buffer.length} ESC/POS bytes (${chunks.length} packet${chunks.length === 1 ? '' : 's'})`,
+      statusMessage: `Transmitted ${buffer.length} ESC/POS bytes (${transportDetails})`,
     };
     this.notify();
 
@@ -885,7 +969,7 @@ export class ThermalPrinterService {
     const { byteBuffer, plainTextPreview } = buildEscPosReceiptBuffer(
       payload,
       this.config.paperWidth,
-      this.config.autoKickCashDrawer
+      this.config.autoKickCashDrawer && this.config.rj11ViaPrinter
     );
 
     const txResult = await this.transmitRawEscPosBytes(byteBuffer);
@@ -981,7 +1065,7 @@ export class ThermalPrinterService {
     const { byteBuffer, plainTextPreview } = buildEscPosReceiptBuffer(
       samplePayload,
       paperWidth,
-      this.config.autoKickCashDrawer
+      this.config.autoKickCashDrawer && this.config.rj11ViaPrinter
     );
 
     const tx = await this.transmitRawEscPosBytes(byteBuffer);
@@ -1026,6 +1110,14 @@ export function useThermalPrinter() {
     return thermalPrinterService.pairBluetoothPrinter();
   }, []);
 
+  const pairLanPrinter = useCallback((ipAddress?: string, port?: number) => {
+    return thermalPrinterService.pairLanPrinter(ipAddress, port);
+  }, []);
+
+  const setActiveScope = useCallback((branchId?: string, terminalId?: string) => {
+    thermalPrinterService.setActiveScope(branchId, terminalId);
+  }, []);
+
   const kickCashDrawer = useCallback(() => {
     return thermalPrinterService.kickCashDrawer();
   }, []);
@@ -1055,6 +1147,8 @@ export function useThermalPrinter() {
     updatePrinterConfig,
     pairUsbPrinter,
     pairBluetoothPrinter,
+    pairLanPrinter,
+    setActiveScope,
     kickCashDrawer,
     printOrderReceipt,
     printSampleDiagnosticReceipt,

@@ -189,15 +189,15 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
   return (
     <section aria-label="Vendor In-App Escrow Wallet" className="space-y-6 pb-16">
       {/* Header Row */}
-      <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-lifi-routing-wash rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_1px_2px_rgba(14,16,21,0.03)] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="font-mono text-[11px] font-semibold text-zinc-500">
-            Merchant Settlement Wallet
+          <div className="font-mono text-[11px] font-bold text-[#4635F5] dark:text-[#818CF8]">
+            //treasury_ledger · Merchant Settlement Wallet
           </div>
-          <h1 className="text-lg font-extrabold text-[#09090B]">
+          <h1 className="text-lg font-extrabold tracking-[-0.02em] text-[#0E1015] dark:text-white">
             In-App Escrow Wallet &amp; Payouts
           </h1>
-          <p className="text-xs text-zinc-500 max-w-2xl">
+          <p className="text-xs text-[#4B5563] dark:text-slate-400 max-w-2xl">
             Track released escrow balances, monitor funds locked awaiting buyer delivery sign-off, and withdraw to your verified bank, Mobile Money, or USDT/USDC destination.
           </p>
         </div>
@@ -207,7 +207,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
             <button
               type="button"
               onClick={onOpenSuperAdminPayouts}
-              className="px-3.5 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-[#F4F4F5] text-zinc-800 text-xs font-bold cursor-pointer transition whitespace-nowrap shrink-0"
+              className="px-4 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] hover:bg-[#F8F9FC] dark:hover:bg-[#1B1F2E] text-[#0E1015] dark:text-white text-xs font-bold cursor-pointer transition whitespace-nowrap shrink-0"
             >
               Super Admin Payout Queue
             </button>
@@ -218,17 +218,17 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
               type="button"
               onClick={openWithdrawModal}
               disabled={walletSummary.availableForWithdrawal <= 0}
-              className="px-4 py-2 rounded-lg bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+              className="px-5 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
             >
-              <ArrowUpRight className="w-4 h-4 text-emerald-400" />
+              <ArrowUpRight className="w-4 h-4 text-[#10B981]" />
               <span>Withdraw Funds</span>
             </button>
           ) : (
             <div
               data-testid="wallet-withdraw-rbac-lock"
-              className="px-3.5 py-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="px-4 py-2 rounded-full border border-[#C7D2FE] dark:border-[#4635F5]/35 bg-[#EEF0FF] dark:bg-[#4635F5]/15 text-[#4635F5] dark:text-[#818CF8] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
-              <Lock className="w-3.5 h-3.5 text-amber-700" />
+              <Lock className="w-3.5 h-3.5" />
               <span>Withdrawals Restricted to Owner</span>
             </div>
           )}
@@ -239,14 +239,14 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
       {!canWithdraw && (
         <div
           role="status"
-          className="rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3 text-xs text-amber-950"
+          className="rounded-[18px] border border-[#C7D2FE] dark:border-[#4635F5]/35 bg-[#EEF0FF] dark:bg-[#4635F5]/10 p-4 flex items-start gap-3 text-xs text-[#0E1015] dark:text-white"
         >
-          <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <ShieldAlert className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8] shrink-0 mt-0.5" />
           <div className="space-y-0.5">
             <div className="font-extrabold">
               Read-Only Wallet View ({MBITE_TEAM_ROLE_PERMISSIONS[activeTeamRole].label})
             </div>
-            <p className="text-amber-900">
+            <p className="text-[#4B5563] dark:text-slate-300">
               Team RBAC is enforced: Admin / Manager and Fulfillment roles cannot trigger withdrawals or modify payout destinations. Switch to the Store Owner role in Team &amp; Roles to initiate a payout.
             </p>
           </div>
@@ -257,28 +257,28 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div
           data-testid="wallet-available-card"
-          className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-6 space-y-3"
+          className="bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_1px_2px_rgba(14,16,21,0.03)] p-6 space-y-3"
         >
           <div className="flex items-center justify-between">
-            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-400">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#4B5563] dark:text-slate-400">
               AVAILABLE FOR WITHDRAWAL
             </span>
             <Wallet className="w-4 h-4 text-[#10B981]" />
           </div>
-          <div className="font-mono text-3xl font-extrabold text-[#09090B] tabular-nums tracking-[-0.03em]">
+          <div className="font-mono text-3xl font-extrabold text-[#0E1015] dark:text-white tabular-nums tracking-[-0.03em]">
             {formatCurrency(walletSummary.availableForWithdrawal, currency)}
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-500 border-t border-[#E4E4E7] pt-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-[#4B5563] dark:text-slate-400 border-t border-[#E5E7EB] dark:border-[#262938] pt-3">
             <span>
               Released Total:{' '}
-              <strong className="text-[#09090B]">
+              <strong className="text-[#0E1015] dark:text-white">
                 {formatCurrency(walletSummary.releasedEscrowTotal, currency)}
               </strong>
             </span>
             <span aria-hidden="true">·</span>
             <span>
               Pending Approval:{' '}
-              <strong className="text-amber-700">
+              <strong className="text-[#4635F5] dark:text-[#818CF8]">
                 {formatCurrency(walletSummary.pendingWithdrawalsTotal, currency)}
               </strong>
             </span>
@@ -287,21 +287,21 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
 
         <div
           data-testid="wallet-locked-card"
-          className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-6 space-y-3"
+          className="bg-lifi-routing-wash rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_1px_2px_rgba(14,16,21,0.03)] p-6 space-y-3"
         >
           <div className="flex items-center justify-between">
-            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-zinc-400">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-[#4B5563] dark:text-slate-400">
               LOCKED IN ESCROW
             </span>
-            <Lock className="w-4 h-4 text-[#2563EB]" />
+            <Lock className="w-4 h-4 text-[#4635F5] dark:text-[#818CF8]" />
           </div>
-          <div className="font-mono text-3xl font-extrabold text-[#2563EB] tabular-nums tracking-[-0.03em]">
+          <div className="font-mono text-3xl font-extrabold text-[#4635F5] dark:text-[#818CF8] tabular-nums tracking-[-0.03em]">
             {formatCurrency(walletSummary.lockedInEscrow, currency)}
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-500 border-t border-[#E4E4E7] pt-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-[#4B5563] dark:text-slate-400 border-t border-[#E5E7EB] dark:border-[#262938] pt-3">
             <span>
               Awaiting Buyer Delivery Sign-Off:{' '}
-              <strong className="text-[#09090B]">
+              <strong className="text-[#0E1015] dark:text-white">
                 {walletSummary.lockedOrdersCount} active order
                 {walletSummary.lockedOrdersCount === 1 ? '' : 's'}
               </strong>
@@ -309,7 +309,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
             <span aria-hidden="true">·</span>
             <span>
               Total Paid Out:{' '}
-              <strong className="text-[#059669]">
+              <strong className="text-[#10B981]">
                 {formatCurrency(walletSummary.paidWithdrawalsTotal, currency)}
               </strong>
             </span>
@@ -320,12 +320,12 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
       {/* Main 12-Column Split: Destination Settings (4 cols) + Ledger Table (8 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left 4 Cols: Withdrawal & Payout Destination Settings */}
-        <div className="lg:col-span-4 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] p-5 space-y-5">
-          <div className="border-b border-[#E4E4E7] pb-3.5">
-            <h2 className="text-sm font-extrabold text-[#09090B]">
+        <div className="lg:col-span-4 bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_1px_2px_rgba(14,16,21,0.03)] p-5 space-y-5">
+          <div className="border-b border-[#E5E7EB] dark:border-[#262938] pb-3.5">
+            <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
               Payout Destination Settings
             </h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
+            <p className="text-xs text-[#4B5563] dark:text-slate-400 mt-0.5">
               Choose where Mbite settles your approved escrow withdrawals.
             </p>
           </div>
@@ -333,8 +333,8 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
           <form onSubmit={handleSaveDestination} className="space-y-4">
             {/* Rail Selector */}
             <div className="space-y-1.5">
-              <div className="text-xs font-bold text-zinc-800">Preferred Payout Rail</div>
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7]">
+              <div className="text-xs font-bold text-[#0E1015] dark:text-slate-200">Preferred Payout Rail</div>
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938]">
                 {(
                   [
                     { id: 'ngn_bank_transfer', label: 'Bank', Icon: Landmark },
@@ -353,10 +353,10 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                         setDraftDest((prev) => ({ ...prev, preferredRail: id }))
                       }
                       aria-pressed={active}
-                      className={`px-2 py-2 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                      className={`px-2 py-2 rounded-full text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap ${
                         active
-                          ? 'bg-[#09090B] text-white'
-                          : 'text-zinc-600 hover:text-[#09090B]'
+                          ? 'bg-[#4635F5] text-white'
+                          : 'text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white'
                       } ${!cfg.enabled ? 'opacity-50' : ''}`}
                     >
                       <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -366,7 +366,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                 })}
               </div>
               {!platformPayoutConfig.rails[draftDest.preferredRail].enabled && (
-                <div className="text-[11px] font-semibold text-amber-700">
+                <div className="text-[11px] font-semibold text-[#E11D48]">
                   Note: This rail is currently disabled in Super Admin Payout Configuration.
                 </div>
               )}
@@ -376,7 +376,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
             {draftDest.preferredRail === 'ngn_bank_transfer' && (
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <label htmlFor="wallet-bank-name" className="block text-xs font-bold text-zinc-700">
+                  <label htmlFor="wallet-bank-name" className="block text-xs font-bold text-[#0E1015] dark:text-slate-200">
                     Bank Name
                   </label>
                   <select
@@ -386,7 +386,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                     onChange={(e) =>
                       setDraftDest((prev) => ({ ...prev, bankName: e.target.value }))
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                   >
                     {NIGERIAN_BANKS.map((bank) => (
                       <option key={bank} value={bank}>
@@ -399,7 +399,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                 <div className="space-y-1">
                   <label
                     htmlFor="wallet-bank-number"
-                    className="block text-xs font-bold text-zinc-700"
+                    className="block text-xs font-bold text-[#0E1015] dark:text-slate-200"
                   >
                     10-Digit Account Number
                   </label>
@@ -415,14 +415,14 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                       }))
                     }
                     placeholder="0458921044"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
 
                 <div className="space-y-1">
                   <label
                     htmlFor="wallet-bank-holder"
-                    className="block text-xs font-bold text-zinc-700"
+                    className="block text-xs font-bold text-[#0E1015] dark:text-slate-200"
                   >
                     Account Holder Name
                   </label>
@@ -434,7 +434,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                     onChange={(e) =>
                       setDraftDest((prev) => ({ ...prev, accountName: e.target.value }))
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
               </div>
@@ -443,7 +443,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
             {draftDest.preferredRail === 'mobile_money' && (
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <label htmlFor="wallet-momo-provider" className="block text-xs font-bold text-zinc-700">
+                  <label htmlFor="wallet-momo-provider" className="block text-xs font-bold text-[#0E1015] dark:text-slate-200">
                     Mobile Money Provider
                   </label>
                   <input
@@ -455,12 +455,12 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                       setDraftDest((prev) => ({ ...prev, mobileMoneyProvider: e.target.value }))
                     }
                     placeholder="e.g. OPay / MTN MoMo / M-Pesa"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="wallet-momo-number" className="block text-xs font-bold text-zinc-700">
+                  <label htmlFor="wallet-momo-number" className="block text-xs font-bold text-[#0E1015] dark:text-slate-200">
                     Registered Phone Number
                   </label>
                   <input
@@ -472,12 +472,12 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                       setDraftDest((prev) => ({ ...prev, mobileMoneyNumber: e.target.value }))
                     }
                     placeholder="+234 803 123 4567"
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="wallet-momo-name" className="block text-xs font-bold text-zinc-700">
+                  <label htmlFor="wallet-momo-name" className="block text-xs font-bold text-[#0E1015] dark:text-slate-200">
                     Wallet Account Name
                   </label>
                   <input
@@ -488,7 +488,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                     onChange={(e) =>
                       setDraftDest((prev) => ({ ...prev, mobileMoneyAccountName: e.target.value }))
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
               </div>
@@ -497,7 +497,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
             {draftDest.preferredRail === 'usdt_usdc' && (
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <label htmlFor="wallet-crypto-net" className="block text-xs font-bold text-zinc-700">
+                  <label htmlFor="wallet-crypto-net" className="block text-xs font-bold text-[#0E1015] dark:text-slate-200">
                     Stablecoin Network
                   </label>
                   <select
@@ -510,7 +510,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                         cryptoNetwork: e.target.value as 'TRC20' | 'ERC20',
                       }))
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                   >
                     <option value="TRC20">USDT / USDC (TRC20 — Tron)</option>
                     <option value="ERC20">USDT / USDC (ERC20 — Ethereum)</option>
@@ -518,7 +518,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="wallet-crypto-addr" className="block text-xs font-bold text-zinc-700">
+                  <label htmlFor="wallet-crypto-addr" className="block text-xs font-bold text-[#0E1015] dark:text-slate-200">
                     USDT / USDC Wallet Address
                   </label>
                   <input
@@ -530,17 +530,17 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                       setDraftDest((prev) => ({ ...prev, cryptoWalletAddress: e.target.value }))
                     }
                     placeholder="TX9k8pL3..."
-                    className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-xs text-[#09090B]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:ring-2 focus:ring-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white"
                   />
                 </div>
               </div>
             )}
 
             {/* Platform Rail Fee & Limit Info */}
-            <div className="rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] p-3 font-mono text-[11px] text-zinc-600 flex items-center justify-between gap-2">
+            <div className="rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] p-3 font-mono text-[11px] text-[#4B5563] dark:text-slate-400 flex items-center justify-between gap-2">
               <span>
                 Min:{' '}
-                <strong className="text-[#09090B]">
+                <strong className="text-[#0E1015] dark:text-white">
                   {formatCurrency(
                     platformPayoutConfig.rails[draftDest.preferredRail].minWithdrawal,
                     currency
@@ -549,7 +549,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
               </span>
               <span>
                 Fee:{' '}
-                <strong className="text-[#09090B]">
+                <strong className="text-[#0E1015] dark:text-white">
                   {platformPayoutConfig.rails[draftDest.preferredRail].feeType === 'percent'
                     ? `${platformPayoutConfig.rails[draftDest.preferredRail].feeValue}%`
                     : formatCurrency(
@@ -563,14 +563,14 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
             {destError && (
               <div
                 role="alert"
-                className="p-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold"
+                className="p-2.5 rounded-xl border border-[#FECDD3] dark:border-[#E11D48]/40 bg-[#FFF1F2] dark:bg-[#E11D48]/15 text-[#E11D48] text-xs font-semibold"
               >
                 {destError}
               </div>
             )}
 
             {destSavedBanner && (
-              <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold flex items-center gap-1.5">
+              <div className="p-2.5 rounded-xl border border-[#A7F3D0] dark:border-[#10B981]/30 bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] text-xs font-semibold flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>Payout destination saved.</span>
               </div>
@@ -579,7 +579,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
             {canWithdraw && (
               <button
                 type="submit"
-                className="w-full py-2.5 px-4 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-[#F4F4F5] text-[#09090B] text-xs font-extrabold cursor-pointer transition"
+                className="w-full py-2.5 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-extrabold cursor-pointer transition"
               >
                 Save Payout Destination
               </button>
@@ -588,18 +588,18 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
         </div>
 
         {/* Right 8 Cols: Escrow Releases & Withdrawal History Ledger */}
-        <div className="lg:col-span-8 bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] overflow-hidden">
-          <div className="p-5 border-b border-[#E4E4E7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="lg:col-span-8 bg-white dark:bg-[#151823] rounded-[20px] border border-[#E5E7EB] dark:border-[#262938] shadow-[0_1px_2px_rgba(14,16,21,0.03)] overflow-hidden">
+          <div className="p-5 border-b border-[#E5E7EB] dark:border-[#262938] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-extrabold text-[#09090B]">
+              <h2 className="text-sm font-extrabold text-[#0E1015] dark:text-white">
                 Escrow Wallet Ledger &amp; Withdrawal History
               </h2>
-              <p className="text-xs text-zinc-500 mt-0.5">
+              <p className="text-xs text-[#4B5563] dark:text-slate-400 mt-0.5">
                 All buyer-confirmed escrow credits and withdrawal requests with live statuses.
               </p>
             </div>
 
-            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#F7F7F5] border border-[#E4E4E7] shrink-0">
+            <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] shrink-0">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -611,10 +611,10 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setLedgerFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition whitespace-nowrap ${
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer transition whitespace-nowrap ${
                     ledgerFilter === tab.id
-                      ? 'bg-[#09090B] text-white'
-                      : 'text-zinc-600 hover:text-[#09090B]'
+                      ? 'bg-[#4635F5] text-white'
+                      : 'text-[#4B5563] dark:text-slate-400 hover:text-[#0E1015] dark:hover:text-white'
                   }`}
                 >
                   {tab.label}
@@ -625,32 +625,32 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
 
           <div className="overflow-x-auto">
             {filteredLedger.length === 0 ? (
-              <div className="p-10 text-center text-xs text-zinc-500">
+              <div className="p-10 text-center text-xs text-[#4B5563] dark:text-slate-400">
                 No wallet ledger entries match the current filter.
               </div>
             ) : (
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E4E4E7] bg-[#F7F7F5] text-[11px] font-bold text-zinc-500">
+                  <tr className="border-b border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[11px] font-bold text-[#4B5563] dark:text-slate-400">
                     <th className="py-3 px-4">Reference &amp; Activity</th>
                     <th className="py-3 px-3">Status</th>
                     <th className="py-3 px-4 text-right">Amount</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E4E4E7] text-xs">
+                <tbody className="divide-y divide-[#E5E7EB] dark:divide-[#262938] text-xs">
                   {filteredLedger.map((entry) => {
                     const isCredit = entry.direction === 'credit';
                     return (
-                      <tr key={entry.id} className="hover:bg-[#F7F7F5]/70 transition-colors">
+                      <tr key={entry.id} className="hover:bg-[#F8F9FC] dark:hover:bg-[#0E1015]/60 transition-colors">
                         <td className="py-3.5 px-4 max-w-[340px]">
                           <div className="flex items-start gap-2.5 min-w-0">
                             <div
-                              className={`w-7 h-7 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
+                              className={`w-7 h-7 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
                                 entry.status === 'rejected'
-                                  ? 'border-rose-200 bg-rose-50 text-rose-600'
+                                  ? 'border-[#FECDD3] dark:border-[#E11D48]/30 bg-[#FFF1F2] dark:bg-[#E11D48]/15 text-[#E11D48]'
                                   : isCredit
-                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                  : 'border-[#E4E4E7] bg-[#F7F7F5] text-zinc-700'
+                                  ? 'border-[#A7F3D0] dark:border-[#10B981]/30 bg-[#ECFDF5] dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981]'
+                                  : 'border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-slate-300'
                               }`}
                             >
                               {isCredit ? (
@@ -660,20 +660,20 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                               )}
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="font-bold text-[#09090B] truncate">{entry.title}</div>
-                              <div className="text-[11px] text-zinc-500 truncate">
+                              <div className="font-bold text-[#0E1015] dark:text-white truncate">{entry.title}</div>
+                              <div className="text-[11px] text-[#4B5563] dark:text-slate-400 truncate">
                                 {entry.subtitle}
                               </div>
-                              <div className="font-mono text-[10px] text-zinc-400 mt-0.5 truncate">
+                              <div className="font-mono text-[10px] text-[#4B5563] dark:text-slate-400 mt-0.5 truncate">
                                 {entry.entryRef} · {entry.timestamp}
                                 {entry.transactionRef && (
-                                  <span className="text-emerald-700 font-semibold">
+                                  <span className="text-[#059669] dark:text-[#10B981] font-semibold">
                                     {' '}
                                     · Tx: {entry.transactionRef}
                                   </span>
                                 )}
                                 {entry.rejectionReason && (
-                                  <span className="text-rose-700 font-semibold">
+                                  <span className="text-[#E11D48] font-semibold">
                                     {' '}
                                     · {entry.rejectionReason}
                                   </span>
@@ -685,17 +685,17 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
 
                         <td className="py-3.5 px-3 whitespace-nowrap">
                           {entry.status === 'paid' || entry.status === 'released' ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
+                            <span className="inline-flex items-center gap-1 text-[#059669] dark:text-[#10B981] font-bold">
                               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                               <span>{entry.statusLabel}</span>
                             </span>
                           ) : entry.status === 'pending_approval' ? (
-                            <span className="inline-flex items-center gap-1 text-amber-700 font-bold">
+                            <span className="inline-flex items-center gap-1 text-[#4635F5] dark:text-[#818CF8] font-bold">
                               <Clock className="w-3.5 h-3.5 shrink-0" />
                               <span>{entry.statusLabel}</span>
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-rose-700 font-bold">
+                            <span className="inline-flex items-center gap-1 text-[#E11D48] font-bold">
                               <XCircle className="w-3.5 h-3.5 shrink-0" />
                               <span>{entry.statusLabel}</span>
                             </span>
@@ -706,17 +706,17 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                           <div
                             className={`text-sm font-black ${
                               entry.status === 'rejected'
-                                ? 'text-emerald-700'
+                                ? 'text-[#059669] dark:text-[#10B981]'
                                 : isCredit
-                                ? 'text-emerald-700'
-                                : 'text-[#09090B]'
+                                ? 'text-[#059669] dark:text-[#10B981]'
+                                : 'text-[#0E1015] dark:text-white'
                             }`}
                           >
                             {isCredit ? '+' : '−'}
                             {formatCurrency(entry.amount, currency)}
                           </div>
                           {entry.fee !== undefined && entry.status !== 'rejected' && (
-                            <div className="text-[10px] text-zinc-500">
+                            <div className="text-[10px] text-[#4B5563] dark:text-slate-400">
                               Fee {formatCurrency(entry.fee, currency)} · Net{' '}
                               {formatCurrency(entry.netAmount || 0, currency)}
                             </div>
@@ -738,36 +738,36 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Withdraw Escrow Wallet Funds"
-          className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#0E1015]/70 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white rounded-2xl border border-[#E4E4E7] shadow-[0_1px_2px_rgba(9,9,11,0.03)] shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="px-5 py-4 bg-[#09090B] text-white flex items-center justify-between">
+          <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-5 py-4 bg-lifi-routing-wash border-b border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between">
               <div>
-                <div className="font-mono text-[10px] text-emerald-400 font-bold">
-                  MBITE ESCROW WALLET PAYOUT
+                <div className="font-mono text-[10px] text-[#4635F5] dark:text-[#818CF8] font-bold">
+                  //escrow_payout · MBITE WALLET
                 </div>
-                <h3 className="text-sm font-extrabold">Withdraw Available Funds</h3>
+                <h3 className="text-sm font-extrabold text-[#0E1015] dark:text-white">Withdraw Available Funds</h3>
               </div>
               <button
                 type="button"
                 aria-label="Close withdraw modal"
                 onClick={() => setWithdrawModalOpen(false)}
-                className="p-1.5 rounded-lg text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                className="p-1.5 rounded-full text-[#4B5563] dark:text-slate-300 hover:bg-white/70 dark:hover:bg-[#1B1F2E] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <form onSubmit={handleSubmitWithdrawal} className="p-5 space-y-4 text-xs">
-              <div className="rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] p-3.5 flex items-center justify-between">
-                <span className="font-semibold text-zinc-600">Available Balance</span>
-                <span className="font-mono text-base font-black text-[#09090B] tabular-nums">
+              <div className="rounded-[16px] border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] p-3.5 flex items-center justify-between">
+                <span className="font-semibold text-[#4B5563] dark:text-slate-400">Available Balance</span>
+                <span className="font-mono text-base font-black text-[#0E1015] dark:text-white tabular-nums">
                   {formatCurrency(walletSummary.availableForWithdrawal, currency)}
                 </span>
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="withdraw-rail-select" className="block font-bold text-zinc-800">
+                <label htmlFor="withdraw-rail-select" className="block font-bold text-[#0E1015] dark:text-slate-200">
                   Payout Rail
                 </label>
                 <select
@@ -777,7 +777,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                     setWithdrawRail(e.target.value as MbitePayoutRailType);
                     setWithdrawError(null);
                   }}
-                  className="w-full px-3 py-2 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-semibold text-[#09090B]"
+                  className="w-full px-3 py-2 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-semibold text-[#0E1015] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#4635F5]"
                 >
                   {(
                     ['ngn_bank_transfer', 'mobile_money', 'usdt_usdc'] as MbitePayoutRailType[]
@@ -791,14 +791,14 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                     );
                   })}
                 </select>
-                <div className="font-mono text-[11px] text-zinc-500">
+                <div className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
                   Destination: {formatPayoutDestinationSummary(payoutDestination, withdrawRail)}
                 </div>
               </div>
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label htmlFor="withdraw-amount-input" className="font-bold text-zinc-800">
+                  <label htmlFor="withdraw-amount-input" className="font-bold text-[#0E1015] dark:text-slate-200">
                     Withdrawal Amount ({currency})
                   </label>
                   <button
@@ -806,7 +806,7 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                     onClick={() =>
                       setWithdrawAmountInput(String(walletSummary.availableForWithdrawal))
                     }
-                    className="font-mono text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                    className="font-mono text-[11px] font-bold text-[#4635F5] dark:text-[#818CF8] hover:underline cursor-pointer"
                   >
                     Use Max
                   </button>
@@ -822,16 +822,16 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                     if (withdrawError) setWithdrawError(null);
                   }}
                   placeholder="Enter amount"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] focus:bg-white font-mono text-sm font-bold text-[#09090B]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-mono text-sm font-bold text-[#0E1015] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#4635F5]"
                 />
               </div>
 
-              <div className="rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] p-3.5 space-y-1.5 font-mono text-[11px]">
-                <div className="flex justify-between text-zinc-600">
+              <div className="rounded-[16px] border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] p-3.5 space-y-1.5 font-mono text-[11px]">
+                <div className="flex justify-between text-[#4B5563] dark:text-slate-400">
                   <span>Requested Amount</span>
                   <span className="tabular-nums">{formatCurrency(numericWithdrawAmount, currency)}</span>
                 </div>
-                <div className="flex justify-between text-zinc-600">
+                <div className="flex justify-between text-[#4B5563] dark:text-slate-400">
                   <span>
                     Processing Fee (
                     {activeRailConfig.feeType === 'percent'
@@ -841,16 +841,16 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                   </span>
                   <span className="tabular-nums">−{formatCurrency(feePreview.fee, currency)}</span>
                 </div>
-                <div className="flex justify-between font-black text-[#09090B] border-t border-[#E4E4E7] pt-1.5 text-xs">
+                <div className="flex justify-between font-black text-[#0E1015] dark:text-white border-t border-[#E5E7EB] dark:border-[#262938] pt-1.5 text-xs">
                   <span>Net Settlement Payout</span>
-                  <span className="tabular-nums">{formatCurrency(feePreview.netAmount, currency)}</span>
+                  <span className="tabular-nums text-[#10B981]">{formatCurrency(feePreview.netAmount, currency)}</span>
                 </div>
               </div>
 
               {withdrawError && (
                 <div
                   role="alert"
-                  className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 font-semibold"
+                  className="p-3 rounded-xl border border-[#FECDD3] dark:border-[#E11D48]/30 bg-[#FFF1F2] dark:bg-[#E11D48]/15 text-[#E11D48] font-semibold"
                 >
                   {withdrawError}
                 </div>
@@ -860,13 +860,13 @@ export const MbiteEscrowWalletTab: React.FC<MbiteEscrowWalletTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setWithdrawModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-zinc-700 font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#151823] hover:bg-[#F8F9FC] text-[#4B5563] dark:text-slate-300 font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
+                  className="px-5 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-extrabold cursor-pointer"
                 >
                   Submit Payout Request
                 </button>

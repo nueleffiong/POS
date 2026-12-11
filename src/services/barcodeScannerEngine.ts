@@ -60,6 +60,7 @@ export const ALL_SUPPORTED_SYMBOLOGIES: BarcodeSymbology[] = [
 ];
 
 const STORAGE_KEY_SCANNER_CFG = 'paysyncos_hal_scanner_cfg_v1';
+const STORAGE_KEY_SCANNER_LOG = 'paysyncos_hal_scanner_log_v1';
 
 const DEFAULT_SCANNER_CONFIG: ScannerConfig = {
   activeMode: 'hid_wedge',
@@ -286,6 +287,7 @@ export function playHardwareScannerBeep(
  */
 class UniversalBarcodeScannerStore {
   private config: ScannerConfig;
+  private activeScope = 'default:counter-1';
   private lastScanEvent: ScanDiagnosticEvent | null = null;
   private scanHistory: ScanDiagnosticEvent[] = [];
   private serialStatus: SerialPortStatus = {
@@ -302,12 +304,42 @@ class UniversalBarcodeScannerStore {
   private serialReaderAbortController: AbortController | null = null;
 
   constructor() {
-    this.config = this.loadConfig();
-    // Seed a realistic initial diagnostic event so the POS badge & diagnostics show ready state
+    this.config = this.loadConfig(this.activeScope);
+    this.hydrateHistoryForScope(this.activeScope);
+  }
+
+  private formatScopeSegment(val?: string, fallback = 'default'): string {
+    return (val || fallback).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_') || fallback;
+  }
+
+  private getScopedCfgKey(scope = this.activeScope): string {
+    return `${STORAGE_KEY_SCANNER_CFG}:${scope}`;
+  }
+
+  private getScopedLogKey(scope = this.activeScope): string {
+    return `${STORAGE_KEY_SCANNER_LOG}:${scope}`;
+  }
+
+  private hydrateHistoryForScope(scope = this.activeScope): void {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem(this.getScopedLogKey(scope));
+        if (raw) {
+          const parsed = JSON.parse(raw) as ScanDiagnosticEvent[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            this.scanHistory = parsed.slice(0, 20);
+            this.lastScanEvent = this.scanHistory[0];
+            return;
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
     this.lastScanEvent = {
       code: '6151234567890',
       symbology: 'EAN-13',
-      sourceMode: 'hid_wedge',
+      sourceMode: this.config.activeMode,
       timestamp: Date.now() - 1000 * 45,
       keystrokeIntervalsMs: [12, 11, 13, 12, 10, 12, 11, 12, 13, 11, 12, 11],
       averageIntervalMs: 11.7,
@@ -319,9 +351,25 @@ class UniversalBarcodeScannerStore {
     this.scanHistory = [this.lastScanEvent];
   }
 
-  private loadConfig(): ScannerConfig {
+  private persistHistory(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        this.getScopedLogKey(),
+        JSON.stringify(this.scanHistory.slice(0, 20))
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private loadConfig(scope = this.activeScope): ScannerConfig {
     if (typeof window === 'undefined') return DEFAULT_SCANNER_CONFIG;
     try {
+      const scopedSaved = window.localStorage.getItem(this.getScopedCfgKey(scope));
+      if (scopedSaved) {
+        return { ...DEFAULT_SCANNER_CONFIG, ...JSON.parse(scopedSaved) };
+      }
       const saved = window.localStorage.getItem(STORAGE_KEY_SCANNER_CFG);
       if (saved) {
         return { ...DEFAULT_SCANNER_CONFIG, ...JSON.parse(saved) };
@@ -332,6 +380,18 @@ class UniversalBarcodeScannerStore {
     return DEFAULT_SCANNER_CONFIG;
   }
 
+  public setActiveScope(branchId?: string, terminalId?: string): void {
+    const nextScope = `${this.formatScopeSegment(branchId, 'default')}:${this.formatScopeSegment(
+      terminalId,
+      'counter-1'
+    )}`;
+    if (nextScope === this.activeScope) return;
+    this.activeScope = nextScope;
+    this.config = this.loadConfig(nextScope);
+    this.hydrateHistoryForScope(nextScope);
+    this.notify();
+  }
+
   public getConfig(): ScannerConfig {
     return this.config;
   }
@@ -340,6 +400,7 @@ class UniversalBarcodeScannerStore {
     this.config = { ...this.config, ...partial };
     if (typeof window !== 'undefined') {
       try {
+        window.localStorage.setItem(this.getScopedCfgKey(), JSON.stringify(this.config));
         window.localStorage.setItem(STORAGE_KEY_SCANNER_CFG, JSON.stringify(this.config));
       } catch {
         // Ignore storage errors
@@ -377,6 +438,7 @@ class UniversalBarcodeScannerStore {
   public emitScan(event: ScanDiagnosticEvent): void {
     this.lastScanEvent = event;
     this.scanHistory = [event, ...this.scanHistory.slice(0, 19)];
+    this.persistHistory();
     playHardwareScannerBeep('confirm', this.config.soundEnabled);
     this.notify();
     this.scanSubscribers.forEach((cb) => cb(event));
@@ -406,6 +468,7 @@ class UniversalBarcodeScannerStore {
     };
     this.lastScanEvent = event;
     this.scanHistory = [event, ...this.scanHistory.slice(0, 19)];
+    this.persistHistory();
     if (playSound) {
       playHardwareScannerBeep('confirm', true);
     }
@@ -762,6 +825,17 @@ export function useUniversalScanner(options: UseUniversalScannerOptions = {}) {
     return universalScannerStore.disconnectWebSerialScanner();
   }, []);
 
+  const setActiveScope = useCallback((branchId?: string, terminalId?: string) => {
+    universalScannerStore.setActiveScope(branchId, terminalId);
+  }, []);
+
+  const recordExternalScan = useCallback(
+    (code: string, sourceMode?: ScannerInputMode, playSound?: boolean) => {
+      return universalScannerStore.recordExternalScan(code, sourceMode, playSound);
+    },
+    []
+  );
+
   return {
     config,
     lastScan,
@@ -771,5 +845,7 @@ export function useUniversalScanner(options: UseUniversalScannerOptions = {}) {
     triggerSimulatedScan,
     connectSerialScanner,
     disconnectSerialScanner,
+    setActiveScope,
+    recordExternalScan,
   };
 }

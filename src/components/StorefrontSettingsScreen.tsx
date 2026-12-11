@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
 import {
   evaluateSkuCapacityGuard,
@@ -31,6 +31,8 @@ import {
   Flame,
   ArrowRight,
   TrendingUp,
+  Search,
+  X,
 } from 'lucide-react';
 
 export const StorefrontSettingsScreen: React.FC = () => {
@@ -83,6 +85,21 @@ export const StorefrontSettingsScreen: React.FC = () => {
   const [newSkuPrice, setNewSkuPrice] = useState('4500');
   const [newSkuStock, setNewSkuStock] = useState('25');
   const [newSkuImageUrl, setNewSkuImageUrl] = useState('');
+  const [catalogSearchQuery, setCatalogSearchQuery] = useState('');
+
+  const filteredCatalogProducts = useMemo(() => {
+    const q = catalogSearchQuery.trim().toLowerCase();
+    if (!q) return products;
+    return products.filter(
+      (prod) =>
+        prod.name.toLowerCase().includes(q) ||
+        prod.sku.toLowerCase().includes(q) ||
+        prod.category.toLowerCase().includes(q) ||
+        (prod.barcode && prod.barcode.toLowerCase().includes(q)) ||
+        (prod.brand && prod.brand.toLowerCase().includes(q)) ||
+        (prod.variantMeta && prod.variantMeta.toLowerCase().includes(q))
+    );
+  }, [products, catalogSearchQuery]);
 
   const skuGuard = evaluateSkuCapacityGuard(subscription.tier, products.length, 1);
   const activeSlug = formatStorefrontSlug(customSlug || currentTenant.businessName);
@@ -613,26 +630,52 @@ export const StorefrontSettingsScreen: React.FC = () => {
 
       {/* Live Auto-Synced Storefront Catalog Table */}
       <div className="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-              <span>Live Synced Storefront Catalog</span>
-              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">
-                {products.length} Products
-              </span>
-            </h2>
-            <p className="text-xs text-slate-500">
-              Changes to inventory automatically update on <strong>https://{currentPublicUrl}</strong> for one-click WhatsApp customer checkout.
-            </p>
+        <div className="px-5 py-4 border-b border-[#E2E8F0] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                <span>Live Synced Storefront Catalog</span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono text-[11px] font-bold tabular-nums">
+                  {filteredCatalogProducts.length}
+                  {catalogSearchQuery.trim() ? ` of ${products.length}` : ''} Products
+                </span>
+              </h2>
+              <p className="text-xs text-slate-500">
+                Changes to inventory automatically update on <strong>https://{currentPublicUrl}</strong> for one-click WhatsApp customer checkout.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigateTo(branchStorePath as any, 'public_storefront')}
+              className="px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Preview Customer Storefront</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => navigateTo(branchStorePath as any, 'public_storefront')}
-            className="px-3.5 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Eye className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Preview Customer Storefront</span>
-          </button>
+
+          <div className="relative max-w-md">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              aria-label="Search synced catalog products"
+              data-testid="storefront-sync-catalog-search"
+              value={catalogSearchQuery}
+              onChange={(e) => setCatalogSearchQuery(e.target.value)}
+              placeholder="Search catalog by name, SKU, barcode, or category..."
+              className="w-full pl-9 pr-8 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] focus:bg-white focus:outline-none focus:border-[#0F172A] text-xs text-slate-900 placeholder:text-slate-400"
+            />
+            {catalogSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setCatalogSearchQuery('')}
+                aria-label="Clear catalog search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="overflow-x-auto max-h-96">
@@ -648,7 +691,25 @@ export const StorefrontSettingsScreen: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0]">
-              {products.slice(0, 20).map((prod) => {
+              {filteredCatalogProducts.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 px-4 text-center text-xs text-slate-500">
+                    <div className="font-semibold text-slate-900">
+                      No products match &ldquo;{catalogSearchQuery.trim()}&rdquo;.
+                    </div>
+                    {catalogSearchQuery.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setCatalogSearchQuery('')}
+                        className="mt-2 px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Clear Search
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                filteredCatalogProducts.slice(0, 20).map((prod) => {
                 const img = getProductDisplayImageUrl(prod);
                 return (
                   <tr key={prod.id} className="hover:bg-slate-50">
@@ -690,7 +751,8 @@ export const StorefrontSettingsScreen: React.FC = () => {
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>

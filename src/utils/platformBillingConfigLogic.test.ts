@@ -63,7 +63,7 @@ describe('Platform Billing Config, Dual-Currency Publisher & Stablecoin Wallet V
     };
 
     const diffs = computePricingPublishDiff(DEFAULT_PLATFORM_BILLING_CONFIG, nextConfig);
-    assert.ok(diffs.some((d) => d.includes('14 days → 21 days')));
+    assert.ok(diffs.some((d) => d.includes('30 days → 21 days')));
     assert.ok(diffs.some((d) => d.includes('₦38,000 → ₦42,000')));
     assert.ok(diffs.some((d) => d.includes('$49 → $55')));
   });
