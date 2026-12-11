@@ -5,6 +5,7 @@ import {
   containsRawRouteInUiLabel,
   evaluateProtectedRouteGuard,
   getTierFeatureEntitlements,
+  getTrialCountdownState,
 } from './routeAndTierGuardLogic';
 
 describe('Route Guards, Subscription Entitlements & Clean UI Labels', () => {
@@ -29,10 +30,78 @@ describe('Route Guards, Subscription Entitlements & Clean UI Labels', () => {
       activeModule: 'inventory',
       userRole: 'owner',
       subscriptionStatus: 'trial',
-      subscriptionExpiresAt: now + 14 * 86_400_000,
+      subscriptionExpiresAt: now + 30 * 86_400_000,
       nowMs: now,
     });
     assert.equal(activeTrialAttempt.allowed, true);
+  });
+
+  it('blocks all workspace access once the 30-day free trial expires until payment is completed', () => {
+    const signupAt = 1_700_000_000_000;
+    const trialEndsAt = signupAt + 30 * 86_400_000;
+
+    // Day 28 (still active, expiring soon prompt shown)
+    const day28State = getTrialCountdownState({
+      status: 'trial',
+      expiresAt: trialEndsAt,
+      nowMs: signupAt + 28 * 86_400_000,
+    });
+    assert.equal(day28State.isExpired, false);
+    assert.equal(day28State.daysRemaining, 2);
+    assert.equal(day28State.isExpiringSoon, true);
+    assert.equal(day28State.shouldShowTrialPromptBanner, true);
+
+    // Day 31 (trial expired -> POS, Dashboard, Finance all blocked & redirected to billing)
+    const day31Ms = signupAt + 31 * 86_400_000;
+    const day31State = getTrialCountdownState({
+      status: 'trial',
+      expiresAt: trialEndsAt,
+      nowMs: day31Ms,
+    });
+    assert.equal(day31State.isExpired, true);
+    assert.equal(day31State.daysRemaining, 0);
+
+    for (const [route, activeModule] of [
+      ['/app/pos', 'cashier'],
+      ['/app/dashboard', 'owner'],
+      ['/finance/invoices', 'invoices_hub'],
+      ['/workspace/branches', 'branches_hub'],
+    ] as const) {
+      const blocked = evaluateProtectedRouteGuard({
+        route,
+        activeModule,
+        userRole: 'owner',
+        subscriptionStatus: 'trial',
+        subscriptionExpiresAt: trialEndsAt,
+        nowMs: day31Ms,
+      });
+      assert.equal(blocked.allowed, false);
+      assert.equal(blocked.redirectTo, '/app/billing');
+      assert.equal(blocked.fallbackModule, 'billing');
+      assert.equal(blocked.bannerMessage, SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
+    }
+
+    // Billing route remains open so merchant can pay
+    const billingRoute = evaluateProtectedRouteGuard({
+      route: '/app/billing',
+      activeModule: 'billing',
+      userRole: 'owner',
+      subscriptionStatus: 'expired',
+      subscriptionExpiresAt: trialEndsAt,
+      nowMs: day31Ms,
+    });
+    assert.equal(billingRoute.allowed, true);
+
+    // After payment -> unlocked
+    const unlockedAttempt = evaluateProtectedRouteGuard({
+      route: '/app/pos',
+      activeModule: 'cashier',
+      userRole: 'owner',
+      subscriptionStatus: 'active',
+      subscriptionExpiresAt: day31Ms + 30 * 86_400_000,
+      nowMs: day31Ms,
+    });
+    assert.equal(unlockedAttempt.allowed, true);
   });
 
   it('blocks standard merchants from /app/admin/* and only allows paysyncos_internal_admin', () => {

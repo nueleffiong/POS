@@ -1,7 +1,7 @@
 import { ActiveModule, AppRoute, StaffRole, SubscriptionTier } from '../types/paysync';
 
 export const SUBSCRIPTION_REQUIRED_BANNER_MESSAGE =
-  'An active subscription or trial is required to unlock your branch dashboard and POS counter.';
+  'Your 30-day free trial has ended. Workspace access is locked until you complete a subscription payment.';
 
 export interface TierEntitlements {
   tierKey: SubscriptionTier;
@@ -100,6 +100,43 @@ export function isSubscriptionActiveOrTrial(params: {
   );
 }
 
+export interface TrialCountdownState {
+  isTrial: boolean;
+  isExpired: boolean;
+  isExpiringSoon: boolean;
+  daysRemaining: number;
+  hoursRemaining: number;
+  shouldShowTrialPromptBanner: boolean;
+}
+
+export function getTrialCountdownState(params: {
+  status: 'active' | 'trial' | 'expiring' | 'past_due' | 'expired' | string;
+  expiresAt: number;
+  nowMs?: number;
+}): TrialCountdownState {
+  const now = params.nowMs ?? Date.now();
+  const isTrial = params.status === 'trial' || params.status === 'expiring';
+  const isExpired = !isSubscriptionActiveOrTrial({
+    status: params.status,
+    expiresAt: params.expiresAt,
+    nowMs: now,
+  });
+  const msRemaining = Math.max(0, params.expiresAt - now);
+  const daysRemaining = isExpired ? 0 : Math.max(1, Math.ceil(msRemaining / 86_400_000));
+  const hoursRemaining = isExpired ? 0 : Math.max(1, Math.ceil(msRemaining / 3_600_000));
+  const isExpiringSoon = !isExpired && isTrial && daysRemaining <= 5;
+  const shouldShowTrialPromptBanner = !isExpired && isTrial;
+
+  return {
+    isTrial,
+    isExpired,
+    isExpiringSoon,
+    daysRemaining,
+    hoursRemaining,
+    shouldShowTrialPromptBanner,
+  };
+}
+
 export interface ProtectedRouteEvaluation {
   allowed: boolean;
   redirectTo?: AppRoute;
@@ -183,10 +220,16 @@ export function evaluateProtectedRouteGuard(params: {
     return { allowed: true };
   }
 
-  // 4. Protected Dashboard & POS routes require an active subscription or 30-day free trial
+  // 4. Protected Dashboard, POS & Back-Office routes require an active subscription or non-expired 30-day free trial
   const isProtectedWorkspace =
     route === '/app/pos' ||
+    route.startsWith('/app/pos/') ||
+    route.startsWith('/pos/') ||
     route.startsWith('/app/dashboard') ||
+    route.startsWith('/workspace/') ||
+    route.startsWith('/inventory/') ||
+    route.startsWith('/finance/') ||
+    route === '/dashboard' ||
     activeModule !== 'landing';
 
   if (isProtectedWorkspace) {

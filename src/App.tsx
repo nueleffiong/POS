@@ -40,9 +40,11 @@ import {
 import {
   evaluateProtectedRouteGuard,
   getTierFeatureEntitlements,
+  getTrialCountdownState,
+  isSuperAdminRole,
 } from './utils/routeAndTierGuardLogic';
 import { isHrPayrollEnabledForTier } from './utils/platformBillingConfigLogic';
-import { Lock, ShieldAlert, ArrowLeft, Sparkles } from 'lucide-react';
+import { Lock, ShieldAlert, ArrowLeft, Sparkles, LogOut, CreditCard } from 'lucide-react';
 import { initAnalytics, trackPageView } from './lib/analytics';
 
 function InvoicesAndQuotesPage() {
@@ -110,6 +112,7 @@ function AppContent() {
     markInvoiceViewedByClient,
     recordB2BInvoicePayment,
     platformBillingConfig,
+    logout,
   } = usePaySync();
 
   React.useEffect(() => {
@@ -308,6 +311,14 @@ function AppContent() {
   });
 
   const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
+  const trialCountdown = getTrialCountdownState({
+    status: subscription.status,
+    expiresAt: subscription.expiresAt,
+  });
+  const isCashierTrialLocked =
+    trialCountdown.isExpired &&
+    currentUser?.role === 'cashier' &&
+    !isSuperAdminRole(currentUser?.role);
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] flex flex-col antialiased relative">
@@ -384,7 +395,46 @@ function AppContent() {
               </div>
             </div>
           </div>
-        ) : !guardResult.allowed && guardResult.redirectTo === '/app/billing' ? (
+        ) : isCashierTrialLocked ? (
+          <div
+            data-testid="trial-expired-lock-screen"
+            className="max-w-xl mx-auto px-4 py-16"
+          >
+            <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E11D48]/30 p-8 text-center space-y-4 spatial-card">
+              <div className="w-12 h-12 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/25 text-[#E11D48] flex items-center justify-center mx-auto">
+                <Lock className="w-6 h-6" />
+              </div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#E11D48]/[0.08] border border-[#E11D48]/25 text-[#E11D48] font-mono text-[10px] font-bold uppercase">
+                30-DAY TRIAL ENDED · ACCESS LOCKED
+              </div>
+              <h1 className="text-xl font-bold tracking-tight text-[#09090B] dark:text-[#FAFAFA]">
+                POS &amp; Workspace Access Paused Pending Payment
+              </h1>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                This store&apos;s 30-day free trial has ended. Checkout registers and branch dashboards remain locked until the Store Owner or Billing Manager completes a subscription payment.
+              </p>
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/app/billing', 'billing')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 text-white dark:text-[#09090B] text-xs font-bold transition cursor-pointer"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>Open Payment &amp; Billing</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => logout()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-zinc-900 hover:bg-zinc-200/70 text-[#09090B] dark:text-[#FAFAFA] text-xs font-bold transition cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out / Switch Account</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (!guardResult.allowed && guardResult.redirectTo === '/app/billing') ||
+          (trialCountdown.isExpired && !isSuperAdminRole(currentUser?.role)) ? (
           <SaaSBillingModule />
         ) : activeModule === 'ai_sentinel' && !tierEntitlements.allowAiSentinel ? (
           <div className="max-w-xl mx-auto px-4 py-16">

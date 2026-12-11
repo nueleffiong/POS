@@ -24,6 +24,7 @@ import {
   getBlockExplorerTxUrl,
   resolveMerchantBillingRegion,
 } from '../utils/platformBillingConfigLogic';
+import { getTrialCountdownState } from '../utils/routeAndTierGuardLogic';
 import { PaymentQrBox } from './PaymentQrBox';
 import type { SaaSInvoice } from '../types/paysync';
 
@@ -42,6 +43,7 @@ export const SaaSBillingModule: React.FC = () => {
     platformBillingConfig,
     subscriptionPaymentQueue,
     submitSubscriptionPayment,
+    navigateTo,
   } = usePaySync();
 
   const receiptPrintRef = useRef<HTMLDivElement | null>(null);
@@ -152,9 +154,19 @@ export const SaaSBillingModule: React.FC = () => {
     return billingCycle === 'annual' ? checkoutPlan.annualPriceUsd : checkoutPlan.monthlyPriceUsd;
   }, [checkoutPlan, isNigeria, billingCycle]);
 
+  const trialState = useMemo(
+    () =>
+      getTrialCountdownState({
+        status: subscription.status,
+        expiresAt: subscription.expiresAt,
+      }),
+    [subscription.status, subscription.expiresAt]
+  );
+
   const handleInstantGatewayCheckout = async () => {
     if (!checkoutPlan) return;
     setIsProcessingCard(true);
+    const wasLocked = trialState.isExpired;
     try {
       const cardPayload = {
         cardNumber: '4242 4242 4242 4242',
@@ -165,14 +177,28 @@ export const SaaSBillingModule: React.FC = () => {
       if (isNigeria) {
         const rail = platformBillingConfig.receivingPaymentConfig.nigeriaLocal.activeRail;
         if (rail === 'monnify') {
-          renewWithMonnifyTransfer(checkoutPlan.tierKey);
+          renewWithMonnifyTransfer(checkoutPlan.tierKey, undefined, {
+            billingCycle,
+            customAmount: checkoutAmount,
+          });
         } else {
-          renewWithCard(checkoutPlan.tierKey, cardPayload);
+          renewWithCard(checkoutPlan.tierKey, cardPayload, undefined, {
+            billingCycle,
+            customAmount: checkoutAmount,
+          });
         }
       } else {
-        renewWithCard(checkoutPlan.tierKey, cardPayload);
+        renewWithCard(checkoutPlan.tierKey, cardPayload, undefined, {
+          billingCycle,
+          customAmount: checkoutAmount,
+        });
       }
       setCheckoutPlan(null);
+      if (wasLocked) {
+        setTimeout(() => {
+          navigateTo('/app/dashboard', 'owner');
+        }, 120);
+      }
     } finally {
       setIsProcessingCard(false);
     }
@@ -231,22 +257,85 @@ export const SaaSBillingModule: React.FC = () => {
   return (
     <div className="min-h-full bg-[#F7F7F5] dark:bg-[#09090B] text-[#09090B] dark:text-[#FAFAFA] p-4 sm:p-6">
       <div className="max-w-6xl mx-auto space-y-6">
-        {/* Optional Guard Banner (Zero Amber — Tactile Cobalt/Crimson) */}
-        {subscriptionGuardBanner && (
-          <div className="rounded-xl border border-[#E11D48]/30 bg-[#E11D48]/10 px-4 py-3 flex items-center justify-between gap-3 text-xs text-[#E11D48]">
-            <div className="flex items-center gap-2 font-medium">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{subscriptionGuardBanner}</span>
+        {/* Non-Dismissible Trial Expired Lockout Prompt Card OR Active 30-Day Trial Prompt */}
+        {trialState.isExpired ? (
+          <div
+            role="alert"
+            data-testid="billing-trial-expired-prompt"
+            className="rounded-xl border border-[#E11D48]/35 bg-white dark:bg-[#111113] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#E11D48]/10 border border-[#E11D48]/25 text-[#E11D48] flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#E11D48]">
+                  30-DAY FREE TRIAL ENDED · WORKSPACE ACCESS BLOCKED
+                </div>
+                <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  Complete subscription payment to unlock your store
+                </h2>
+                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] max-w-2xl">
+                  Your 30-day free trial has expired. POS Register Terminal, Inventory, B2B Invoicing, and Bookkeeping remain locked until you complete payment for a plan below.
+                </p>
+              </div>
             </div>
             <button
               type="button"
-              onClick={() => setSubscriptionGuardBanner(null)}
-              className="p-1 hover:opacity-75"
-              aria-label="Dismiss notice"
+              data-testid="billing-unlock-pay-now-btn"
+              onClick={() => openCheckoutForPlan(currentPlanConfig)}
+              className="px-4 py-2.5 rounded-xl bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
-              <X className="w-4 h-4" />
+              <span>Make Payment &amp; Unlock</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
+        ) : trialState.shouldShowTrialPromptBanner ? (
+          <div
+            data-testid="billing-active-trial-prompt"
+            className="rounded-xl border border-[#2563EB]/25 bg-white dark:bg-[#111113] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3 text-xs">
+              <Clock className="w-4 h-4 text-[#2563EB] shrink-0" />
+              <div>
+                <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  30-Day Free Trial Active · {trialState.daysRemaining} day{trialState.daysRemaining === 1 ? '' : 's'} remaining
+                </span>
+                <span className="text-[#52525B] dark:text-[#A1A1AA] block sm:inline sm:ml-2">
+                  Complete payment before{' '}
+                  <span className="font-mono font-semibold">
+                    {new Date(subscription.expiresAt).toISOString().slice(0, 10)}
+                  </span>{' '}
+                  to keep uninterrupted POS &amp; workspace access.
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => openCheckoutForPlan(currentPlanConfig)}
+              className="px-3.5 py-2 rounded-xl bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer hover:opacity-90"
+            >
+              <span>Activate Plan &amp; Pay</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          subscriptionGuardBanner && (
+            <div className="rounded-xl border border-[#E11D48]/30 bg-[#E11D48]/10 px-4 py-3 flex items-center justify-between gap-3 text-xs text-[#E11D48]">
+              <div className="flex items-center gap-2 font-medium">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{subscriptionGuardBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubscriptionGuardBanner(null)}
+                className="p-1 hover:opacity-75"
+                aria-label="Dismiss notice"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )
         )}
 
         {/* Header & Region Badge */}
@@ -259,9 +348,29 @@ export const SaaSBillingModule: React.FC = () => {
                   ? `Nigeria Billing (${businessCountry} · NGN ₦)`
                   : `International Billing (${businessCountry} · USD $ + USDT / USDC)`}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1 text-[11px] font-semibold text-[#047857] dark:text-[#34D399]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
-                {subscription.status}
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                  trialState.isExpired
+                    ? 'border-[#E11D48]/30 bg-[#E11D48]/10 text-[#E11D48]'
+                    : trialState.isTrial
+                    ? 'border-[#2563EB]/30 bg-[#2563EB]/10 text-[#2563EB]'
+                    : 'border-[#10B981]/30 bg-[#10B981]/10 text-[#047857] dark:text-[#34D399]'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    trialState.isExpired
+                      ? 'bg-[#E11D48]'
+                      : trialState.isTrial
+                      ? 'bg-[#2563EB]'
+                      : 'bg-[#10B981]'
+                  }`}
+                />
+                {trialState.isExpired
+                  ? 'Expired · Payment Required'
+                  : trialState.isTrial
+                  ? `30-Day Trial · ${trialState.daysRemaining}d left`
+                  : 'Active'}
               </span>
             </div>
             <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#09090B] dark:text-[#FAFAFA]">

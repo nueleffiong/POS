@@ -251,6 +251,12 @@ import {
   appendTicketReply,
 } from '../utils/supportTicketingLogic';
 import {
+  SUBSCRIPTION_REQUIRED_BANNER_MESSAGE,
+  evaluateProtectedRouteGuard,
+  isSubscriptionActiveOrTrial,
+  isSuperAdminRole,
+} from '../utils/routeAndTierGuardLogic';
+import {
   COUNTRY_PROFILES,
   CountryProfile,
   RegionalTaxConfig,
@@ -494,11 +500,16 @@ interface PaySyncContextType {
   subscriptionGuardBanner: string | null;
   setSubscriptionGuardBanner: (msg: string | null) => void;
   saasInvoices: SaaSInvoice[];
-  renewWithMonnifyTransfer: (tier: SubscriptionTier, referralCodeOverride?: string) => void;
+  renewWithMonnifyTransfer: (
+    tier: SubscriptionTier,
+    referralCodeOverride?: string,
+    options?: { billingCycle?: 'monthly' | 'annual'; customAmount?: number }
+  ) => void;
   renewWithCard: (
     tier: SubscriptionTier,
     cardDetails: { cardNumber: string; expiry: string; cvv: string; cardholderName: string },
-    referralCodeOverride?: string
+    referralCodeOverride?: string,
+    options?: { billingCycle?: 'monthly' | 'annual'; customAmount?: number }
   ) => void;
   demoBookings: Array<{
     id: string;
@@ -1804,8 +1815,35 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return INITIAL_SUPPORT_TICKETS;
   });
 
-  const [subscription, setSubscription] = useState<SubscriptionDetails>(INITIAL_SUBSCRIPTION);
-  const [subscriptionGuardBanner, setSubscriptionGuardBanner] = useState<string | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionDetails>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem('mbiteos_subscription_state_v1');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && typeof parsed.expiresAt === 'number' && parsed.tier) {
+            return {
+              ...INITIAL_SUBSCRIPTION,
+              ...parsed,
+            };
+          }
+        }
+      } catch {}
+    }
+    return INITIAL_SUBSCRIPTION;
+  });
+  const [subscriptionGuardBanner, setSubscriptionGuardBanner] = useState<string | null>(() => {
+    if (
+      subscription &&
+      !isSubscriptionActiveOrTrial({
+        status: subscription.status,
+        expiresAt: subscription.expiresAt,
+      })
+    ) {
+      return SUBSCRIPTION_REQUIRED_BANNER_MESSAGE;
+    }
+    return null;
+  });
   const [saasInvoices, setSaasInvoices] = useState<SaaSInvoice[]>(INITIAL_SAAS_INVOICES);
   const [demoBookings, setDemoBookings] = useState<
     Array<{
@@ -1819,6 +1857,37 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }>
   >([]);
 
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('mbiteos_subscription_state_v1', JSON.stringify(subscription));
+      } catch {}
+    }
+  }, [subscription]);
+
+  useEffect(() => {
+    const checkSubscriptionExpiry = () => {
+      setSubscription((prev) => {
+        if (
+          (prev.status === 'trial' || prev.status === 'active' || prev.status === 'expiring') &&
+          prev.expiresAt <= Date.now()
+        ) {
+          setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
+          return { ...prev, status: 'expired' };
+        }
+        return prev;
+      });
+    };
+
+    checkSubscriptionExpiry();
+    const interval = window.setInterval(checkSubscriptionExpiry, 30_000);
+    window.addEventListener('focus', checkSubscriptionExpiry);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', checkSubscriptionExpiry);
+    };
+  }, []);
+
   const updateSubscriptionState = (updates: Partial<SubscriptionDetails>) => {
     setSubscription((prev) => {
       const nextTier = updates.tier || prev.tier;
@@ -1830,8 +1899,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         terminalsIncluded: updates.terminalsIncluded ?? plan.terminalsIncluded,
         branchesIncluded: updates.branchesIncluded ?? plan.branchesIncluded,
       };
-      if (next.status === 'active' || next.status === 'trial') {
+      if (
+        isSubscriptionActiveOrTrial({
+          status: next.status,
+          expiresAt: next.expiresAt,
+        })
+      ) {
         setSubscriptionGuardBanner(null);
+      } else {
+        setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
       }
       return next;
     });
@@ -1930,6 +2006,45 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const navigateTo = (route: AppRoute, module?: ActiveModule) => {
+    // 30-Day Trial Expiration & Unpaid Subscription Access Lockout
+    const targetModule: ActiveModule = module || activeModule;
+    const isPublicOrStandaloneRoute =
+      route === '/' ||
+      route === '/landing' ||
+      route === '/register' ||
+      route === '/onboarding' ||
+      route === '/login' ||
+      route === '/app/login' ||
+      route === '/app/signup' ||
+      route === '/app/forgot-password' ||
+      route === '/admin/login' ||
+      route === '/mbite' ||
+      route.startsWith('/mbite/') ||
+      route.startsWith('/order/') ||
+      route.startsWith('/store/') ||
+      route.startsWith('/app/admin/mbite') ||
+      route.startsWith('/admin/mbite') ||
+      targetModule === 'landing' ||
+      targetModule === 'public_storefront';
+
+    if (!isPublicOrStandaloneRoute && !isSuperAdminRole(currentUser?.role)) {
+      const guardCheck = evaluateProtectedRouteGuard({
+        route,
+        activeModule: targetModule,
+        userRole: isAuthenticated ? currentUser?.role || null : null,
+        subscriptionStatus: subscription.status,
+        subscriptionExpiresAt: subscription.expiresAt,
+      });
+
+      if (!guardCheck.allowed && guardCheck.redirectTo === '/app/billing') {
+        setSubscriptionGuardBanner(guardCheck.bannerMessage || SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
+        setSyncToast('Your 30-day free trial has ended. Please complete payment to unlock access.');
+        setCurrentRoute('/app/billing');
+        setActiveModule('billing');
+        return;
+      }
+    }
+
     // RBAC Route & Module Protection Guard (skip for standalone /mbite routes):
     if (
       currentUser?.role === 'cashier' &&
@@ -10446,7 +10561,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCurrentUser(user);
     setAuthenticatedAgentId(null);
     setIsAuthenticated(true);
-    if (user.role === 'cashier' || credentials.destination === 'pos') {
+    if (
+      !isSubscriptionActiveOrTrial({
+        status: subscription.status,
+        expiresAt: subscription.expiresAt,
+      })
+    ) {
+      setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
+      setCurrentRoute('/app/billing');
+      setActiveModule('billing');
+    } else if (user.role === 'cashier' || credentials.destination === 'pos') {
       navigateTo('/app/pos', 'cashier');
     } else {
       navigateTo('/app/dashboard', 'owner');
@@ -10481,7 +10605,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
     setAuthenticatedAgentId(null);
     setIsAuthenticated(true);
-    navigateTo('/app/admin', 'superadmin');
+    setCurrentRoute('/app/admin');
+    setActiveModule('superadmin');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/app/admin') {
+      window.history.pushState(null, '', '/app/admin');
+    }
     speakAlert('Authenticated as MbiteOS Admin.');
     return { success: true };
   };
@@ -11033,9 +11161,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // SAAS BILLING ACTIONS
-  const renewWithMonnifyTransfer = (tier: SubscriptionTier, referralCodeOverride?: string) => {
+  const renewWithMonnifyTransfer = (
+    tier: SubscriptionTier,
+    referralCodeOverride?: string,
+    options?: { billingCycle?: 'monthly' | 'annual'; customAmount?: number }
+  ) => {
     const plan = SUBSCRIPTION_PLANS[tier];
-    const { newExpiry } = calculateSubscriptionExtension(subscription.expiresAt, 30);
+    const daysToAdd = options?.billingCycle === 'annual' ? 365 : 30;
+    const paidAmount = options?.customAmount ?? plan.monthlyPrice;
+    const { newExpiry } = calculateSubscriptionExtension(subscription.expiresAt, daysToAdd);
     setSubscription((prev) => ({
       ...prev,
       tier,
@@ -11045,13 +11179,29 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       terminalsIncluded: plan.terminalsIncluded,
       branchesIncluded: plan.branchesIncluded,
     }));
+    setSubscriptionGuardBanner(null);
+
+    const nextDateIso = new Date(newExpiry).toISOString().slice(0, 10);
+    setCurrentTenant((prev) => ({
+      ...prev,
+      subscriptionTier: tier,
+      status: 'Active',
+      renewalDate: nextDateIso,
+    }));
+    setTenants((prev) =>
+      prev.map((t) =>
+        t.id === currentTenant.id
+          ? { ...t, subscriptionTier: tier, status: 'Active', renewalDate: nextDateIso }
+          : t
+      )
+    );
 
     const newInvoice: SaaSInvoice = {
       id: `inv-${Date.now()}`,
       invoiceNumber: formatSaaSInvoiceNumber(saasInvoices.length + 1),
       billingPeriod: `${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} – ${new Date(newExpiry).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`,
       planName: tier,
-      amount: plan.monthlyPrice,
+      amount: paidAmount,
       paymentChannel: 'Monnify Virtual Transfer',
       status: 'paid',
       paidAt: Date.now(),
@@ -11067,22 +11217,26 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       triggerReferralCommission({
         referralCode: refToUse,
         storeName: currentTenant.businessName,
-        subscriptionTierLabel: `${tier} Plan (₦${plan.monthlyPrice.toLocaleString()})`,
+        subscriptionTierLabel: `${tier} Plan (₦${paidAmount.toLocaleString()})`,
         revenueType: 'month_1_saas',
-        grossAmount: plan.monthlyPrice,
+        grossAmount: paidAmount,
       });
     }
 
-    speakAlert(`Subscription renewed successfully via Monnify Transfer! ${tier} plan extended by 30 days.`);
+    setSyncToast(`Payment confirmed! ${tier} plan active — workspace access unlocked.`);
+    speakAlert(`Subscription renewed successfully via Monnify Transfer! ${tier} plan extended by ${daysToAdd} days.`);
   };
 
   const renewWithCard = (
     tier: SubscriptionTier,
     cardDetails: { cardNumber: string; expiry: string; cvv: string; cardholderName: string },
-    referralCodeOverride?: string
+    referralCodeOverride?: string,
+    options?: { billingCycle?: 'monthly' | 'annual'; customAmount?: number }
   ) => {
     const plan = SUBSCRIPTION_PLANS[tier];
-    const { newExpiry } = calculateSubscriptionExtension(subscription.expiresAt, 30);
+    const daysToAdd = options?.billingCycle === 'annual' ? 365 : 30;
+    const paidAmount = options?.customAmount ?? plan.monthlyPrice;
+    const { newExpiry } = calculateSubscriptionExtension(subscription.expiresAt, daysToAdd);
     setSubscription((prev) => ({
       ...prev,
       tier,
@@ -11092,13 +11246,29 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       terminalsIncluded: plan.terminalsIncluded,
       branchesIncluded: plan.branchesIncluded,
     }));
+    setSubscriptionGuardBanner(null);
+
+    const nextDateIso = new Date(newExpiry).toISOString().slice(0, 10);
+    setCurrentTenant((prev) => ({
+      ...prev,
+      subscriptionTier: tier,
+      status: 'Active',
+      renewalDate: nextDateIso,
+    }));
+    setTenants((prev) =>
+      prev.map((t) =>
+        t.id === currentTenant.id
+          ? { ...t, subscriptionTier: tier, status: 'Active', renewalDate: nextDateIso }
+          : t
+      )
+    );
 
     const newInvoice: SaaSInvoice = {
       id: `inv-${Date.now()}`,
       invoiceNumber: formatSaaSInvoiceNumber(saasInvoices.length + 1),
       billingPeriod: `${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} – ${new Date(newExpiry).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`,
       planName: tier,
-      amount: plan.monthlyPrice,
+      amount: paidAmount,
       paymentChannel: 'OPay Card Gateway',
       status: 'paid',
       paidAt: Date.now(),
@@ -11114,13 +11284,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       triggerReferralCommission({
         referralCode: refToUse,
         storeName: currentTenant.businessName,
-        subscriptionTierLabel: `${tier} Plan (₦${plan.monthlyPrice.toLocaleString()})`,
+        subscriptionTierLabel: `${tier} Plan (₦${paidAmount.toLocaleString()})`,
         revenueType: 'month_1_saas',
-        grossAmount: plan.monthlyPrice,
+        grossAmount: paidAmount,
       });
     }
 
-    speakAlert(`Card payment of ${formatMoney(plan.monthlyPrice, activeCurrencyCode)} successful! ${tier} plan extended.`);
+    setSyncToast(`Payment confirmed! ${tier} plan active — workspace access unlocked.`);
+    speakAlert(`Card payment of ${formatMoney(paidAmount, activeCurrencyCode)} successful! ${tier} plan extended.`);
   };
 
   // =========================================================================

@@ -4,7 +4,12 @@ import { useI18n } from '../context/I18nContext';
 import { TranslationKey } from '../i18n/translations';
 import { ActiveModule } from '../types/paysync';
 import { canAccessModule } from '../utils/rbacLogic';
-import { getTierFeatureEntitlements } from '../utils/routeAndTierGuardLogic';
+import {
+  SUBSCRIPTION_REQUIRED_BANNER_MESSAGE,
+  getTierFeatureEntitlements,
+  getTrialCountdownState,
+  isSuperAdminRole,
+} from '../utils/routeAndTierGuardLogic';
 import { isHrPayrollEnabledForTier } from '../utils/platformBillingConfigLogic';
 import {
   MBITE_OS_RETAIL_BADGE,
@@ -34,6 +39,7 @@ import {
   Globe,
   Landmark,
   LifeBuoy,
+  Lock,
   LogIn,
   LogOut,
   Menu,
@@ -126,6 +132,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     applyCountryDefaults,
     setBusinessCurrencyOverride,
     subscription,
+    setSubscriptionGuardBanner,
     parkedOrders,
     setIsQueueDrawerOpen,
     products,
@@ -235,11 +242,28 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     [quickSearchQuery, products, currentUser?.role]
   );
 
+  const trialCountdown = useMemo(
+    () =>
+      getTrialCountdownState({
+        status: subscription.status,
+        expiresAt: subscription.expiresAt,
+      }),
+    [subscription.status, subscription.expiresAt]
+  );
+
+  const isWorkspaceLocked =
+    trialCountdown.isExpired && !isSuperAdminRole(currentUser?.role);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (typeof e.key !== 'string') return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (isWorkspaceLocked) {
+          setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
+          navigateTo('/app/billing', 'billing');
+          return;
+        }
         setQuickSearchOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
         setQuickSearchOpen(false);
@@ -250,10 +274,15 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isWorkspaceLocked]);
 
   const handleNavClick = (item: MbiteOsNavItem) => {
     setMobileDrawerOpen(false);
+    if (isWorkspaceLocked && item.id !== 'billing') {
+      setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
+      navigateTo('/app/billing', 'billing');
+      return;
+    }
     if (item.actionHint === 'open_held_carts') {
       navigateTo('/app/pos/queue', 'cashier');
       setIsQueueDrawerOpen(true);
@@ -264,6 +293,11 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
 
   const handleSecondaryClick = (moduleId: ActiveModule, route: string) => {
     setMobileDrawerOpen(false);
+    if (isWorkspaceLocked && moduleId !== 'billing') {
+      setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
+      navigateTo('/app/billing', 'billing');
+      return;
+    }
     navigateTo(route as any, moduleId);
   };
 
@@ -521,9 +555,12 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
             {section.items.map((item) => {
               const isHeldCartsItem = item.actionHint === 'open_held_carts';
               const isStorefrontSync = item.id === 'storefront_settings';
-              const isActive = isHeldCartsItem
-                ? currentRoute === '/app/pos/queue'
-                : activeModule === item.id && currentRoute !== '/app/pos/queue';
+              const itemLocked = isWorkspaceLocked && item.id !== 'billing';
+              const isActive =
+                !itemLocked &&
+                (isHeldCartsItem
+                  ? currentRoute === '/app/pos/queue'
+                  : activeModule === item.id && currentRoute !== '/app/pos/queue');
               const localizedLabel = getItemLabel(item);
 
               return (
@@ -533,12 +570,20 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   data-testid={
                     isHeldCartsItem ? 'nav-item-held_carts' : `nav-item-${item.id}`
                   }
-                  title={collapsed ? localizedLabel : undefined}
+                  title={
+                    itemLocked
+                      ? `${localizedLabel} — Complete payment to unlock`
+                      : collapsed
+                      ? localizedLabel
+                      : undefined
+                  }
                   onClick={() => handleNavClick(item)}
                   className={`group w-full flex items-center text-start ${
                     collapsed ? 'justify-center px-2' : 'justify-between px-3'
                   } py-2 rounded-xl text-[13.5px] font-medium transition-colors cursor-pointer ${
-                    isActive
+                    itemLocked
+                      ? 'text-zinc-400 dark:text-zinc-600 opacity-65 hover:bg-[#E11D48]/[0.05] hover:text-[#E11D48]'
+                      : isActive
                       ? 'bg-[#0E1015] dark:bg-white text-white dark:text-[#0E1015] font-semibold tactile-btn-shadow'
                       : 'text-zinc-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900 hover:text-[#0E1015] dark:hover:text-white'
                   }`}
@@ -546,7 +591,9 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   <span className="flex items-center gap-2.5 min-w-0">
                     <span
                       className={
-                        isActive
+                        itemLocked
+                          ? 'text-zinc-400 dark:text-zinc-600 group-hover:text-[#E11D48]'
+                          : isActive
                           ? 'text-white dark:text-[#0E1015]'
                           : 'text-zinc-500 dark:text-zinc-400 group-hover:text-[#0E1015] dark:group-hover:text-white'
                       }
@@ -555,7 +602,10 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                     </span>
                     {!collapsed && <span className="truncate">{localizedLabel}</span>}
                   </span>
-                  {!collapsed && isHeldCartsItem && parkedOrders.length > 0 && (
+                  {!collapsed && itemLocked && (
+                    <Lock className="w-3.5 h-3.5 shrink-0 text-[#E11D48]/80" aria-hidden="true" />
+                  )}
+                  {!collapsed && !itemLocked && isHeldCartsItem && parkedOrders.length > 0 && (
                     <span
                       dir="ltr"
                       className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
@@ -567,7 +617,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                       {parkedOrders.length}
                     </span>
                   )}
-                  {!collapsed && isStorefrontSync && (
+                  {!collapsed && !itemLocked && isStorefrontSync && (
                     <ArrowUpRight
                       aria-hidden="true"
                       className={`w-3.5 h-3.5 shrink-0 stroke-[1.75] transition-colors ${
@@ -590,30 +640,48 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               {t('nav.section.extensions')}
             </div>
             {visibleSecondaryItems.map((item) => {
-              const isActive = activeModule === item.id;
+              const itemLocked = isWorkspaceLocked && item.id !== 'billing';
+              const isActive =
+                activeModule === item.id || (isWorkspaceLocked && item.id === 'billing');
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => handleSecondaryClick(item.id, item.route)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13.5px] font-medium text-start transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-[#2563EB] text-white font-semibold'
+                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-[13.5px] font-medium text-start transition-colors cursor-pointer ${
+                    itemLocked
+                      ? 'text-zinc-400 dark:text-zinc-600 opacity-65 hover:bg-[#E11D48]/[0.05] hover:text-[#E11D48]'
+                      : isActive
+                      ? item.id === 'billing' && isWorkspaceLocked
+                        ? 'bg-[#E11D48] text-white font-semibold'
+                        : 'bg-[#2563EB] text-white font-semibold'
                       : 'text-zinc-600 dark:text-zinc-400 hover:bg-white dark:hover:bg-zinc-900 hover:text-[#0E1015] dark:hover:text-white'
                   }`}
                 >
-                  {item.id === 'ai_sentinel' ? (
-                    <Radar className="w-4 h-4 shrink-0 stroke-[1.75]" />
-                  ) : item.id === 'billing' ? (
-                    <CreditCard className="w-4 h-4 shrink-0 stroke-[1.75]" />
-                  ) : item.id === 'regional_setup' ? (
-                    <Globe className="w-4 h-4 shrink-0 stroke-[1.75]" />
-                  ) : item.id === 'superadmin' ? (
-                    <ShieldAlert className="w-4 h-4 shrink-0 stroke-[1.75]" />
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    {item.id === 'ai_sentinel' ? (
+                      <Radar className="w-4 h-4 shrink-0 stroke-[1.75]" />
+                    ) : item.id === 'billing' ? (
+                      <CreditCard className="w-4 h-4 shrink-0 stroke-[1.75]" />
+                    ) : item.id === 'regional_setup' ? (
+                      <Globe className="w-4 h-4 shrink-0 stroke-[1.75]" />
+                    ) : item.id === 'superadmin' ? (
+                      <ShieldAlert className="w-4 h-4 shrink-0 stroke-[1.75]" />
+                    ) : (
+                      <Users className="w-4 h-4 shrink-0 stroke-[1.75]" />
+                    )}
+                    <span className="truncate">{getItemLabel(item)}</span>
+                  </span>
+                  {itemLocked ? (
+                    <Lock className="w-3.5 h-3.5 shrink-0 text-[#E11D48]/80" aria-hidden="true" />
                   ) : (
-                    <Users className="w-4 h-4 shrink-0 stroke-[1.75]" />
+                    item.id === 'billing' &&
+                    isWorkspaceLocked && (
+                      <span className="font-mono text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/20 text-white shrink-0">
+                        Due
+                      </span>
+                    )
                   )}
-                  <span className="truncate">{getItemLabel(item)}</span>
                 </button>
               );
             })}
@@ -819,7 +887,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
 
           {/* Right: ⌘K Quick Search, Offline Queue Telemetry, Language, Currency, Open Register CTA */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {activeModule !== 'cashier' && (
+            {!isWorkspaceLocked && activeModule !== 'cashier' && (
               <button
                 type="button"
                 data-testid="cmd-k-trigger"
@@ -891,7 +959,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
             />
 
             {/* Subtle Alerts Bell Icon */}
-            {canViewAlertsBell && (
+            {!isWorkspaceLocked && canViewAlertsBell && (
               <button
                 type="button"
                 data-testid="topbar-alerts-bell"
@@ -924,21 +992,98 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               </button>
             )}
 
-            {/* Primary Obsidian CTA: Open Register ↗ (hidden when already on POS Register or in B2B Invoicing Only mode) */}
-            {activeModule !== 'cashier' && workspaceMode !== 'b2b_invoicing_only' && (
+            {/* Primary Obsidian CTA: Open Register ↗ or Payment Required CTA when locked */}
+            {isWorkspaceLocked ? (
               <button
                 type="button"
-                data-testid="topbar-open-register-btn"
-                onClick={() => navigateTo('/app/pos', 'cashier')}
-                className="px-2.5 sm:px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer transition-colors tactile-btn-shadow whitespace-nowrap shrink-0"
+                data-testid="topbar-payment-required-btn"
+                onClick={() => navigateTo('/app/billing', 'billing')}
+                className="px-3 py-1.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               >
-                <span className="hidden min-[380px]:inline">{t('shell.openRegister')}</span>
-                <span className="min-[380px]:hidden">POS</span>
-                <ArrowUpRight className={`w-3.5 h-3.5 ${isRtl ? '-scale-x-100' : ''}`} />
+                <Lock className="w-3.5 h-3.5" />
+                <span>Pay to Unlock</span>
               </button>
+            ) : (
+              activeModule !== 'cashier' &&
+              workspaceMode !== 'b2b_invoicing_only' && (
+                <button
+                  type="button"
+                  data-testid="topbar-open-register-btn"
+                  onClick={() => navigateTo('/app/pos', 'cashier')}
+                  className="px-2.5 sm:px-3.5 py-1.5 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer transition-colors tactile-btn-shadow whitespace-nowrap shrink-0"
+                >
+                  <span className="hidden min-[380px]:inline">{t('shell.openRegister')}</span>
+                  <span className="min-[380px]:hidden">POS</span>
+                  <ArrowUpRight className={`w-3.5 h-3.5 ${isRtl ? '-scale-x-100' : ''}`} />
+                </button>
+              )
             )}
           </div>
         </header>
+
+        {/* 30-Day Trial Countdown / Hard Lockout Payment Banner */}
+        {!isSuperAdminRole(currentUser?.role) &&
+          (isWorkspaceLocked ? (
+            <div
+              role="alert"
+              data-testid="shell-trial-locked-banner"
+              className="bg-[#E11D48] text-white px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-[#BE123C]"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Lock className="w-4 h-4 shrink-0" />
+                <span className="font-semibold">
+                  Your 30-day free trial has ended. Workspace &amp; POS access is blocked until payment is completed.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateTo('/app/billing', 'billing')}
+                className="px-3 py-1 rounded-full bg-white text-[#E11D48] hover:bg-zinc-100 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <span>Make Payment to Unlock</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            trialCountdown.shouldShowTrialPromptBanner && (
+              <div
+                role="status"
+                data-testid="shell-trial-countdown-banner"
+                className={`border-b px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                  trialCountdown.isExpiringSoon
+                    ? 'bg-[#E11D48]/[0.07] border-[#E11D48]/25 text-[#BE123C] dark:text-[#FDA4AF]'
+                    : 'bg-[#2563EB]/[0.06] border-[#2563EB]/20 text-[#1E40AF] dark:text-[#93C5FD]'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-medium">
+                    <strong>30-Day Free Trial:</strong>{' '}
+                    <span className="font-mono font-bold tabular-nums">
+                      {trialCountdown.daysRemaining} day{trialCountdown.daysRemaining === 1 ? '' : 's'}
+                    </span>{' '}
+                    remaining (ends{' '}
+                    <span className="font-mono">
+                      {new Date(subscription.expiresAt).toISOString().slice(0, 10)}
+                    </span>
+                    ). Complete payment before expiry to keep uninterrupted access.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/app/billing', 'billing')}
+                  className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors ${
+                    trialCountdown.isExpiringSoon
+                      ? 'bg-[#E11D48] text-white hover:bg-[#BE123C]'
+                      : 'bg-[#09090B] text-white hover:bg-zinc-800 dark:bg-white dark:text-[#09090B]'
+                  }`}
+                >
+                  <span>Activate Plan &amp; Pay</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </button>
+              </div>
+            )
+          ))}
 
         {/* Optional Global Platform Announcement Banner (Controlled by Super Admin) */}
         {platformBillingConfig.announcement.enabled &&
@@ -974,11 +1119,13 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
 
         {/* Main Active Content Surface */}
         <main className={`flex-1 w-full max-w-full min-w-0 overflow-x-hidden ${activeModule === 'cashier' ? 'pb-0' : 'pb-24'}`}>
-          {activeBusiness?.hasSampleData && !activeBusiness.sampleDataBannerDismissed && (
-            <div className="max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-4">
-              <SampleDataBanner />
-            </div>
-          )}
+          {!isWorkspaceLocked &&
+            activeBusiness?.hasSampleData &&
+            !activeBusiness.sampleDataBannerDismissed && (
+              <div className="max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 pt-4">
+                <SampleDataBanner />
+              </div>
+            )}
           {children}
         </main>
       </div>
