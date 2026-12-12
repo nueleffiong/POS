@@ -1,0 +1,284 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  REGISTERED_USERS_STORAGE_KEY,
+  CURRENT_SESSION_STORAGE_KEY,
+  normalizeAuthEmail,
+  hashPasswordSalted,
+  verifyPasswordSalted,
+  loadRegisteredUsers,
+  upsertRegisteredUser,
+  saveCurrentAuthSession,
+  loadCurrentAuthSession,
+  clearCurrentAuthSession,
+  generateSixDigitResetCode,
+  storePendingResetCode,
+  verifyPendingResetCode,
+  consumePendingResetCode,
+  authenticateCrossRoleCredentials,
+  updateRegisteredUserPassword,
+  type RegisteredAccountRecord,
+} from './authPersistenceLogic';
+
+function createMockStorage(): Storage & { clearCalls: number } {
+  const map = new Map<string, string>();
+  return {
+    clearCalls: 0,
+    get length() {
+      return map.size;
+    },
+    clear() {
+      this.clearCalls += 1;
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.has(key) ? map.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(key, String(value));
+    },
+  };
+}
+
+describe('Auth persistence, cross-role matching, logout isolation & password reset', () => {
+  it('normalizes email casing/whitespace and hashes passwords with random salts', async () => {
+    assert.equal(normalizeAuthEmail('  Owner@MbiteStore.COM  '), 'owner@mbitestore.com');
+
+    const h1 = await hashPasswordSalted('MySecret!234');
+    const h2 = await hashPasswordSalted('MySecret!234');
+    assert.ok(h1.startsWith('sha256$'));
+    assert.notEqual(h1, h2);
+    assert.equal(await verifyPasswordSalted('MySecret!234', h1), true);
+    assert.equal(await verifyPasswordSalted('WrongPass!234', h1), false);
+  });
+
+  it('preserves mbite_registered_users on logout and never calls storage.clear()', async () => {
+    const local = createMockStorage();
+    const passwordHash = await hashPasswordSalted('CashierPass99');
+    const now = new Date().toISOString();
+
+    upsertRegisteredUser(
+      {
+        id: 'usr-1',
+        fullName: 'Adaeze Obi',
+        email: '  Adaeze@Shop.NG ',
+        phone: '+2348011112222',
+        role: 'owner',
+        portalKind: 'merchant',
+        passwordHash,
+        emailVerified: true,
+        authProvider: 'local',
+        storeName: 'Adaeze Retail',
+        createdAt: now,
+        updatedAt: now,
+      },
+      local
+    );
+
+    saveCurrentAuthSession(
+      {
+        userId: 'usr-1',
+        email: 'Adaeze@Shop.NG',
+        fullName: 'Adaeze Obi',
+        phone: '+2348011112222',
+        role: 'owner',
+        portalKind: 'merchant',
+        loggedInAt: now,
+      },
+      local
+    );
+
+    assert.ok(loadCurrentAuthSession(local));
+
+    clearCurrentAuthSession(local);
+
+    assert.equal(local.clearCalls, 0);
+    assert.equal(loadCurrentAuthSession(local), null);
+    assert.equal(local.getItem(CURRENT_SESSION_STORAGE_KEY), null);
+    assert.equal(local.getItem('mbite_standalone_auth_v2'), 'false');
+
+    const preserved = loadRegisteredUsers(local);
+    assert.equal(preserved.length, 1);
+    assert.equal(preserved[0].email, 'adaeze@shop.ng');
+    assert.ok(local.getItem(REGISTERED_USERS_STORAGE_KEY));
+
+    // Re-login after logout using mixed-case email with spaces succeeds
+    const relogin = await authenticateCrossRoleCredentials({
+      identifier: '  ADAEZE@shop.ng ',
+      password: 'CashierPass99',
+      registeredUsers: preserved,
+    });
+    assert.equal(relogin.ok, true);
+    if (relogin.ok) {
+      assert.equal(relogin.account.email, 'adaeze@shop.ng');
+      assert.equal(relogin.account.role, 'owner');
+    }
+  });
+
+  it('matches cross-role accounts and returns distinct errors for unknown email, bad password, or pending verification', async () => {
+    const local = createMockStorage();
+    const now = new Date().toISOString();
+
+    const agentHash = await hashPasswordSalted('AgentPass88');
+    const vendorHash = await hashPasswordSalted('VendorPass77');
+    const unverifiedHash = await hashPasswordSalted('PendingPass66');
+
+    const records: RegisteredAccountRecord[] = [
+      {
+        id: 'agent-1',
+        fullName: 'Tunde Field',
+        email: 'tunde.agent@mbiteos.com',
+        phone: '+2348090001111',
+        role: 'sales_agent',
+        portalKind: 'agent',
+        referralCode: 'AGENT-LAG-01',
+        agentId: 'ag-1',
+        passwordHash: agentHash,
+        emailVerified: true,
+        authProvider: 'local',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'vendor-1',
+        fullName: 'Kemi Store',
+        email: 'kemi@boutique.ng',
+        phone: '+2348090002222',
+        role: 'storefront_vendor',
+        portalKind: 'storefront',
+        storeSlug: 'kemi-boutique',
+        storeName: 'Kemi Boutique',
+        passwordHash: vendorHash,
+        emailVerified: true,
+        authProvider: 'local',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'pending-1',
+        fullName: 'Unverified User',
+        email: 'pending@shop.com',
+        phone: '+2348090003333',
+        role: 'owner',
+        portalKind: 'merchant',
+        passwordHash: unverifiedHash,
+        emailVerified: false,
+        authProvider: 'firebase',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    records.forEach((r) => upsertRegisteredUser(r, local));
+    const stored = loadRegisteredUsers(local);
+
+    const agentLogin = await authenticateCrossRoleCredentials({
+      identifier: 'TUNDE.AGENT@MBITEOS.COM',
+      password: 'AgentPass88',
+      registeredUsers: stored,
+    });
+    assert.equal(agentLogin.ok, true);
+    if (agentLogin.ok) assert.equal(agentLogin.account.portalKind, 'agent');
+
+    const vendorLogin = await authenticateCrossRoleCredentials({
+      identifier: '  kemi@Boutique.ng ',
+      password: 'VendorPass77',
+      registeredUsers: stored,
+    });
+    assert.equal(vendorLogin.ok, true);
+    if (vendorLogin.ok) assert.equal(vendorLogin.account.portalKind, 'storefront');
+
+    const unknownRes = await authenticateCrossRoleCredentials({
+      identifier: 'nobody@example.com',
+      password: 'Password123',
+      registeredUsers: stored,
+    });
+    assert.equal(unknownRes.ok, false);
+    if (!unknownRes.ok) assert.equal(unknownRes.errorCode, 'USER_NOT_FOUND');
+
+    const wrongPwRes = await authenticateCrossRoleCredentials({
+      identifier: 'kemi@boutique.ng',
+      password: 'WrongPassword',
+      registeredUsers: stored,
+    });
+    assert.equal(wrongPwRes.ok, false);
+    if (!wrongPwRes.ok) assert.equal(wrongPwRes.errorCode, 'INCORRECT_PASSWORD');
+
+    const pendingRes = await authenticateCrossRoleCredentials({
+      identifier: 'pending@shop.com',
+      password: 'PendingPass66',
+      registeredUsers: stored,
+    });
+    assert.equal(pendingRes.ok, false);
+    if (!pendingRes.ok) assert.equal(pendingRes.errorCode, 'EMAIL_VERIFICATION_PENDING');
+  });
+
+  it('verifies 6-digit standalone reset codes, updates password hash, and allows immediate login', async () => {
+    const local = createMockStorage();
+    const session = createMockStorage();
+    const now = new Date().toISOString();
+    const oldHash = await hashPasswordSalted('OldPassword123');
+
+    upsertRegisteredUser(
+      {
+        id: 'usr-reset-1',
+        fullName: 'Chidi Nnadi',
+        email: 'chidi@hardware.ng',
+        phone: '+2348055556666',
+        role: 'owner',
+        portalKind: 'merchant',
+        passwordHash: oldHash,
+        emailVerified: true,
+        authProvider: 'local',
+        createdAt: now,
+        updatedAt: now,
+      },
+      local
+    );
+
+    const code = generateSixDigitResetCode();
+    assert.match(code, /^\d{6}$/);
+    storePendingResetCode('  CHIDI@Hardware.NG ', code, 60_000, session);
+
+    const badCodeCheck = verifyPendingResetCode('chidi@hardware.ng', '000000', session);
+    if (code !== '000000') {
+      assert.equal(badCodeCheck.valid, false);
+    }
+
+    const validCodeCheck = verifyPendingResetCode('CHIDI@HARDWARE.NG', code, session);
+    assert.equal(validCodeCheck.valid, true);
+
+    const updated = await updateRegisteredUserPassword({
+      emailOrIdentifier: '  CHIDI@hardware.ng ',
+      newPassword: 'BrandNewPassword!9',
+      storageOverride: local,
+    });
+    assert.equal(updated.ok, true);
+    assert.equal(updated.updatedCount, 1);
+
+    consumePendingResetCode('chidi@hardware.ng', session);
+    assert.equal(verifyPendingResetCode('chidi@hardware.ng', code, session).valid, false);
+
+    const storedAfterReset = loadRegisteredUsers(local);
+    const oldPassLogin = await authenticateCrossRoleCredentials({
+      identifier: 'chidi@hardware.ng',
+      password: 'OldPassword123',
+      registeredUsers: storedAfterReset,
+    });
+    assert.equal(oldPassLogin.ok, false);
+    if (!oldPassLogin.ok) assert.equal(oldPassLogin.errorCode, 'INCORRECT_PASSWORD');
+
+    const newPassLogin = await authenticateCrossRoleCredentials({
+      identifier: '  CHIDI@hardware.ng ',
+      password: 'BrandNewPassword!9',
+      registeredUsers: storedAfterReset,
+    });
+    assert.equal(newPassLogin.ok, true);
+  });
+});

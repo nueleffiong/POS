@@ -1,6 +1,6 @@
-import { CartItem } from '../types/paysync';
-import { formatMoney } from './formatMoney';
-import { GLOBAL_CURRENCIES_MAP } from '../data/globalLocaleRegistry';
+import type { CartItem } from '../types/paysync.ts';
+import { formatMoney } from './formatMoney.ts';
+import { GLOBAL_CURRENCIES_MAP } from '../data/globalLocaleRegistry.ts';
 
 /**
  * PaySyncOS Global Multi-Currency & FX Engine + POS Multi-Customer Queue Logic

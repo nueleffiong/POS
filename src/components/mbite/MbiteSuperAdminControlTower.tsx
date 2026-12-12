@@ -10,7 +10,6 @@ import {
   StandaloneMbiteStoreStatus,
   StandaloneMbiteSupportTicket,
   MbiteSupportTicketStatus,
-  INITIAL_STANDALONE_ORDERS,
   canAccessMbiteSuperAdmin,
   computeMbiteSuperAdminKpis,
   filterMbiteAdminStores,
@@ -38,7 +37,6 @@ import {
 } from '../../utils/escrow';
 import {
   INITIAL_MBITE_PAYOUT_CONFIG,
-  INITIAL_MBITE_PAYOUT_REQUESTS,
   type MbitePayoutRequest,
   type MbitePlatformPayoutConfig,
 } from '../../utils/mbiteGrowthWalletLogic';
@@ -110,7 +108,8 @@ export type MbiteAdminTab =
   | 'escrow'
   | 'disputes'
   | 'payouts'
-  | 'vault';
+  | 'vault'
+  | 'settings';
 
 interface MbiteSuperAdminControlTowerProps {
   currentPath: string;
@@ -146,6 +145,13 @@ interface MbiteSuperAdminControlTowerProps {
   ) => void;
   onImpersonateVendor: (vendorSlug: string) => void;
   onNavigate: (path: string) => void;
+  onPurgeAllSandboxData?: (
+    confirmation: string,
+    vaultPasscode?: string
+  ) => Promise<{ ok: boolean; error?: string; clearedDatabaseTables?: string[] }>;
+  onLoadSampleSandboxData?: (
+    vaultPasscode?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerProps> = ({
@@ -156,7 +162,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
   setVendors,
   products,
   setProducts,
-  orders = INITIAL_STANDALONE_ORDERS,
+  orders = [],
   setOrders,
   pricingPlans,
   onPublishPricingPlans,
@@ -170,7 +176,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
   onSavePlatformEscrowAccounts,
   platformPayoutConfig = INITIAL_MBITE_PAYOUT_CONFIG,
   onSavePlatformPayoutConfig,
-  payoutRequests = INITIAL_MBITE_PAYOUT_REQUESTS,
+  payoutRequests = [],
   setPayoutRequests,
   globalBuyers,
   escrowDeals,
@@ -179,6 +185,8 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
   onSettleEscrowDeal,
   onImpersonateVendor,
   onNavigate,
+  onPurgeAllSandboxData,
+  onLoadSampleSandboxData,
 }) => {
   // Resolve active tab from URL path (/app/admin/mbite/*, /admin/mbite/*, /app/admin/support, /app/admin/escrow, /app/admin/disputes, /app/admin/payouts, /app/admin/vault)
   const activeTab: MbiteAdminTab = useMemo(() => {
@@ -191,10 +199,17 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
     if (clean.endsWith('/disputes')) return 'disputes';
     if (clean.endsWith('/payouts')) return 'payouts';
     if (clean.endsWith('/vault')) return 'vault';
+    if (clean.endsWith('/settings')) return 'settings';
     return 'stores';
   }, [currentPath]);
 
   const [adminMobileNavOpen, setAdminMobileNavOpen] = useState(false);
+  const [purgeModalOpen, setPurgeModalOpen] = useState(false);
+  const [purgeConfirmText, setPurgeConfirmText] = useState('');
+  const [settingsVaultPasscode, setSettingsVaultPasscode] = useState('');
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [settingsSuccess, setSettingsSuccess] = useState<string | null>(null);
 
   const handleSelectTab = (tab: MbiteAdminTab) => {
     if (tab === 'escrow' || tab === 'disputes' || tab === 'payouts' || tab === 'vault') {
@@ -822,6 +837,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
     disputes: 'Arbitration & Disputes',
     payouts: 'Wallet Rules & Payout Approvals',
     vault: 'Platform Vault Accounts & PSP Rails',
+    settings: 'Settings / Diagnostics & Sandbox Wipe',
   };
 
   const adminNavSections: {
@@ -903,6 +919,16 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
           id: 'broadcast',
           label: 'Merchant Broadcasts',
           icon: <Megaphone className="w-4 h-4 shrink-0" />,
+        },
+      ],
+    },
+    {
+      title: 'SYSTEM & DIAGNOSTICS',
+      items: [
+        {
+          id: 'settings',
+          label: 'Settings / Diagnostics',
+          icon: <Settings className="w-4 h-4 shrink-0" />,
         },
       ],
     },
@@ -3449,8 +3475,252 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
             onToast={triggerToast}
           />
         )}
+
+        {/* ==========================================================================
+            TAB 10: SETTINGS / DIAGNOSTICS & PRODUCTION DATA WIPE
+           ========================================================================== */}
+        {activeTab === 'settings' && (
+          <section
+            data-testid="mbite-admin-settings-panel"
+            className="space-y-6"
+          >
+            <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-6 space-y-2 shadow-[0_2px_10px_rgba(14,16,21,0.03)]">
+              <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#4635F5] dark:text-[#818CF8]">
+                //system_diagnostics · //production_hygiene
+              </div>
+              <h2 className="text-lg font-extrabold tracking-[-0.02em] text-[#0E1015] dark:text-white">
+                Workspace State &amp; Sandbox Controls
+              </h2>
+              <p className="text-xs text-[#4B5563] dark:text-slate-400 max-w-2xl leading-relaxed">
+                New production deployments start completely clean without pre-seeded sample merchants, orders, or demo escrow deals. Core system settings—including platform pricing tiers, escrow custody rails, and double-entry ledger rules—remain intact across resets.
+              </p>
+            </div>
+
+            {settingsSuccess && (
+              <div className="p-4 rounded-2xl bg-[#ECFDF5] dark:bg-[#10B981]/15 border border-[#A7F3D0] dark:border-[#10B981]/30 text-[#065F46] dark:text-[#10B981] text-xs font-semibold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{settingsSuccess}</span>
+              </div>
+            )}
+
+            {settingsError && (
+              <div className="p-4 rounded-2xl bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 text-[#E11D48] text-xs font-semibold flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>{settingsError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Control 1: Purge All Dummy / Sandbox Records */}
+              <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#FECDD3] dark:border-[#E11D48]/35 p-6 flex flex-col justify-between gap-5 shadow-[0_2px_10px_rgba(14,16,21,0.03)]">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 font-mono text-[10px] font-bold uppercase text-[#E11D48]">
+                      Production Clean Wipe
+                    </span>
+                    <span className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400 tabular-nums">
+                      {vendors.length} stores · {orders.length} orders · {escrowDeals?.length ?? 0} deals
+                    </span>
+                  </div>
+                  <h3 className="text-base font-extrabold text-[#0E1015] dark:text-white">
+                    Purge All Dummy / Sandbox Records
+                  </h3>
+                  <p className="text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
+                    Wipes all stores, products, buyer orders, escrow deals, virtual accounts, ledger postings, moderation items, and browser storage keys across the workspace and backend. Keeps platform fee rules, pricing plans, custody rails, and theme preference intact.
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-[#E5E7EB] dark:border-[#262938]">
+                  <button
+                    type="button"
+                    data-testid="mbite-open-purge-modal-btn"
+                    onClick={() => {
+                      setSettingsError(null);
+                      setSettingsSuccess(null);
+                      setPurgeConfirmText('');
+                      setPurgeModalOpen(true);
+                    }}
+                    className="px-5 py-2.5 rounded-full bg-[#E11D48] hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Purge All Dummy / Sandbox Records</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Control 2: Load Sample Sandbox Data (Optional) */}
+              <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-6 flex flex-col justify-between gap-5 shadow-[0_2px_10px_rgba(14,16,21,0.03)]">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EEF0FF] dark:bg-[#4635F5]/15 border border-[#C7D2FE] dark:border-[#4635F5]/30 font-mono text-[10px] font-bold uppercase text-[#4635F5] dark:text-[#818CF8]">
+                      Optional QA Fixtures
+                    </span>
+                  </div>
+                  <h3 className="text-base font-extrabold text-[#0E1015] dark:text-white">
+                    Load Sample Sandbox Data (Optional)
+                  </h3>
+                  <p className="text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
+                    Explicitly populates sample stores, products, buyer escrow orders, and deal room fixtures for internal demos or QA walkthroughs. Never executed automatically on startup.
+                  </p>
+                  <div>
+                    <label className="block font-mono text-[10px] font-bold uppercase text-[#4B5563] dark:text-slate-400 mb-1">
+                      Super Admin Vault Passphrase (for server sandbox sync)
+                    </label>
+                    <input
+                      type="password"
+                      value={settingsVaultPasscode}
+                      onChange={(e) => setSettingsVaultPasscode(e.target.value)}
+                      placeholder="Enter 6+ char Vault passphrase"
+                      className="w-full px-3.5 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-xs text-[#0E1015] dark:text-white focus:outline-none focus:border-[#4635F5]"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-[#E5E7EB] dark:border-[#262938]">
+                  <button
+                    type="button"
+                    data-testid="mbite-load-sample-data-btn"
+                    disabled={settingsBusy}
+                    onClick={async () => {
+                      if (!onLoadSampleSandboxData) return;
+                      setSettingsBusy(true);
+                      setSettingsError(null);
+                      setSettingsSuccess(null);
+                      try {
+                        const res = await onLoadSampleSandboxData(settingsVaultPasscode);
+                        if (!res.ok) {
+                          setSettingsError(res.error || 'Unable to load sample sandbox data.');
+                        } else {
+                          setSettingsSuccess('Loaded optional sample sandbox data for testing.');
+                          triggerToast('✓ Loaded sample sandbox data for testing.');
+                        }
+                      } finally {
+                        setSettingsBusy(false);
+                      }
+                    }}
+                    className="px-5 py-2.5 rounded-full bg-[#0E1015] dark:bg-[#FAFAFA] hover:opacity-90 text-white dark:text-[#0E1015] text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-opacity disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${settingsBusy ? 'animate-spin' : ''}`} />
+                    <span>Load Sample Sandbox Data (Optional)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
         </main>
       </div>
+
+      {/* CLEAR CONFIRMATION MODAL FOR PURGE ALL SANDBOX RECORDS */}
+      {purgeModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mbite-purge-modal-title"
+          className="fixed inset-0 z-50 bg-[#0E1015]/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-full bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 text-[#E11D48] flex items-center justify-center">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="mbite-purge-modal-title" className="text-sm font-extrabold text-[#0E1015] dark:text-white">
+                    Confirm Sandbox Data Wipe
+                  </h3>
+                  <span className="font-mono text-[10px] text-[#E11D48] uppercase font-bold">
+                    Requires Exact Confirmation: CLEAR
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPurgeModalOpen(false)}
+                className="p-1.5 rounded-full text-[#4B5563] dark:text-slate-400 hover:bg-[#F8F9FC] dark:hover:bg-[#0E1015] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[#4B5563] dark:text-slate-300 leading-relaxed">
+              This will permanently remove all sample or test stores, products, deals, orders, ledger postings, and connected database sandbox rows while preserving core system configuration.
+            </p>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block font-bold text-[#0E1015] dark:text-white mb-1">
+                  Type <code className="font-mono text-[#E11D48]">CLEAR</code> to confirm *
+                </label>
+                <input
+                  type="text"
+                  aria-label="Type CLEAR to confirm sandbox purge"
+                  value={purgeConfirmText}
+                  onChange={(e) => setPurgeConfirmText(e.target.value)}
+                  placeholder="CLEAR"
+                  className="w-full px-3.5 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-mono font-bold text-[#0E1015] dark:text-white focus:outline-none focus:border-[#E11D48]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#0E1015] dark:text-white mb-1">
+                  Super Admin Vault Passphrase *
+                </label>
+                <input
+                  type="password"
+                  aria-label="Super Admin Vault Passphrase"
+                  value={settingsVaultPasscode}
+                  onChange={(e) => setSettingsVaultPasscode(e.target.value)}
+                  placeholder="Enter Vault passphrase (6+ chars)"
+                  className="w-full px-3.5 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#0E1015] dark:text-white focus:outline-none focus:border-[#4635F5]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E5E7EB] dark:border-[#262938]">
+              <button
+                type="button"
+                onClick={() => setPurgeModalOpen(false)}
+                className="px-4 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] hover:bg-[#F8F9FC] font-bold text-[#4B5563] dark:text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="mbite-confirm-purge-btn"
+                disabled={purgeConfirmText.trim() !== 'CLEAR' || settingsBusy}
+                onClick={async () => {
+                  if (!onPurgeAllSandboxData) return;
+                  setSettingsBusy(true);
+                  setSettingsError(null);
+                  setSettingsSuccess(null);
+                  try {
+                    const res = await onPurgeAllSandboxData(
+                      purgeConfirmText.trim(),
+                      settingsVaultPasscode
+                    );
+                    if (!res.ok) {
+                      setSettingsError(res.error || 'Failed to purge sandbox records.');
+                    } else {
+                      setPurgeModalOpen(false);
+                      setPurgeConfirmText('');
+                      setSettingsSuccess(
+                        'All dummy/sandbox records wiped. Workspace reset to clean production state.'
+                      );
+                      triggerToast('✓ All dummy / sandbox records purged.');
+                    }
+                  } finally {
+                    setSettingsBusy(false);
+                  }
+                }}
+                className="px-5 py-2 rounded-full bg-[#E11D48] hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold cursor-pointer"
+              >
+                {settingsBusy ? 'Purging...' : 'Confirm & Purge Records'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* SECURE DELETE STORE CONFIRMATION MODAL */}
       {storePendingDelete && (

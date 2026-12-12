@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import {
   INITIAL_MBITE_PRICING_PLANS,
-  INITIAL_STANDALONE_PRODUCTS,
   sanitizeMbiteStoreSlug,
   type StandaloneMbitePricingPlan,
 } from '../../utils/standaloneMbiteLogic';
@@ -55,10 +54,10 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
   pricingPlans,
   onNavigate,
 }) => {
-  const [slugInput, setSlugInput] = useState('zara-luxe-lagos');
+  const [slugInput, setSlugInput] = useState('');
   const [activeTab, setActiveTab] = useState<RoutingPreviewTab>('routing');
   const [selectedRail, setSelectedRail] = useState<'nuban' | 'digital' | 'direct'>('nuban');
-  const [sandboxBagIds, setSandboxBagIds] = useState<Record<string, number>>({});
+  const [sampleOrderAmount, setSampleOrderAmount] = useState<number>(150000);
   const [copiedDmLink, setCopiedDmLink] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
@@ -81,34 +80,22 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
   const proPlan =
     pricingPlans.find((p) => p.id === 'Pro') || INITIAL_MBITE_PRICING_PLANS[2];
 
-  const featuredItems = INITIAL_STANDALONE_PRODUCTS.slice(0, 2);
-  const sandboxBagCount = Object.values(sandboxBagIds).reduce((s, q) => s + q, 0);
-  const sandboxBagSubtotal = featuredItems.reduce(
-    (sum, item) => sum + item.price * (sandboxBagIds[item.id] || 0),
-    0
-  );
-  const escrowSamplePrincipal = sandboxBagSubtotal > 0 ? sandboxBagSubtotal : 150000;
+  const escrowSamplePrincipal = sampleOrderAmount;
   const escrowSampleFee = Math.round(escrowSamplePrincipal * 0.01);
-
-  const handleAddSandboxItem = (id: string) => {
-    setSandboxBagIds((prev) => ({
-      ...prev,
-      [id]: (prev[id] || 0) + 1,
-    }));
-  };
 
   const handlePreviewStoreSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = sanitizeMbiteStoreSlug(slugInput);
-    if (!cleaned || cleaned === 'zara-luxe' || cleaned === 'zara-luxe-lagos') {
-      onNavigate('/store/zara-luxe-lagos');
+    if (cleaned) {
+      onNavigate(`/store/${cleaned}`);
     } else {
-      onNavigate('/store/zara-luxe-lagos');
+      onNavigate('/mbite/register');
     }
   };
 
   const handleCopySandboxDmLink = () => {
-    const link = 'https://mbite.store/zara-luxe-lagos?sku=ZARA-OUD-01&autocart=true';
+    const slug = sanitizeMbiteStoreSlug(slugInput) || 'your-brand';
+    const link = `https://mbite.store/${slug}?sku=ITEM-01&autocart=true`;
     navigator.clipboard?.writeText(link).catch(() => undefined);
     setCopiedDmLink(true);
     setTimeout(() => setCopiedDmLink(false), 1800);
@@ -146,17 +133,17 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
             </a>
             <button
               type="button"
-              onClick={() => onNavigate('/deal/ESC-2026-9041')}
+              onClick={() => onNavigate('/deal/new')}
               className="hover:text-[#0E1015] dark:hover:text-[#FAFAFA] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Deal Room
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('/seller/zara-luxe-lagos')}
+              onClick={() => onNavigate('/mbite/dashboard/analytics')}
               className="hover:text-[#0E1015] dark:hover:text-[#FAFAFA] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              Scorecard
+              Merchant Portal
             </button>
             <a
               href="#pricing"
@@ -185,7 +172,7 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('/deal/ESC-2026-9041')}
+              onClick={() => onNavigate('/deal/new')}
               className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs sm:text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               <span>Create Escrow Link</span>
@@ -228,7 +215,7 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
                     aria-label="Preview store slug"
                     value={slugInput}
                     onChange={(e) => setSlugInput(e.target.value)}
-                    placeholder="zara-luxe-lagos"
+                    placeholder="your-store"
                     className="w-full min-w-0 bg-transparent text-[#0E1015] dark:text-[#FAFAFA] font-semibold focus:outline-none py-2 pr-2"
                   />
                 </div>
@@ -236,7 +223,7 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
                   type="submit"
                   className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 >
-                  <span>Open Storefront</span>
+                  <span>{slugInput.trim() ? 'Open Storefront' : 'Claim Store URL'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </form>
@@ -253,11 +240,11 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate('/seller/zara-luxe-lagos')}
+                  onClick={() => onNavigate('/deal/new')}
                   className="px-5 py-2.5 rounded-full bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938] text-[#0E1015] dark:text-[#FAFAFA] hover:border-[#4635F5] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
                 >
                   <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
-                  <span>Verified Seller Scorecard</span>
+                  <span>Create Escrow Deal Link</span>
                 </button>
               </div>
 
@@ -324,7 +311,7 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
                             //buyer_intent
                           </div>
                           <div className="text-xs font-bold text-[#0E1015] dark:text-[#FAFAFA] mt-0.5">
-                            Storefront Cart or 30s Quick Link (ESC-2026-9041)
+                            Storefront Cart or 30s Quick Escrow Link
                           </div>
                         </div>
                         <span className="font-mono text-xs font-bold text-[#0E1015] dark:text-[#FAFAFA] tabular-nums">
@@ -433,11 +420,11 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <button
                         type="button"
-                        onClick={() => onNavigate('/deal/ESC-2026-9041')}
+                        onClick={() => onNavigate('/deal/new')}
                         className="flex-1 py-2.5 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition"
                       >
                         <Zap className="w-3.5 h-3.5" />
-                        <span>Inspect Live 5-State Deal Room</span>
+                        <span>Create Your First Escrow Link</span>
                       </button>
                       <button
                         type="button"
@@ -450,80 +437,39 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
                   </div>
                 )}
 
-                {/* Tab 2: Storefront Sandbox */}
+                {/* Tab 2: Storefront Builder Overview */}
                 {activeTab === 'storefront' && (
                   <div className="space-y-4">
                     <div className="p-3.5 rounded-2xl bg-[#F8F9FC] dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-sm font-bold text-[#0E1015] dark:text-[#FAFAFA] truncate">
-                          Zara Luxe &amp; Scents Lagos
+                          {slugInput.trim() || 'Your Brand Storefront'}
                         </div>
                         <div className="font-mono text-[11px] text-[#4B5563] dark:text-zinc-400 truncate">
-                          mbite.store/zara-luxe-lagos
+                          mbite.store/{sanitizeMbiteStoreSlug(slugInput) || 'your-store'}
                         </div>
                       </div>
                       <span className="font-mono text-[11px] font-semibold text-[#10B981] whitespace-nowrap shrink-0">
-                        Escrow Verified
+                        Ready to Launch
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      {featuredItems.map((item) => {
-                        const qty = sandboxBagIds[item.id] || 0;
-                        return (
-                          <div
-                            key={item.id}
-                            className="rounded-2xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] p-3 space-y-3"
-                          >
-                            <div className="relative h-28 rounded-xl overflow-hidden bg-white dark:bg-[#151823] border border-[#E5E7EB] dark:border-[#262938]">
-                              {item.imageUrl && (
-                                <img
-                                  src={item.imageUrl}
-                                  alt={item.name}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover"
-                                />
-                              )}
-                            </div>
-
-                            <div className="space-y-2">
-                              <div className="font-mono text-[10px] text-[#4B5563] dark:text-zinc-400">
-                                {item.sku}
-                              </div>
-                              <div className="text-xs font-bold text-[#0E1015] dark:text-[#FAFAFA] truncate">
-                                {item.name}
-                              </div>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-xs font-bold text-[#0E1015] dark:text-[#FAFAFA] tabular-nums">
-                                  {formatCurrency(item.price, 'NGN')}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleAddSandboxItem(item.id)}
-                                  className="px-3.5 py-1.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-[11px] font-semibold cursor-pointer transition whitespace-nowrap"
-                                >
-                                  {qty > 0 ? `In Bag (${qty})` : '+ Bag'}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 pt-1">
-                      <span className="font-mono text-[11px] text-[#4B5563] dark:text-zinc-400 tabular-nums">
-                        {sandboxBagCount > 0
-                          ? `Bag: ${sandboxBagCount} item${sandboxBagCount > 1 ? 's' : ''} · ${formatCurrency(sandboxBagSubtotal, 'NGN')}`
-                          : 'Add an item to preview checkout totals'}
-                      </span>
+                    <div className="rounded-2xl border border-dashed border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] p-6 text-center space-y-3">
+                      <ShoppingBag className="w-7 h-7 text-[#4635F5] mx-auto" />
+                      <div className="space-y-1">
+                        <div className="text-sm font-bold text-[#0E1015] dark:text-[#FAFAFA]">
+                          Publish physical &amp; digital products in 60 seconds
+                        </div>
+                        <p className="text-xs text-[#4B5563] dark:text-zinc-400">
+                          Upload SKUs, toggle Naira or USD/USDT pricing, and share direct DM auto-cart checkout links.
+                        </p>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => onNavigate('/store/zara-luxe-lagos')}
-                        className="text-xs font-semibold text-[#4635F5] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        onClick={() => onNavigate('/mbite/register')}
+                        className="px-5 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold cursor-pointer transition"
                       >
-                        <span>Open Storefront</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        Create Your First Product
                       </button>
                     </div>
                   </div>
@@ -541,6 +487,20 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
                         <span className="font-mono text-[11px] font-semibold text-[#10B981]">
                           Vault Ready
                         </span>
+                      </div>
+
+                      <div>
+                        <label className="block font-mono text-[10px] text-[#4B5563] dark:text-zinc-400 mb-1">
+                          Sample Deal Value (NGN)
+                        </label>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={5000}
+                          value={sampleOrderAmount}
+                          onChange={(e) => setSampleOrderAmount(Math.max(0, Number(e.target.value) || 0))}
+                          className="w-full px-3 py-1.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-white dark:bg-[#0E1015] font-mono text-xs font-bold text-[#0E1015] dark:text-[#FAFAFA]"
+                        />
                       </div>
 
                       <div className="grid grid-cols-2 gap-3">
@@ -564,7 +524,7 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
 
                       <div className="p-2.5 rounded-xl bg-white dark:bg-[#0E1015] border border-[#E5E7EB] dark:border-[#262938] flex items-center justify-between gap-2">
                         <span className="font-mono text-[11px] text-[#4B5563] dark:text-zinc-300 truncate">
-                          mbite.store/zara-luxe-lagos?sku=ZARA-OUD-01&amp;autocart=true
+                          mbite.store/{sanitizeMbiteStoreSlug(slugInput) || 'your-brand'}?sku=ITEM-01&amp;autocart=true
                         </span>
                         <button
                           type="button"
@@ -579,11 +539,11 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onNavigate('/order/MB-89402')}
+                      onClick={() => onNavigate('/deal/new')}
                       className="w-full py-2.5 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition"
                     >
                       <ShoppingBag className="w-4 h-4" />
-                      <span>Inspect Live Buyer Escrow Order</span>
+                      <span>Create Live Escrow Deal Link</span>
                     </button>
                   </div>
                 )}
@@ -816,24 +776,24 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
           <div className="flex flex-wrap items-center gap-5 font-medium">
             <button
               type="button"
-              onClick={() => onNavigate('/store/zara-luxe-lagos')}
+              onClick={() => onNavigate('/mbite/register')}
               className="hover:text-[#0E1015] dark:hover:text-[#FAFAFA] cursor-pointer transition-colors"
             >
-              Demo Store
+              Launch Storefront
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('/deal/ESC-2026-9041')}
+              onClick={() => onNavigate('/deal/new')}
               className="hover:text-[#0E1015] dark:hover:text-[#FAFAFA] cursor-pointer transition-colors"
             >
-              Quick Escrow Deal
+              Create Escrow Link
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('/seller/zara-luxe-lagos')}
+              onClick={() => onNavigate('/mbite/login')}
               className="hover:text-[#0E1015] dark:hover:text-[#FAFAFA] cursor-pointer transition-colors"
             >
-              Seller Scorecard
+              Merchant Sign In
             </button>
             <button
               type="button"

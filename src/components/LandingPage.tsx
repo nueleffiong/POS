@@ -1,18 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  BarChart3,
   Check,
   ChevronDown,
   FileText,
+  Gift,
   Landmark,
   Menu,
   Minus,
   Moon,
   Package,
+  Play,
+  Printer,
   Shield,
   ShoppingCart,
-  SlidersHorizontal,
   Sun,
+  Users,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -28,6 +32,7 @@ import {
   trackEvent,
 } from '../lib/analytics';
 import { MbiteSocialLinks } from './MbiteSocialLinks';
+import { LandingExplainerPlayer } from './LandingExplainerPlayer';
 
 // ============================================================================
 // SINGLE EDITABLE GLOBAL PRICING MATRIX
@@ -36,7 +41,7 @@ import { MbiteSocialLinks } from './MbiteSocialLinks';
 export type LandingCurrency = 'USD' | 'NGN' | 'GBP' | 'KES' | 'AED';
 export type PricingPlanKey = 'starter' | 'growth' | 'enterprise';
 type WorkspacePreviewMode = 'full_tradeos' | 'b2b_invoicing' | 'counter_pos';
-type VerticalTabKey = 'solar' | 'wholesale' | 'liquor' | 'hardware';
+type VerticalTabKey = 'solar' | 'wholesale' | 'liquor' | 'hardware' | 'pharmacy';
 type LegalModalType = 'terms' | 'privacy' | null;
 
 const LANDING_CURRENCIES: LandingCurrency[] = ['USD', 'NGN', 'GBP', 'KES', 'AED'];
@@ -278,17 +283,18 @@ const COMPARISON_ROWS: Array<{
 ];
 
 const NAV_LINKS = [
+  { href: '#product-walkthrough', label: 'Tour' },
   { href: '#industries', label: 'Industries' },
   { href: '#platform', label: 'Platform' },
-  { href: '#retention', label: 'Retention & Loyalty' },
-  { href: '#b2b-invoicing', label: 'B2B Invoicing' },
+  { href: '#retention', label: 'Loyalty' },
+  { href: '#b2b-invoicing', label: 'Invoicing' },
   { href: '#compare', label: 'Compare' },
-  { href: '#escrow', label: 'Storefront Escrow' },
+  { href: '#escrow', label: 'Escrow' },
   { href: '#pricing', label: 'Pricing' },
 ];
 
 export const LandingPage: React.FC = () => {
-  const { navigateTo, loginWithDemoAccount, platformBillingConfig } = usePaySync();
+  const { navigateTo, platformBillingConfig } = usePaySync();
 
   const [currency, setCurrency] = useState<LandingCurrency>('USD');
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
@@ -300,12 +306,23 @@ export const LandingPage: React.FC = () => {
   const [legalModal, setLegalModal] = useState<LegalModalType>(null);
   const [supportDrawerOpen, setSupportDrawerOpen] = useState(false);
   const [supportDrawerTab, setSupportDrawerTab] = useState<'open' | 'track'>('open');
+  const [explainerPlayTrigger, setExplainerPlayTrigger] = useState(0);
 
   const openLandingSupport = (tab: 'open' | 'track' = 'open') => {
     setSupportDrawerTab(tab);
     setSupportDrawerOpen(true);
     setMobileMenuOpen(false);
     trackEvent('support_hub_open', { tab, currency });
+  };
+
+  const handleWatchProductTour = () => {
+    setMobileMenuOpen(false);
+    setExplainerPlayTrigger((c) => c + 1);
+    trackEvent('cta_click', { cta: 'watch_30s_product_tour', source: 'hero' });
+    const el = document.getElementById('product-walkthrough');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   };
 
   // Dual Theme (Light / Dark) synced to <html> class
@@ -383,7 +400,7 @@ export const LandingPage: React.FC = () => {
   const handleExploreLiveWorkspace = (source: string) => {
     trackEvent('cta_click', { cta: 'explore_live_workspace', source });
     setMobileMenuOpen(false);
-    loginWithDemoAccount('owner');
+    navigateTo('/app/login');
   };
 
   const handleSignIn = (source: string) => {
@@ -622,13 +639,12 @@ export const LandingPage: React.FC = () => {
               id="hero-heading"
               className="text-4xl sm:text-5xl lg:text-[3.5rem] font-extrabold tracking-tight leading-[1.08] text-[#09090B] dark:text-[#FAFAFA] [text-wrap:balance]"
             >
-              Run every counter, warehouse, invoice, and bank account from one TradeOS.
+              Every counter, warehouse, invoice, and bank account—in one TradeOS.
             </h1>
 
-            <p className="max-w-3xl mx-auto text-base sm:text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              Offline-first POS, FIFO landed-cost inventory, cashier bank/POS reconciliation,
-              milestone B2B invoicing, and audit-ready bookkeeping—configured in 3 minutes for
-              your exact country and industry.
+            <p className="max-w-2xl mx-auto text-base sm:text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
+              Offline-first POS, FIFO inventory, B2B invoicing, HR &amp; payroll, and audit-ready
+              books—configured in 3 minutes.
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
@@ -643,16 +659,25 @@ export const LandingPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                data-testid="landing-hero-demo-btn"
-                onClick={() => handleExploreLiveWorkspace('hero')}
-                className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] text-[#09090B] dark:text-[#FAFAFA] text-sm font-semibold hover:border-[#2563EB] transition-colors whitespace-nowrap cursor-pointer"
+                data-testid="landing-hero-tour-btn"
+                onClick={handleWatchProductTour}
+                className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] text-[#09090B] dark:text-[#FAFAFA] text-sm font-semibold hover:border-[#2563EB] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
               >
-                Explore Live Workspace
+                <Play className="w-3.5 h-3.5 text-[#2563EB] fill-[#2563EB]" />
+                <span>Watch 30s Product Tour</span>
               </button>
             </div>
 
             <p className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">
-              No credit card required · Works 100% offline · Multi-branch ready
+              No credit card required · Works 100% offline · Multi-branch ready ·{' '}
+              <button
+                type="button"
+                data-testid="landing-hero-demo-btn"
+                onClick={() => handleExploreLiveWorkspace('hero')}
+                className="font-semibold text-[#2563EB] hover:underline cursor-pointer"
+              >
+                Open live workspace
+              </button>
             </p>
           </div>
 
@@ -1030,7 +1055,19 @@ export const LandingPage: React.FC = () => {
         </section>
 
         {/* ================================================================= */}
-        {/* 3. INTERACTIVE INDUSTRY VERTICAL TABS                             */}
+        {/* 2B. EMBEDDED 30-SECOND EXPLAINER VIDEO SHOWCASE                   */}
+        {/* ================================================================= */}
+        <LandingExplainerPlayer
+          currency={currency}
+          formatDemoAmount={convertDemoAmount}
+          formatZeroCurrency={(c) => formatCurrencyInteger(0, c)}
+          trialDays={platformBillingConfig.trialPolicy.trialDays}
+          playTrigger={explainerPlayTrigger}
+          onStartTrial={(src) => handleStartTrial(src)}
+        />
+
+        {/* ================================================================= */}
+        {/* 3. INTERACTIVE INDUSTRY VERTICAL TABS (5 WORKFLOWS)               */}
         {/* ================================================================= */}
         <section
           id="industries"
@@ -1046,11 +1083,11 @@ export const LandingPage: React.FC = () => {
                 id="industries-heading"
                 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#09090B] dark:text-[#FAFAFA] [text-wrap:balance]"
               >
-                Purpose-built workflows for businesses generic POS apps break on.
+                Tailored workflows where generic POS apps break.
               </h2>
             </div>
 
-            {/* 4-Tab Interactive Switcher */}
+            {/* 5-Tab Interactive Switcher */}
             <div
               role="tablist"
               aria-label="Industry verticals"
@@ -1062,6 +1099,7 @@ export const LandingPage: React.FC = () => {
                   { id: 'wholesale', label: 'Wholesale & FMCG' },
                   { id: 'liquor', label: 'Liquor & Drinks' },
                   { id: 'hardware', label: 'Hardware & Building' },
+                  { id: 'pharmacy', label: 'Pharmacy & Gadgets' },
                 ] as const
               ).map((tab) => {
                 const active = activeVertical === tab.id;
@@ -1096,42 +1134,24 @@ export const LandingPage: React.FC = () => {
             >
               {activeVertical === 'solar' && (
                 <>
-                  <article className="lg:col-span-7 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 flex flex-col justify-between space-y-6">
-                    <div className="space-y-4">
-                      <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                        Solar &amp; Energy Engineering
-                      </h3>
-                      <ul className="space-y-3 text-sm text-zinc-600 dark:text-zinc-300">
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Sell 5kVA complete kits with automatic component stock deduction across
-                            inverters, panels, breakers, and cabling.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Capture Inverter &amp; Battery serial numbers directly at checkout or
-                            dispatch so every warranty claim is traceable in seconds.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Issue 50/30/20 milestone invoices tied to deposit, site delivery, and
-                            commissioning sign-off.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Print clean A4 warranty receipts and signed equipment waybills for every
-                            installation team.
-                          </span>
-                        </li>
-                      </ul>
-                    </div>
+                  <article className="lg:col-span-7 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 flex flex-col justify-center space-y-5">
+                    <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Solar &amp; Energy Engineering
+                    </h3>
+                    <ul className="space-y-3 text-sm text-zinc-600 dark:text-zinc-300">
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Sell complete inverter kits with automatic component stock deduction.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Capture inverter and battery serial numbers directly at checkout.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Issue 50/30/20 milestone invoices tied to installation stages.</span>
+                      </li>
+                    </ul>
                   </article>
                   <div className="lg:col-span-5 rounded-2xl bg-white text-[#09090B] border border-[#E4E4E7] p-6 flex flex-col justify-between space-y-4">
                     <div className="flex items-center justify-between pb-3 border-b border-[#E4E4E7]">
@@ -1168,49 +1188,24 @@ export const LandingPage: React.FC = () => {
 
               {activeVertical === 'wholesale' && (
                 <>
-                  <article className="lg:col-span-7 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 flex flex-col justify-between space-y-6">
-                    <div className="space-y-4">
-                      <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                        Wholesale &amp; FMCG Distribution
-                      </h3>
-                      <ul className="space-y-3 text-sm text-zinc-600 dark:text-zinc-300">
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Break master cartons into single units automatically without creating
-                            duplicate products or miscounted inventory.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Run separate Retail and Wholesale price tiers with automatic discount
-                            locks on wholesale orders.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Enforce Trade Credit KYB profiles and strict customer credit limits
-                            before releasing stock on account.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Track true FIFO profit margins across fluctuating supplier landed costs
-                            and multi-currency restock orders.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Drive larger restocks with automated Volume Spend Campaigns and
-                            Repeat-Buyer Loyalty Tiers alongside Retail and Wholesale price lists.
-                          </span>
-                        </li>
-                      </ul>
-                    </div>
+                  <article className="lg:col-span-7 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 flex flex-col justify-center space-y-5">
+                    <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Wholesale &amp; FMCG Distribution
+                    </h3>
+                    <ul className="space-y-3 text-sm text-zinc-600 dark:text-zinc-300">
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Break master cartons into single units without duplicate SKUs.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Separate retail and wholesale tiers with strict credit limits.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Track true FIFO margins across landed-cost restock orders.</span>
+                      </li>
+                    </ul>
                   </article>
                   <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-4">
                     <div className="flex items-center justify-between pb-3 border-b border-[#E4E4E7] dark:border-[#27272A]">
@@ -1252,49 +1247,24 @@ export const LandingPage: React.FC = () => {
 
               {activeVertical === 'liquor' && (
                 <>
-                  <article className="lg:col-span-7 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 flex flex-col justify-between space-y-6">
-                    <div className="space-y-4">
-                      <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                        Liquor, Wine &amp; Drinks Retail
-                      </h3>
-                      <ul className="space-y-3 text-sm text-zinc-600 dark:text-zinc-300">
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Enforce automatic 18+ or 21+ age verification prompts at the counter on
-                            every age-restricted bottle.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Catch missing bottles immediately with blind mobile stocktakes where
-                            staff count shelves without seeing expected stock.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Manage crate-to-bottle pricing and chilled pack discounts seamlessly on
-                            one barcode scan.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Run late-night lounge and bottle-store shifts comfortably in native
-                            high-contrast Dark Mode.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Run scheduled Friday/Weekend Happy-Hour &amp; Bundle Campaigns and sell
-                            Reloadable Gift Cards for celebrations and corporate hampers.
-                          </span>
-                        </li>
-                      </ul>
-                    </div>
+                  <article className="lg:col-span-7 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 flex flex-col justify-center space-y-5">
+                    <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Liquor, Wine &amp; Drinks Retail
+                    </h3>
+                    <ul className="space-y-3 text-sm text-zinc-600 dark:text-zinc-300">
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Enforce 18+ or 21+ age prompts on restricted bottles.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Catch missing stock fast with blind mobile shelf counts.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Run crate-to-bottle pricing and happy-hour promos on one scan.</span>
+                      </li>
+                    </ul>
                   </article>
                   <div className="lg:col-span-5 rounded-2xl bg-[#09090B] text-[#FAFAFA] border border-[#27272A] p-6 flex flex-col justify-between space-y-4">
                     <div className="flex items-center justify-between pb-3 border-b border-[#27272A]">
@@ -1325,42 +1295,24 @@ export const LandingPage: React.FC = () => {
 
               {activeVertical === 'hardware' && (
                 <>
-                  <article className="lg:col-span-7 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 flex flex-col justify-between space-y-6">
-                    <div className="space-y-4">
-                      <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                        Hardware, Timber &amp; Building Supply
-                      </h3>
-                      <ul className="space-y-3 text-sm text-zinc-600 dark:text-zinc-300">
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Sell exact decimal quantities in meters, kilograms, sheets, or lengths
-                            without rounding errors.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Track paid stock held at the yard across multiple partial truck pickups
-                            with signed delivery waybills.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Consolidate multiple signed contractor waybills into a single clean
-                            weekly or monthly B2B invoice in one click.
-                          </span>
-                        </li>
-                        <li className="flex items-start gap-2.5">
-                          <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                          <span>
-                            Handle Withholding Tax (WHT) deductions and 5%–10% contract retention
-                            holdbacks accurately on every project invoice.
-                          </span>
-                        </li>
-                      </ul>
-                    </div>
+                  <article className="lg:col-span-7 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 flex flex-col justify-center space-y-5">
+                    <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Hardware, Timber &amp; Building Supply
+                    </h3>
+                    <ul className="space-y-3 text-sm text-zinc-600 dark:text-zinc-300">
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Sell exact decimal quantities in meters, kilograms, or sheets.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Track paid yard stock across partial contractor truck pickups.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Merge signed waybills into one invoice with WHT retention.</span>
+                      </li>
+                    </ul>
                   </article>
                   <div className="lg:col-span-5 rounded-2xl bg-white text-[#09090B] border border-[#E4E4E7] p-6 flex flex-col justify-between space-y-4">
                     <div className="flex items-center justify-between pb-3 border-b border-[#E4E4E7]">
@@ -1390,6 +1342,61 @@ export const LandingPage: React.FC = () => {
                   </div>
                 </>
               )}
+
+              {activeVertical === 'pharmacy' && (
+                <>
+                  <article className="lg:col-span-7 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 flex flex-col justify-center space-y-5">
+                    <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Pharmacy &amp; Electronics / Gadgets
+                    </h3>
+                    <ul className="space-y-3 text-sm text-zinc-600 dark:text-zinc-300">
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Track medicine batch expiry dates and FIFO shelf rotation.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Capture phone IMEI numbers and warranty terms at checkout.</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                        <span>Block expired stock and print verified warranty claim receipts.</span>
+                      </li>
+                    </ul>
+                  </article>
+                  <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-4">
+                    <div className="flex items-center justify-between pb-3 border-b border-[#E4E4E7] dark:border-[#27272A]">
+                      <span className="font-mono text-[11px] font-bold uppercase text-zinc-500">
+                        FEFO BATCH &amp; IMEI REGISTRY
+                      </span>
+                      <span className="font-mono text-[11px] font-bold text-[#10B981]">
+                        TRACEABLE UNIT
+                      </span>
+                    </div>
+                    <div className="space-y-2.5 font-mono text-xs">
+                      <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A]">
+                        <div className="flex justify-between font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                          <span>Amoxicillin 500mg Pack</span>
+                          <span className="text-[#10B981]">FEFO #B-19</span>
+                        </div>
+                        <div className="text-[11px] text-zinc-500 mt-0.5">
+                          Exp: Nov 2027 · Earliest batch sold first
+                        </div>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500">Smartphone IMEI Locked</span>
+                        <span className="font-bold text-[#2563EB]">35890112049921</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500">Manufacturer Warranty</span>
+                        <span className="font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                          12 Months Printed
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Additional Industries Strip */}
@@ -1399,19 +1406,17 @@ export const LandingPage: React.FC = () => {
               </span>
               <span>Supermarkets &amp; Grocery</span>
               <span aria-hidden="true">·</span>
-              <span>Pharmacies (Batch/Expiry &amp; Rx)</span>
-              <span aria-hidden="true">·</span>
-              <span>Phones &amp; Gadgets (IMEI/Warranty)</span>
+              <span>Auto Parts &amp; Spares</span>
               <span aria-hidden="true">·</span>
               <span>Fashion &amp; Boutiques</span>
               <span aria-hidden="true">·</span>
-              <span>General Retail</span>
+              <span>General Retail &amp; Trade</span>
             </div>
           </div>
         </section>
 
         {/* ================================================================= */}
-        {/* 4. THE 5 CORE PILLARS (STRUCTURED BENTO GRID — COMPLETE V1.0)     */}
+        {/* 4. UNIFIED PLATFORM ARCHITECTURE (8-MODULE SCANNABLE BENTO GRID)  */}
         {/* ================================================================= */}
         <section
           id="platform"
@@ -1419,200 +1424,288 @@ export const LandingPage: React.FC = () => {
           className="border-t border-[#E4E4E7] dark:border-[#27272A] py-16 sm:py-24"
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
-            <div className="max-w-2xl space-y-2">
-              <div className="font-mono text-xs font-semibold text-[#2563EB]">
-                UNIFIED PLATFORM ARCHITECTURE
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div className="max-w-2xl space-y-2">
+                <div className="font-mono text-xs font-semibold text-[#2563EB]">
+                  UNIFIED PLATFORM ARCHITECTURE
+                </div>
+                <h2
+                  id="platform-heading"
+                  className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#09090B] dark:text-[#FAFAFA] [text-wrap:balance]"
+                >
+                  Eight integrated modules running on one ledger.
+                </h2>
               </div>
-              <h2
-                id="platform-heading"
-                className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#09090B] dark:text-[#FAFAFA] [text-wrap:balance]"
-              >
-                Five tightly integrated engines running on one ledger.
-              </h2>
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-sm">
+                Every sale, stock move, payroll payout, and expense posts live without manual sync.
+              </p>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-6 gap-5">
-              {/* Pillar 1 */}
-              <article className="lg:col-span-3 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5">
-                <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {/* Module 01 */}
+              <article className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 flex flex-col justify-between space-y-4">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs font-bold text-zinc-500">01</span>
                     <ShoppingCart className="w-4 h-4 text-[#2563EB]" />
                   </div>
-                  <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                    Counter POS, Hardware &amp; Cashier Bank/POS Binding
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Offline-First POS Register
                   </h3>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Works 100% offline with held carts, partial returns, store credit, blind shift
-                    cash counts (X/Z reports), 80mm thermal &amp; A4 PDF receipts,
-                    USB/Bluetooth/camera barcode scanning, and Stripe Terminal / Tap-to-Pay—while
-                    binding every cashier shift to a specific branch Bank Account and physical Bank
-                    POS terminal (Moniepoint, OPay, bank POS, Stripe, M-Pesa) for zero-excuse
-                    reconciliation.
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Checkout offline, split tenders, and reconcile bound cashier terminals automatically.
                   </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Barcode / IMEI
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Split Pay
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Shift Audits
+                    </span>
+                  </div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-zinc-600 dark:text-zinc-400">
-                    Shift #108 · Bound POS #03
-                  </span>
-                  <span className="text-[#10B981] font-bold">
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex items-center justify-between gap-2">
+                  <span className="text-zinc-500 truncate">Shift #108 · POS #03</span>
+                  <span className="text-[#10B981] font-bold shrink-0">
                     Variance: {formatCurrencyInteger(0, currency)}
                   </span>
                 </div>
               </article>
 
-              {/* Pillar 2 */}
-              <article className="lg:col-span-3 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5">
-                <div className="space-y-3">
+              {/* Module 02 */}
+              <article className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 flex flex-col justify-between space-y-4">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs font-bold text-zinc-500">02</span>
                     <Package className="w-4 h-4 text-[#2563EB]" />
                   </div>
-                  <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                    FIFO Inventory, Kits, Landed Costs &amp; Anti-Theft
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    FIFO Inventory &amp; Suppliers
                   </h3>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Import Purchase Orders in any currency with shipping and customs landed-cost
-                    allocation, sell bundled Product Kits with automatic component deduction, track
-                    every unit via an immutable Before → After stock ledger, run inter-branch
-                    transfers, quarantine damaged returns, and catch shrinkage with blind mobile
-                    stocktakes.
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Allocate landed costs, deduct kits, and catch shrinkage via blind counts.
                   </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Landed Cost
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Product Kits
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Blind Count
+                    </span>
+                  </div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-zinc-600 dark:text-zinc-400">
-                    Lot #PO-92 · Landed Cost Applied
-                  </span>
-                  <span className="text-[#09090B] dark:text-[#FAFAFA] font-bold">
-                    Stock: 48 → 44 (-4 Kit)
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex items-center justify-between gap-2">
+                  <span className="text-zinc-500 truncate">Lot #PO-92</span>
+                  <span className="text-[#09090B] dark:text-[#FAFAFA] font-bold shrink-0">
+                    Stock: 48 → 44
                   </span>
                 </div>
               </article>
 
-              {/* Pillar 3 — Featured B2B Invoicing Spotlight */}
+              {/* Module 03 */}
               <article
                 id="b2b-invoicing"
-                className="lg:col-span-6 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
+                className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 flex flex-col justify-between space-y-4"
               >
-                <div className="lg:col-span-7 space-y-3">
-                  <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#2563EB]">
-                    <span>03</span>
-                    <span>·</span>
-                    <span>DEDICATED INVOICES &amp; QUOTES WORKSPACE</span>
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-bold text-[#2563EB]">03</span>
+                    <FileText className="w-4 h-4 text-[#2563EB]" />
                   </div>
-                  <h3 className="text-xl font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                    Dedicated B2B Invoicing, Milestones, WHT &amp; Global E-Invoicing
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    B2B Invoices &amp; Quotes
                   </h3>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Manage formal quotes, recurring schedules, and milestone billing in a dedicated
-                    Invoices &amp; Quotes workspace. Consolidate multiple signed waybills into one
-                    invoice, handle Withholding Tax (WHT), contract retention, formal Credit &amp;
-                    Debit Notes, automated overdue reminders, client read receipts, hosted web
-                    payment links, customer aging statements, and IRN/QR/UBL-ready PDFs.
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Convert quotes to milestone schedules, consolidated waybills, and hosted pay links.
                   </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      50/30/20 Billing
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      WHT &amp; Retention
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      IRN / UBL
+                    </span>
+                  </div>
                 </div>
-
-                {/* Black-on-White E-Invoice Readiness Preview */}
-                <div className="lg:col-span-5 rounded-xl bg-white text-[#09090B] border border-[#E4E4E7] p-4 font-mono text-xs space-y-2.5">
-                  <div className="flex items-center justify-between pb-2 border-b border-[#E4E4E7]">
-                    <span className="font-bold">INV-2026-0194</span>
-                    <span className="text-[10px] font-bold text-[#10B981]">
-                      CLIENT VIEWED · PAY LINK
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-zinc-600">
-                    <span>3 Consolidated Waybills</span>
-                    <span className="tabular-nums">{convertDemoAmount(7400, currency)}</span>
-                  </div>
-                  <div className="flex justify-between text-zinc-600">
-                    <span>Withholding Tax (5%)</span>
-                    <span className="text-[#2563EB] tabular-nums">
-                      -{convertDemoAmount(370, currency)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-zinc-600">
-                    <span>Contract Retention (5%)</span>
-                    <span className="tabular-nums">-{convertDemoAmount(370, currency)}</span>
-                  </div>
-                  <div className="pt-2 border-t border-[#E4E4E7] flex justify-between font-bold text-sm">
-                    <span>Net Collectible</span>
-                    <span className="tabular-nums">{convertDemoAmount(6660, currency)}</span>
-                  </div>
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex items-center justify-between gap-2">
+                  <span className="text-zinc-500 truncate">INV-0194 · Pay Link</span>
+                  <span className="text-[#2563EB] font-bold shrink-0 tabular-nums">
+                    {convertDemoAmount(6660, currency)}
+                  </span>
                 </div>
               </article>
 
-              {/* Pillar 4 */}
-              <article className="lg:col-span-3 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5">
-                <div className="space-y-3">
+              {/* Module 04 */}
+              <article className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 flex flex-col justify-between space-y-4">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs font-bold text-zinc-500">04</span>
-                    <Landmark className="w-4 h-4 text-[#2563EB]" />
+                    <BarChart3 className="w-4 h-4 text-[#2563EB]" />
                   </div>
-                  <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                    Audit-Ready Bookkeeping, Expenses &amp; Parsing Inbox
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Real-Time Sales &amp; Profit Analytics
                   </h3>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Capture off-counter WhatsApp expenses, receipt photos, or voice notes into a
-                    human-approved Parsing Inbox; monitor card &amp; bank fees per POS terminal and
-                    settlement account; track Turnover vs. True Net Margin; clear gaps in the weekly
-                    Audit Tray; share time-limited read-only Accountant Links or export directly to
-                    Xero &amp; QuickBooks.
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Monitor live branch revenue, FIFO margins, and tender splits anywhere.
                   </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Branch P&amp;L
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Tender Splits
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      1-Tap Digest
+                    </span>
+                  </div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-zinc-600 dark:text-zinc-400">
-                    Audit Tray · Accountant Link
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex items-center justify-between gap-2">
+                  <span className="text-zinc-500 truncate">True Net Margin</span>
+                  <span className="text-[#10B981] font-bold shrink-0 tabular-nums">
+                    28.4% · {convertDemoAmount(4280, currency)}
                   </span>
-                  <span className="text-[#2563EB] font-bold">Xero / QuickBooks Ready</span>
                 </div>
               </article>
 
-              {/* Pillar 5 */}
-              <article
-                data-testid="platform-pillar-retention"
-                className="lg:col-span-3 bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5"
-              >
-                <div className="space-y-3">
+              {/* Module 05 */}
+              <article className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 flex flex-col justify-between space-y-4">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs font-bold text-zinc-500">05</span>
-                    <SlidersHorizontal className="w-4 h-4 text-[#2563EB]" />
+                    <Landmark className="w-4 h-4 text-[#2563EB]" />
                   </div>
-                  <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                    Campaigns, Gift Cards, Loyalty &amp; Business Rules
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Audit-Ready Bookkeeping &amp; Expenses
                   </h3>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Bring repeat buyers back automatically with scheduled BOGO, percentage, and
-                    min-spend campaigns; sell and reload branded digital/printed Gift Cards with
-                    custom prefixes; reward VIP Loyalty tiers at checkout; and enforce 4-digit
-                    Manager PINs, discount caps, and customer privacy rules.
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Parse receipt expenses, reconcile POS fees, and export books instantly.
                   </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Expense Inbox
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      POS Fee Audit
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Audit Tray
+                    </span>
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex items-center justify-between gap-2">
+                  <span className="text-zinc-500 truncate">Accountant Link</span>
+                  <span className="text-[#2563EB] font-bold shrink-0">Xero / QuickBooks</span>
+                </div>
+              </article>
+
+              {/* Module 06 */}
+              <article className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 flex flex-col justify-between space-y-4">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-bold text-zinc-500">06</span>
+                    <Users className="w-4 h-4 text-[#2563EB]" />
+                  </div>
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Multi-Branch, Staff &amp; HR/Payroll
+                  </h3>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Isolate branch stock and cash with PIN roles, attendance, and payroll.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Branch Sync
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      PIN Permissions
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      HR &amp; Payroll
+                    </span>
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex items-center justify-between gap-2">
+                  <span className="text-zinc-500 truncate">3 Branches Active</span>
+                  <span className="text-[#10B981] font-bold shrink-0">14 Staff Paid</span>
+                </div>
+              </article>
+
+              {/* Module 07 */}
+              <article className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 flex flex-col justify-between space-y-4">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-bold text-zinc-500">07</span>
+                    <Printer className="w-4 h-4 text-[#2563EB]" />
+                  </div>
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Counter Hardware &amp; Receipts
+                  </h3>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Pair thermal printers, RJ-11 cash drawers, and scanners in seconds.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      58/80mm ESC/POS
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      RJ-11 Drawer
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      USB / BT Scan
+                    </span>
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex items-center justify-between gap-2">
+                  <span className="text-zinc-500 truncate">USB / LAN Printer</span>
+                  <span className="text-[#10B981] font-bold shrink-0">Online · Ready</span>
+                </div>
+              </article>
+
+              {/* Module 08 */}
+              <article
+                data-testid="platform-pillar-retention"
+                className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 flex flex-col justify-between space-y-4"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-bold text-zinc-500">08</span>
+                    <Gift className="w-4 h-4 text-[#2563EB]" />
+                  </div>
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Campaigns, Gift Cards &amp; VIP Loyalty
+                  </h3>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    Auto-apply BOGO promos, reload gift cards, and reward VIP tiers.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      BOGO Promos
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      Gift Cards
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[10px] text-zinc-600 dark:text-zinc-300">
+                      VIP Pricing
+                    </span>
+                  </div>
                 </div>
                 <div
                   data-testid="pillar-5-retention-preview"
-                  className="rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] divide-y divide-[#E4E4E7] dark:divide-[#27272A] font-mono text-[11px]"
+                  className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] font-mono text-[11px] flex items-center justify-between gap-2"
                 >
-                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#10B981]/10 border border-[#10B981]/25 text-[10px] font-bold text-[#10B981] shrink-0">
-                      PROMO ACTIVE
-                    </span>
-                    <span className="text-[#09090B] dark:text-[#FAFAFA] font-semibold text-right truncate">
-                      Weekend Bundle: Buy 2 Get 1 Free
-                    </span>
-                  </div>
-                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <span className="text-zinc-500 dark:text-zinc-400 font-semibold shrink-0">
-                      GIFT CARD · MBT-GC-4092
-                    </span>
-                    <span className="text-[#09090B] dark:text-[#FAFAFA] font-bold tabular-nums shrink-0">
-                      Balance {convertDemoBalance(45, currency)}
-                    </span>
-                  </div>
-                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <span className="text-[#2563EB] font-bold shrink-0">LOYALTY VIP</span>
-                    <span className="text-zinc-600 dark:text-zinc-300 font-semibold text-right tabular-nums">
-                      1,240 pts · 5% Member Tier
-                    </span>
-                  </div>
+                  <span className="text-zinc-500 truncate">VIP · MBT-GC-4092</span>
+                  <span className="text-[#2563EB] font-bold shrink-0 tabular-nums">
+                    {convertDemoBalance(45, currency)}
+                  </span>
                 </div>
               </article>
             </div>
@@ -1629,7 +1722,7 @@ export const LandingPage: React.FC = () => {
           className="border-t border-[#E4E4E7] dark:border-[#27272A] py-16 sm:py-24"
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
-            <div className="max-w-3xl space-y-3">
+            <div className="max-w-3xl space-y-2.5">
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#111113] border border-[#E4E4E7] dark:border-[#27272A] text-xs font-medium text-zinc-700 dark:text-zinc-300">
                 <span
                   className="w-2 h-2 rounded-full bg-[#10B981] shrink-0"
@@ -1641,11 +1734,10 @@ export const LandingPage: React.FC = () => {
                 id="retention-heading"
                 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#09090B] dark:text-[#FAFAFA] [text-wrap:balance]"
               >
-                Turn one-time walk-ins into repeat regulars—without extra plugins.
+                Turn walk-ins into repeat regulars—without extra plugins.
               </h2>
-              <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Run auto-applying counter promotions, sell reloadable gift cards, and reward VIP
-                loyalty tiers directly inside your POS checkout.
+              <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400">
+                Auto-apply counter promos, sell gift cards, and reward VIP tiers natively.
               </p>
             </div>
 
@@ -1655,18 +1747,16 @@ export const LandingPage: React.FC = () => {
                 data-testid="retention-card-campaigns"
                 className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5"
               >
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between font-mono text-xs">
                     <span className="font-bold text-zinc-500">01 · CAMPAIGNS</span>
                     <span className="text-[#10B981] font-bold">Auto-Apply</span>
                   </div>
                   <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                    Smart Campaigns (BOGO, Bundles &amp; Min-Spend)
+                    Smart Campaigns (BOGO &amp; Bundles)
                   </h3>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Schedule weekend happy hours, Buy-2-Get-1-Free bundles, category discounts, or
-                    minimum-spend rewards that apply automatically at checkout—with strict
-                    start/end dates and manager override controls.
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                    Schedule happy hours, BOGO deals, and spend rewards directly at checkout.
                   </p>
                 </div>
 
@@ -1701,7 +1791,7 @@ export const LandingPage: React.FC = () => {
                 data-testid="retention-card-gift-cards"
                 className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5"
               >
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between font-mono text-xs">
                     <span className="font-bold text-zinc-500">02 · GIFT CARDS</span>
                     <span className="text-[#2563EB] font-bold">Custom Prefix</span>
@@ -1709,10 +1799,8 @@ export const LandingPage: React.FC = () => {
                   <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
                     Digital &amp; Printed Gift Cards
                   </h3>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Issue branded store gift cards with your own custom prefix, sell and top them
-                    up right at the cash register, check live balances in one scan, and redeem
-                    partial balances across any branch.
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                    Issue, reload, and redeem store gift cards across every branch counter.
                   </p>
                 </div>
 
@@ -1742,25 +1830,23 @@ export const LandingPage: React.FC = () => {
                 data-testid="retention-card-loyalty"
                 className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-6 flex flex-col justify-between space-y-5"
               >
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between font-mono text-xs">
                     <span className="font-bold text-zinc-500">03 · LOYALTY</span>
                     <span className="text-[#2563EB] font-bold">VIP Tiers</span>
                   </div>
                   <h3 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                    Customer Loyalty Points &amp; VIP Tiers
+                    Loyalty Points &amp; VIP Tiers
                   </h3>
-                  <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    Award points automatically on every receipt or invoice, let cashiers redeem
-                    points as instant checkout tender, and unlock automatic VIP member pricing for
-                    your best retail and wholesale buyers.
+                  <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                    Award points per receipt and unlock automatic VIP pricing at checkout.
                   </p>
                 </div>
 
                 <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-[#27272A] divide-y divide-[#E4E4E7] dark:divide-[#27272A] font-mono text-[11px]">
                   <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#2563EB] text-[10px] font-bold text-white shrink-0">
-                      VIP GOLD TIER
+                      VIP TIER
                     </span>
                     <span className="font-bold text-[#09090B] dark:text-[#FAFAFA] truncate">
                       Chinedu A.
@@ -1796,7 +1882,7 @@ export const LandingPage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
                 <span className="text-[#10B981] font-bold">MBITE STOREFRONT &amp; AI ESCROW</span>
                 <span className="text-zinc-600">·</span>
-                <span className="text-zinc-300">1-Click Sync with MbiteOS Inventory</span>
+                <span className="text-zinc-300">1-Click MbiteOS Stock Sync</span>
               </div>
               <h2
                 id="escrow-heading"
@@ -1804,14 +1890,20 @@ export const LandingPage: React.FC = () => {
               >
                 Selling on WhatsApp, Instagram, or across borders?
               </h2>
-              <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-2xl">
-                Turn hesitant social buyers into instant orders with{' '}
-                <strong className="text-white">60-second Escrow Payment Links</strong>. Funds stay
-                protected until your buyer enters their{' '}
-                <strong className="text-white">4-Digit Customer Delivery PIN</strong>, backed by our{' '}
-                <strong className="text-white">AI Mediation Dispute Shield</strong>—and every
-                completed order updates your MbiteOS stock and books automatically.
+              <p className="text-sm sm:text-base text-zinc-300 max-w-2xl">
+                Turn social buyers into protected escrow orders that sync live with MbiteOS.
               </p>
+              <div className="flex flex-wrap gap-2 pt-1 font-mono text-[11px]">
+                <span className="px-3 py-1 rounded-lg bg-[#111113] border border-[#27272A] text-white">
+                  60-Second Escrow Payment Links
+                </span>
+                <span className="px-3 py-1 rounded-lg bg-[#111113] border border-[#27272A] text-white">
+                  4-Digit Delivery PIN
+                </span>
+                <span className="px-3 py-1 rounded-lg bg-[#111113] border border-[#27272A] text-[#10B981]">
+                  1-Click MbiteOS Stock Sync
+                </span>
+              </div>
             </div>
 
             <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col items-stretch lg:items-end justify-center gap-3">
@@ -1825,7 +1917,7 @@ export const LandingPage: React.FC = () => {
                 <ArrowRight className="w-4 h-4" />
               </button>
               <span className="text-xs text-zinc-400 font-mono text-center lg:text-right">
-                Works standalone or synced to your branches
+                Standalone or synced to your branches
               </span>
             </div>
           </div>
@@ -1847,33 +1939,32 @@ export const LandingPage: React.FC = () => {
                 <div className="font-mono text-xl font-extrabold text-[#09090B] dark:text-[#FAFAFA] tabular-nums">
                   195+ Countries &amp; 160+ Currencies
                 </div>
-                <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  Auto-configured VAT, GST, or Sales Tax defaults, paper size, and dial codes.
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  Auto-configured VAT, GST, Sales Tax, paper sizes, and dial codes.
                 </p>
               </div>
               <div className="space-y-1.5">
                 <div className="font-mono text-xl font-extrabold text-[#09090B] dark:text-[#FAFAFA]">
                   5 Languages + Full RTL
                 </div>
-                <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  English, Français, العربية, Español, and Português across workspace and receipts.
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  English, Français, العربية, Español, and Português across receipts.
                 </p>
               </div>
               <div className="space-y-1.5">
                 <div className="font-mono text-xl font-extrabold text-[#10B981]">
                   100% Offline Counter Mode
                 </div>
-                <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  Keep scanning and printing during outages; auto-syncs with duplicate-proof
-                  protection.
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  Scan and print through outages with duplicate-proof auto-sync.
                 </p>
               </div>
               <div className="space-y-1.5">
                 <div className="font-mono text-xl font-extrabold text-[#2563EB]">
                   Global &amp; Local Payment Rails
                 </div>
-                <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                  Bank transfers, Paystack, Monnify, M-Pesa, Stripe Terminal &amp; Tap-to-Pay.
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  Bank transfers, Paystack, Monnify, M-Pesa, and Stripe Terminal.
                 </p>
               </div>
             </div>
@@ -1888,18 +1979,15 @@ export const LandingPage: React.FC = () => {
           aria-labelledby="compare-heading"
           className="max-w-7xl mx-auto px-4 sm:px-6 py-16 sm:py-24 space-y-8"
         >
-          <div className="max-w-3xl space-y-3">
+          <div className="max-w-3xl space-y-2.5">
             <h2
               id="compare-heading"
               className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#09090B] dark:text-[#FAFAFA] [text-wrap:balance]"
             >
               How does MbiteOS compare to standard POS and accounting apps?
             </h2>
-            <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              MbiteOS replaces disconnected checkout registers, spreadsheets, and billing tools by
-              unifying offline counter POS, FIFO landed-cost inventory, cashier-bound bank and POS
-              reconciliation, formal B2B milestone invoicing, and audit-ready bookkeeping on one
-              shared ledger built for multi-branch trade.
+            <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400">
+              One unified ledger replacing disconnected POS registers, spreadsheets, and billing software.
             </p>
           </div>
 
@@ -2291,6 +2379,11 @@ export const LandingPage: React.FC = () => {
           <div className="space-y-3">
             <h3 className="font-bold text-[#09090B] dark:text-[#FAFAFA] text-xs">Product</h3>
             <ul className="space-y-2 text-zinc-600 dark:text-zinc-400">
+              <li>
+                <a href="#product-walkthrough" className="hover:text-[#09090B] dark:hover:text-white">
+                  30s Product Tour
+                </a>
+              </li>
               <li>
                 <a href="#industries" className="hover:text-[#09090B] dark:hover:text-white">
                   Industries

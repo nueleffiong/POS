@@ -116,6 +116,7 @@ export const SignupView: React.FC = () => {
   const [legalModal, setLegalModal] = useState<LegalModalType>(null);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const selectedCountry = useMemo(() => getCountryByIso2(countryIso2), [countryIso2]);
   const passwordStrength = useMemo(() => evaluatePasswordStrength(password), [password]);
@@ -128,8 +129,9 @@ export const SignupView: React.FC = () => {
 
   const isFormValid = nameValid && emailValid && phoneValid && passwordValid && agreeTerms;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setTouched({
       fullName: true,
       email: true,
@@ -162,14 +164,24 @@ export const SignupView: React.FC = () => {
 
     const formattedPhone = `${selectedCountry.dialCode} ${phoneLocal.trim()}`;
 
-    signup({
-      fullName: fullName.trim(),
-      email: email.trim().toLowerCase(),
-      phone: formattedPhone,
-      password,
-      countryCode: selectedCountry.iso2,
-      referralCode: referralCode.trim().toUpperCase() || undefined,
-    });
+    setIsSubmitting(true);
+    try {
+      const res = await signup({
+        fullName: fullName.trim(),
+        email: email.trim().toLowerCase(),
+        phone: formattedPhone,
+        password,
+        countryCode: selectedCountry.iso2,
+        referralCode: referralCode.trim().toUpperCase() || undefined,
+      });
+      if (!res.ok) {
+        setSubmitError(
+          res.error || 'Unable to create your account. Please verify your details and try again.'
+        );
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -490,10 +502,10 @@ export const SignupView: React.FC = () => {
             <button
               type="submit"
               data-testid="signup-submit-btn"
-              disabled={!isFormValid}
+              disabled={!isFormValid || isSubmitting}
               className="w-full py-3 px-4 rounded-xl bg-[#09090B] dark:bg-white text-white dark:text-[#09090B] text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
             >
-              <span>Create Account &amp; Set Up Business</span>
+              <span>{isSubmitting ? 'Creating Account...' : 'Create Account & Set Up Business'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>

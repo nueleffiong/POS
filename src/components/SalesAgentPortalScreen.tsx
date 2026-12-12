@@ -361,12 +361,13 @@ export const SalesAgentPortalScreen: React.FC = () => {
             )}
 
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                const matched = loginAsSalesAgent(agentCredentialInput);
-                if (!matched) {
+                const res = await loginAsSalesAgent(agentCredentialInput);
+                if (!res.ok) {
                   setAgentLoginError(
-                    'Invalid Agent Code or Email. Try AGENT-LEKKI-04, AGENT-ABUJA-09, or AGENT-PHC-12.'
+                    res.error ||
+                      'Invalid Agent Code or Email. Verify your credentials with your administrator.'
                   );
                   return;
                 }
@@ -383,7 +384,7 @@ export const SalesAgentPortalScreen: React.FC = () => {
                   required
                   value={agentCredentialInput}
                   onChange={(e) => setAgentCredentialInput(e.target.value)}
-                  placeholder="e.g. AGENT-LEKKI-04"
+                  placeholder="e.g. AGENT-001"
                   className="w-full px-3 py-2 rounded-lg border border-[#E2E8F0] font-mono uppercase"
                 />
               </div>

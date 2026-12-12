@@ -35,6 +35,10 @@ export type AppRoute =
   | '/app/login'
   | '/app/signup'
   | '/app/forgot-password'
+  | `/app/forgot-password?${string}`
+  | '/reset-password'
+  | `/reset-password?${string}`
+  | '/mbite/forgot-password'
   | '/app/billing'
   | '/app/admin'
   | '/app/admin/merchants'

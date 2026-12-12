@@ -59,6 +59,16 @@ import {
   filterStandaloneCatalogProducts,
 } from '../../utils/standaloneMbiteLogic';
 import {
+  normalizeAuthEmail,
+  hashPasswordSalted,
+  loadRegisteredUsers,
+  upsertRegisteredUser,
+  authenticateCrossRoleCredentials,
+  saveCurrentAuthSession,
+  clearCurrentAuthSession,
+  loadCurrentAuthSession,
+} from '../../utils/authPersistenceLogic';
+import {
   DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
   logVendorDispatchTelemetry,
   type PlatformEscrowAccountsConfig,
@@ -241,6 +251,39 @@ const NIGERIAN_BANKS = [
   'Fidelity Bank PLC',
 ];
 
+const PRESERVED_STANDALONE_CONFIG_KEYS = new Set<string>([
+  STORAGE_KEYS.PRICING_PLANS,
+  STORAGE_KEYS.PLATFORM_ESCROW_ACCOUNTS,
+  STORAGE_KEYS.PLATFORM_PAYOUT_CONFIG,
+]);
+
+const EMPTY_STANDALONE_VENDOR: StandaloneMbiteVendor = normalizeStandaloneMbiteVendor({
+  id: '',
+  storeSlug: '',
+  storeName: 'No Store Selected',
+  ownerFullName: '',
+  email: '',
+  whatsappPhone: '',
+  tagline: '',
+  status: 'Trial',
+  planTier: 'Free',
+  currency: 'NGN',
+  acceptedCurrencies: ['NGN'],
+  escrowEnabled: true,
+  kycStatus: 'pending',
+  kycVerificationType: 'BVN',
+  kycIdNumber: '',
+  kycMandatory: true,
+  bankDetails: {
+    bankName: '',
+    accountNumber: '',
+    accountName: '',
+  },
+  deliveryZones: [],
+  storefrontClickThroughs: 0,
+  createdAt: '',
+});
+
 const STANDALONE_FAQ_ITEMS = [
   {
     q: 'Do I need an MbiteOS POS terminal to use Mbite Storefront?',
@@ -301,37 +344,39 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     }
   }, [isDarkTheme]);
 
-  // Persistent Standalone Vendors
+  // Persistent Standalone Vendors (Clean empty startup by default)
   const [vendors, setVendors] = useState<StandaloneMbiteVendor[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.VENDORS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return parsed.map((v: StandaloneMbiteVendor) => normalizeStandaloneMbiteVendor(v));
         }
       }
     } catch {
       // ignore
     }
-    return INITIAL_STANDALONE_VENDORS.map((v) => normalizeStandaloneMbiteVendor(v));
+    return [];
   });
 
   // Active logged-in vendor slug
   const [activeVendorSlug, setActiveVendorSlug] = useState<string>(() => {
     try {
-      return localStorage.getItem(STORAGE_KEYS.ACTIVE_VENDOR_SLUG) || 'zara-luxe-lagos';
+      return localStorage.getItem(STORAGE_KEYS.ACTIVE_VENDOR_SLUG) || '';
     } catch {
-      return 'zara-luxe-lagos';
+      return '';
     }
   });
 
   const [isVendorAuthenticated, setIsVendorAuthenticated] = useState<boolean>(() => {
     try {
+      const unified = loadCurrentAuthSession();
+      if (unified && unified.portalKind === 'storefront') return true;
       const saved = localStorage.getItem(STORAGE_KEYS.AUTH_SESSION);
-      return saved ? JSON.parse(saved) : true;
+      return saved ? Boolean(JSON.parse(saved)) : false;
     } catch {
-      return true;
+      return false;
     }
   });
 
@@ -341,12 +386,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return INITIAL_STANDALONE_PRODUCTS;
+    return [];
   });
 
   // Persistent Standalone Orders
@@ -355,69 +400,65 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.ORDERS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return INITIAL_STANDALONE_ORDERS;
+    return [];
   });
 
   // Persistent Unified Multi-Merchant Global Buyer Identities & Central Double-Entry Escrow Ledger
-  const initialLedgerSeed = useMemo(
-    () => createInitialDualCheckoutLedgerState(INITIAL_STANDALONE_ORDERS),
-    []
-  );
   const [globalBuyers, setGlobalBuyers] = useState<GlobalBuyerIdentity[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.GLOBAL_BUYERS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return initialLedgerSeed.globalBuyers;
+    return [];
   });
   const [escrowDeals, setEscrowDeals] = useState<MbiteEscrowDeal[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.ESCROW_DEALS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return initialLedgerSeed.escrowDeals;
+    return [];
   });
   const [virtualAccounts, setVirtualAccounts] = useState<MbiteVirtualAccountRecord[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.VIRTUAL_ACCOUNTS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return initialLedgerSeed.virtualAccounts;
+    return [];
   });
   const [escrowLedgerEntries, setEscrowLedgerEntries] = useState<MbiteEscrowLedgerEntry[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.ESCROW_LEDGER_ENTRIES);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return initialLedgerSeed.ledgerEntries;
+    return [];
   });
 
-  // Persistent Super Admin Pricing Plans
+  // Persistent Super Admin Pricing Plans (Essential Core Config Preserved)
   const [pricingPlans, setPricingPlans] = useState<StandaloneMbitePricingPlan[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.PRICING_PLANS);
@@ -437,12 +478,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.MODERATION_QUEUE);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return INITIAL_MBITE_MODERATION_QUEUE;
+    return [];
   });
 
   // Persistent Merchant Broadcasts
@@ -451,12 +492,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.BROADCASTS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return INITIAL_MBITE_BROADCASTS;
+    return [];
   });
 
   // Persistent Real-Time Support Tickets (Merchant <-> Super Admin Inbox)
@@ -465,12 +506,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.SUPPORT_TICKETS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return INITIAL_MBITE_SUPPORT_TICKETS;
+    return [];
   });
 
   // Persistent Official Central Platform Escrow Accounts (Configured by Super Admin)
@@ -502,9 +543,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     } catch {
       // ignore
     }
-    return {
-      'zara-luxe-lagos': createDefaultCustomDomainConfig('shop.zaraluxelagos.com'),
-    };
+    return {};
   });
 
   // Persistent Team Members & Active Session RBAC Role
@@ -513,12 +552,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.TEAM_MEMBERS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return INITIAL_MBITE_TEAM_MEMBERS;
+    return [];
   });
 
   const [activeTeamRole, setActiveTeamRole] = useState<MbiteTeamRole>(() => {
@@ -555,15 +594,15 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.PAYOUT_REQUESTS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return INITIAL_MBITE_PAYOUT_REQUESTS;
+    return [];
   });
 
-  // Persistent Platform Payout Rail Config (configured by Super Admin at /app/admin/payouts)
+  // Persistent Platform Payout Rail Config (Core system configuration preserved)
   const [platformPayoutConfig, setPlatformPayoutConfig] = useState<MbitePlatformPayoutConfig>(
     () => {
       try {
@@ -584,12 +623,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       const saved = localStorage.getItem(STORAGE_KEYS.QUICK_ESCROW_LINKS);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // ignore
     }
-    return INITIAL_QUICK_ESCROW_LINKS;
+    return [];
   });
 
   useEffect(() => {
@@ -711,6 +750,27 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           );
         }
       });
+
+      socket.on('mbite:sandbox_purged', () => {
+        setVendors([]);
+        setActiveVendorSlug('');
+        setIsVendorAuthenticated(false);
+        setProducts([]);
+        setOrders([]);
+        setGlobalBuyers([]);
+        setEscrowDeals([]);
+        setVirtualAccounts([]);
+        setEscrowLedgerEntries([]);
+        setModerationQueue([]);
+        setBroadcasts([]);
+        setSupportTickets([]);
+        setCustomDomainsBySlug({});
+        setTeamMembers([]);
+        setPayoutDestinationsBySlug({});
+        setPayoutRequests([]);
+        setQuickEscrowLinks([]);
+        setBuyerCart([]);
+      });
     } catch {
       // ignore socket setup failure in offline environments
     }
@@ -789,7 +849,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     const found =
       vendors.find((v) => v.storeSlug === activeVendorSlug) ||
       vendors[0] ||
-      INITIAL_STANDALONE_VENDORS[0];
+      EMPTY_STANDALONE_VENDOR;
     return normalizeStandaloneMbiteVendor(found);
   }, [vendors, activeVendorSlug]);
 
@@ -831,10 +891,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   const handleStep1Continue = (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
+    const normalizedEmail = normalizeAuthEmail(regEmail);
     const check = validateVendorStep1Credentials({
       storeName: regStoreName,
       ownerFullName: regOwnerName,
-      email: regEmail,
+      email: normalizedEmail,
       whatsappPhone: regPhone,
       password: regPassword,
       storeSlug: regSlug || regStoreName,
@@ -843,6 +904,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       setRegError(check.error);
       return;
     }
+    const existingRegistry = loadRegisteredUsers();
+    const alreadyExists =
+      existingRegistry.some((u) => normalizeAuthEmail(u.email) === normalizedEmail) ||
+      vendors.some((v) => normalizeAuthEmail(v.email) === normalizedEmail);
+    if (alreadyExists) {
+      setRegError(
+        'An account with this email already exists. Please sign in or use Forgot password.'
+      );
+      return;
+    }
+    setRegEmail(normalizedEmail);
     setRegSlug(check.normalizedSlug);
     if (!regAccountName.trim()) {
       setRegAccountName(regStoreName.trim().toUpperCase());
@@ -850,7 +922,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     setRegStep(2);
   };
 
-  const handleStep2CompleteRegistration = (e: React.FormEvent) => {
+  const handleStep2CompleteRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
     const kycCheck = validateVendorStep2Kyc({
@@ -866,14 +938,35 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       return;
     }
 
+    const normalizedEmail = normalizeAuthEmail(regEmail);
     const finalSlug = sanitizeMbiteStoreSlug(regSlug || regStoreName);
+    const vendorId = `vendor-${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const passwordHash = await hashPasswordSalted(regPassword);
+
+    upsertRegisteredUser({
+      id: vendorId,
+      fullName: regOwnerName.trim(),
+      email: normalizedEmail,
+      phone: regPhone.trim(),
+      role: 'storefront_vendor',
+      portalKind: 'storefront',
+      passwordHash,
+      emailVerified: true,
+      authProvider: 'local',
+      storeName: regStoreName.trim(),
+      storeSlug: finalSlug,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
     const newVendor: StandaloneMbiteVendor = {
-      id: `vendor-${Date.now()}`,
+      id: vendorId,
       storeName: regStoreName.trim(),
       ownerFullName: regOwnerName.trim(),
-      email: regEmail.trim().toLowerCase(),
+      email: normalizedEmail,
       whatsappPhone: regPhone.trim(),
-      password: regPassword,
+      password: '',
       storeSlug: finalSlug,
       tagline: `Welcome to ${regStoreName.trim()} — Browse our verified catalog & checkout via WhatsApp.`,
       currency: 'NGN',
@@ -891,7 +984,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       createdAt: new Date().toISOString().slice(0, 10),
     };
 
-    // Seed 2 starter products for the newly registered store so their storefront is immediately live
+    // Seed 1 starter product for the newly registered store so their storefront is immediately live
     const starterProducts: StandaloneMbiteProduct[] = [
       {
         id: `prod-${Date.now()}-1`,
@@ -912,6 +1005,17 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     setProducts((prev) => [...starterProducts, ...prev]);
     setActiveVendorSlug(finalSlug);
     setIsVendorAuthenticated(true);
+    saveCurrentAuthSession({
+      userId: vendorId,
+      email: normalizedEmail,
+      fullName: regOwnerName.trim(),
+      phone: regPhone.trim(),
+      role: 'storefront_vendor',
+      portalKind: 'storefront',
+      storeName: regStoreName.trim(),
+      storeSlug: finalSlug,
+      loggedInAt: nowIso,
+    });
     showToast(`✓ Store "mbite.store/${finalSlug}" verified & launched!`);
     onNavigate('/mbite/dashboard/analytics');
   };
@@ -919,27 +1023,99 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // ============================================================================
   // 2. LOGIN & SIGN-OUT STATE (/mbite/login)
   // ============================================================================
-  const [loginEmail, setLoginEmail] = useState('zara@zaraluxelagos.com');
-  const [loginPassword, setLoginPassword] = useState('password123');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const handleVendorLogin = (e: React.FormEvent) => {
+  const handleVendorLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoggingIn) return;
     setLoginError(null);
-    if (!loginEmail.trim() || !loginPassword.trim()) {
+    const normalizedEmail = normalizeAuthEmail(loginEmail);
+    if (!normalizedEmail || !loginPassword) {
       setLoginError('Please enter your vendor email and password.');
       return;
     }
-    const found =
-      vendors.find((v) => v.email.toLowerCase() === loginEmail.trim().toLowerCase()) ||
-      vendors[0];
-    setActiveVendorSlug(found.storeSlug);
-    setIsVendorAuthenticated(true);
-    showToast(`✓ Welcome back, ${found.storeName}!`);
-    onNavigate('/mbite/dashboard/analytics');
+
+    setIsLoggingIn(true);
+    try {
+      const registeredUsers = loadRegisteredUsers();
+      const authResult = await authenticateCrossRoleCredentials({
+        identifier: normalizedEmail,
+        password: loginPassword,
+        registeredUsers,
+        staffMembers: [],
+        salesAgents: [],
+        businesses: [],
+        vendors,
+      });
+
+      if (!authResult.ok) {
+        setLoginError(authResult.error);
+        return;
+      }
+
+      const matchedAccount = authResult.account;
+      const nowIso = new Date().toISOString();
+
+      if (matchedAccount.portalKind !== 'storefront') {
+        saveCurrentAuthSession({
+          userId: matchedAccount.id,
+          email: matchedAccount.email,
+          fullName: matchedAccount.fullName,
+          phone: matchedAccount.phone,
+          role: matchedAccount.role,
+          portalKind: matchedAccount.portalKind,
+          storeName: matchedAccount.storeName,
+          branchId: matchedAccount.branchId,
+          branchName: matchedAccount.branchName,
+          agentId: matchedAccount.agentId || null,
+          loggedInAt: nowIso,
+        });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('mbite-auth-session-updated'));
+        }
+        onNavigate(
+          matchedAccount.portalKind === 'agent' ? '/app/agent/dashboard' : '/app/dashboard'
+        );
+        return;
+      }
+
+      const matchedVendor =
+        vendors.find(
+          (v) =>
+            (matchedAccount.storeSlug && v.storeSlug === matchedAccount.storeSlug) ||
+            normalizeAuthEmail(v.email) === matchedAccount.email
+        ) || vendors[0];
+
+      const resolvedSlug = matchedVendor?.storeSlug || matchedAccount.storeSlug || '';
+      const resolvedStoreName = matchedVendor?.storeName || matchedAccount.storeName || 'Mbite Store';
+
+      if (resolvedSlug) {
+        setActiveVendorSlug(resolvedSlug);
+      }
+      saveCurrentAuthSession({
+        userId: matchedAccount.id,
+        email: matchedAccount.email,
+        fullName: matchedAccount.fullName,
+        phone: matchedAccount.phone,
+        role: 'storefront_vendor',
+        portalKind: 'storefront',
+        storeName: resolvedStoreName,
+        storeSlug: resolvedSlug,
+        loggedInAt: nowIso,
+      });
+      setIsVendorAuthenticated(true);
+      showToast(`✓ Welcome back, ${resolvedStoreName}!`);
+      onNavigate('/mbite/dashboard/analytics');
+    } finally {
+      setIsLoggingIn(false);
+    }
   };
 
   const handleVendorSignOut = () => {
+    clearCurrentAuthSession();
     setIsVendorAuthenticated(false);
     showToast('Signed out of Mbite Vendor Dashboard.');
     onNavigate('/mbite/login');
@@ -968,7 +1144,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     () =>
       computeStandaloneVendorAnalytics(
         vendorOrders,
-        activeVendor.storefrontClickThroughs || 1428,
+        activeVendor.storefrontClickThroughs || 0,
         activeVendor.currency || 'NGN'
       ),
     [vendorOrders, activeVendor.storefrontClickThroughs, activeVendor.currency]
@@ -978,9 +1154,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [prodName, setProdName] = useState('');
   const [prodSku, setProdSku] = useState('');
-  const [prodCategory, setProdCategory] = useState('Perfumes & Oud');
-  const [prodPrice, setProdPrice] = useState('35000');
-  const [prodStock, setProdStock] = useState('20');
+  const [prodCategory, setProdCategory] = useState('General');
+  const [prodPrice, setProdPrice] = useState('');
+  const [prodStock, setProdStock] = useState('');
   const [prodInStock, setProdInStock] = useState(true);
   const [prodDesc, setProdDesc] = useState('');
   const [prodImageUrl, setProdImageUrl] = useState('');
@@ -1800,9 +1976,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   const [storeSearch, setStoreSearch] = useState('');
   const [storeCategory, setStoreCategory] = useState('All');
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
-  const [buyerCart, setBuyerCart] = useState<StandaloneMbiteCartItem[]>(() => [
-    { product: INITIAL_STANDALONE_PRODUCTS[0], quantity: 1 },
-  ]);
+  const [buyerCart, setBuyerCart] = useState<StandaloneMbiteCartItem[]>([]);
   const [buyerName, setBuyerName] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
@@ -2157,11 +2331,11 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     }
     const slugFromUrl =
       normalizedPath === '/storefront'
-        ? 'zara-luxe-lagos'
+        ? activeVendorSlug
         : normalizedPath.replace(/^\/(mbite|store)\//, '').split('/')[0];
     const matched =
       vendors.find((v) => v.storeSlug.toLowerCase() === slugFromUrl.toLowerCase()) ||
-      activeVendor;
+      EMPTY_STANDALONE_VENDOR;
     return normalizeStandaloneMbiteVendor(matched);
   }, [
     isOrderTrackingRoute,
@@ -3102,9 +3276,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     const matchedDealLink =
       quickEscrowLinks.find((l) => l.dealCode.toUpperCase() === requestedCode) || null;
     const dealVendor = normalizeStandaloneMbiteVendor(
-      vendors.find(
-        (v) => v.storeSlug === (matchedDealLink?.vendorSlug || 'zara-luxe-lagos')
-      ) || vendors[0]
+      vendors.find((v) => v.storeSlug === matchedDealLink?.vendorSlug) ||
+        vendors[0] ||
+        EMPTY_STANDALONE_VENDOR
     );
     return (
       <MbiteDealRoomPage
@@ -3116,8 +3290,12 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             prev.map((l) => (l.dealCode === updated.dealCode ? updated : l))
           );
         }}
-        onNavigateToStore={(slug) => onNavigate(`/mbite/${slug}`)}
-        onNavigateToScorecard={(slug) => onNavigate(`/seller/${slug}`)}
+        onNavigateToStore={(slug) =>
+          onNavigate(slug ? `/mbite/${slug}` : '/mbite/register')
+        }
+        onNavigateToScorecard={(slug) =>
+          onNavigate(slug ? `/seller/${slug}` : '/mbite')
+        }
       />
     );
   }
@@ -3128,9 +3306,33 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       .replace(/^\/seller\//, '')
       .split('/')[0]
       .toLowerCase();
-    const matchedVendor = normalizeStandaloneMbiteVendor(
-      vendors.find((v) => v.storeSlug.toLowerCase() === requestedSlug) || vendors[0]
-    );
+    const matchedVendorRecord =
+      vendors.find((v) => v.storeSlug.toLowerCase() === requestedSlug) || vendors[0] || null;
+    if (!matchedVendorRecord) {
+      return (
+        <div className="min-h-screen bg-lifi-canvas text-[#0E1015] dark:text-[#FAFAFA] flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-7 space-y-4 text-center shadow-xs">
+            <div className="font-mono text-[11px] font-semibold text-[#4635F5] dark:text-[#818CF8]">
+              //seller_scorecard
+            </div>
+            <h1 className="text-lg font-extrabold tracking-[-0.03em]">
+              Seller Scorecard Unavailable
+            </h1>
+            <p className="text-xs text-[#4B5563] dark:text-slate-400">
+              No active merchant profile matched <span className="font-mono font-bold">{requestedSlug || 'this store'}</span>.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/register')}
+              className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold cursor-pointer transition-colors"
+            >
+              Launch Merchant Storefront
+            </button>
+          </div>
+        </div>
+      );
+    }
+    const matchedVendor = normalizeStandaloneMbiteVendor(matchedVendorRecord);
     const scorecard = computeSellerEscrowScorecard({
       vendor: matchedVendor,
       orders,
@@ -3140,7 +3342,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       <MbiteSellerScorecardPage
         scorecard={scorecard}
         onNavigateToStore={(slug) => onNavigate(`/mbite/${slug}`)}
-        onStartEscrowDeal={() => onNavigate(`/deal/${quickEscrowLinks[0]?.dealCode || 'ESC-2026-9041'}`)}
+        onStartEscrowDeal={() =>
+          onNavigate(
+            quickEscrowLinks[0]?.dealCode
+              ? `/deal/${quickEscrowLinks[0].dealCode}`
+              : '/deal/new'
+          )
+        }
       />
     );
   }
@@ -3222,7 +3430,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     const trackedVendor = trackedOrder
       ? normalizeStandaloneMbiteVendor(
           vendors.find((v) => v.storeSlug === trackedOrder.vendorSlug) ||
-            INITIAL_STANDALONE_VENDORS[0]
+            EMPTY_STANDALONE_VENDOR
         )
       : null;
 
@@ -3337,6 +3545,157 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // ============================================================================
   // VIEW 0: MBITE SUPER ADMIN CONTROL TOWER (/app/admin/mbite/* & /admin/mbite/*)
   // ============================================================================
+  const obtainVaultBearerToken = async (
+    vaultPasscode?: string
+  ): Promise<{ ok: true; token: string } | { ok: false; error: string }> => {
+    const cleanCode = String(vaultPasscode || '').trim();
+    if (!cleanCode) {
+      return {
+        ok: false,
+        error: 'Enter your Super Admin Vault passphrase (6+ characters) to authorize this server operation.',
+      };
+    }
+    try {
+      const unlockRes = await fetch('/api/admin/psp-secrets/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          passcode: cleanCode,
+          actorEmail: 'superadmin@mbite.store',
+          role: 'super_admin',
+        }),
+      });
+      const unlockData = await unlockRes.json();
+      if (!unlockRes.ok || !unlockData.ok || !unlockData.token) {
+        return {
+          ok: false,
+          error: unlockData.error || 'Vault passphrase rejected.',
+        };
+      }
+      return { ok: true, token: unlockData.token };
+    } catch {
+      return {
+        ok: false,
+        error: 'Unable to reach Super Admin authentication endpoint.',
+      };
+    }
+  };
+
+  const handlePurgeAllMbiteSandboxData = async (
+    confirmation: string,
+    vaultPasscode?: string
+  ): Promise<{ ok: boolean; error?: string; clearedDatabaseTables?: string[] }> => {
+    if (confirmation.trim() !== 'CLEAR') {
+      return { ok: false, error: 'Type CLEAR to confirm sandbox data purge.' };
+    }
+    const authRes = await obtainVaultBearerToken(vaultPasscode);
+    if (!authRes.ok) {
+      return { ok: false, error: authRes.error };
+    }
+
+    const res = await fetch('/api/admin/purge-sandbox-data', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authRes.token}`,
+      },
+      body: JSON.stringify({ confirmation: 'CLEAR' }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Server sandbox wipe failed.' };
+    }
+
+    try {
+      const allKeys = Object.keys(localStorage);
+      for (const key of allKeys) {
+        const isPlatformKey =
+          key.startsWith('mbite_') ||
+          key.startsWith('mbiteos_') ||
+          key.startsWith('paysync_') ||
+          key.startsWith('paysyncos_');
+        if (
+          isPlatformKey &&
+          key !== 'mbite_theme' &&
+          key !== 'mbite_analytics_consent' &&
+          !PRESERVED_STANDALONE_CONFIG_KEYS.has(key)
+        ) {
+          localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    setVendors([]);
+    setActiveVendorSlug('');
+    setIsVendorAuthenticated(false);
+    setProducts([]);
+    setOrders([]);
+    setGlobalBuyers([]);
+    setEscrowDeals([]);
+    setVirtualAccounts([]);
+    setEscrowLedgerEntries([]);
+    setModerationQueue([]);
+    setBroadcasts([]);
+    setSupportTickets([]);
+    setCustomDomainsBySlug({});
+    setTeamMembers([]);
+    setPayoutDestinationsBySlug({});
+    setPayoutRequests([]);
+    setQuickEscrowLinks([]);
+    setBuyerCart([]);
+
+    return { ok: true, clearedDatabaseTables: data.clearedDatabaseTables || [] };
+  };
+
+  const handleLoadMbiteSampleSandboxData = async (
+    vaultPasscode?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const authRes = await obtainVaultBearerToken(vaultPasscode);
+    if (!authRes.ok) {
+      return { ok: false, error: authRes.error };
+    }
+
+    const res = await fetch('/api/admin/seed-sandbox-data', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authRes.token}`,
+      },
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Failed to seed backend sandbox fixtures.' };
+    }
+
+    const seededVendors = INITIAL_STANDALONE_VENDORS.map((v) =>
+      normalizeStandaloneMbiteVendor(v)
+    );
+    const seededLedger = createInitialDualCheckoutLedgerState(INITIAL_STANDALONE_ORDERS);
+
+    setVendors(seededVendors);
+    setActiveVendorSlug('zara-luxe-lagos');
+    setIsVendorAuthenticated(true);
+    setProducts(INITIAL_STANDALONE_PRODUCTS);
+    setOrders(INITIAL_STANDALONE_ORDERS);
+    setGlobalBuyers(seededLedger.globalBuyers);
+    setEscrowDeals(seededLedger.escrowDeals);
+    setVirtualAccounts(seededLedger.virtualAccounts);
+    setEscrowLedgerEntries(seededLedger.ledgerEntries);
+    setModerationQueue(INITIAL_MBITE_MODERATION_QUEUE);
+    setBroadcasts(INITIAL_MBITE_BROADCASTS);
+    setSupportTickets(INITIAL_MBITE_SUPPORT_TICKETS);
+    setCustomDomainsBySlug({
+      'zara-luxe-lagos': createDefaultCustomDomainConfig('shop.zaraluxelagos.com'),
+    });
+    setTeamMembers(INITIAL_MBITE_TEAM_MEMBERS);
+    setPayoutRequests(INITIAL_MBITE_PAYOUT_REQUESTS);
+    setQuickEscrowLinks(INITIAL_QUICK_ESCROW_LINKS);
+
+    return { ok: true };
+  };
+
   if (isAdminRoute) {
     return (
       <MbiteSuperAdminControlTower
@@ -3398,6 +3757,8 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           onNavigate('/mbite/dashboard/analytics');
         }}
         onNavigate={onNavigate}
+        onPurgeAllSandboxData={handlePurgeAllMbiteSandboxData}
+        onLoadSampleSandboxData={handleLoadMbiteSampleSandboxData}
       />
     );
   }
@@ -3796,9 +4157,18 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-[#0E1015] dark:text-white mb-1.5">
-                  Password *
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block font-semibold text-[#0E1015] dark:text-white">
+                    Password *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/app/forgot-password?from=mbite')}
+                    className="text-[11px] font-semibold text-[#4635F5] hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
                 <input
                   type="password"
                   required
@@ -3810,9 +4180,10 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
 
               <button
                 type="submit"
-                className="w-full py-3 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-semibold text-xs sm:text-sm cursor-pointer transition-colors"
+                disabled={isLoggingIn}
+                className="w-full py-3 px-5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm cursor-pointer transition-colors"
               >
-                Sign In to Workspace
+                {isLoggingIn ? 'Signing in...' : 'Sign In to Workspace'}
               </button>
             </form>
           </div>
@@ -3825,6 +4196,42 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // VIEW 4: STANDALONE VENDOR DASHBOARD & MANAGEMENT COCKPIT (/mbite/dashboard/*)
   // ============================================================================
   if (isDashboardRoute) {
+    if (vendors.length === 0 || !activeVendor.storeSlug || (!isVendorAuthenticated && !isImpersonatingStore)) {
+      return (
+        <div className="min-h-screen w-full overflow-x-hidden bg-lifi-canvas text-[#0E1015] dark:text-white flex flex-col justify-center items-center px-4 py-16">
+          <div className="max-w-md w-full bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-8 text-center space-y-4 shadow-sm">
+            <div className="w-12 h-12 rounded-2xl bg-[#EEF0FF] dark:bg-[#4635F5]/15 border border-[#C7D2FE] dark:border-[#4635F5]/30 text-[#4635F5] dark:text-[#818CF8] flex items-center justify-center mx-auto">
+              <Store className="w-6 h-6" />
+            </div>
+            <span className="font-mono text-[11px] font-semibold text-[#4635F5] dark:text-[#818CF8] inline-block">
+              //merchant_workspace
+            </span>
+            <h1 className="text-xl font-bold tracking-[-0.02em] text-[#0E1015] dark:text-white">
+              Launch Your First Storefront
+            </h1>
+            <p className="text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
+              Your workspace is clean and ready for live merchants. Register your store or sign in to add products, generate escrow links, and accept payments.
+            </p>
+            <div className="pt-2 flex flex-wrap justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onNavigate('/mbite/register')}
+                className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-bold cursor-pointer"
+              >
+                Create Storefront
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/mbite/login')}
+                className="px-5 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#0E1015] dark:text-white text-xs font-bold cursor-pointer"
+              >
+                Sign In
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
     const activePlanTier = activeVendor.planTier || 'Pro';
     const activeWalletSummary = computeVendorEscrowWalletSummary({
       vendorSlug: activeVendor.storeSlug,
@@ -6284,6 +6691,43 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   // ============================================================================
   // VIEW 5: PUBLIC BUYER STOREFRONT — TACTILE SPATIAL OS EDITORIAL EDITION
   // ============================================================================
+  if (!publicStoreVendor.storeSlug) {
+    return (
+      <div className="min-h-screen w-full overflow-x-hidden bg-lifi-canvas text-[#0E1015] dark:text-white flex flex-col justify-center items-center px-4 py-16">
+        <div className="max-w-md w-full bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-8 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-[#EEF0FF] dark:bg-[#4635F5]/15 border border-[#C7D2FE] dark:border-[#4635F5]/30 text-[#4635F5] dark:text-[#818CF8] flex items-center justify-center mx-auto">
+            <Store className="w-6 h-6" />
+          </div>
+          <span className="font-mono text-[11px] font-semibold text-[#4635F5] dark:text-[#818CF8] inline-block">
+            //storefront_not_found
+          </span>
+          <h1 className="text-xl font-bold tracking-[-0.02em] text-[#0E1015] dark:text-white">
+            Storefront Not Launched Yet
+          </h1>
+          <p className="text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
+            This store URL has not been claimed yet. Launch a verified storefront to publish your product catalog and escrow checkout links.
+          </p>
+          <div className="pt-2 flex flex-wrap justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/register')}
+              className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-bold cursor-pointer"
+            >
+              Launch Storefront
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite')}
+              className="px-5 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#0E1015] dark:text-white text-xs font-bold cursor-pointer"
+            >
+              Back to Mbite
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (publicStoreVendor.status === 'Suspended') {
     return (
       <div className="min-h-screen w-full overflow-x-hidden bg-lifi-canvas text-[#0E1015] dark:text-white flex flex-col justify-center items-center px-4 py-16">

@@ -1134,3 +1134,71 @@ export async function markAgentCommissionsPaidRecord(commissionIds?: string[]) {
   return res.rows;
 }
 
+const PURGEABLE_TABLES_ORDERED = [
+  'incoming_transfers',
+  'virtual_accounts',
+  'agent_commissions',
+  'agent_lead_logs',
+  'sales_agents',
+  'ai_autopilot_insights',
+  'gift_cards',
+  'loyalty_campaigns',
+  'customers',
+  'payment_legs',
+  'invoice_line_items',
+  'invoices',
+  'inventory_items',
+  'brand_types',
+  'product_categories',
+  'products',
+  'shift_sessions',
+  'registered_bank_accounts',
+  'merchant_settlement_accounts',
+  'users_roles',
+  'branches',
+  'exchange_rates',
+  'organizations',
+] as const;
+
+export async function purgeAllDatabaseTablesRecord(): Promise<{
+  clearedTables: string[];
+  skippedReason?: string;
+}> {
+  if (!process.env.SQL_HOST && !process.env.SQL_DB_NAME) {
+    return { clearedTables: [], skippedReason: 'database_not_configured' };
+  }
+
+  const client = await pool.connect().catch(() => null);
+  if (!client) {
+    return { clearedTables: [], skippedReason: 'database_unreachable' };
+  }
+
+  const clearedTables: string[] = [];
+  try {
+    const existingRes = await client.query<{ table_name: string }>(
+      `SELECT table_name
+       FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = ANY($1::text[])`,
+      [Array.from(PURGEABLE_TABLES_ORDERED)]
+    );
+    const existingSet = new Set(existingRes.rows.map((r) => r.table_name));
+
+    await client.query('BEGIN');
+    for (const tableName of PURGEABLE_TABLES_ORDERED) {
+      if (existingSet.has(tableName)) {
+        await client.query(`DELETE FROM "${tableName}"`);
+        clearedTables.push(tableName);
+      }
+    }
+    await client.query('COMMIT');
+    return { clearedTables };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.warn('Non-fatal error purging database sandbox records:', error);
+    return { clearedTables: [], skippedReason: 'database_purge_error' };
+  } finally {
+    client.release();
+  }
+}
+
+

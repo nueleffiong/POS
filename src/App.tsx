@@ -104,7 +104,6 @@ function AppContent() {
     subscription,
     updateSubscriptionState,
     navigateTo,
-    loginWithDemoAccount,
     getB2BInvoiceById,
     businesses,
     branches,
@@ -143,7 +142,14 @@ function AppContent() {
   if (currentRoute === '/app/signup' || currentRoute === '/register') {
     return <SignupView />;
   }
-  if (currentRoute === '/app/forgot-password') {
+  if (
+    currentRoute === '/app/forgot-password' ||
+    currentRoute.startsWith('/app/forgot-password?') ||
+    currentRoute === '/reset-password' ||
+    currentRoute.startsWith('/reset-password?') ||
+    currentRoute === '/mbite/forgot-password' ||
+    currentRoute.startsWith('/mbite/forgot-password?')
+  ) {
     return <ForgotPasswordView />;
   }
   if (currentRoute === '/onboarding' || activeModule === 'onboarding') {
@@ -197,14 +203,23 @@ function AppContent() {
         : typeof window !== 'undefined' && window.location.search
         ? window.location.search
         : '';
-    const standaloneVendorSlugs = [
-      'zara-luxe-lagos',
-      'kicks-abuja',
-      'amaka-bridals',
-      'naija-gadget-plug',
-      'glow-botanics-ph',
-    ];
-    if (standaloneVendorSlugs.includes(storeSlug)) {
+    let registeredStandaloneSlugs: string[] = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const rawVendors = window.localStorage.getItem('mbite_standalone_vendors_v2');
+        if (rawVendors) {
+          const parsedVendors = JSON.parse(rawVendors);
+          if (Array.isArray(parsedVendors)) {
+            registeredStandaloneSlugs = parsedVendors
+              .map((v: any) => String(v?.slug || '').trim().toLowerCase())
+              .filter(Boolean);
+          }
+        }
+      } catch {
+        // ignore storage parse errors
+      }
+    }
+    if (registeredStandaloneSlugs.includes(storeSlug)) {
       return (
         <StandaloneMbiteApp
           currentPath={`/mbite/${storeSlug}${querySuffix}`}
@@ -316,9 +331,18 @@ function AppContent() {
     expiresAt: subscription.expiresAt,
   });
   const isCashierTrialLocked =
+    isAuthenticated &&
     trialCountdown.isExpired &&
     currentUser?.role === 'cashier' &&
     !isSuperAdminRole(currentUser?.role);
+
+  if (
+    !isAuthenticated &&
+    !guardResult.isRestrictedAgentPortal403 &&
+    !guardResult.isRestrictedSuperAdmin404
+  ) {
+    return <LoginView mode="merchant" />;
+  }
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F7F7F5] text-[#09090B] flex flex-col antialiased relative">

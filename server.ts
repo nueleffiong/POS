@@ -48,6 +48,7 @@ import {
   createAgentLeadLogRecord,
   createAgentCommissionRecord,
   markAgentCommissionsPaidRecord,
+  purgeAllDatabaseTablesRecord,
 } from './src/db/users.ts';
 
 dotenv.config();
@@ -744,10 +745,17 @@ async function startServer() {
           error: 'orderRef and virtualAccountNumber are required.',
         });
       }
+      const cleanVendorSlug = String(body.vendorSlug || '').trim();
+      if (!cleanVendorSlug) {
+        return res.status(400).json({
+          ok: false,
+          error: 'vendorSlug is required to register an order.',
+        });
+      }
       const order = mbiteEscrowEngine.registerOrder({
         id: body.id,
         orderRef: String(body.orderRef),
-        vendorSlug: String(body.vendorSlug || 'zara-luxe-lagos'),
+        vendorSlug: cleanVendorSlug,
         storeName: String(body.storeName || 'Mbite Merchant'),
         buyerName: String(body.buyerName || 'Mbite Buyer'),
         buyerPhone: String(body.buyerPhone || ''),
@@ -990,6 +998,104 @@ async function startServer() {
     return res.status(400).json({
       ok: false,
       error: 'Unsupported action. Expected rotate_secret or update_provider.',
+    });
+  });
+
+  const authorizeSuperAdminRequest = async (
+    authHeader?: string
+  ): Promise<{ ok: true; actorEmail: string } | { ok: false; statusCode: number; error: string }> => {
+    const vaultAuth = mbitePspVault.verifySuperAdminBearerHeader(authHeader);
+    if (vaultAuth.ok && vaultAuth.session) {
+      return { ok: true, actorEmail: vaultAuth.session.actorEmail };
+    }
+
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const rawToken = authHeader.slice(7).trim();
+      if (rawToken) {
+        try {
+          const { adminAuth } = await import('./src/lib/firebase-admin.ts');
+          const decoded = await adminAuth.verifyIdToken(rawToken);
+          const email = (decoded.email || '').toLowerCase();
+          if (
+            email.endsWith('@mbiteos.com') ||
+            email.endsWith('@paysyncos.com') ||
+            email.endsWith('@mbite.store')
+          ) {
+            return { ok: true, actorEmail: email };
+          }
+        } catch {
+          // fall through to 401/403 response
+        }
+      }
+    }
+
+    return {
+      ok: false,
+      statusCode: vaultAuth.statusCode || 401,
+      error: vaultAuth.error || 'Super Admin authorization required.',
+    };
+  };
+
+  // POST: Super Admin Clean Production Wipe ("CLEAR" confirmation required)
+  app.post('/api/admin/purge-sandbox-data', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await authorizeSuperAdminRequest(req.headers.authorization);
+    if (!auth.ok) {
+      return res.status(auth.statusCode).json({
+        ok: false,
+        error: auth.error,
+      });
+    }
+
+    const confirmation = String(req.body?.confirmation || '').trim();
+    if (confirmation !== 'CLEAR') {
+      return res.status(400).json({
+        ok: false,
+        error: 'Confirmation phrase "CLEAR" is required to purge sandbox data.',
+      });
+    }
+
+    mbiteEscrowEngine.purgeAllSandboxData();
+    merchantGatewayVault.purgeAll();
+    processedClientTxIds.clear();
+    const dbResult = await purgeAllDatabaseTablesRecord();
+    const purgedAt = new Date().toISOString();
+
+    io.to('ledger:global').emit('mbite:sandbox_purged', {
+      purgedAt,
+      actorEmail: auth.actorEmail,
+    });
+
+    return res.status(200).json({
+      ok: true,
+      purgedAt,
+      clearedDatabaseTables: dbResult.clearedTables,
+      skippedReason: dbResult.skippedReason,
+    });
+  });
+
+  // POST: Super Admin Optional Sandbox Sample Seeder (never invoked automatically on startup)
+  app.post('/api/admin/seed-sandbox-data', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await authorizeSuperAdminRequest(req.headers.authorization);
+    if (!auth.ok) {
+      return res.status(auth.statusCode).json({
+        ok: false,
+        error: auth.error,
+      });
+    }
+
+    mbiteEscrowEngine.seedSandboxDemoData();
+    const seededAt = new Date().toISOString();
+
+    io.to('ledger:global').emit('mbite:sandbox_seeded', {
+      seededAt,
+      actorEmail: auth.actorEmail,
+    });
+
+    return res.status(200).json({
+      ok: true,
+      seededAt,
     });
   });
 

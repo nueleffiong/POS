@@ -30,6 +30,8 @@ import {
   Send,
   ChevronDown,
   ChevronUp,
+  Database,
+  ShieldAlert,
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
 import {
@@ -70,7 +72,8 @@ export type SuperAdminCommandTab =
   | 'merchants'
   | 'announcements_audit'
   | 'commissions_payouts'
-  | 'support_tickets';
+  | 'support_tickets'
+  | 'settings_diagnostics';
 
 interface SuperAdminModuleProps {
   initialTab?: SuperAdminCommandTab;
@@ -138,6 +141,12 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     appendAdminAuditLog,
     tenants,
     businesses,
+    products,
+    orders,
+    b2bInvoices,
+    ledgerEntries,
+    staffMembers,
+    webhookEvents,
     salesAgents,
     agentCommissions,
     approveBatchAgentPayouts,
@@ -147,6 +156,8 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     updateSupportChannelsConfig,
     replyToSupportTicket,
     updateSupportTicketMeta,
+    purgeAllSandboxData,
+    loadSampleSandboxData,
   } = usePaySync();
 
   const normalizeInitialTab = (tab: SuperAdminCommandTab): SuperAdminCommandTab =>
@@ -168,6 +179,14 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
   );
   const [showPublishConfirmModal, setShowPublishConfirmModal] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+
+  // Settings / Diagnostics & Sandbox Purge state
+  const [purgeModalOpen, setPurgeModalOpen] = useState(false);
+  const [purgeConfirmText, setPurgeConfirmText] = useState('');
+  const [settingsVaultPasscode, setSettingsVaultPasscode] = useState('');
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [settingsSuccess, setSettingsSuccess] = useState<string | null>(null);
 
   // Sync draft when external updates happen (e.g., rails/announcement edited on other tabs)
   useEffect(() => {
@@ -664,6 +683,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     },
     { id: 'announcements_audit', label: 'Announcements & Audit', icon: Megaphone },
     { id: 'commissions_payouts', label: 'Partner Agents', icon: Users },
+    { id: 'settings_diagnostics', label: 'Settings / Diagnostics', icon: Database },
   ];
 
   // Preview modal derived plan & wallet
@@ -2514,7 +2534,277 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
             </div>
           </div>
         )}
+
+        {/* ================================================================= */}
+        {/* TAB 8: SETTINGS / DIAGNOSTICS & PRODUCTION SANDBOX WIPE           */}
+        {/* ================================================================= */}
+        {activeTab === 'settings_diagnostics' && (
+          <div data-testid="tradeos-admin-settings-panel" className="space-y-6">
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#2563EB]">
+                  System Diagnostics · Clean Production State
+                </span>
+              </div>
+              <h2 className="text-lg font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                Database Wipe &amp; Sandbox Fixture Controls
+              </h2>
+              <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] max-w-3xl leading-relaxed">
+                New deployments initialize with zero sample merchants, zero dummy products, and zero simulated transactions so live businesses start with a clean ledger. Core platform configuration—including pricing plans, bank rails, exchange rates, role permissions, and double-entry chart of accounts—remains intact across purges.
+              </p>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 pt-2">
+                {[
+                  { label: 'Businesses', count: businesses.length },
+                  { label: 'Products', count: products.length },
+                  { label: 'POS Orders', count: orders.length },
+                  { label: 'B2B Invoices', count: b2bInvoices.length },
+                  { label: 'Ledger Rows', count: ledgerEntries.length },
+                  { label: 'Staff Records', count: staffMembers.length },
+                  { label: 'Webhooks', count: webhookEvents.length },
+                ].map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2.5"
+                  >
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
+                      {stat.label}
+                    </div>
+                    <div className="mt-0.5 font-mono text-base font-bold text-[#09090B] dark:text-[#FAFAFA] tabular-nums">
+                      {stat.count}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {settingsSuccess && (
+              <div className="rounded-xl border border-[#10B981]/30 bg-[#10B981]/10 px-4 py-3 text-xs font-semibold text-[#047857] dark:text-[#34D399] flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{settingsSuccess}</span>
+              </div>
+            )}
+
+            {settingsError && (
+              <div className="rounded-xl border border-[#E11D48]/30 bg-[#E11D48]/10 px-4 py-3 text-xs font-semibold text-[#E11D48] flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{settingsError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Control 1: Purge All Dummy / Sandbox Records */}
+              <div className="rounded-xl border border-[#E11D48]/35 bg-white dark:bg-[#111113] p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center rounded-md border border-[#E11D48]/30 bg-[#E11D48]/10 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#E11D48]">
+                      Destructive Reset
+                    </span>
+                    <span className="font-mono text-[11px] text-[#71717A] tabular-nums">
+                      {tenants.length} tenants · {businesses.length} workspaces
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Purge All Dummy / Sandbox Records
+                  </h3>
+                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                    Clears all businesses, branches, SKUs, POS orders, B2B invoices, staff records, payroll runs, ledger entries, webhook events, and server database tables while preserving platform pricing, fee rules, and accounting codes.
+                  </p>
+                </div>
+
+                <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                  <button
+                    type="button"
+                    data-testid="tradeos-open-purge-modal-btn"
+                    onClick={() => {
+                      setSettingsError(null);
+                      setSettingsSuccess(null);
+                      setPurgeConfirmText('');
+                      setPurgeModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#E11D48] hover:bg-rose-700 px-4 py-2.5 text-xs font-bold text-white transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Purge All Dummy / Sandbox Records</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Control 2: Load Sample Sandbox Data (Optional) */}
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center rounded-md border border-[#2563EB]/30 bg-[#2563EB]/10 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                      Optional QA Fixtures
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Load Sample Sandbox Data (Optional)
+                  </h3>
+                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                    Explicitly populates sample merchants, branches, SKU catalogs, POS orders, B2B invoices, and escrow fixtures for QA testing or guided walkthroughs. Never runs automatically on startup.
+                  </p>
+                  <label className="block pt-1">
+                    <span className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#71717A] mb-1">
+                      Super Admin Vault Passphrase
+                    </span>
+                    <input
+                      type="password"
+                      value={settingsVaultPasscode}
+                      onChange={(e) => setSettingsVaultPasscode(e.target.value)}
+                      placeholder="Enter 6+ char Super Admin Vault passphrase"
+                      className="w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                  <button
+                    type="button"
+                    data-testid="tradeos-seed-sandbox-btn"
+                    disabled={settingsBusy}
+                    onClick={async () => {
+                      setSettingsBusy(true);
+                      setSettingsError(null);
+                      setSettingsSuccess(null);
+                      try {
+                        const res = await loadSampleSandboxData(settingsVaultPasscode);
+                        if (!res.ok) {
+                          setSettingsError(res.error || 'Unable to load sample sandbox data.');
+                        } else {
+                          setSettingsSuccess(
+                            'Loaded optional sample sandbox data across workspace and server store.'
+                          );
+                        }
+                      } finally {
+                        setSettingsBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-white dark:text-[#09090B] transition cursor-pointer"
+                  >
+                    <RotateCcw className={`w-3.5 h-3.5 ${settingsBusy ? 'animate-spin' : ''}`} />
+                    <span>Load Sample Sandbox Data (Optional)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* ================================================================= */}
+      {/* MODAL: CLEAR CONFIRMATION FOR SANDBOX PURGE                       */}
+      {/* ================================================================= */}
+      {purgeModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tradeos-purge-modal-title"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg border border-[#E11D48]/30 bg-[#E11D48]/10 text-[#E11D48] flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3
+                    id="tradeos-purge-modal-title"
+                    className="text-sm font-bold text-[#09090B] dark:text-[#FAFAFA]"
+                  >
+                    Confirm Full Sandbox Purge
+                  </h3>
+                  <div className="font-mono text-[10px] font-bold uppercase text-[#E11D48]">
+                    Type CLEAR to Proceed
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPurgeModalOpen(false)}
+                className="p-1 text-[#71717A] hover:text-[#09090B] dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+              This will permanently wipe all dummy/sandbox records across browser storage and connected backend database tables while keeping core platform pricing, fee rules, and accounting codes intact.
+            </p>
+
+            <div className="space-y-3">
+              <label className="block">
+                <span className="block font-semibold text-[#09090B] dark:text-[#FAFAFA] mb-1">
+                  Confirmation Phrase (<code className="font-mono text-[#E11D48]">CLEAR</code>) *
+                </span>
+                <input
+                  type="text"
+                  aria-label="Type CLEAR to confirm purge"
+                  value={purgeConfirmText}
+                  onChange={(e) => setPurgeConfirmText(e.target.value)}
+                  placeholder="CLEAR"
+                  className="w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 font-mono font-bold text-[#09090B] dark:text-[#FAFAFA] focus:border-[#E11D48] focus:outline-none"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block font-semibold text-[#09090B] dark:text-[#FAFAFA] mb-1">
+                  Super Admin Vault Passphrase *
+                </span>
+                <input
+                  type="password"
+                  aria-label="Super Admin Vault Passphrase"
+                  value={settingsVaultPasscode}
+                  onChange={(e) => setSettingsVaultPasscode(e.target.value)}
+                  placeholder="Enter 6+ char Vault passphrase"
+                  className="w-full rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs text-[#09090B] dark:text-[#FAFAFA] focus:border-[#2563EB] focus:outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
+              <button
+                type="button"
+                onClick={() => setPurgeModalOpen(false)}
+                className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] px-3.5 py-2 font-semibold text-[#52525B] dark:text-[#D4D4D8] hover:bg-[#F7F7F5] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="tradeos-confirm-purge-btn"
+                disabled={purgeConfirmText.trim() !== 'CLEAR' || settingsBusy}
+                onClick={async () => {
+                  setSettingsBusy(true);
+                  setSettingsError(null);
+                  setSettingsSuccess(null);
+                  try {
+                    const res = await purgeAllSandboxData(
+                      purgeConfirmText.trim(),
+                      settingsVaultPasscode
+                    );
+                    if (!res.ok) {
+                      setSettingsError(res.error || 'Failed to purge sandbox records.');
+                    } else {
+                      setPurgeModalOpen(false);
+                      setPurgeConfirmText('');
+                      setSettingsSuccess(
+                        'All dummy and sandbox records purged across storage and database.'
+                      );
+                    }
+                  } finally {
+                    setSettingsBusy(false);
+                  }
+                }}
+                className="rounded-lg bg-[#E11D48] hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2 font-bold text-white cursor-pointer"
+              >
+                {settingsBusy ? 'Purging...' : 'Confirm & Purge Records'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ================================================================= */}
       {/* DRAWER: SUPPORT TICKET THREAD INSPECTOR & ADMIN REPLY COMPOSER    */}

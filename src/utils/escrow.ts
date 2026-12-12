@@ -2,7 +2,7 @@ import type {
   StandaloneMbiteOrder,
   StandaloneMbiteSupportTicket,
   StandaloneMbiteVendor,
-} from './standaloneMbiteLogic';
+} from './standaloneMbiteLogic.ts';
 
 export type MbiteEscrowVaultStatus =
   | 'escrow_funded'

@@ -1,10 +1,10 @@
-import { formatCurrency } from './currency';
-import { calculateEscrowBreakdown } from './escrow';
+import { formatCurrency } from './currency.ts';
+import { calculateEscrowBreakdown } from './escrow.ts';
 import type {
   StandaloneMbiteCartItem,
   StandaloneMbiteOrder,
   StandaloneMbiteVendor,
-} from './standaloneMbiteLogic';
+} from './standaloneMbiteLogic.ts';
 
 // ============================================================================
 // 1. DUAL CHECKOUT TYPES (DIRECT MERCHANT GATEWAYS VS. CENTRAL MBITE ESCROW)

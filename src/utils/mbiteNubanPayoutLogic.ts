@@ -1,5 +1,5 @@
-import { validateCryptoAddress } from './mbiteDualCheckoutLogic';
-import type { StandaloneMbiteVendor } from './standaloneMbiteLogic';
+import { validateCryptoAddress } from './mbiteDualCheckoutLogic.ts';
+import type { StandaloneMbiteVendor } from './standaloneMbiteLogic.ts';
 
 export interface NigerianCbnBank {
   code: string;

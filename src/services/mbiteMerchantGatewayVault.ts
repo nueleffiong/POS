@@ -130,6 +130,11 @@ export class MbiteMerchantGatewayVaultService {
     };
   }
 
+  public purgeAll(): void {
+    this.encryptedSecretsByStore.clear();
+    this.publicProfilesByStore.clear();
+  }
+
   private getOrCreateDefaultProfile(storeSlug: string): MerchantGatewayPublicSnapshot {
     const cleanSlug = this.sanitizeStoreSlug(storeSlug);
     const existing = this.publicProfilesByStore.get(cleanSlug);
@@ -140,21 +145,15 @@ export class MbiteMerchantGatewayVaultService {
       storeCheckoutMode: 'buyer_choice',
       escrowFeeSplitMode: 'buyer',
       paystack: {
-        enabled: cleanSlug === 'zara-luxe-lagos' || cleanSlug === 'kicks-abuja',
-        publicKey:
-          cleanSlug === 'zara-luxe-lagos' || cleanSlug === 'kicks-abuja'
-            ? `pk_test_${cleanSlug.replace(/-/g, '_')}_paystack`
-            : '',
-        hasSecretKey: cleanSlug === 'zara-luxe-lagos' || cleanSlug === 'kicks-abuja',
-        secretLast4:
-          cleanSlug === 'zara-luxe-lagos' || cleanSlug === 'kicks-abuja' ? '8412' : undefined,
+        enabled: false,
+        publicKey: '',
+        hasSecretKey: false,
       },
       monnify: {
-        enabled: cleanSlug === 'zara-luxe-lagos',
-        apiKey: cleanSlug === 'zara-luxe-lagos' ? 'MK_TEST_ZARA_DIRECT_01' : '',
-        contractCode: cleanSlug === 'zara-luxe-lagos' ? '4934121693' : '',
-        hasSecretKey: cleanSlug === 'zara-luxe-lagos',
-        secretLast4: cleanSlug === 'zara-luxe-lagos' ? '3319' : undefined,
+        enabled: false,
+        apiKey: '',
+        contractCode: '',
+        hasSecretKey: false,
       },
       flutterwave: {
         enabled: false,
@@ -162,17 +161,14 @@ export class MbiteMerchantGatewayVaultService {
         hasSecretKey: false,
       },
       stripe: {
-        enabled: cleanSlug === 'zara-luxe-lagos',
-        publishableKey: cleanSlug === 'zara-luxe-lagos' ? 'pk_test_zara_luxe_stripe_intl' : '',
-        hasSecretKey: cleanSlug === 'zara-luxe-lagos',
-        secretLast4: cleanSlug === 'zara-luxe-lagos' ? '5520' : undefined,
+        enabled: false,
+        publishableKey: '',
+        hasSecretKey: false,
       },
       crypto_direct: {
-        enabled: cleanSlug === 'zara-luxe-lagos',
-        usdtTrc20Address:
-          cleanSlug === 'zara-luxe-lagos' ? 'TX9kLm7pQ4vR2sW8yN5cB1jF6hZ3dK8mR4' : '',
-        usdcBaseAddress:
-          cleanSlug === 'zara-luxe-lagos' ? '0x71C7656EC7ab88b098defB751B7401B5f6d8976F' : '',
+        enabled: false,
+        usdtTrc20Address: '',
+        usdcBaseAddress: '',
       },
       updatedAt: new Date().toISOString(),
     };

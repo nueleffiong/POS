@@ -265,7 +265,7 @@ export class MbiteEscrowEngine {
   }) {
     this.webhookSecretOverride = options?.webhookSecret;
     this.pinPepperOverride = options?.pinPepper;
-    if (options?.seedInitialDemoData !== false) {
+    if (options?.seedInitialDemoData === true) {
       this.seedDemoRecords();
     }
   }
@@ -293,12 +293,27 @@ export class MbiteEscrowEngine {
     const created: ServerMerchantWalletRecord = {
       vendorSlug: key,
       lockedEscrowBalanceKobo: 0,
-      availableBalanceKobo: 23650000, // ₦236,500 initial settled balance matching seeded paid orders
+      availableBalanceKobo: 0,
       currency: 'NGN',
       updatedAt: new Date().toISOString(),
     };
     this.walletsByVendor.set(key, created);
     return created;
+  }
+
+  public purgeAllSandboxData(): void {
+    this.ordersById.clear();
+    this.orderIdByRef.clear();
+    this.orderIdByVirtualAccount.clear();
+    this.webhookLedger.clear();
+    this.dispatchesByToken.clear();
+    this.dispatchesByOrderId.clear();
+    this.walletsByVendor.clear();
+  }
+
+  public seedSandboxDemoData(): void {
+    this.purgeAllSandboxData();
+    this.seedDemoRecords();
   }
 
   private seedDemoRecords(): void {
@@ -1017,4 +1032,4 @@ export class MbiteEscrowEngine {
   }
 }
 
-export const mbiteEscrowEngine = new MbiteEscrowEngine({ seedInitialDemoData: true });
+export const mbiteEscrowEngine = new MbiteEscrowEngine({ seedInitialDemoData: false });

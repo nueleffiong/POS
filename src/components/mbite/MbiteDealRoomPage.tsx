@@ -72,13 +72,13 @@ export const MbiteDealRoomPage: React.FC<MbiteDealRoomPageProps> = ({
     dealLink?.currency === 'USD' ? 'usdc_base' : 'monnify'
   );
   const [buyerNameInput, setBuyerNameInput] = useState(
-    dealLink?.buyerName || 'Chioma Nwosu'
+    dealLink?.buyerName || ''
   );
   const [buyerEmailInput, setBuyerEmailInput] = useState(
-    dealLink?.buyerEmail || 'chioma@example.com'
+    dealLink?.buyerEmail || ''
   );
   const [buyerPhoneInput, setBuyerPhoneInput] = useState(
-    dealLink?.buyerPhone || '0803 441 9082'
+    dealLink?.buyerPhone || ''
   );
   const [fundingCountdown, setFundingCountdown] = useState(29 * 60 + 59);
   const [inspectionSecondsLeft, setInspectionSecondsLeft] = useState(
@@ -88,15 +88,13 @@ export const MbiteDealRoomPage: React.FC<MbiteDealRoomPageProps> = ({
   const [pinRevealed, setPinRevealed] = useState(false);
 
   // Seller Pre-Shipment / Digital Vault Inputs
-  const [itemPhotoName, setItemPhotoName] = useState('item-unboxed-serial.jpg');
-  const [sealedPhotoName, setSealedPhotoName] = useState('sealed-parcel-tamper-tape.jpg');
+  const [itemPhotoName, setItemPhotoName] = useState('');
+  const [sealedPhotoName, setSealedPhotoName] = useState('');
   const [imeiInput, setImeiInput] = useState('');
-  const [courierInput, setCourierInput] = useState('DHL Express Nigeria');
-  const [waybillInput, setWaybillInput] = useState(`WAY-${requestedCode.slice(-4) || '9041'}`);
-  const [vaultFileName, setVaultFileName] = useState(
-    dealLink?.category === 'digital' ? 'Deliverables_Master_Package.zip' : ''
-  );
-  const [vaultFileSize, setVaultFileSize] = useState('84.6 MB Archive');
+  const [courierInput, setCourierInput] = useState('');
+  const [waybillInput, setWaybillInput] = useState('');
+  const [vaultFileName, setVaultFileName] = useState('');
+  const [vaultFileSize, setVaultFileSize] = useState('');
   const [proofError, setProofError] = useState<string | null>(null);
 
   // Dispute & Partial Split-Settlement State
@@ -167,23 +165,34 @@ export const MbiteDealRoomPage: React.FC<MbiteDealRoomPageProps> = ({
   }, [dealLink, breakdown, buyerNameInput, vendor.storeSlug, escrowRail]);
 
   if (!dealLink || !breakdown || !dynamicEscrowAccount) {
+    const isNewPrompt = requestedCode === 'NEW' || !requestedCode;
     return (
       <div className="min-h-screen bg-lifi-canvas text-[#0E1015] dark:text-[#FAFAFA] flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-7 space-y-4 text-center shadow-xs">
           <div className="font-mono text-[11px] font-semibold text-[#4635F5] dark:text-[#818CF8]">
             //deal_room
           </div>
-          <h1 className="text-lg font-extrabold tracking-[-0.03em]">Escrow Deal Link Not Found</h1>
+          <h1 className="text-lg font-extrabold tracking-[-0.03em]">
+            {isNewPrompt ? 'Create Your First Escrow Link' : 'Escrow Deal Link Not Found'}
+          </h1>
           <p className="text-xs text-[#4B5563] dark:text-slate-400">
-            Deal code <span className="font-mono font-bold text-[#0E1015] dark:text-white">{requestedCode}</span> could not be found in this session.
+            {isNewPrompt
+              ? 'Launch or sign in to a merchant workspace to generate 30-second protected escrow deal links with dynamic NUBAN settlement.'
+              : (
+                <>
+                  Deal code <span className="font-mono font-bold text-[#0E1015] dark:text-white">{requestedCode}</span> could not be found in this workspace.
+                </>
+              )}
           </p>
-          <button
-            type="button"
-            onClick={() => onNavigateToStore(vendor.storeSlug)}
-            className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold cursor-pointer transition-colors"
-          >
-            Return to Storefront
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => onNavigateToStore(vendor.storeSlug || '')}
+              className="px-5 py-2.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white text-xs font-semibold cursor-pointer transition-colors"
+            >
+              {vendor.storeSlug ? 'Open Merchant Storefront' : 'Launch Merchant Store'}
+            </button>
+          </div>
         </div>
       </div>
     );

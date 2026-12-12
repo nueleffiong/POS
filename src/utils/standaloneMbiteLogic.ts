@@ -1,4 +1,4 @@
-import { formatCurrency, USD_REFERENCE_RATES } from './currency';
+import { formatCurrency, USD_REFERENCE_RATES } from './currency.ts';
 import {
   calculateEscrowBreakdown,
   DEFAULT_PLATFORM_ESCROW_ACCOUNTS,
@@ -6,25 +6,25 @@ import {
   type EscrowSplitRoutingRecord,
   type MbiteArbitrationDecision,
   type PlatformEscrowAccountsConfig,
-} from './escrow';
+} from './escrow.ts';
 import type {
   MbiteAuditTrailEntry,
   MbitePinRoutingRule,
   MbiteRiderDispatchSummary,
   MbiteSettlementCurrency,
-} from './mbiteVirtualEscrowLogic';
+} from './mbiteVirtualEscrowLogic.ts';
 import type {
   MbiteDirectGatewayId,
   MbiteEscrowFeeSplitMode,
   MbiteProductCheckoutModeOverride,
   MbiteVendorDualCheckoutConfig,
-} from './mbiteDualCheckoutLogic';
+} from './mbiteDualCheckoutLogic.ts';
 import type {
   MbiteInternationalPayoutDestination,
   MbiteVerifiedNgnPayoutAccount,
   NubanVerificationProvider,
   SellerIdentityMatchStatus,
-} from './mbiteNubanPayoutLogic';
+} from './mbiteNubanPayoutLogic.ts';
 
 export type StandaloneMbitePlanTier = 'Free' | 'Starter' | 'Pro';
 export type StandaloneMbiteStoreStatus = 'Active' | 'Suspended' | 'Trial';

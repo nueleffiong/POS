@@ -140,36 +140,6 @@ export const SupervisorPinModal: React.FC = () => {
             )}
           </div>
 
-          {/* Quick Demo Assist Banner */}
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-[11px] text-slate-600 space-y-1">
-            <div className="font-semibold text-slate-700 flex items-center gap-1">
-              <KeyRound className="w-3 h-3 text-blue-600" />
-              <span>Demo Supervisor Accounts & PINs:</span>
-            </div>
-            <div className="flex flex-wrap gap-2 text-[10px]">
-              <button
-                type="button"
-                onClick={() => {
-                  setPin('4829');
-                  handleAuthorize('4829');
-                }}
-                className="px-2 py-1 rounded bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 font-mono text-slate-800 transition cursor-pointer"
-              >
-                Supervisor Babatunde: <strong>4829</strong>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPin('8821');
-                  handleAuthorize('8821');
-                }}
-                className="px-2 py-1 rounded bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 font-mono text-slate-800 transition cursor-pointer"
-              >
-                Owner Chief Emeka: <strong>8821</strong>
-              </button>
-            </div>
-          </div>
-
           {/* Numeric Keypad for Touch & Quick Mouse Use */}
           <div className="grid grid-cols-3 gap-2 pt-1">
             {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (

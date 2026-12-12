@@ -125,7 +125,6 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     currentUser,
     isAuthenticated,
     logout,
-    loginWithDemoAccount,
     navigateTo,
     activeGlobalCountry,
     activeCurrencyCode,
@@ -752,34 +751,25 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
 
               {userMenuOpen && (
                 <div className="absolute inset-x-2.5 bottom-14 bg-white dark:bg-[#111113] border border-[#E4E7EC] dark:border-[#27272A] rounded-2xl shadow-2xl py-1.5 z-50 text-xs divide-y divide-[#E4E7EC] dark:divide-[#27272A]">
-                  <div className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase text-zinc-500 text-start">
-                    {t('shell.switchRole')}
+                  <div className="px-3 py-2">
+                    <div className="font-semibold text-[#0E1015] dark:text-white truncate">
+                      {currentUser.name}
+                    </div>
+                    <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
+                      {currentUser.email}
+                    </div>
                   </div>
                   <div className="py-1">
-                    {[
-                      { role: 'owner' as const, name: 'Chief Emeka Okafor', sub: 'Owner · Full Access' },
-                      { role: 'supervisor' as const, name: 'Babatunde Adeleke', sub: 'Supervisor · PIN 4829' },
-                      { role: 'cashier' as const, name: 'Blessing Okon', sub: 'Cashier · Till #01' },
-                      { role: 'sales_agent' as const, name: 'Tunde Bakare', sub: 'Sales Agent · Partner' },
-                      {
-                        role: 'paysyncos_internal_admin' as const,
-                        name: 'MbiteOS Platform Admin',
-                        sub: 'Super Admin Tower',
-                      },
-                    ].map((acct) => (
-                      <button
-                        key={acct.role}
-                        type="button"
-                        onClick={() => {
-                          loginWithDemoAccount(acct.role as any);
-                          setUserMenuOpen(false);
-                        }}
-                        className="w-full text-start px-3 py-2 hover:bg-[#F8F9FC] dark:hover:bg-zinc-900 transition-colors cursor-pointer"
-                      >
-                        <div className="font-semibold text-[#0E1015] dark:text-white">{acct.name}</div>
-                        <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">{acct.sub}</div>
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        navigateTo('/login');
+                      }}
+                      className="w-full text-start px-3 py-2 hover:bg-[#F8F9FC] dark:hover:bg-zinc-900 transition-colors cursor-pointer font-semibold text-[#0E1015] dark:text-white"
+                    >
+                      Switch Account
+                    </button>
                   </div>
                   <div className="pt-1">
                     <button

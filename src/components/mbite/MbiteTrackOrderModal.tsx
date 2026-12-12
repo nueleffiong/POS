@@ -28,7 +28,7 @@ export const MbiteTrackOrderModal: React.FC<MbiteTrackOrderModalProps> = ({
     const matched = findMbiteOrderByRefOrId(orders, orderInput);
     if (!matched) {
       setErrorText(
-        'No Mbite order found with that reference. Check your WhatsApp receipt (e.g. MB-89402) and try again.'
+        'No Mbite order found with that reference. Check your WhatsApp receipt (e.g. MB-10001) and try again.'
       );
       return;
     }
@@ -96,7 +96,7 @@ export const MbiteTrackOrderModal: React.FC<MbiteTrackOrderModalProps> = ({
                 setOrderInput(e.target.value);
                 if (errorText) setErrorText(null);
               }}
-              placeholder="e.g. MB-89402"
+              placeholder="e.g. MB-10001"
               className="w-full px-4 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#0E1015] focus:outline-none focus:border-[#4635F5] font-mono text-sm text-[#0E1015] dark:text-[#FAFAFA] uppercase"
             />
           </div>

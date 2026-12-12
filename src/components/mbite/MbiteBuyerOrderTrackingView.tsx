@@ -125,7 +125,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
 
           <p className="text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
             We could not locate that Mbite order in this browser session. Enter a valid Order
-            Reference (such as <span className="font-mono font-semibold text-[#0E1015] dark:text-white">MB-89402</span>)
+            Reference (such as <span className="font-mono font-semibold text-[#0E1015] dark:text-white">MB-10001</span>)
             or return to the vendor storefront.
           </p>
 
@@ -141,7 +141,7 @@ export const MbiteBuyerOrderTrackingView: React.FC<MbiteBuyerOrderTrackingViewPr
               aria-label="Enter Order Reference"
               value={fallbackLookup}
               onChange={(e) => setFallbackLookup(e.target.value)}
-              placeholder="e.g. MB-89402"
+              placeholder="e.g. MB-10001"
               className="flex-1 px-3.5 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] focus:bg-white dark:focus:bg-[#151823] focus:outline-none focus:border-[#4635F5] font-mono text-xs text-[#0E1015] dark:text-white uppercase"
             />
             <button

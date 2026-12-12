@@ -1,9 +1,9 @@
 import {
   GLOBAL_CURRENCIES_MAP,
-  TaxComponent,
-  TaxMode,
+  type TaxComponent,
+  type TaxMode,
   getCurrencyByCode,
-} from '../data/globalLocaleRegistry';
+} from '../data/globalLocaleRegistry.ts';
 
 /**
  * Centralized Global Money, PDF ASCII Currency & Tax Breakdown Engine

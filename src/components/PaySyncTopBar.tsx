@@ -58,7 +58,6 @@ export const PaySyncTopBar: React.FC = () => {
     currentUser,
     isAuthenticated,
     logout,
-    loginWithDemoAccount,
     navigateTo,
     selectedCountry,
     countryProfile,
@@ -579,78 +578,26 @@ export const PaySyncTopBar: React.FC = () => {
 
               {userDropdownOpen && isAuthenticated && (
                 <div className="absolute right-0 mt-1.5 w-60 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl py-1 z-50 text-xs">
-                  <div className="px-3 py-1.5 border-b border-slate-800 text-[10px] uppercase font-bold text-slate-400">
-                    Switch Active Role (RBAC Testing)
+                  <div className="px-3 py-2 border-b border-slate-800">
+                    <div className="text-[10px] uppercase font-bold text-slate-400">
+                      Signed In Account
+                    </div>
+                    <div className="font-semibold text-white truncate mt-0.5">
+                      {currentUser?.name || 'Active User'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {currentUser?.email || currentUser?.phone || currentUser?.role}
+                    </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      loginWithDemoAccount('owner');
                       setUserDropdownOpen(false);
+                      navigateTo('/app/login');
                     }}
                     className="w-full text-left px-3 py-2 hover:bg-slate-800 flex items-center justify-between text-slate-200 cursor-pointer"
                   >
-                    <div>
-                      <div className="font-semibold text-white">Chief Emeka Okafor</div>
-                      <div className="text-[10px] text-slate-400">Owner • Full Privileges</div>
-                    </div>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-600 text-white font-bold">Owner</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loginWithDemoAccount('supervisor');
-                      setUserDropdownOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-slate-800 flex items-center justify-between text-slate-200 cursor-pointer"
-                  >
-                    <div>
-                      <div className="font-semibold text-white">Babatunde Adeleke</div>
-                      <div className="text-[10px] text-slate-400">Supervisor • PIN 4829</div>
-                    </div>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold">Supervisor</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loginWithDemoAccount('cashier');
-                      setUserDropdownOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-slate-800 flex items-center justify-between text-slate-200 cursor-pointer"
-                  >
-                    <div>
-                      <div className="font-semibold text-white">Blessing Okon</div>
-                      <div className="text-[10px] text-slate-400">Cashier • Till #01</div>
-                    </div>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">Cashier</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loginWithDemoAccount('sales_agent' as any);
-                      setUserDropdownOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-slate-800 flex items-center justify-between text-slate-200 cursor-pointer border-t border-slate-800/80"
-                  >
-                    <div>
-                      <div className="font-semibold text-emerald-300">Tunde Bakare</div>
-                      <div className="text-[10px] text-slate-400">Sales Agent • AGENT-LEKKI-04</div>
-                    </div>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">Agent</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loginWithDemoAccount('paysyncos_internal_admin');
-                      setUserDropdownOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-slate-800 flex items-center justify-between text-slate-200 cursor-pointer border-t border-slate-800/80"
-                  >
-                    <div>
-                      <div className="font-semibold text-blue-300">MbiteOS Admin</div>
-                      <div className="text-[10px] text-slate-400">Platform Super Admin Only</div>
-                    </div>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-600 text-white font-bold">Super Admin</span>
+                    <span>Switch Account</span>
                   </button>
                   <div className="border-t border-slate-800 mt-1 pt-1">
                     <button

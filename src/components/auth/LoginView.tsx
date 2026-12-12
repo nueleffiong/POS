@@ -31,31 +31,28 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
   const isSuperAdminPortal = mode === 'admin' || currentRoute === '/admin/login';
 
   const [portalTab, setPortalTab] = useState<'merchant' | 'agent'>('merchant');
-  const [emailOrPhone, setEmailOrPhone] = useState(
-    isSuperAdminPortal ? 'admin@mbiteos.com' : 'accounts@ekomegasupermarket.ng'
-  );
-  const [password, setPassword] = useState('password123');
+  const [emailOrPhone, setEmailOrPhone] = useState('');
+  const [password, setPassword] = useState('');
   const [destination, setDestination] = useState<'dashboard' | 'pos'>('dashboard');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setError(null);
-    if (isSuperAdminPortal) {
-      setEmailOrPhone('admin@mbiteos.com');
-    } else if (portalTab === 'agent') {
-      setEmailOrPhone('AGENT-LEKKI-04');
-    } else {
-      setEmailOrPhone('accounts@ekomegasupermarket.ng');
-    }
+    setEmailOrPhone('');
+    setPassword('');
+    setIsSubmitting(false);
   }, [isSuperAdminPortal, portalTab]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setError(null);
 
-    if (!emailOrPhone.trim()) {
+    const normalizedIdentifier = emailOrPhone.trim();
+    if (!normalizedIdentifier) {
       setError('Please enter your email address or credential.');
       return;
     }
@@ -65,7 +62,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
     }
 
     if (isSuperAdminPortal) {
-      const result = loginAsInternalSuperAdmin(emailOrPhone, password);
+      const result = loginAsInternalSuperAdmin(normalizedIdentifier, password);
       if (!result.success) {
         setError(
           result.error ||
@@ -75,19 +72,32 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
       return;
     }
 
-    if (portalTab === 'agent') {
-      const matched = loginAsSalesAgent(emailOrPhone, password);
-      if (!matched) {
+    setIsSubmitting(true);
+    try {
+      if (portalTab === 'agent') {
+        const res = await loginAsSalesAgent(normalizedIdentifier, password);
+        if (!res.ok) {
+          setError(
+            res.error ||
+              'No account found with this email or referral code.'
+          );
+        }
+        return;
+      }
+
+      const res = await login({
+        emailOrPhone: normalizedIdentifier,
+        password,
+        destination,
+      });
+      if (!res.ok) {
         setError(
-          'Field Sales Agent not found. Enter a registered agent email or referral code (e.g. AGENT-LEKKI-04).'
+          res.error ||
+            'Invalid login credentials. Please check your email and password.'
         );
       }
-      return;
-    }
-
-    const success = login({ emailOrPhone, password, destination });
-    if (!success) {
-      setError('Invalid login credentials. Please check your email and password.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -179,19 +189,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                 Internal Staff Whitelist Active
               </div>
               <div className="text-zinc-300 text-[11px] mt-0.5">
-                Only <code className="font-mono text-white">@mbiteos.com</code> staff emails are permitted.
+                Only authorized <code className="font-mono text-white">@mbiteos.com</code> staff emails are permitted.
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setEmailOrPhone('admin@mbiteos.com');
-                setPassword('password123');
-              }}
-              className="px-3 py-1.5 rounded-full bg-white hover:bg-zinc-200 text-[#09090B] text-[11px] font-semibold cursor-pointer shrink-0"
-            >
-              Autofill Staff Email
-            </button>
           </div>
         )}
 
@@ -227,10 +227,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                   onChange={(e) => setEmailOrPhone(e.target.value)}
                   placeholder={
                     isSuperAdminPortal
-                      ? 'admin@mbiteos.com'
+                      ? 'name@mbiteos.com'
                       : portalTab === 'agent'
-                      ? 'e.g. AGENT-LEKKI-04 or agent@email.com'
-                      : 'e.g. accounts@supermarket.ng'
+                      ? 'Enter agent email or referral code'
+                      : 'name@company.com'
                   }
                   className="block w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] font-medium"
                   required
@@ -321,10 +321,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
             <div className="pt-2 space-y-2.5">
               <button
                 type="submit"
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-full bg-[#09090B] hover:bg-zinc-800 text-white font-semibold text-xs transition tactile-btn-shadow cursor-pointer"
+                disabled={isSubmitting}
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-full bg-[#09090B] hover:bg-zinc-800 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-xs transition tactile-btn-shadow cursor-pointer"
               >
                 <span>
-                  {isSuperAdminPortal
+                  {isSubmitting
+                    ? 'Verifying credentials...'
+                    : isSuperAdminPortal
                     ? 'Authenticate & Open Super Admin HQ'
                     : portalTab === 'agent'
                     ? 'Sign In to Personal Agent Portal'
