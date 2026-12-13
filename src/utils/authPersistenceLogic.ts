@@ -12,7 +12,9 @@ export type AuthFailureCode =
   | 'INVALID_INPUT'
   | 'USER_NOT_FOUND'
   | 'INCORRECT_PASSWORD'
-  | 'EMAIL_VERIFICATION_PENDING';
+  | 'EMAIL_VERIFICATION_PENDING'
+  | 'ACCOUNT_SUSPENDED'
+  | 'WRONG_BRANCH';
 
 export interface RegisteredAccountRecord {
   id: string;
@@ -41,6 +43,11 @@ export interface PersistedAuthSession {
   fullName: string;
   phone: string;
   role: StaffRole | 'storefront_vendor';
+  internalTeamRole?:
+    | 'super_admin'
+    | 'operations_disputes'
+    | 'merchant_onboarding'
+    | 'finance_treasury';
   portalKind: RegisteredPortalKind;
   storeName?: string;
   storeSlug?: string;
@@ -542,6 +549,20 @@ export async function authenticateCrossRoleCredentials(params: {
   }
 
   for (const candidate of candidates) {
+    const matchingStaff = (params.staffMembers || []).find(
+      (s) => normalizeAuthEmail(s.email) === candidate.record.email
+    );
+    if (
+      matchingStaff &&
+      (matchingStaff.status === 'suspended' || matchingStaff.status === 'exited')
+    ) {
+      return {
+        ok: false,
+        errorCode: 'ACCOUNT_SUSPENDED',
+        error: 'This staff account is suspended or inactive. Contact your store owner.',
+      };
+    }
+
     if (candidate.record.emailVerified === false) {
       return {
         ok: false,
@@ -570,6 +591,113 @@ export async function authenticateCrossRoleCredentials(params: {
     errorCode: 'INCORRECT_PASSWORD',
     error: 'Incorrect password. Please try again or click "Forgot password?" to reset it.',
   };
+}
+
+export function generateStaffPassword(): string {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const arr = new Uint32Array(8);
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(arr);
+  } else {
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = Math.floor(Math.random() * 10000);
+    }
+  }
+  const part1 = Array.from(arr.slice(0, 4))
+    .map((n) => letters[n % letters.length])
+    .join('');
+  const part2 = Array.from(arr.slice(4, 8))
+    .map((n) => digits[n % digits.length])
+    .join('');
+  return `Mbite#${part1}${part2}`;
+}
+
+export function authenticateStaffPinCredentials(params: {
+  identifier: string;
+  pin: string;
+  branchId?: string;
+  staffMembers: StaffMember[];
+}):
+  | { ok: true; staff: StaffMember }
+  | { ok: false; errorCode: AuthFailureCode; error: string } {
+  const clean = normalizeAuthEmail(params.identifier);
+  const cleanPhone = normalizeAuthPhone(params.identifier);
+  const cleanPin = String(params.pin || '').trim();
+
+  if (!clean || !cleanPin) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_INPUT',
+      error: 'Enter your staff email or Staff ID and 4-digit PIN.',
+    };
+  }
+
+  if (!/^\d{4}$/.test(cleanPin)) {
+    return {
+      ok: false,
+      errorCode: 'INCORRECT_PASSWORD',
+      error: 'Terminal PIN must be 4 digits.',
+    };
+  }
+
+  const matches = params.staffMembers.filter((s) => {
+    const emailMatch = normalizeAuthEmail(s.email) === clean;
+    const idMatch = s.id.trim().toLowerCase() === clean;
+    const phoneMatch = cleanPhone.length >= 6 && normalizeAuthPhone(s.phone) === cleanPhone;
+    const nameMatch = s.name.trim().toLowerCase() === clean;
+    return emailMatch || idMatch || phoneMatch || nameMatch;
+  });
+
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      errorCode: 'USER_NOT_FOUND',
+      error: 'No staff member found with this email, Staff ID, or phone number.',
+    };
+  }
+
+  const branchScoped =
+    params.branchId && params.branchId !== 'all'
+      ? matches.filter((s) => !s.branchId || s.branchId === params.branchId)
+      : matches;
+
+  if (branchScoped.length === 0) {
+    return {
+      ok: false,
+      errorCode: 'WRONG_BRANCH',
+      error:
+        'This staff member belongs to a different branch. Select their assigned branch or choose "All Branches".',
+    };
+  }
+
+  const activeCandidate = branchScoped.find(
+    (s) => s.status !== 'suspended' && s.status !== 'exited'
+  );
+  if (!activeCandidate) {
+    return {
+      ok: false,
+      errorCode: 'ACCOUNT_SUSPENDED',
+      error: 'This staff account is suspended or inactive. Contact your store owner.',
+    };
+  }
+
+  const pinMatched = branchScoped.find(
+    (s) =>
+      s.status !== 'suspended' &&
+      s.status !== 'exited' &&
+      (s.pin === cleanPin || s.overridePin === cleanPin)
+  );
+
+  if (!pinMatched) {
+    return {
+      ok: false,
+      errorCode: 'INCORRECT_PASSWORD',
+      error: 'Incorrect 4-digit Terminal PIN. Check your PIN or ask your manager to reset it.',
+    };
+  }
+
+  return { ok: true, staff: pinMatched };
 }
 
 export async function updateRegisteredUserPassword(params: {

@@ -97,7 +97,22 @@ import {
   ChevronUp,
   Users,
   Layers,
+  Link2,
 } from 'lucide-react';
+import { MbiteEcosystemSwitcher } from './MbiteEcosystemSwitcher';
+import {
+  DEFAULT_MBITEOS_URL,
+  DEFAULT_MBITE_STOREFRONT_URL,
+  getEnvMbiteOsUrl,
+  getEnvMbiteStorefrontUrl,
+  isPlaceholderEcosystemUrl,
+  loadSavedMbiteOsUrl,
+  loadSavedStorefrontUrl,
+  resolveMbiteOsUrl,
+  resolveMbiteStorefrontUrl,
+  saveMbiteOsUrlOverride,
+  saveStorefrontUrlOverride,
+} from '../../utils/ecosystemLinksLogic';
 
 export type MbiteAdminTab =
   | 'stores'
@@ -210,6 +225,12 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [settingsSuccess, setSettingsSuccess] = useState<string | null>(null);
+  const [ecosystemMbiteOsInput, setEcosystemMbiteOsInput] = useState<string>(() =>
+    loadSavedMbiteOsUrl()
+  );
+  const [ecosystemStorefrontInput, setEcosystemStorefrontInput] = useState<string>(() =>
+    loadSavedStorefrontUrl()
+  );
 
   const handleSelectTab = (tab: MbiteAdminTab) => {
     if (tab === 'escrow' || tab === 'disputes' || tab === 'payouts' || tab === 'vault') {
@@ -1086,6 +1107,7 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <MbiteEcosystemSwitcher compact className="hidden md:inline-flex" />
             <button
               type="button"
               onClick={() => onNavigate('/mbite')}
@@ -3605,6 +3627,138 @@ export const MbiteSuperAdminControlTower: React.FC<MbiteSuperAdminControlTowerPr
                   </button>
                 </div>
               </div>
+            </div>
+
+            {/* Control 3: Ecosystem Settings (External MbiteOS & Storefront URLs) */}
+            <div
+              data-testid="mbite-admin-ecosystem-settings-card"
+              className="bg-white dark:bg-[#151823] rounded-[24px] border border-[#E5E7EB] dark:border-[#262938] p-6 space-y-5 shadow-[0_2px_10px_rgba(14,16,21,0.03)]"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#4635F5] dark:text-[#818CF8] flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>//ecosystem_settings</span>
+                  </div>
+                  <h3 className="text-base font-extrabold text-[#0E1015] dark:text-white">
+                    Mbite Ecosystem Switcher URLs
+                  </h3>
+                  <p className="text-xs text-[#4B5563] dark:text-slate-400 max-w-2xl">
+                    Configure where the Mbite Ecosystem Switcher routes when merchants or admins open MbiteOS Retail &amp; POS in a new tab.
+                  </p>
+                </div>
+
+                <a
+                  href={resolveMbiteOsUrl({ overrideUrl: ecosystemMbiteOsInput })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="mbite-admin-test-mbiteos-link"
+                  className="px-4 py-2 rounded-full bg-[#0E1015] dark:bg-[#FAFAFA] hover:opacity-90 text-white dark:text-[#0E1015] text-xs font-bold inline-flex items-center gap-1.5 transition-opacity shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[#10B981]" />
+                  <span>Open MbiteOS Retail &amp; POS</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </a>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSettingsError(null);
+                  setSettingsSuccess(null);
+                  const osRes = saveMbiteOsUrlOverride(ecosystemMbiteOsInput);
+                  if (!osRes.ok) {
+                    setSettingsError(osRes.error || 'Invalid MbiteOS URL.');
+                    return;
+                  }
+                  const storeRes = saveStorefrontUrlOverride(ecosystemStorefrontInput);
+                  if (!storeRes.ok) {
+                    setSettingsError(storeRes.error || 'Invalid Storefront URL.');
+                    return;
+                  }
+                  setEcosystemMbiteOsInput(osRes.savedUrl);
+                  setEcosystemStorefrontInput(storeRes.savedUrl);
+                  setSettingsSuccess('Saved Ecosystem Switcher URLs to workspace configuration.');
+                  triggerToast('✓ Ecosystem URLs updated.');
+                }}
+                className="space-y-4 text-xs"
+              >
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="mbite-admin-mbiteos-url-input"
+                      className="block font-bold text-[#0E1015] dark:text-white"
+                    >
+                      External MbiteOS Retail &amp; POS URL
+                    </label>
+                    <input
+                      id="mbite-admin-mbiteos-url-input"
+                      type="url"
+                      value={ecosystemMbiteOsInput}
+                      onChange={(e) => setEcosystemMbiteOsInput(e.target.value)}
+                      placeholder={getEnvMbiteOsUrl() || DEFAULT_MBITEOS_URL}
+                      className="w-full px-3.5 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-mono text-xs text-[#0E1015] dark:text-white focus:outline-none focus:border-[#4635F5]"
+                    />
+                    <div className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
+                      Active target:{' '}
+                      <span className="text-[#4635F5] dark:text-[#818CF8]">
+                        {resolveMbiteOsUrl({ overrideUrl: ecosystemMbiteOsInput })}
+                      </span>
+                      {getEnvMbiteOsUrl() && !isPlaceholderEcosystemUrl(getEnvMbiteOsUrl())
+                        ? ' (VITE_MBITEOS_URL env active)'
+                        : ''}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="mbite-admin-storefront-url-input"
+                      className="block font-bold text-[#0E1015] dark:text-white"
+                    >
+                      Published Storefront Base URL (Optional Override)
+                    </label>
+                    <input
+                      id="mbite-admin-storefront-url-input"
+                      type="url"
+                      value={ecosystemStorefrontInput}
+                      onChange={(e) => setEcosystemStorefrontInput(e.target.value)}
+                      placeholder={getEnvMbiteStorefrontUrl() || DEFAULT_MBITE_STOREFRONT_URL}
+                      className="w-full px-3.5 py-2.5 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-mono text-xs text-[#0E1015] dark:text-white focus:outline-none focus:border-[#4635F5]"
+                    />
+                    <div className="font-mono text-[11px] text-[#4B5563] dark:text-slate-400">
+                      Active target:{' '}
+                      <span className="text-[#4635F5] dark:text-[#818CF8]">
+                        {resolveMbiteStorefrontUrl({ overrideUrl: ecosystemStorefrontInput })}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#E5E7EB] dark:border-[#262938]">
+                  <button
+                    type="submit"
+                    data-testid="mbite-admin-save-ecosystem-btn"
+                    className="px-5 py-2 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Save Ecosystem URLs</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveMbiteOsUrlOverride('');
+                      saveStorefrontUrlOverride('');
+                      setEcosystemMbiteOsInput('');
+                      setEcosystemStorefrontInput('');
+                      setSettingsError(null);
+                      setSettingsSuccess('Reset ecosystem URLs to environment/default values.');
+                    }}
+                    className="px-4 py-2 rounded-full border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-zinc-300 font-semibold cursor-pointer hover:border-[#4635F5]"
+                  >
+                    Reset to Default
+                  </button>
+                </div>
+              </form>
             </div>
           </section>
         )}

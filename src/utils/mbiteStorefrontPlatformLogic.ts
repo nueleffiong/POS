@@ -14,7 +14,7 @@ import type {
 // 1. 30-SECOND QUICK ESCROW LINK GENERATOR (ESC-2026-XXXX)
 // ============================================================================
 
-export type QuickEscrowCategory = 'physical' | 'digital';
+export type QuickEscrowCategory = 'physical' | 'digital' | 'crypto' | 'services';
 export type QuickEscrowInspectionWindow = 24 | 48 | 72;
 export type QuickEscrowDealStatus =
   | 'AWAITING_FUNDING'
@@ -121,12 +121,21 @@ export function buildQuickEscrowWhatsAppUrl(params: {
       ? 'Seller absorbs 1% escrow fee'
       : '50/50 escrow fee split';
 
+  const categoryLabel =
+    link.category === 'crypto'
+      ? 'Crypto Buy / Sell Escrow'
+      : link.category === 'services'
+      ? 'Services & Milestone Escrow'
+      : link.category === 'digital'
+      ? 'Digital Deliverable / Vault'
+      : 'Physical Item';
+
   const text = [
     `*MBITE PROTECTED ESCROW DEAL (${link.dealCode})*`,
     `Seller: ${link.vendorName}`,
     `Item: ${link.title}`,
     link.specs ? `Specs: ${link.specs}` : '',
-    `Category: ${link.category === 'digital' ? 'Digital Deliverable / Vault' : 'Physical Item'}`,
+    `Category: ${categoryLabel}`,
     `Price: ${fmt(link.amount)}${link.category === 'physical' && link.deliveryFee > 0 ? ` + Delivery ${fmt(link.deliveryFee)}` : ''}`,
     `Escrow Protection: ${link.inspectionWindowHours}h Inspection Window (${feeOwner})`,
     `Total Buyer Payable: *${fmt(breakdown.totalPayableByBuyer)}*`,

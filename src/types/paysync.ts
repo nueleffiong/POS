@@ -549,6 +549,11 @@ export interface AuthUser {
   email: string;
   phone: string;
   role: StaffRole;
+  internalTeamRole?:
+    | 'super_admin'
+    | 'operations_disputes'
+    | 'merchant_onboarding'
+    | 'finance_treasury';
   storeName: string;
   branchId: string;
   branchName: string;

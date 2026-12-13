@@ -1606,11 +1606,11 @@ export const CashierModule: React.FC = () => {
   };
 
   return (
-    <div className="w-full max-w-full min-h-[calc(100vh-56px)] flex flex-col bg-[#F7F7F5] text-[#09090B] overflow-x-clip">
+    <div className="w-full max-w-full flex-1 min-h-[calc(100vh-56px)] lg:min-h-0 lg:h-full flex flex-col bg-[#F7F7F5] text-[#09090B] overflow-x-clip">
       {/* Responsive POS Register Toolbar (wraps cleanly on mobile/tablet, single row on desktop) */}
       <div
         data-testid="pos-single-row-toolbar"
-        className="sticky top-[56px] z-30 bg-white border-b border-[#E4E4E7] px-3 sm:px-6 py-2.5 min-h-12 flex flex-wrap items-center justify-between gap-2 shrink-0"
+        className="sticky top-[56px] lg:static z-20 lg:z-auto bg-white border-b border-[#E4E4E7] px-3 sm:px-6 py-2.5 min-h-12 flex flex-wrap items-center justify-between gap-2 shrink-0"
       >
         {/* Left: Shift Status + Clickable Active Settlement Pill (Bank Account & POS Terminal) */}
         <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
@@ -1995,14 +1995,14 @@ export const CashierModule: React.FC = () => {
         {/* LEFT PANE: Warm Stone Catalog Grid */}
         <section
           aria-label="POS Product Catalog"
-          className={`flex-1 min-w-0 p-3 sm:p-6 space-y-4 ${
+          className={`flex-1 min-w-0 lg:min-h-0 lg:overflow-y-auto p-3 sm:p-6 space-y-4 ${
             cart.length > 0 ? 'pb-24 lg:pb-6' : ''
           } ${
             mobilePosPane === 'cart' ? 'hidden lg:block' : 'block'
           }`}
         >
           {/* Sticky (desktop) Barcode Scanner & Instant Search Pill + Category Pills */}
-          <div className="lg:sticky lg:top-[104px] z-20 bg-[#F7F7F5]/95 backdrop-blur-md pt-1 pb-2 space-y-2.5">
+          <div className="lg:sticky lg:top-0 z-20 bg-[#F7F7F5]/95 backdrop-blur-md pt-1 pb-2 space-y-2.5">
             <div className="flex flex-col xl:flex-row xl:items-center gap-2 w-full">
               {/* Combined Instant Search Input */}
               <div className="relative flex-1 min-w-0">
@@ -2280,7 +2280,7 @@ export const CashierModule: React.FC = () => {
         <aside
           aria-label="POS Checkout Pane"
           data-testid="pos-checkout-pane"
-          className={`w-full lg:w-[360px] xl:w-[400px] shrink-0 bg-white lg:border-s border-[#E4E4E7] flex flex-col lg:sticky lg:top-[104px] lg:h-[calc(100vh-104px)] lg:overflow-hidden min-h-0 min-w-0 ${
+          className={`w-full lg:w-[360px] xl:w-[400px] shrink-0 bg-white lg:border-s border-[#E4E4E7] flex flex-col lg:h-full lg:overflow-hidden min-h-0 min-w-0 ${
             mobilePosPane === 'catalog' ? 'hidden lg:flex' : 'flex'
           }`}
         >

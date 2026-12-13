@@ -12,6 +12,9 @@ import {
   ArrowLeft,
   Briefcase,
   ShieldAlert,
+  UserCheck,
+  KeyRound,
+  Building2,
 } from 'lucide-react';
 
 interface LoginViewProps {
@@ -22,17 +25,22 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
   const {
     currentRoute,
     login,
+    loginWithStaffPin,
     loginAsInternalSuperAdmin,
     loginAsSalesAgent,
     loginWithGooglePopup,
+    branches,
     navigateTo,
   } = usePaySync();
 
   const isSuperAdminPortal = mode === 'admin' || currentRoute === '/admin/login';
 
-  const [portalTab, setPortalTab] = useState<'merchant' | 'agent'>('merchant');
+  const [portalTab, setPortalTab] = useState<'merchant' | 'staff' | 'agent'>('merchant');
+  const [staffAuthMode, setStaffAuthMode] = useState<'password' | 'pin'>('password');
+  const [selectedPinBranchId, setSelectedPinBranchId] = useState<string>('all');
   const [emailOrPhone, setEmailOrPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [staffPin, setStaffPin] = useState('');
   const [destination, setDestination] = useState<'dashboard' | 'pos'>('dashboard');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -43,8 +51,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
     setError(null);
     setEmailOrPhone('');
     setPassword('');
+    setStaffPin('');
     setIsSubmitting(false);
   }, [isSuperAdminPortal, portalTab]);
+
+  useEffect(() => {
+    setError(null);
+    setPassword('');
+    setStaffPin('');
+    setIsSubmitting(false);
+  }, [staffAuthMode]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,34 +69,61 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
 
     const normalizedIdentifier = emailOrPhone.trim();
     if (!normalizedIdentifier) {
-      setError('Please enter your email address or credential.');
+      setError(
+        portalTab === 'staff' && staffAuthMode === 'pin'
+          ? 'Please enter your staff email, phone number, or Staff ID.'
+          : 'Please enter your email address or credential.'
+      );
       return;
     }
+
+    if (!isSuperAdminPortal && portalTab === 'staff' && staffAuthMode === 'pin') {
+      if (!/^\d{4}$/.test(staffPin.trim())) {
+        setError('Please enter your 4-digit Terminal PIN.');
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        const pinRes = await loginWithStaffPin({
+          branchId: selectedPinBranchId,
+          identifier: normalizedIdentifier,
+          pin: staffPin.trim(),
+        });
+        if (!pinRes.ok) {
+          setError(
+            pinRes.error || 'Could not sign in with Terminal PIN. Check your PIN and branch.'
+          );
+        }
+      } catch {
+        setError('Unable to verify Terminal PIN right now. Please try again.');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     if (!password) {
       setError('Please enter your password.');
       return;
     }
 
-    if (isSuperAdminPortal) {
-      const result = loginAsInternalSuperAdmin(normalizedIdentifier, password);
-      if (!result.success) {
-        setError(
-          result.error ||
-            'Access Restricted: Team Portal login is strictly limited to internal @mbiteos.com staff accounts.'
-        );
-      }
-      return;
-    }
-
     setIsSubmitting(true);
     try {
+      if (isSuperAdminPortal) {
+        const result = await loginAsInternalSuperAdmin(normalizedIdentifier, password);
+        if (!result.success) {
+          setError(
+            result.error ||
+              'Access Restricted: Team Portal login is limited to authorized Team HQ accounts.'
+          );
+        }
+        return;
+      }
+
       if (portalTab === 'agent') {
         const res = await loginAsSalesAgent(normalizedIdentifier, password);
         if (!res.ok) {
-          setError(
-            res.error ||
-              'No account found with this email or referral code.'
-          );
+          setError(res.error || 'No account found with this email or referral code.');
         }
         return;
       }
@@ -88,14 +131,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
       const res = await login({
         emailOrPhone: normalizedIdentifier,
         password,
-        destination,
+        destination: portalTab === 'staff' ? 'dashboard' : destination,
       });
       if (!res.ok) {
         setError(
-          res.error ||
-            'Invalid login credentials. Please check your email and password.'
+          res.error || 'Invalid login credentials. Please check your email and password.'
         );
       }
+    } catch {
+      setError('Unable to verify credentials right now. Please check your details and try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -146,38 +190,63 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
         </h1>
         <p className="mt-1 text-center text-xs text-zinc-500">
           {isSuperAdminPortal
-            ? 'Restricted strictly to internal MbiteOS staff emails and whitelisted admin IDs.'
-            : 'Access your branch dashboard, POS checkout counter, or field sales partner portal.'}
+            ? 'Restricted to your primary owner account and authorized internal MbiteOS team members.'
+            : 'Access your branch dashboard, cashier POS terminal, staff workspace, or field sales portal.'}
         </p>
       </div>
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-md px-4">
-        {/* Mode Switcher when on Merchant / Agent Login */}
+        {/* Mode Switcher when on Workspace Login */}
         {!isSuperAdminPortal && (
-          <div className="mb-4 bg-white rounded-full border border-[#E4E4E7] p-1 grid grid-cols-2 gap-1">
+          <div
+            role="tablist"
+            aria-label="Workspace Login Role"
+            className="mb-4 bg-white rounded-full border border-[#E4E4E7] p-1 grid grid-cols-3 gap-1"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={portalTab === 'merchant'}
+              data-testid="login-tab-merchant"
               onClick={() => setPortalTab('merchant')}
-              className={`py-2 px-3 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              className={`py-2 px-2 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer ${
                 portalTab === 'merchant'
                   ? 'bg-[#09090B] text-white tactile-btn-shadow'
                   : 'text-zinc-600 hover:text-[#09090B]'
               }`}
             >
-              <Store className="w-3.5 h-3.5" />
-              <span>Merchant & POS Staff</span>
+              <Store className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Owner / Merchant</span>
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={portalTab === 'staff'}
+              data-testid="login-tab-staff"
+              onClick={() => setPortalTab('staff')}
+              className={`py-2 px-2 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer ${
+                portalTab === 'staff'
+                  ? 'bg-[#09090B] text-white tactile-btn-shadow'
+                  : 'text-zinc-600 hover:text-[#09090B]'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Cashier / Staff</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portalTab === 'agent'}
+              data-testid="login-tab-agent"
               onClick={() => setPortalTab('agent')}
-              className={`py-2 px-3 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              className={`py-2 px-2 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer ${
                 portalTab === 'agent'
                   ? 'bg-[#09090B] text-white tactile-btn-shadow'
                   : 'text-zinc-600 hover:text-[#09090B]'
               }`}
             >
-              <Briefcase className="w-3.5 h-3.5" />
-              <span>Field Sales Agent</span>
+              <Briefcase className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Field Agent</span>
             </button>
           </div>
         )}
@@ -186,10 +255,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
           <div className="mb-4 bg-[#09090B] text-white rounded-2xl p-3.5 border border-zinc-800 flex items-center justify-between gap-3">
             <div className="text-xs">
               <div className="font-mono text-[10px] uppercase text-[#10B981] font-bold">
-                Internal Staff Whitelist Active
+                Master &amp; Team HQ Access Control
               </div>
               <div className="text-zinc-300 text-[11px] mt-0.5">
-                Only authorized <code className="font-mono text-white">@mbiteos.com</code> staff emails are permitted.
+                Authorized for <code className="font-mono text-white">d.investmenthub@gmail.com</code> and{' '}
+                <code className="font-mono text-white">@mbiteos.com</code> team accounts.
               </div>
             </div>
           </div>
@@ -197,10 +267,43 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
 
         {/* Main Login Card */}
         <div className="bg-white py-7 px-6 rounded-2xl border border-[#E4E4E7] spatial-card sm:px-8">
+          {/* Cashier / Staff Credential Mode Selector */}
+          {!isSuperAdminPortal && portalTab === 'staff' && (
+            <div className="mb-4 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                data-testid="staff-mode-password-btn"
+                onClick={() => setStaffAuthMode('password')}
+                className={`py-2 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                  staffAuthMode === 'password'
+                    ? 'bg-white text-[#09090B] border border-[#E4E4E7] shadow-xs'
+                    : 'text-zinc-500 hover:text-[#09090B]'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>Email + Password</span>
+              </button>
+              <button
+                type="button"
+                data-testid="staff-mode-pin-btn"
+                onClick={() => setStaffAuthMode('pin')}
+                className={`py-2 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                  staffAuthMode === 'pin'
+                    ? 'bg-white text-[#09090B] border border-[#E4E4E7] shadow-xs'
+                    : 'text-zinc-500 hover:text-[#09090B]'
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Quick Counter PIN</span>
+              </button>
+            </div>
+          )}
+
           <form className="space-y-4" onSubmit={handleSubmit}>
             {error && (
               <div
                 role="alert"
+                data-testid="login-error-alert"
                 className="p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-xs text-[#E11D48] font-semibold flex items-start gap-2"
               >
                 <ShieldAlert className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
@@ -208,12 +311,47 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
               </div>
             )}
 
+            {/* Branch selector for Quick Counter PIN Sign-In */}
+            {!isSuperAdminPortal && portalTab === 'staff' && staffAuthMode === 'pin' && (
+              <div>
+                <label
+                  htmlFor="staff-pin-branch-select"
+                  className="block text-xs font-bold text-zinc-700"
+                >
+                  Counter Branch
+                </label>
+                <div className="mt-1 relative rounded-xl">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
+                    <Building2 className="w-4 h-4" />
+                  </div>
+                  <select
+                    id="staff-pin-branch-select"
+                    data-testid="staff-pin-branch-select"
+                    value={selectedPinBranchId}
+                    onChange={(e) => setSelectedPinBranchId(e.target.value)}
+                    className="block w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] font-medium text-[#09090B]"
+                  >
+                    <option value="all">All Branches (Auto-Match Staff Branch)</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-bold text-zinc-700">
                 {isSuperAdminPortal
-                  ? 'Internal Team Email Address (@mbiteos.com) *'
+                  ? 'Master Owner or Team HQ Email *'
                   : portalTab === 'agent'
                   ? 'Agent Email Address or Referral Code *'
+                  : portalTab === 'staff' && staffAuthMode === 'pin'
+                  ? 'Staff Email, Phone, or Staff ID *'
+                  : portalTab === 'staff'
+                  ? 'Assigned Staff Email Address *'
                   : 'Email Address *'}
               </label>
               <div className="mt-1 relative rounded-xl">
@@ -222,15 +360,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                 </div>
                 <input
                   type="text"
+                  data-testid="login-identifier-input"
                   aria-label="Login Email or Credential"
                   value={emailOrPhone}
                   onChange={(e) => setEmailOrPhone(e.target.value)}
                   placeholder={
                     isSuperAdminPortal
-                      ? 'name@mbiteos.com'
+                      ? 'd.investmenthub@gmail.com or name@mbiteos.com'
                       : portalTab === 'agent'
                       ? 'Enter agent email or referral code'
-                      : 'name@company.com'
+                      : portalTab === 'staff' && staffAuthMode === 'pin'
+                      ? 'cashier@store.com or stf-...'
+                      : 'staff@company.com'
                   }
                   className="block w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] font-medium"
                   required
@@ -238,41 +379,83 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
               </div>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between">
-                <label className="block text-xs font-bold text-slate-700">Password *</label>
-                {!isSuperAdminPortal && (
+            {/* Either 4-Digit Terminal PIN or Password Input */}
+            {!isSuperAdminPortal && portalTab === 'staff' && staffAuthMode === 'pin' ? (
+              <div>
+                <label
+                  htmlFor="staff-pin-input"
+                  className="block text-xs font-bold text-zinc-700"
+                >
+                  4-Digit Terminal PIN *
+                </label>
+                <div className="mt-1 relative rounded-xl">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
+                    <KeyRound className="w-4 h-4" />
+                  </div>
+                  <input
+                    id="staff-pin-input"
+                    data-testid="staff-pin-input"
+                    type={showPassword ? 'text' : 'password'}
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={staffPin}
+                    onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="••••"
+                    className="block w-full pl-9 pr-10 py-2.5 text-sm font-mono font-bold tracking-widest rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5]"
+                    required
+                  />
                   <button
                     type="button"
-                    onClick={() => navigateTo('/app/forgot-password')}
+                    aria-label={showPassword ? 'Hide PIN' : 'Show PIN'}
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-slate-700">Password *</label>
+                  <button
+                    type="button"
+                    data-testid="login-forgot-password-btn"
+                    onClick={() =>
+                      navigateTo(
+                        isSuperAdminPortal ? '/app/forgot-password?from=admin' : '/app/forgot-password'
+                      )
+                    }
                     className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
                   >
                     Forgot password?
                   </button>
-                )}
-              </div>
-              <div className="mt-1 relative rounded-xl">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                  <Lock className="w-4 h-4" />
                 </div>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  aria-label="Login Password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="block w-full pl-9 pr-10 py-2.5 text-xs rounded-xl border border-[#E2E8F0] focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-[#F8FAFC]"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+                <div className="mt-1 relative rounded-xl">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    data-testid="login-password-input"
+                    aria-label="Login Password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="block w-full pl-9 pr-10 py-2.5 text-xs rounded-xl border border-[#E2E8F0] focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-[#F8FAFC]"
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
             {!isSuperAdminPortal && portalTab === 'merchant' && (
               <div>
@@ -306,6 +489,13 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
               </div>
             )}
 
+            {!isSuperAdminPortal && portalTab === 'staff' && (
+              <div className="rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] px-3 py-2 text-[11px] text-zinc-600">
+                Cashiers route directly to the <strong>POS Checkout Terminal</strong>; Branch Managers
+                and HR Staff route to their permitted workspace automatically.
+              </div>
+            )}
+
             <div className="flex items-center justify-between pt-1">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -321,6 +511,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
             <div className="pt-2 space-y-2.5">
               <button
                 type="submit"
+                data-testid="login-submit-btn"
                 disabled={isSubmitting}
                 className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-full bg-[#09090B] hover:bg-zinc-800 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-xs transition tactile-btn-shadow cursor-pointer"
               >
@@ -329,6 +520,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                     ? 'Verifying credentials...'
                     : isSuperAdminPortal
                     ? 'Authenticate & Open Super Admin HQ'
+                    : portalTab === 'staff' && staffAuthMode === 'pin'
+                    ? 'Unlock Terminal with PIN'
+                    : portalTab === 'staff'
+                    ? 'Sign In to Assigned Workspace'
                     : portalTab === 'agent'
                     ? 'Sign In to Personal Agent Portal'
                     : destination === 'pos'

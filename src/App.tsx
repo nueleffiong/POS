@@ -46,6 +46,7 @@ import {
 import { isHrPayrollEnabledForTier } from './utils/platformBillingConfigLogic';
 import { Lock, ShieldAlert, ArrowLeft, Sparkles, LogOut, CreditCard } from 'lucide-react';
 import { initAnalytics, trackPageView } from './lib/analytics';
+import { isStandaloneStorefrontBootEnabled } from './utils/ecosystemLinksLogic';
 
 function InvoicesAndQuotesPage() {
   const { activeBusiness, activeBranch } = usePaySync();
@@ -132,6 +133,44 @@ function AppContent() {
     trackPageView(currentRoute);
   }, [currentRoute]);
 
+  const standaloneBoot = isStandaloneStorefrontBootEnabled();
+  const routeString = String(currentRoute);
+  const browserSearchSuffix =
+    typeof window !== 'undefined' && window.location.search && !routeString.includes('?')
+      ? window.location.search
+      : '';
+
+  // 0. When deployed as 100% Standalone Mbite Storefront (VITE_STANDALONE_STOREFRONT=true), boot directly into StandaloneMbiteApp
+  if (
+    standaloneBoot &&
+    (routeString === '/' ||
+      routeString === '/login' ||
+      routeString === '/register' ||
+      routeString === '/dashboard' ||
+      routeString.startsWith('/dashboard/') ||
+      routeString === '/admin' ||
+      routeString === '/admin/login')
+  ) {
+    const mappedStandalonePath =
+      routeString === '/'
+        ? `/mbite${browserSearchSuffix}`
+        : routeString === '/login'
+        ? `/mbite/login${browserSearchSuffix}`
+        : routeString === '/register'
+        ? `/mbite/register${browserSearchSuffix}`
+        : routeString === '/dashboard'
+        ? `/mbite/dashboard/analytics${browserSearchSuffix}`
+        : routeString.startsWith('/dashboard/')
+        ? `/mbite${routeString}${browserSearchSuffix}`
+        : '/app/admin/escrow';
+    return (
+      <StandaloneMbiteApp
+        currentPath={mappedStandalonePath}
+        onNavigate={(path) => navigateTo(path as any)}
+      />
+    );
+  }
+
   // 1. Dedicated Standalone Authentication & Onboarding Screens
   if (currentRoute === '/app/login' || currentRoute === '/login') {
     return <LoginView mode="merchant" />;
@@ -143,12 +182,14 @@ function AppContent() {
     return <SignupView />;
   }
   if (
-    currentRoute === '/app/forgot-password' ||
-    currentRoute.startsWith('/app/forgot-password?') ||
-    currentRoute === '/reset-password' ||
-    currentRoute.startsWith('/reset-password?') ||
-    currentRoute === '/mbite/forgot-password' ||
-    currentRoute.startsWith('/mbite/forgot-password?')
+    routeString === '/app/forgot-password' ||
+    routeString.startsWith('/app/forgot-password?') ||
+    routeString === '/reset-password' ||
+    routeString.startsWith('/reset-password?') ||
+    routeString === '/mbite/forgot-password' ||
+    routeString.startsWith('/mbite/forgot-password?') ||
+    (standaloneBoot &&
+      (routeString === '/forgot-password' || routeString.startsWith('/forgot-password?')))
   ) {
     return <ForgotPasswordView />;
   }
@@ -187,7 +228,7 @@ function AppContent() {
   ) {
     return (
       <StandaloneMbiteApp
-        currentPath={currentRoute}
+        currentPath={`${currentRoute}${browserSearchSuffix}`}
         onNavigate={(path) => navigateTo(path as any)}
       />
     );

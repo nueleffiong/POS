@@ -23,6 +23,8 @@ import {
 } from '../../utils/standaloneMbiteLogic';
 import { formatCurrency } from '../../utils/currency';
 import { MbiteSocialLinks } from '../MbiteSocialLinks';
+import { MbiteEcosystemSwitcher } from './MbiteEcosystemSwitcher';
+import type { SsoMerchantPayload } from '../../utils/ecosystemLinksLogic';
 
 const MBITE_LANDING_FAQS: { q: string; a: string }[] = [
   {
@@ -46,6 +48,7 @@ const MBITE_LANDING_FAQS: { q: string; a: string }[] = [
 interface MbiteLandingPageProps {
   pricingPlans: StandaloneMbitePricingPlan[];
   onNavigate: (route: string) => void;
+  ssoMerchantPrefill?: SsoMerchantPayload | null;
 }
 
 type RoutingPreviewTab = 'routing' | 'storefront' | 'escrow';
@@ -53,6 +56,7 @@ type RoutingPreviewTab = 'routing' | 'storefront' | 'escrow';
 export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
   pricingPlans,
   onNavigate,
+  ssoMerchantPrefill,
 }) => {
   const [slugInput, setSlugInput] = useState('');
   const [activeTab, setActiveTab] = useState<RoutingPreviewTab>('routing');
@@ -153,8 +157,9 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
             </a>
           </nav>
 
-          {/* Zone 3: Theme + Primary Pill CTA */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Zone 3: Ecosystem Switcher + Theme + Primary Pill CTA */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <MbiteEcosystemSwitcher compact className="hidden xl:inline-flex" />
             <button
               type="button"
               onClick={handleToggleTheme}
@@ -181,6 +186,34 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
           </div>
         </div>
       </header>
+
+      {ssoMerchantPrefill && (
+        <div
+          data-testid="mbite-sso-handoff-banner"
+          className="bg-[#EEF0FF] dark:bg-[#4635F5]/15 border-b border-[#4635F5]/25 px-4 sm:px-6 py-2.5"
+        >
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-[#4635F5] shrink-0" />
+              <span className="text-[#0E1015] dark:text-[#FAFAFA]">
+                Connected from MbiteOS:{' '}
+                <strong>{ssoMerchantPrefill.businessName || 'Verified Business'}</strong>
+                {ssoMerchantPrefill.accountNumber
+                  ? ` · ${ssoMerchantPrefill.bankName || 'NUBAN'} (${ssoMerchantPrefill.accountNumber})`
+                  : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('/mbite/register')}
+              className="px-4 py-1.5 rounded-full bg-[#4635F5] hover:bg-[#3B49DF] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+            >
+              <span>Complete Storefront Setup</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1">
         {/* 2. Hero Section with Soft Periwinkle Ambient Spatial Wash */}
@@ -824,7 +857,8 @@ export const MbiteLandingPage: React.FC<MbiteLandingPageProps> = ({
               <span className="font-mono text-[11px]">© 2026 Mbite</span>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <MbiteEcosystemSwitcher compact />
               <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#4B5563] dark:text-zinc-400">
                 Community
               </span>

@@ -62,6 +62,7 @@ import {
 import { getBusinessTypeLabel } from '../utils/businessIsolationLogic';
 import { SampleDataBanner } from './GettingStartedCard';
 import { SupportHubDrawer } from './SupportHubDrawer';
+import { resolveMbiteStorefrontUrl } from '../utils/ecosystemLinksLogic';
 
 interface MbiteOsAppShellProps {
   children: React.ReactNode;
@@ -141,6 +142,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     startBusinessOnboarding,
     workspaceMode,
     platformBillingConfig,
+    bankAccounts,
   } = usePaySync();
   const { t, isRtl } = useI18n();
   const [dismissedAnnouncementAt, setDismissedAnnouncementAt] = useState<string | null>(null);
@@ -187,6 +189,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [quickSearchQuery, setQuickSearchQuery] = useState('');
   const [offlineSyncModalOpen, setOfflineSyncModalOpen] = useState(false);
+  const [trialBannerDismissed, setTrialBannerDismissed] = useState(false);
 
   const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
   const isLiteTier = subscription.tier === 'Starter';
@@ -204,6 +207,28 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     canAccessModule(currentUser!.role, 'ai_sentinel').allowed;
 
   const hrPayrollEnabled = isHrPayrollEnabledForTier(platformBillingConfig, subscription.tier);
+
+  const storefrontLaunchUrl = useMemo(() => {
+    const primaryBank =
+      bankAccounts.find((b) => b.branchId === activeBranchId && b.isDefaultForTransfers && b.active) ||
+      bankAccounts.find((b) => b.isDefaultForTransfers && b.active) ||
+      bankAccounts.find((b) => b.active);
+    return resolveMbiteStorefrontUrl({
+      includeSso: Boolean(activeBusiness),
+      ssoMerchant: activeBusiness
+        ? {
+            businessName: activeBusiness.tradingName || activeBusiness.name,
+            bankName: primaryBank?.bankName,
+            accountNumber: primaryBank?.accountNumber,
+            accountName: primaryBank?.accountName,
+            email: activeBusiness.primaryEmail || currentUser?.email,
+            phone: activeBusiness.primaryPhone || currentUser?.phone,
+            countryCode: activeGlobalCountry?.iso2,
+            currencyCode: activeCurrencyCode,
+          }
+        : null,
+    });
+  }, [activeBusiness, activeBranchId, bankAccounts, currentUser, activeGlobalCountry, activeCurrencyCode]);
 
   const sidebarSections = useMemo(
     () =>
@@ -562,6 +587,38 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   : activeModule === item.id && currentRoute !== '/app/pos/queue');
               const localizedLabel = getItemLabel(item);
 
+              if (isStorefrontSync && !itemLocked) {
+                return (
+                  <a
+                    key={`${section.id}-${item.label}`}
+                    href={storefrontLaunchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid={`nav-item-${item.id}`}
+                    title={collapsed ? localizedLabel : 'Open Mbite Storefront Standalone'}
+                    onClick={() => setMobileDrawerOpen(false)}
+                    className={`group w-full flex items-center text-start ${
+                      collapsed ? 'justify-center px-2' : 'justify-between px-3'
+                    } py-2 rounded-xl text-[13.5px] font-medium transition-colors cursor-pointer text-zinc-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-900 hover:text-[#0E1015] dark:hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="text-zinc-500 dark:text-zinc-400 group-hover:text-[#0E1015] dark:group-hover:text-white">
+                        {getNavIcon(item)}
+                      </span>
+                      {!collapsed && <span className="truncate">{localizedLabel}</span>}
+                    </span>
+                    {!collapsed && (
+                      <ArrowUpRight
+                        aria-hidden="true"
+                        className={`w-3.5 h-3.5 shrink-0 stroke-[1.75] transition-colors text-zinc-400 group-hover:text-[#2563EB] ${
+                          isRtl ? '-scale-x-100' : ''
+                        }`}
+                      />
+                    )}
+                  </a>
+                );
+              }
+
               return (
                 <button
                   key={`${section.id}-${item.label}`}
@@ -805,7 +862,11 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
   );
 
   return (
-    <div className="min-h-screen w-full max-w-full bg-[#F8F9FC] dark:bg-[#09090B] text-[#0E1015] dark:text-zinc-100 flex overflow-x-hidden">
+    <div
+      className={`w-full max-w-full bg-[#F8F9FC] dark:bg-[#09090B] text-[#0E1015] dark:text-zinc-100 flex overflow-x-hidden ${
+        activeModule === 'cashier' ? 'min-h-screen lg:h-screen lg:overflow-hidden' : 'min-h-screen'
+      }`}
+    >
       {/* Desktop Collapsible Sidebar Rail (RTL-safe border-e) */}
       <aside
         data-testid="mbiteos-sidebar-rail"
@@ -833,11 +894,17 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
         </div>
       )}
 
-      {/* Right Main Column: 56px Floating Top Command Bar + Active Workspace View */}
-      <div className="flex-1 min-w-0 max-w-full flex flex-col">
+      {/* Right Main Column: 56px Top Command Bar + Active Workspace View */}
+      <div
+        className={`flex-1 min-w-0 max-w-full flex flex-col ${
+          activeModule === 'cashier' ? 'min-h-screen lg:h-full lg:min-h-0' : ''
+        }`}
+      >
         <header
           data-testid="mbiteos-top-command-bar"
-          className="sticky top-0 z-30 h-14 w-full bg-white/85 dark:bg-[#111113]/85 backdrop-blur-md border-b border-[#E4E4E7] dark:border-[#27272A] px-3 sm:px-6 flex items-center justify-between gap-2 shrink-0"
+          className={`z-30 h-14 w-full bg-white/85 dark:bg-[#111113]/85 backdrop-blur-md border-b border-[#E4E4E7] dark:border-[#27272A] px-3 sm:px-6 flex items-center justify-between gap-2 shrink-0 ${
+            activeModule === 'cashier' ? 'sticky top-0 lg:static' : 'sticky top-0'
+          }`}
         >
           {/* Left: Mobile Drawer Button + Current Breadcrumb Path */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -948,6 +1015,30 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               }}
             />
 
+            {/* Compact Trial Status Pill in Top Navigation Bar */}
+            {!isSuperAdminRole(currentUser?.role) &&
+              !isWorkspaceLocked &&
+              trialCountdown.shouldShowTrialPromptBanner && (
+                <button
+                  type="button"
+                  data-testid="topbar-trial-pill"
+                  onClick={() => navigateTo('/app/billing', 'billing')}
+                  className={`items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                    trialBannerDismissed ? 'inline-flex' : 'hidden xl:inline-flex'
+                  } ${
+                    trialCountdown.isExpiringSoon
+                      ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/30 text-[#E11D48] hover:bg-[#E11D48]/15'
+                      : 'bg-[#EEF0FF] border-[#2563EB]/25 text-[#2563EB] hover:bg-[#E0E7FF]'
+                  }`}
+                >
+                  <span className="font-mono tabular-nums">
+                    Trial: {trialCountdown.daysRemaining}d left
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>Upgrade</span>
+                </button>
+              )}
+
             {/* Subtle Alerts Bell Icon */}
             {!isWorkspaceLocked && canViewAlertsBell && (
               <button
@@ -1035,42 +1126,54 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               </button>
             </div>
           ) : (
-            trialCountdown.shouldShowTrialPromptBanner && (
+            trialCountdown.shouldShowTrialPromptBanner &&
+            !trialBannerDismissed && (
               <div
                 role="status"
                 data-testid="shell-trial-countdown-banner"
-                className={`border-b px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                className={`shrink-0 border-b px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
                   trialCountdown.isExpiringSoon
                     ? 'bg-[#E11D48]/[0.07] border-[#E11D48]/25 text-[#BE123C] dark:text-[#FDA4AF]'
-                    : 'bg-[#2563EB]/[0.06] border-[#2563EB]/20 text-[#1E40AF] dark:text-[#93C5FD]'
+                    : 'bg-[#EEF0FF]/70 border-[#E4E4E7] dark:border-[#27272A] dark:bg-[#2563EB]/10 text-[#0E1015] dark:text-zinc-100'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <Clock className="w-3.5 h-3.5 shrink-0" />
-                  <span className="font-medium">
+                  <Clock className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" />
+                  <span className="font-medium truncate sm:whitespace-normal">
                     <strong>30-Day Free Trial:</strong>{' '}
                     <span className="font-mono font-bold tabular-nums">
                       {trialCountdown.daysRemaining} day{trialCountdown.daysRemaining === 1 ? '' : 's'}
                     </span>{' '}
-                    remaining (ends{' '}
+                    left (ends{' '}
                     <span className="font-mono">
                       {new Date(subscription.expiresAt).toISOString().slice(0, 10)}
                     </span>
-                    ). Complete payment before expiry to keep uninterrupted access.
+                    ).
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('/app/billing', 'billing')}
-                  className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors ${
-                    trialCountdown.isExpiringSoon
-                      ? 'bg-[#E11D48] text-white hover:bg-[#BE123C]'
-                      : 'bg-[#09090B] text-white hover:bg-zinc-800 dark:bg-white dark:text-[#09090B]'
-                  }`}
-                >
-                  <span>Activate Plan &amp; Pay</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/app/billing', 'billing')}
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors ${
+                      trialCountdown.isExpiringSoon
+                        ? 'bg-[#E11D48] text-white hover:bg-[#BE123C]'
+                        : 'bg-[#09090B] text-white hover:bg-zinc-800 dark:bg-white dark:text-[#09090B]'
+                    }`}
+                  >
+                    <span>Activate Plan &amp; Pay</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="dismiss-trial-banner-btn"
+                    onClick={() => setTrialBannerDismissed(true)}
+                    aria-label="Dismiss trial banner"
+                    className="p-1 rounded-lg text-zinc-500 hover:text-[#09090B] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             )
           ))}
@@ -1108,7 +1211,11 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
           )}
 
         {/* Main Active Content Surface */}
-        <main className={`flex-1 w-full max-w-full min-w-0 overflow-x-hidden ${activeModule === 'cashier' ? 'pb-0' : 'pb-24'}`}>
+        <main
+          className={`flex-1 w-full max-w-full min-w-0 overflow-x-hidden ${
+            activeModule === 'cashier' ? 'min-h-0 flex flex-col lg:overflow-hidden pb-0' : 'pb-24'
+          }`}
+        >
           {!isWorkspaceLocked &&
             activeBusiness?.hasSampleData &&
             !activeBusiness.sampleDataBannerDismissed && (
@@ -1157,40 +1264,64 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   No matching SKUs or workspace modules for &ldquo;{quickSearchQuery}&rdquo;.
                 </div>
               ) : (
-                quickJumpMatches.map((match) => (
-                  <button
-                    key={match.id}
-                    type="button"
-                    onClick={() => {
-                      if (match.type === 'product' && match.product) {
-                        addToCart(match.product, 'single');
-                        navigateTo('/app/pos', 'cashier');
-                      } else if (match.moduleId && match.route) {
-                        navigateTo(match.route as any, match.moduleId);
-                      }
-                      setQuickSearchOpen(false);
-                      setQuickSearchQuery('');
-                    }}
-                    className="w-full text-start px-4 py-3 hover:bg-[#F7F7F5] flex items-center justify-between gap-3 cursor-pointer transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#09090B] truncate">{match.title}</div>
-                      <div dir="ltr" className="font-mono text-[10px] text-zinc-500 truncate mt-0.5 text-start">
-                        {match.subtitle}
+                quickJumpMatches.map((match) =>
+                  match.moduleId === 'storefront_settings' ? (
+                    <a
+                      key={match.id}
+                      href={storefrontLaunchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        setQuickSearchOpen(false);
+                        setQuickSearchQuery('');
+                      }}
+                      className="w-full text-start px-4 py-3 hover:bg-[#F7F7F5] flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#09090B] truncate">{match.title} ↗</div>
+                        <div dir="ltr" className="font-mono text-[10px] text-zinc-500 truncate mt-0.5 text-start">
+                          {match.subtitle}
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {match.product && (
-                        <span dir="ltr" className="font-mono text-xs font-bold text-[#09090B] tabular-nums">
-                          {formatAmount(match.product.price)}
-                        </span>
-                      )}
-                      <span dir="ltr" className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600">
+                      <span dir="ltr" className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600 shrink-0">
                         {match.badge}
                       </span>
-                    </div>
-                  </button>
-                ))
+                    </a>
+                  ) : (
+                    <button
+                      key={match.id}
+                      type="button"
+                      onClick={() => {
+                        if (match.type === 'product' && match.product) {
+                          addToCart(match.product, 'single');
+                          navigateTo('/app/pos', 'cashier');
+                        } else if (match.moduleId && match.route) {
+                          navigateTo(match.route as any, match.moduleId);
+                        }
+                        setQuickSearchOpen(false);
+                        setQuickSearchQuery('');
+                      }}
+                      className="w-full text-start px-4 py-3 hover:bg-[#F7F7F5] flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#09090B] truncate">{match.title}</div>
+                        <div dir="ltr" className="font-mono text-[10px] text-zinc-500 truncate mt-0.5 text-start">
+                          {match.subtitle}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {match.product && (
+                          <span dir="ltr" className="font-mono text-xs font-bold text-[#09090B] tabular-nums">
+                            {formatAmount(match.product.price)}
+                          </span>
+                        )}
+                        <span dir="ltr" className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#F7F7F5] border border-[#E4E4E7] text-zinc-600">
+                          {match.badge}
+                        </span>
+                      </div>
+                    </button>
+                  )
+                )
               )}
             </div>
           </div>

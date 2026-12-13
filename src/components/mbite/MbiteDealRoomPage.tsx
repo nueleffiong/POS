@@ -452,7 +452,13 @@ export const MbiteDealRoomPage: React.FC<MbiteDealRoomPageProps> = ({
             <div>
               <div className="font-mono text-[11px] font-semibold text-[#4635F5] dark:text-[#818CF8]">
                 //deal_room ·{' '}
-                {dealLink.category === 'digital' ? 'digital_vault' : 'physical_goods'}
+                {dealLink.category === 'digital'
+                  ? 'digital_vault'
+                  : dealLink.category === 'crypto'
+                  ? 'crypto_p2p_escrow'
+                  : dealLink.category === 'services'
+                  ? 'services_milestone_escrow'
+                  : 'physical_goods'}
               </div>
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-[-0.03em] mt-1">
                 {dealLink.title}

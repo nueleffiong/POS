@@ -16,9 +16,12 @@ import {
   verifyPendingResetCode,
   consumePendingResetCode,
   authenticateCrossRoleCredentials,
+  authenticateStaffPinCredentials,
+  generateStaffPassword,
   updateRegisteredUserPassword,
   type RegisteredAccountRecord,
 } from './authPersistenceLogic';
+import type { StaffMember } from '../types/paysync';
 
 function createMockStorage(): Storage & { clearCalls: number } {
   const map = new Map<string, string>();
@@ -280,5 +283,105 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
       registeredUsers: storedAfterReset,
     });
     assert.equal(newPassLogin.ok, true);
+  });
+
+  it('generates strong staff passwords, validates Quick Counter PIN login with branch scope, and blocks suspended staff', async () => {
+    const generated = generateStaffPassword();
+    assert.ok(generated.startsWith('Mbite#'));
+    assert.ok(generated.length >= 12);
+
+    const staffList: StaffMember[] = [
+      {
+        id: 'stf-cashier-1',
+        name: 'Grace Okafor',
+        role: 'cashier',
+        branchId: 'ikeja',
+        phone: '08031112222',
+        email: 'grace@store.ng',
+        pin: '4821',
+        status: 'active',
+        lastActive: 'Now',
+      },
+      {
+        id: 'stf-susp-2',
+        name: 'Suspended Cashier',
+        role: 'cashier',
+        branchId: 'ikeja',
+        phone: '08039998888',
+        email: 'suspended@store.ng',
+        pin: '9999',
+        status: 'suspended',
+        lastActive: 'Yesterday',
+      },
+    ];
+
+    const pinOk = authenticateStaffPinCredentials({
+      identifier: '  GRACE@STORE.NG ',
+      pin: '4821',
+      branchId: 'ikeja',
+      staffMembers: staffList,
+    });
+    assert.equal(pinOk.ok, true);
+    if (pinOk.ok) {
+      assert.equal(pinOk.staff.id, 'stf-cashier-1');
+    }
+
+    const wrongBranch = authenticateStaffPinCredentials({
+      identifier: 'grace@store.ng',
+      pin: '4821',
+      branchId: 'alaba',
+      staffMembers: staffList,
+    });
+    assert.equal(wrongBranch.ok, false);
+    if (!wrongBranch.ok) assert.equal(wrongBranch.errorCode, 'WRONG_BRANCH');
+
+    const wrongPin = authenticateStaffPinCredentials({
+      identifier: 'grace@store.ng',
+      pin: '0000',
+      branchId: 'all',
+      staffMembers: staffList,
+    });
+    assert.equal(wrongPin.ok, false);
+    if (!wrongPin.ok) assert.equal(wrongPin.errorCode, 'INCORRECT_PASSWORD');
+
+    const suspendedPin = authenticateStaffPinCredentials({
+      identifier: 'suspended@store.ng',
+      pin: '9999',
+      branchId: 'ikeja',
+      staffMembers: staffList,
+    });
+    assert.equal(suspendedPin.ok, false);
+    if (!suspendedPin.ok) assert.equal(suspendedPin.errorCode, 'ACCOUNT_SUSPENDED');
+
+    // Also block suspended staff on email/password login
+    const local = createMockStorage();
+    const cashierHash = await hashPasswordSalted(generated);
+    const now = new Date().toISOString();
+    upsertRegisteredUser(
+      {
+        id: 'stf-susp-2',
+        fullName: 'Suspended Cashier',
+        email: 'suspended@store.ng',
+        phone: '08039998888',
+        role: 'cashier',
+        portalKind: 'merchant',
+        passwordHash: cashierHash,
+        emailVerified: true,
+        authProvider: 'local',
+        createdAt: now,
+        updatedAt: now,
+      },
+      local
+    );
+    const suspendedPassLogin = await authenticateCrossRoleCredentials({
+      identifier: 'suspended@store.ng',
+      password: generated,
+      registeredUsers: loadRegisteredUsers(local),
+      staffMembers: staffList,
+    });
+    assert.equal(suspendedPassLogin.ok, false);
+    if (!suspendedPassLogin.ok) {
+      assert.equal(suspendedPassLogin.errorCode, 'ACCOUNT_SUSPENDED');
+    }
   });
 });

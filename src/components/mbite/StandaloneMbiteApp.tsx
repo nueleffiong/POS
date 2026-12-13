@@ -107,6 +107,10 @@ import {
   type MbiteQuickEscrowLink,
 } from '../../utils/mbiteStorefrontPlatformLogic';
 import {
+  parseSsoMerchantParam,
+  type SsoMerchantPayload,
+} from '../../utils/ecosystemLinksLogic';
+import {
   appendEscrowSettlementLedgerEntries,
   calculateEscrowFeeSplitBreakdown,
   createEscrowDealAndLedgerEntries,
@@ -255,6 +259,8 @@ const PRESERVED_STANDALONE_CONFIG_KEYS = new Set<string>([
   STORAGE_KEYS.PRICING_PLANS,
   STORAGE_KEYS.PLATFORM_ESCROW_ACCOUNTS,
   STORAGE_KEYS.PLATFORM_PAYOUT_CONFIG,
+  'mbite_storefront_standalone_url',
+  'mbiteos_external_url',
 ]);
 
 const EMPTY_STANDALONE_VENDOR: StandaloneMbiteVendor = normalizeStandaloneMbiteVendor({
@@ -887,6 +893,37 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
   const [regAccountNumber, setRegAccountNumber] = useState('');
   const [regAccountName, setRegAccountName] = useState('');
   const [regError, setRegError] = useState<string | null>(null);
+  const [ssoMerchantPrefill, setSsoMerchantPrefill] = useState<SsoMerchantPayload | null>(null);
+
+  useEffect(() => {
+    const parsed = parseSsoMerchantParam(effectiveSearchQuery);
+    if (!parsed) return;
+    setSsoMerchantPrefill(parsed);
+    if (parsed.businessName) {
+      setRegStoreName((prev) => prev || parsed.businessName || '');
+      setRegSlug((prev) => prev || sanitizeMbiteStoreSlug(parsed.businessName || ''));
+    }
+    if (parsed.email) {
+      setRegEmail((prev) => prev || parsed.email || '');
+    }
+    if (parsed.phone) {
+      setRegPhone((prev) => prev || parsed.phone || '');
+    }
+    if (parsed.bankName) {
+      const matchedBank = NIGERIAN_BANKS.find(
+        (b) =>
+          b.toLowerCase() === parsed.bankName!.toLowerCase() ||
+          b.toLowerCase().includes(parsed.bankName!.toLowerCase())
+      );
+      setRegBankName(matchedBank || parsed.bankName);
+    }
+    if (parsed.accountNumber) {
+      setRegAccountNumber((prev) => prev || parsed.accountNumber || '');
+    }
+    if (parsed.accountName) {
+      setRegAccountName((prev) => prev || parsed.accountName || '');
+    }
+  }, [effectiveSearchQuery]);
 
   const handleStep1Continue = (e: React.FormEvent) => {
     e.preventDefault();
@@ -3771,6 +3808,7 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       <MbiteLandingPage
         pricingPlans={pricingPlans}
         onNavigate={onNavigate}
+        ssoMerchantPrefill={ssoMerchantPrefill}
       />
     );
   }
@@ -3841,6 +3879,31 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 </span>
               </div>
             </div>
+
+            {ssoMerchantPrefill && (
+              <div
+                data-testid="register-sso-prefill-notice"
+                className="p-3.5 rounded-2xl bg-[#EEF0FF] dark:bg-[#4635F5]/15 border border-[#4635F5]/25 text-xs flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ShieldCheck className="w-4 h-4 text-[#4635F5] shrink-0" />
+                  <span className="text-[#0E1015] dark:text-white">
+                    Pre-filled from MbiteOS:{' '}
+                    <strong>{ssoMerchantPrefill.businessName || 'Verified Business'}</strong>
+                    {ssoMerchantPrefill.accountNumber
+                      ? ` · ${ssoMerchantPrefill.bankName || 'NUBAN'} ${ssoMerchantPrefill.accountNumber}`
+                      : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSsoMerchantPrefill(null)}
+                  className="text-[11px] font-semibold text-[#4635F5] hover:underline shrink-0 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
 
             {regError && (
               <div className="p-3.5 rounded-2xl bg-[#FFF1F2] dark:bg-[#E11D48]/15 border border-[#FECDD3] dark:border-[#E11D48]/30 text-[#E11D48] text-xs font-bold flex items-center gap-2">
@@ -4024,6 +4087,9 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                         onChange={(e) => setRegBankName(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] font-semibold text-[#0E1015] dark:text-white"
                       >
+                        {regBankName && !NIGERIAN_BANKS.includes(regBankName) && (
+                          <option value={regBankName}>{regBankName}</option>
+                        )}
                         {NIGERIAN_BANKS.map((bank) => (
                           <option key={bank} value={bank}>
                             {bank}

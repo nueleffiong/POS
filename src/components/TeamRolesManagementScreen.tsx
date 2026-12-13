@@ -9,6 +9,10 @@ import {
 } from '../utils/rbacLogic';
 import { getCurrencySymbol } from '../utils/formatMoney';
 import {
+  generateStaffPassword,
+  normalizeAuthEmail,
+} from '../utils/authPersistenceLogic';
+import {
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -33,6 +37,8 @@ import {
   Receipt,
   Sparkles,
   Info,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 export const TeamRolesManagementScreen: React.FC = () => {
@@ -74,6 +80,10 @@ export const TeamRolesManagementScreen: React.FC = () => {
   const [formBranchId, setFormBranchId] = useState('ikeja');
   const [formRole, setFormRole] = useState<StaffRole>('cashier');
   const [formPin, setFormPin] = useState('1234');
+  const [formAssignedPassword, setFormAssignedPassword] = useState('');
+  const [showAssignedPassword, setShowAssignedPassword] = useState(false);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
   const [formShiftSchedule, setFormShiftSchedule] = useState('Morning Shift (07:30 - 15:30)');
   const [formDefaultBankAccountId, setFormDefaultBankAccountId] = useState<string>('');
   const [formDefaultPosTerminalId, setFormDefaultPosTerminalId] = useState<string>('');
@@ -144,6 +154,9 @@ export const TeamRolesManagementScreen: React.FC = () => {
     setFormBranchId(activeBranchId === 'all' ? 'ikeja' : activeBranchId);
     setFormRole('cashier');
     setFormPin(generateSupervisorPin());
+    setFormAssignedPassword('');
+    setShowAssignedPassword(false);
+    setInviteCopied(false);
     setFormShiftSchedule('Morning Shift (07:30 - 15:30)');
     setFormDefaultBankAccountId('');
     setFormDefaultPosTerminalId('');
@@ -159,6 +172,9 @@ export const TeamRolesManagementScreen: React.FC = () => {
     setFormBranchId(staff.branchId);
     setFormRole(staff.role);
     setFormPin(staff.pin);
+    setFormAssignedPassword('');
+    setShowAssignedPassword(false);
+    setInviteCopied(false);
     setFormShiftSchedule(staff.shiftSchedule || 'Morning Shift (07:30 - 15:30)');
     setFormDefaultBankAccountId(staff.defaultBankAccountId || '');
     setFormDefaultPosTerminalId(staff.defaultPosTerminalId || '');
@@ -166,52 +182,89 @@ export const TeamRolesManagementScreen: React.FC = () => {
   };
 
   // Save staff member
-  const handleSaveStaff = (e: React.FormEvent) => {
+  const handleSaveStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formName.trim()) return;
+    if (!formName.trim() || isSavingStaff) return;
 
-    if (editingStaff) {
-      updateStaffMember(editingStaff.id, {
-        name: formName.trim(),
-        email: formEmail.trim(),
-        phone: formPhone.trim(),
-        branchId: formBranchId,
-        role: formRole,
-        pin: formPin,
-        shiftSchedule: formShiftSchedule,
-        defaultBankAccountId: formDefaultBankAccountId || undefined,
-        defaultPosTerminalId: formDefaultPosTerminalId || undefined,
-      });
-      logSecurityAction({
-        actionType: 'pin_reset',
-        authorizedBy: currentUser?.name || 'Owner',
-        cashierName: formName,
-        branchName: branches.find((b) => b.id === formBranchId)?.name || formBranchId,
-        details: `Updated staff profile and role for ${formName} to ${formRole}.`,
-      });
-    } else {
-      addStaffMember({
-        name: formName.trim(),
-        email: formEmail.trim() || `${formName.toLowerCase().replace(/\s+/g, '.')}@mbiteos.com`,
-        phone: formPhone.trim() || '0802-000-0000',
-        branchId: formBranchId,
-        role: formRole,
-        pin: formPin,
-        status: 'active',
-        shiftSchedule: formShiftSchedule,
-        defaultBankAccountId: formDefaultBankAccountId || undefined,
-        defaultPosTerminalId: formDefaultPosTerminalId || undefined,
-      });
-      logSecurityAction({
-        actionType: 'pin_reset',
-        authorizedBy: currentUser?.name || 'Owner',
-        cashierName: formName,
-        branchName: branches.find((b) => b.id === formBranchId)?.name || formBranchId,
-        details: `Enrolled new staff member ${formName} as ${formRole} with 4-digit PIN.`,
-      });
+    setIsSavingStaff(true);
+    try {
+      const normalizedEmail = normalizeAuthEmail(
+        formEmail.trim() || `${formName.toLowerCase().replace(/\s+/g, '.')}@mbiteos.com`
+      );
+      const assignedPasswordClean = formAssignedPassword.trim() || undefined;
+
+      if (editingStaff) {
+        await updateStaffMember(editingStaff.id, {
+          name: formName.trim(),
+          email: normalizedEmail,
+          phone: formPhone.trim(),
+          branchId: formBranchId,
+          role: formRole,
+          pin: formPin,
+          shiftSchedule: formShiftSchedule,
+          defaultBankAccountId: formDefaultBankAccountId || undefined,
+          defaultPosTerminalId: formDefaultPosTerminalId || undefined,
+          assignedPassword: assignedPasswordClean,
+        });
+        logSecurityAction({
+          actionType: 'pin_reset',
+          authorizedBy: currentUser?.name || 'Owner',
+          cashierName: formName,
+          branchName: branches.find((b) => b.id === formBranchId)?.name || formBranchId,
+          details: `Updated staff profile and role for ${formName} to ${formRole}${assignedPasswordClean ? ' (assigned login password updated)' : ''}.`,
+        });
+      } else {
+        await addStaffMember({
+          name: formName.trim(),
+          email: normalizedEmail,
+          phone: formPhone.trim() || '0802-000-0000',
+          branchId: formBranchId,
+          role: formRole,
+          pin: formPin,
+          status: 'active',
+          shiftSchedule: formShiftSchedule,
+          defaultBankAccountId: formDefaultBankAccountId || undefined,
+          defaultPosTerminalId: formDefaultPosTerminalId || undefined,
+          assignedPassword: assignedPasswordClean,
+        });
+        logSecurityAction({
+          actionType: 'pin_reset',
+          authorizedBy: currentUser?.name || 'Owner',
+          cashierName: formName,
+          branchName: branches.find((b) => b.id === formBranchId)?.name || formBranchId,
+          details: `Enrolled new staff member ${formName} as ${formRole} with login credentials & 4-digit PIN.`,
+        });
+      }
+
+      setIsStaffModalOpen(false);
+    } finally {
+      setIsSavingStaff(false);
     }
+  };
 
-    setIsStaffModalOpen(false);
+  const handleCopyStaffInvite = () => {
+    const branchLabel = branches.find((b) => b.id === formBranchId)?.name || formBranchId;
+    const staffEmail = normalizeAuthEmail(
+      formEmail.trim() || `${(formName || 'staff').toLowerCase().replace(/\s+/g, '.')}@mbiteos.com`
+    );
+    const origin =
+      typeof window !== 'undefined' ? `${window.location.origin}/app/login` : '/app/login';
+    const lines = [
+      `MbiteOS Staff Login Invite — ${formName || 'Team Member'}`,
+      `Role: ${ROLE_CONFIGURATIONS[formRole]?.title || formRole}`,
+      `Branch: ${branchLabel}`,
+      `Login URL: ${origin}`,
+      `Email: ${staffEmail}`,
+      formAssignedPassword.trim()
+        ? `Assigned Password: ${formAssignedPassword.trim()}`
+        : `Password: Use existing assigned password (or Quick PIN Sign-In)`,
+      `4-Digit Terminal PIN: ${formPin}`,
+    ];
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(lines.join('\n'));
+    }
+    setInviteCopied(true);
+    setTimeout(() => setInviteCopied(false), 2500);
   };
 
   // Quick reset PIN handler
@@ -1044,8 +1097,87 @@ export const TeamRolesManagementScreen: React.FC = () => {
                   className="w-full font-mono text-center text-lg font-bold tracking-widest px-3 py-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Used by Supervisors and Managers to authorize cart voids, price overrides, and cash count audits on POS tills.
+                  Used for Cashier PIN counter sign-in and Supervisor/Manager overrides on POS tills.
                 </p>
+              </div>
+
+              {/* Assigned Login Password & Staff Login Invite */}
+              <div className="bg-[#F7F7F5] p-3.5 rounded-xl border border-[#E4E4E7] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="staff-assigned-password-input"
+                    className="text-xs font-semibold text-[#09090B] flex items-center gap-1.5"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>Assigned Login Password</span>
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="generate-staff-password-btn"
+                    onClick={() => {
+                      setFormAssignedPassword(generateStaffPassword());
+                      setShowAssignedPassword(true);
+                    }}
+                    className="text-[11px] font-semibold text-[#2563EB] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Generate Password</span>
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <input
+                    id="staff-assigned-password-input"
+                    data-testid="staff-assigned-password-input"
+                    type={showAssignedPassword ? 'text' : 'password'}
+                    value={formAssignedPassword}
+                    onChange={(e) => setFormAssignedPassword(e.target.value)}
+                    placeholder={
+                      editingStaff
+                        ? 'Leave blank to keep existing password'
+                        : 'Set login password or click Generate'
+                    }
+                    className="w-full pr-10 pl-3 py-2 text-xs font-mono border border-[#E4E4E7] rounded-xl bg-white text-[#09090B] focus:ring-2 focus:ring-[#2563EB] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showAssignedPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowAssignedPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                  >
+                    {showAssignedPassword ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[11px] text-zinc-500">
+                    {editingStaff
+                      ? 'Leave blank to preserve current login password.'
+                      : 'Allows email + password login on Cashier / Staff portal.'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="copy-staff-invite-btn"
+                    onClick={handleCopyStaffInvite}
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-zinc-50 text-[11px] font-semibold text-[#09090B] cursor-pointer"
+                  >
+                    {inviteCopied ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#10B981]" />
+                        <span className="text-[#10B981]">Copied Invite</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3 text-[#2563EB]" />
+                        <span>Copy Staff Login Invite</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
               {/* Default Transfer Bank Account & Physical POS Machine Assignment */}
@@ -1120,9 +1252,14 @@ export const TeamRolesManagementScreen: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-bold bg-[#09090B] hover:bg-zinc-800 text-white rounded-xl transition cursor-pointer tactile-btn-shadow"
+                  disabled={isSavingStaff}
+                  className="px-5 py-2 text-xs font-bold bg-[#09090B] hover:bg-zinc-800 disabled:opacity-60 text-white rounded-xl transition cursor-pointer tactile-btn-shadow"
                 >
-                  {editingStaff ? 'Save Changes' : 'Enroll Staff Member'}
+                  {isSavingStaff
+                    ? 'Saving...'
+                    : editingStaff
+                    ? 'Save Changes'
+                    : 'Enroll Staff Member'}
                 </button>
               </div>
             </form>

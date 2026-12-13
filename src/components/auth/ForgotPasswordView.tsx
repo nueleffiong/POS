@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { usePaySync } from '../../context/PaySyncContext';
 import { MbiteOsLogo } from '../MbiteOsLogo';
 import { normalizeAuthEmail } from '../../utils/authPersistenceLogic';
+import { isStandaloneStorefrontBootEnabled } from '../../utils/ecosystemLinksLogic';
 import {
   Mail,
   Lock,
@@ -27,6 +28,8 @@ export const ForgotPasswordView: React.FC = () => {
     currentRoute,
     requestPasswordReset,
     resetPassword,
+    requestTeamHqPasswordReset,
+    resetTeamHqPasswordWithCode,
     verifyFirebaseRecoveryCode,
     completeLiveRecoveryReset,
     navigateTo,
@@ -36,6 +39,8 @@ export const ForgotPasswordView: React.FC = () => {
   const [emailInput, setEmailInput] = useState('');
   const [resolvedEmail, setResolvedEmail] = useState('');
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
+  const [adminHasRecoveryKey, setAdminHasRecoveryKey] = useState(false);
+  const [isAdminResetFlow, setIsAdminResetFlow] = useState(false);
   const [redirectOriginUrl, setRedirectOriginUrl] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -50,11 +55,20 @@ export const ForgotPasswordView: React.FC = () => {
   const [isVerifyingLink, setIsVerifyingLink] = useState(false);
 
   const isFromMbite =
+    isStandaloneStorefrontBootEnabled() ||
     currentRoute.includes('from=mbite') ||
     currentRoute.startsWith('/mbite/forgot-password') ||
     (typeof window !== 'undefined' && window.location.search.includes('from=mbite'));
 
-  const backToLoginRoute = isFromMbite ? '/mbite/login' : '/app/login';
+  const isFromAdmin =
+    currentRoute.includes('from=admin') ||
+    (typeof window !== 'undefined' && window.location.search.includes('from=admin'));
+
+  const backToLoginRoute = isFromMbite
+    ? '/mbite/login'
+    : isFromAdmin || isAdminResetFlow
+    ? '/admin/login'
+    : '/app/login';
 
   // Detect live recovery links (?mode=resetPassword&oobCode=... or #access_token=...&type=recovery)
   useEffect(() => {
@@ -112,6 +126,26 @@ export const ForgotPasswordView: React.FC = () => {
 
     setIsSubmitting(true);
     try {
+      if (isFromAdmin) {
+        const adminRes = await requestTeamHqPasswordReset(normalized);
+        if (!adminRes.ok) {
+          setError(
+            adminRes.error ||
+              'Access Restricted: Enter your primary owner email or an authorized @mbiteos.com Team HQ email.'
+          );
+          return;
+        }
+        setIsAdminResetFlow(true);
+        setAdminHasRecoveryKey(adminRes.hasRecoveryKey);
+        setResolvedEmail(adminRes.email || normalized);
+        setGeneratedCode(adminRes.verificationCode || null);
+        setOtpCode('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setStep('verify_code');
+        return;
+      }
+
       const res = await requestPasswordReset(normalized);
       if (!res.ok) {
         setError(
@@ -121,6 +155,7 @@ export const ForgotPasswordView: React.FC = () => {
         return;
       }
 
+      setIsAdminResetFlow(false);
       setResolvedEmail(res.email || normalized);
       if (res.mode === 'email_link') {
         setRedirectOriginUrl(res.redirectUrl || null);
@@ -144,10 +179,16 @@ export const ForgotPasswordView: React.FC = () => {
     setError(null);
 
     const cleanCode = otpCode.trim();
-    if (!/^\d{6}$/.test(cleanCode)) {
+    if (isFromAdmin || isAdminResetFlow) {
+      if (!cleanCode) {
+        setError('Enter your Master Recovery Code (MBITE-HQ-...) or 6-digit verification code.');
+        return;
+      }
+    } else if (!/^\d{6}$/.test(cleanCode)) {
       setError('Please enter the 6-digit verification code.');
       return;
     }
+
     if (newPassword.length < 8) {
       setError('New password must be at least 8 characters long.');
       return;
@@ -159,6 +200,21 @@ export const ForgotPasswordView: React.FC = () => {
 
     setIsSubmitting(true);
     try {
+      if (isFromAdmin || isAdminResetFlow) {
+        const res = await resetTeamHqPasswordWithCode({
+          email: resolvedEmail || emailInput,
+          recoveryInput: cleanCode,
+          newPassword,
+        });
+        if (!res.ok) {
+          setError(res.error || 'Could not reset Team HQ password. Check your code and try again.');
+          return;
+        }
+        setGeneratedCode(null);
+        setStep('reset_success');
+        return;
+      }
+
       const res = await resetPassword(resolvedEmail || emailInput, newPassword, cleanCode);
       if (!res.ok) {
         setError(res.error || 'Could not reset password. Verify your code and try again.');
@@ -223,13 +279,19 @@ export const ForgotPasswordView: React.FC = () => {
           <MbiteOsLogo size="md" badge="SECURITY" />
         </div>
         <h1 className="text-center text-xl font-bold tracking-[-0.03em] text-[#09090B]">
-          Reset Account Password
+          {isFromAdmin || isAdminResetFlow
+            ? 'Team HQ & Master Super Admin Recovery'
+            : 'Reset Account Password'}
         </h1>
         <p className="mt-1 text-center text-xs text-zinc-500">
           {step === 'request' &&
-            'Enter your registered email address to verify your account and reset your password.'}
+            (isFromAdmin
+              ? 'Enter your primary owner email (d.investmenthub@gmail.com) or @mbiteos.com team email.'
+              : 'Enter your registered email address to verify your account and reset your password.')}
           {step === 'verify_code' &&
-            `Enter the 6-digit verification code issued for ${resolvedEmail || emailInput}.`}
+            (isFromAdmin || isAdminResetFlow
+              ? `Enter your Master Recovery Code or 6-digit verification code for ${resolvedEmail || emailInput}.`
+              : `Enter the 6-digit verification code issued for ${resolvedEmail || emailInput}.`)}
           {step === 'email_link_sent' &&
             `Password recovery link sent to ${resolvedEmail || emailInput}.`}
           {step === 'live_recovery_form' &&
@@ -388,20 +450,42 @@ export const ForgotPasswordView: React.FC = () => {
                   htmlFor="reset-otp-input"
                   className="block text-xs font-bold text-zinc-700"
                 >
-                  6-Digit Verification Code *
+                  {isFromAdmin || isAdminResetFlow
+                    ? 'Master Recovery Code or 6-Digit Verification Code *'
+                    : '6-Digit Verification Code *'}
                 </label>
-                <input
-                  id="reset-otp-input"
-                  data-testid="reset-otp-input"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="Enter 6-digit code"
-                  className="mt-1 block w-full px-3 py-2.5 text-center font-mono tracking-widest text-lg font-bold rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] text-[#09090B]"
-                  required
-                />
+                {isFromAdmin || isAdminResetFlow ? (
+                  <>
+                    <input
+                      id="reset-otp-input"
+                      data-testid="reset-otp-input"
+                      type="text"
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value)}
+                      placeholder="MBITE-HQ-XXXX-XXXX or 6-digit code"
+                      className="mt-1 block w-full px-3 py-2.5 text-center font-mono tracking-wider text-sm font-bold rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] text-[#09090B]"
+                      required
+                    />
+                    {adminHasRecoveryKey && (
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        You can use either your saved Master Recovery Code or the 6-digit Team HQ verification code above.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <input
+                    id="reset-otp-input"
+                    data-testid="reset-otp-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="Enter 6-digit code"
+                    className="mt-1 block w-full px-3 py-2.5 text-center font-mono tracking-widest text-lg font-bold rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] text-[#09090B]"
+                    required
+                  />
+                )}
               </div>
 
               <div>

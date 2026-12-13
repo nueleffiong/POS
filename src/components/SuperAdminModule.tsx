@@ -32,8 +32,22 @@ import {
   ChevronUp,
   Database,
   ShieldAlert,
+  KeyRound,
+  RefreshCw,
+  EyeOff,
+  UserPlus,
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
+import {
+  PRIMARY_MASTER_OWNER_EMAIL,
+  INTERNAL_TEAM_ROLE_DEFINITIONS,
+  type InternalTeamMember,
+  type InternalTeamRole,
+  canInternalRoleAccessTab,
+  generateInternalTeamPassword,
+  hasSavedMasterRecoveryCode,
+} from '../utils/superAdminCommandLogic';
+import { normalizeAuthEmail } from '../utils/authPersistenceLogic';
 import {
   SupportChannelsConfig,
   SupportTicketPriority,
@@ -63,6 +77,7 @@ import {
 } from '../utils/platformBillingConfigLogic';
 import { PaymentQrBox } from './PaymentQrBox';
 import type { SubscriptionTier, TenantMerchant } from '../types/paysync';
+import { MbiteStorefrontConnectionCard } from './MbiteStorefrontConnectionCard';
 
 export type SuperAdminCommandTab =
   | 'overview'
@@ -73,6 +88,7 @@ export type SuperAdminCommandTab =
   | 'announcements_audit'
   | 'commissions_payouts'
   | 'support_tickets'
+  | 'team_admin_access'
   | 'settings_diagnostics';
 
 interface SuperAdminModuleProps {
@@ -158,7 +174,22 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     updateSupportTicketMeta,
     purgeAllSandboxData,
     loadSampleSandboxData,
+    internalTeamMembers,
+    requiresMasterPasswordUpdate,
+    completeFirstLoginMasterPasswordUpdate,
+    rotateMasterRecoveryCode,
+    upsertInternalTeamMemberAccount,
+    toggleInternalTeamMemberStatus,
+    resetInternalTeamMemberPassword,
   } = usePaySync();
+
+  const currentTeamMember = useMemo(() => {
+    const email = normalizeAuthEmail(currentUser?.email || '');
+    return internalTeamMembers.find((m) => normalizeAuthEmail(m.email) === email) || null;
+  }, [internalTeamMembers, currentUser?.email]);
+
+  const currentInternalRole: InternalTeamRole =
+    currentTeamMember?.role || currentUser?.internalTeamRole || 'super_admin';
 
   const normalizeInitialTab = (tab: SuperAdminCommandTab): SuperAdminCommandTab =>
     tab === 'overview' ? 'pricing_publisher' : tab;
@@ -179,6 +210,42 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
   );
   const [showPublishConfirmModal, setShowPublishConfirmModal] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+
+  // First-Login Master Password Update & Team HQ Access State
+  const [firstLoginPw, setFirstLoginPw] = useState('');
+  const [firstLoginConfirmPw, setFirstLoginConfirmPw] = useState('');
+  const [firstLoginShowPw, setFirstLoginShowPw] = useState(false);
+  const [firstLoginError, setFirstLoginError] = useState<string | null>(null);
+  const [firstLoginBusy, setFirstLoginBusy] = useState(false);
+  const [revealedMasterRecoveryCode, setRevealedMasterRecoveryCode] = useState<string | null>(null);
+
+  const [masterSelfNewPw, setMasterSelfNewPw] = useState('');
+  const [masterSelfConfirmPw, setMasterSelfConfirmPw] = useState('');
+  const [masterSelfFeedback, setMasterSelfFeedback] = useState<string | null>(null);
+  const [masterSelfError, setMasterSelfError] = useState<string | null>(null);
+  const [hasRecoveryKeyConfigured, setHasRecoveryKeyConfigured] = useState<boolean>(() =>
+    hasSavedMasterRecoveryCode()
+  );
+
+  const [teamMemberModalOpen, setTeamMemberModalOpen] = useState(false);
+  const [editingTeamMember, setEditingTeamMember] = useState<InternalTeamMember | null>(null);
+  const [teamFormName, setTeamFormName] = useState('');
+  const [teamFormEmail, setTeamFormEmail] = useState('');
+  const [teamFormRole, setTeamFormRole] = useState<InternalTeamRole>('operations_disputes');
+  const [teamFormPassword, setTeamFormPassword] = useState('');
+  const [teamFormShowPassword, setTeamFormShowPassword] = useState(false);
+  const [teamFormError, setTeamFormError] = useState<string | null>(null);
+  const [teamFormBusy, setTeamFormBusy] = useState(false);
+
+  const [resetMemberTarget, setResetMemberTarget] = useState<InternalTeamMember | null>(null);
+  const [resetMemberPw, setResetMemberPw] = useState('');
+  const [resetMemberError, setResetMemberError] = useState<string | null>(null);
+  const [ephemeralTeamInvite, setEphemeralTeamInvite] = useState<{
+    fullName: string;
+    email: string;
+    roleLabel: string;
+    tempPassword: string;
+  } | null>(null);
 
   // Settings / Diagnostics & Sandbox Purge state
   const [purgeModalOpen, setPurgeModalOpen] = useState(false);
@@ -683,8 +750,23 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     },
     { id: 'announcements_audit', label: 'Announcements & Audit', icon: Megaphone },
     { id: 'commissions_payouts', label: 'Partner Agents', icon: Users },
+    { id: 'team_admin_access', label: 'Team & Admin Access', icon: KeyRound },
     { id: 'settings_diagnostics', label: 'Settings / Diagnostics', icon: Database },
   ];
+
+  const visibleTabs = useMemo(
+    () => tabs.filter((t) => canInternalRoleAccessTab(currentInternalRole, t.id)),
+    [currentInternalRole, pendingQueueBadge, supportKpis.openCount]
+  );
+
+  useEffect(() => {
+    if (
+      visibleTabs.length > 0 &&
+      !canInternalRoleAccessTab(currentInternalRole, activeTab)
+    ) {
+      setActiveTab(visibleTabs[0].id);
+    }
+  }, [currentInternalRole, activeTab, visibleTabs]);
 
   // Preview modal derived plan & wallet
   const previewPlan =
@@ -704,15 +786,15 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
               <div className="flex items-center gap-2.5 flex-wrap">
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
-                  MbiteOS Super Admin
+                  MbiteOS Super Admin · {INTERNAL_TEAM_ROLE_DEFINITIONS[currentInternalRole].label}
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1 text-[11px] font-medium text-[#047857] dark:text-[#34D399]">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
-                  Synced with Landing Page & Merchant Billing
+                  Synced with Landing Page &amp; Merchant Billing
                 </span>
               </div>
               <h1 className="mt-2 text-2xl font-bold tracking-tight text-[#09090B] dark:text-[#FAFAFA]">
-                Platform Billing, Wallets & Operator Console
+                Platform Billing, Wallets &amp; Operator Console
               </h1>
               <p className="mt-1 text-sm text-[#52525B] dark:text-[#A1A1AA]">
                 Manage NGN & USD commercial plans, stablecoin receiving wallets, incoming payment
@@ -745,15 +827,16 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
             aria-label="Super Admin sections"
             className="flex items-center gap-1 overflow-x-auto -mb-px"
           >
-            {tabs.map((tab) => {
+            {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
+                  data-testid={`superadmin-tab-${tab.id}`}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-3 text-xs font-semibold transition-colors ${
+                  className={`inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-3 text-xs font-semibold transition-colors cursor-pointer ${
                     isActive
                       ? 'border-[#09090B] dark:border-[#FAFAFA] text-[#09090B] dark:text-[#FAFAFA]'
                       : 'border-transparent text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-[#FAFAFA]'
@@ -2688,9 +2771,832 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                 </div>
               </div>
             </div>
+
+            <MbiteStorefrontConnectionCard mode="superadmin" />
           </div>
         )}
+
+        {/* ================================================================= */}
+        {/* TAB 9: TEAM & ADMIN ACCESS (MASTER SECURITY + INTERNAL RBAC)      */}
+        {/* ================================================================= */}
+        {activeTab === 'team_admin_access' &&
+          canInternalRoleAccessTab(currentInternalRole, 'team_admin_access') && (
+            <div data-testid="team-admin-access-panel" className="space-y-6">
+              {/* Revealed Recovery Code Banner */}
+              {revealedMasterRecoveryCode && (
+                <div
+                  data-testid="master-recovery-code-display"
+                  className="rounded-xl border border-[#10B981]/40 bg-[#10B981]/10 p-5 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-[10px] font-bold uppercase text-[#047857] dark:text-[#34D399]">
+                        One-Time Master Recovery Key — Save Offline
+                      </div>
+                      <h3 className="text-sm font-bold text-[#09090B] dark:text-[#FAFAFA] mt-0.5">
+                        Keep this recovery code in a secure password manager
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copyText('master-recovery', revealedMasterRecoveryCode)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#09090B] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        {copiedId === 'master-recovery' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                            <span>Copied Key</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy Recovery Key</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRevealedMasterRecoveryCode(null)}
+                        className="rounded-lg border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-600 cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[#E4E4E7] bg-white px-4 py-3 font-mono text-base font-bold tracking-wider text-[#09090B] select-all">
+                    {revealedMasterRecoveryCode}
+                  </div>
+                </div>
+              )}
+
+              {/* One-Time Team Credential Invite Banner */}
+              {ephemeralTeamInvite && (
+                <div
+                  data-testid="team-invite-banner"
+                  className="rounded-xl border border-[#2563EB]/30 bg-[#2563EB]/[0.07] p-5 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                        Team HQ Credential Invite Issued
+                      </div>
+                      <h3 className="text-sm font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                        {ephemeralTeamInvite.fullName} · {ephemeralTeamInvite.roleLabel}
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText(
+                            'team-invite',
+                            [
+                              `MbiteOS Team HQ Access — ${ephemeralTeamInvite.fullName}`,
+                              `Role: ${ephemeralTeamInvite.roleLabel}`,
+                              `Sign-In URL: ${
+                                typeof window !== 'undefined'
+                                  ? `${window.location.origin}/admin/login`
+                                  : '/admin/login'
+                              }`,
+                              `Email: ${ephemeralTeamInvite.email}`,
+                              `Temporary Password: ${ephemeralTeamInvite.tempPassword}`,
+                            ].join('\n')
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        {copiedId === 'team-invite' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Copied Invite</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy Team Credential Invite</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEphemeralTeamInvite(null)}
+                        className="rounded-lg border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-600 cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="rounded-lg bg-white border border-[#E4E4E7] px-3 py-2">
+                      <span className="text-[10px] uppercase text-zinc-500 block">Team Email</span>
+                      <span className="font-mono font-bold text-[#09090B]">
+                        {ephemeralTeamInvite.email}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-white border border-[#E4E4E7] px-3 py-2">
+                      <span className="text-[10px] uppercase text-zinc-500 block">
+                        Temporary Password
+                      </span>
+                      <span className="font-mono font-bold text-[#09090B]">
+                        {ephemeralTeamInvite.tempPassword}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-white border border-[#E4E4E7] px-3 py-2">
+                      <span className="text-[10px] uppercase text-zinc-500 block">Portal URL</span>
+                      <span className="font-mono font-bold text-[#2563EB]">/admin/login</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Card 1: Master Super Admin Security & Recovery */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#047857]">
+                        Master Owner Protection
+                      </span>
+                      <h2 className="mt-2 text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                        Update Your Team HQ Password
+                      </h2>
+                      <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
+                        Signed in as{' '}
+                        <span className="font-mono font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                          {currentUser?.email || PRIMARY_MASTER_OWNER_EMAIL}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {masterSelfError && (
+                    <div className="rounded-lg border border-[#E11D48]/30 bg-[#E11D48]/10 px-3 py-2 text-xs font-semibold text-[#E11D48]">
+                      {masterSelfError}
+                    </div>
+                  )}
+                  {masterSelfFeedback && (
+                    <div className="rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-3 py-2 text-xs font-semibold text-[#047857]">
+                      {masterSelfFeedback}
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setMasterSelfError(null);
+                      setMasterSelfFeedback(null);
+                      if (masterSelfNewPw.length < 8) {
+                        setMasterSelfError('Master password must be at least 8 characters long.');
+                        return;
+                      }
+                      if (masterSelfNewPw !== masterSelfConfirmPw) {
+                        setMasterSelfError('Passwords do not match.');
+                        return;
+                      }
+                      const res = await completeFirstLoginMasterPasswordUpdate({
+                        newPassword: masterSelfNewPw,
+                        email: currentUser?.email,
+                      });
+                      if (!res.ok) {
+                        setMasterSelfError(res.error || 'Could not update password.');
+                        return;
+                      }
+                      if (res.recoveryCode) {
+                        setRevealedMasterRecoveryCode(res.recoveryCode);
+                        setHasRecoveryKeyConfigured(true);
+                      }
+                      setMasterSelfNewPw('');
+                      setMasterSelfConfirmPw('');
+                      setMasterSelfFeedback('Private Team HQ password updated securely.');
+                    }}
+                    className="space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <input
+                        type="password"
+                        minLength={8}
+                        value={masterSelfNewPw}
+                        onChange={(e) => setMasterSelfNewPw(e.target.value)}
+                        placeholder="New password (8+ chars)"
+                        className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs"
+                        required
+                      />
+                      <input
+                        type="password"
+                        minLength={8}
+                        value={masterSelfConfirmPw}
+                        onChange={(e) => setMasterSelfConfirmPw(e.target.value)}
+                        placeholder="Confirm new password"
+                        className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 text-xs"
+                        required
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] px-4 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      Save New Password
+                    </button>
+                  </form>
+                </div>
+
+                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-[#2563EB]/30 bg-[#2563EB]/10 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                        Master Recovery Key
+                      </span>
+                      <span
+                        className={`font-mono text-[11px] font-bold ${
+                          hasRecoveryKeyConfigured ? 'text-[#10B981]' : 'text-[#E11D48]'
+                        }`}
+                      >
+                        {hasRecoveryKeyConfigured ? 'Recovery Key Active' : 'Not Generated Yet'}
+                      </span>
+                    </div>
+                    <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Master Recovery Code Protection
+                    </h2>
+                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                      Primary owner email{' '}
+                      <code className="font-mono text-[#09090B] dark:text-[#FAFAFA]">
+                        {PRIMARY_MASTER_OWNER_EMAIL}
+                      </code>{' '}
+                      can reset Team HQ access anytime on <code className="font-mono">/admin/login</code>{' '}
+                      via <strong>Forgot password?</strong> using your Master Recovery Code. Only a salted hash is stored.
+                    </p>
+                  </div>
+                  <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
+                    <button
+                      type="button"
+                      data-testid="rotate-master-recovery-btn"
+                      onClick={async () => {
+                        const res = await rotateMasterRecoveryCode();
+                        if (res.ok && res.recoveryCode) {
+                          setRevealedMasterRecoveryCode(res.recoveryCode);
+                          setHasRecoveryKeyConfigured(true);
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] px-4 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>
+                        {hasRecoveryKeyConfigured
+                          ? 'Rotate Master Recovery Code'
+                          : 'Generate Master Recovery Code'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 2: Internal Team Roster & RBAC */}
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E4E4E7] dark:border-[#27272A] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      Internal MbiteOS Team &amp; RBAC Credentials
+                    </h2>
+                    <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                      Provision Team HQ logins with strict role scopes for Super Admin, Operations &amp;
+                      Disputes, Merchant Onboarding, and Finance &amp; Treasury.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="add-internal-team-btn"
+                    onClick={() => {
+                      setEditingTeamMember(null);
+                      setTeamFormName('');
+                      setTeamFormEmail('');
+                      setTeamFormRole('operations_disputes');
+                      setTeamFormPassword(generateInternalTeamPassword());
+                      setTeamFormShowPassword(true);
+                      setTeamFormError(null);
+                      setTeamMemberModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] px-4 py-2 text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Add Internal Team Member</span>
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] font-mono text-[10px] font-bold uppercase tracking-wider text-[#71717A]">
+                        <th className="py-3 px-4">Team Member</th>
+                        <th className="py-3 px-4">Email</th>
+                        <th className="py-3 px-4">RBAC Role</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4">Last Sign-In</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A] text-xs">
+                      {internalTeamMembers.map((member) => {
+                        const roleDef = INTERNAL_TEAM_ROLE_DEFINITIONS[member.role];
+                        return (
+                          <tr
+                            key={member.id}
+                            data-testid={`team-member-row-${member.email}`}
+                            className="hover:bg-[#F7F7F5]/60 dark:hover:bg-[#18181B]/60"
+                          >
+                            <td className="py-3.5 px-4">
+                              <div className="font-semibold text-[#09090B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                                <span>{member.fullName}</span>
+                                {member.isMaster && (
+                                  <span className="rounded bg-[#09090B] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white">
+                                    MASTER
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[#71717A]">
+                                {member.mustChangePassword
+                                  ? 'Pending first-login password change'
+                                  : 'Private password active'}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 font-mono text-[11px] text-[#09090B] dark:text-[#FAFAFA]">
+                              {member.email}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="font-semibold text-[#2563EB]">{roleDef.label}</div>
+                              <div className="text-[11px] text-[#71717A] max-w-xs truncate">
+                                {roleDef.description}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                                  member.status === 'active'
+                                    ? 'bg-[#10B981]/10 text-[#047857]'
+                                    : 'bg-[#E11D48]/10 text-[#E11D48]'
+                                }`}
+                              >
+                                {member.status}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 font-mono text-[11px] text-[#71717A] whitespace-nowrap">
+                              {formatDateTimeShort(member.lastLoginAt)}
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingTeamMember(member);
+                                    setTeamFormName(member.fullName);
+                                    setTeamFormEmail(member.email);
+                                    setTeamFormRole(member.role);
+                                    setTeamFormPassword('');
+                                    setTeamFormShowPassword(false);
+                                    setTeamFormError(null);
+                                    setTeamMemberModalOpen(true);
+                                  }}
+                                  className="rounded-md border border-[#E4E4E7] dark:border-[#27272A] px-2.5 py-1 text-[11px] font-semibold hover:bg-[#F7F7F5] cursor-pointer"
+                                >
+                                  Edit Role
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`reset-team-login-${member.email}`}
+                                  onClick={() => {
+                                    setResetMemberTarget(member);
+                                    setResetMemberPw(generateInternalTeamPassword());
+                                    setResetMemberError(null);
+                                  }}
+                                  className="rounded-md border border-[#2563EB]/30 bg-[#2563EB]/10 px-2.5 py-1 text-[11px] font-semibold text-[#2563EB] hover:bg-[#2563EB]/20 cursor-pointer"
+                                >
+                                  Reset Login
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`toggle-team-status-${member.email}`}
+                                  onClick={() => {
+                                    const res = toggleInternalTeamMemberStatus(member.id);
+                                    if (!res.ok && res.error) {
+                                      setMasterSelfError(res.error);
+                                    }
+                                  }}
+                                  className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                                    member.status === 'active'
+                                      ? 'border-[#E11D48]/30 text-[#E11D48] hover:bg-[#E11D48]/10'
+                                      : 'border-[#10B981]/30 text-[#047857] hover:bg-[#10B981]/10'
+                                  }`}
+                                >
+                                  {member.status === 'active' ? 'Suspend' : 'Reactivate'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
       </div>
+
+      {/* ================================================================= */}
+      {/* MODAL: FIRST-LOGIN MASTER PASSWORD UPDATE PROMPT                  */}
+      {/* ================================================================= */}
+      {requiresMasterPasswordUpdate && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="first-login-master-password-modal"
+          className="fixed inset-0 z-[70] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                  First-Login Security Setup
+                </div>
+                <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                  Set Your Private Master Password
+                </h3>
+                <p className="mt-1 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  Replace the initial bootstrap password for{' '}
+                  <span className="font-mono font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                    {currentUser?.email}
+                  </span>{' '}
+                  before managing platform controls. A Master Recovery Code will also be issued.
+                </p>
+              </div>
+            </div>
+
+            {firstLoginError && (
+              <div className="rounded-lg border border-[#E11D48]/30 bg-[#E11D48]/10 px-3 py-2 text-xs font-semibold text-[#E11D48]">
+                {firstLoginError}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (firstLoginBusy) return;
+                setFirstLoginError(null);
+                if (firstLoginPw.length < 8) {
+                  setFirstLoginError('Master password must be at least 8 characters long.');
+                  return;
+                }
+                if (firstLoginPw !== firstLoginConfirmPw) {
+                  setFirstLoginError('Passwords do not match.');
+                  return;
+                }
+                setFirstLoginBusy(true);
+                try {
+                  const res = await completeFirstLoginMasterPasswordUpdate({
+                    newPassword: firstLoginPw,
+                    email: currentUser?.email,
+                  });
+                  if (!res.ok) {
+                    setFirstLoginError(res.error || 'Could not update Master password.');
+                    return;
+                  }
+                  if (res.recoveryCode) {
+                    setRevealedMasterRecoveryCode(res.recoveryCode);
+                    setHasRecoveryKeyConfigured(true);
+                    setActiveTab('team_admin_access');
+                  }
+                  setFirstLoginPw('');
+                  setFirstLoginConfirmPw('');
+                } finally {
+                  setFirstLoginBusy(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] mb-1">
+                  New Private Password *
+                </label>
+                <div className="relative">
+                  <input
+                    data-testid="first-login-new-password-input"
+                    type={firstLoginShowPw ? 'text' : 'password'}
+                    minLength={8}
+                    value={firstLoginPw}
+                    onChange={(e) => setFirstLoginPw(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    className="w-full rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2.5 pr-10 text-xs"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setFirstLoginShowPw((v) => !v)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-400 cursor-pointer"
+                  >
+                    {firstLoginShowPw ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA] mb-1">
+                  Confirm New Password *
+                </label>
+                <input
+                  data-testid="first-login-confirm-password-input"
+                  type={firstLoginShowPw ? 'text' : 'password'}
+                  minLength={8}
+                  value={firstLoginConfirmPw}
+                  onChange={(e) => setFirstLoginConfirmPw(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="w-full rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2.5 text-xs"
+                  required
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="submit"
+                  data-testid="first-login-save-password-btn"
+                  disabled={firstLoginBusy}
+                  className="w-full rounded-full bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] py-2.5 px-4 text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {firstLoginBusy ? 'Securing Account...' : 'Lock In Master Password & Continue'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL: ADD / EDIT INTERNAL TEAM HQ MEMBER                         */}
+      {/* ================================================================= */}
+      {teamMemberModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="internal-team-modal"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-6 shadow-2xl space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                {editingTeamMember ? 'Edit Internal Team Role' : 'Add Internal Team Member'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTeamMemberModalOpen(false)}
+                className="p-1 text-zinc-400 hover:text-[#09090B] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {teamFormError && (
+              <div className="rounded-lg border border-[#E11D48]/30 bg-[#E11D48]/10 px-3 py-2 font-semibold text-[#E11D48]">
+                {teamFormError}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (teamFormBusy) return;
+                setTeamFormError(null);
+                setTeamFormBusy(true);
+                try {
+                  const res = await upsertInternalTeamMemberAccount({
+                    id: editingTeamMember?.id,
+                    fullName: teamFormName,
+                    email: teamFormEmail,
+                    role: teamFormRole,
+                    password: teamFormPassword.trim() || undefined,
+                  });
+                  if (!res.ok || !res.member) {
+                    setTeamFormError(res.error || 'Unable to save team member.');
+                    return;
+                  }
+                  if (teamFormPassword.trim()) {
+                    setEphemeralTeamInvite({
+                      fullName: res.member.fullName,
+                      email: res.member.email,
+                      roleLabel: INTERNAL_TEAM_ROLE_DEFINITIONS[res.member.role].label,
+                      tempPassword: teamFormPassword.trim(),
+                    });
+                  }
+                  setTeamMemberModalOpen(false);
+                } finally {
+                  setTeamFormBusy(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block font-semibold mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  data-testid="team-member-name-input"
+                  value={teamFormName}
+                  onChange={(e) => setTeamFormName(e.target.value)}
+                  placeholder="e.g. Tunde Ops"
+                  className="w-full rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">Internal Email Address *</label>
+                <input
+                  type="email"
+                  data-testid="team-member-email-input"
+                  value={teamFormEmail}
+                  onChange={(e) => setTeamFormEmail(e.target.value)}
+                  placeholder="name@mbiteos.com"
+                  className="w-full rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">Team HQ RBAC Role *</label>
+                <select
+                  data-testid="team-member-role-select"
+                  value={teamFormRole}
+                  onChange={(e) => setTeamFormRole(e.target.value as InternalTeamRole)}
+                  className="w-full rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 font-semibold"
+                >
+                  {(Object.keys(INTERNAL_TEAM_ROLE_DEFINITIONS) as InternalTeamRole[]).map(
+                    (roleKey) => (
+                      <option key={roleKey} value={roleKey}>
+                        {INTERNAL_TEAM_ROLE_DEFINITIONS[roleKey].label}
+                      </option>
+                    )
+                  )}
+                </select>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  {INTERNAL_TEAM_ROLE_DEFINITIONS[teamFormRole].description}
+                </p>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-semibold">
+                    {editingTeamMember ? 'Set New Password (Optional)' : 'Assigned Login Password *'}
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="generate-team-member-password-btn"
+                    onClick={() => {
+                      setTeamFormPassword(generateInternalTeamPassword());
+                      setTeamFormShowPassword(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Generate Password</span>
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    data-testid="team-member-password-input"
+                    type={teamFormShowPassword ? 'text' : 'password'}
+                    value={teamFormPassword}
+                    onChange={(e) => setTeamFormPassword(e.target.value)}
+                    placeholder={
+                      editingTeamMember ? 'Leave blank to keep existing password' : 'Minimum 8 chars'
+                    }
+                    className="w-full rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 pr-10 font-mono"
+                    required={!editingTeamMember}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setTeamFormShowPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-400 cursor-pointer"
+                  >
+                    {teamFormShowPassword ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTeamMemberModalOpen(false)}
+                  className="rounded-lg border border-[#E4E4E7] px-3.5 py-2 font-semibold text-zinc-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  data-testid="save-team-member-btn"
+                  disabled={teamFormBusy}
+                  className="rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] px-4 py-2 font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {teamFormBusy
+                    ? 'Saving...'
+                    : editingTeamMember
+                    ? 'Save Role & Changes'
+                    : 'Create Team Account'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL: RESET TEAM HQ MEMBER LOGIN PASSWORD                        */}
+      {/* ================================================================= */}
+      {resetMemberTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="reset-team-password-modal"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-6 shadow-2xl space-y-4 text-xs">
+            <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+              Reset Team Login — {resetMemberTarget.fullName}
+            </h3>
+            <p className="text-zinc-500">
+              Issues a new temporary password for{' '}
+              <span className="font-mono font-semibold text-[#09090B] dark:text-[#FAFAFA]">
+                {resetMemberTarget.email}
+              </span>
+              .
+            </p>
+            {resetMemberError && (
+              <div className="rounded-lg border border-[#E11D48]/30 bg-[#E11D48]/10 px-3 py-2 font-semibold text-[#E11D48]">
+                {resetMemberError}
+              </div>
+            )}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="font-semibold">Temporary Password</label>
+                <button
+                  type="button"
+                  onClick={() => setResetMemberPw(generateInternalTeamPassword())}
+                  className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                >
+                  Regenerate
+                </button>
+              </div>
+              <input
+                type="text"
+                value={resetMemberPw}
+                onChange={(e) => setResetMemberPw(e.target.value)}
+                className="w-full rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2 font-mono font-bold"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setResetMemberTarget(null)}
+                className="rounded-lg border border-[#E4E4E7] px-3.5 py-2 font-semibold text-zinc-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-reset-team-password-btn"
+                onClick={async () => {
+                  setResetMemberError(null);
+                  const res = await resetInternalTeamMemberPassword({
+                    id: resetMemberTarget.id,
+                    newPassword: resetMemberPw,
+                  });
+                  if (!res.ok) {
+                    setResetMemberError(res.error || 'Could not reset password.');
+                    return;
+                  }
+                  setEphemeralTeamInvite({
+                    fullName: resetMemberTarget.fullName,
+                    email: resetMemberTarget.email,
+                    roleLabel: INTERNAL_TEAM_ROLE_DEFINITIONS[resetMemberTarget.role].label,
+                    tempPassword: resetMemberPw.trim(),
+                  });
+                  setResetMemberTarget(null);
+                }}
+                className="rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] text-white dark:text-[#09090B] px-4 py-2 font-bold cursor-pointer"
+              >
+                Issue Temporary Password
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ================================================================= */}
       {/* MODAL: CLEAR CONFIRMATION FOR SANDBOX PURGE                       */}

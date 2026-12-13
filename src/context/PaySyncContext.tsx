@@ -202,8 +202,22 @@ import {
   isProductExpired,
 } from '../utils/multiVerticalLogic';
 import {
+  PRIMARY_MASTER_OWNER_EMAIL,
+  DEFAULT_BOOTSTRAP_MASTER_EMAIL,
+  MASTER_BOOTSTRAP_PASSWORD_HASH,
+  type InternalTeamMember,
+  type InternalTeamRole,
   validateInternalSuperAdminLogin,
   authenticateFieldAgentCredentials,
+  loadInternalTeamMembers,
+  saveInternalTeamMembers,
+  authenticateInternalTeamLogin,
+  updateInternalTeamPassword,
+  generateMasterRecoveryCode,
+  saveMasterRecoveryCodeHash,
+  hasSavedMasterRecoveryCode,
+  verifyMasterRecoveryCode,
+  isAuthorizedTeamHqEmail,
 } from '../utils/superAdminCommandLogic';
 import {
   PublishedSubscriptionPlan,
@@ -417,6 +431,7 @@ import {
   normalizeAuthEmail,
   hashPasswordSalted,
   loadRegisteredUsers,
+  saveRegisteredUsers,
   upsertRegisteredUser,
   loadCurrentAuthSession,
   saveCurrentAuthSession,
@@ -427,6 +442,7 @@ import {
   consumePendingResetCode,
   findCrossRoleAccountCandidates,
   authenticateCrossRoleCredentials,
+  authenticateStaffPinCredentials,
   updateRegisteredUserPassword,
   type AuthFailureCode,
 } from '../utils/authPersistenceLogic';
@@ -463,10 +479,46 @@ interface PaySyncContextType {
     password: string;
     destination?: 'dashboard' | 'pos';
   }) => Promise<{ ok: boolean; error?: string; errorCode?: AuthFailureCode }>;
+  loginWithStaffPin: (params: {
+    branchId?: string;
+    identifier: string;
+    pin: string;
+  }) => Promise<{ ok: boolean; error?: string; errorCode?: AuthFailureCode }>;
   loginAsInternalSuperAdmin: (
     email: string,
     password: string
-  ) => { success: boolean; error?: string };
+  ) => Promise<{ success: boolean; error?: string; requiresPasswordUpdate?: boolean }>;
+  internalTeamMembers: InternalTeamMember[];
+  requiresMasterPasswordUpdate: boolean;
+  completeFirstLoginMasterPasswordUpdate: (params: {
+    newPassword: string;
+    email?: string;
+  }) => Promise<{ ok: boolean; recoveryCode?: string; error?: string }>;
+  rotateMasterRecoveryCode: () => Promise<{ ok: boolean; recoveryCode?: string }>;
+  requestTeamHqPasswordReset: (emailInput: string) => Promise<{
+    ok: boolean;
+    email?: string;
+    hasRecoveryKey: boolean;
+    verificationCode?: string;
+    error?: string;
+  }>;
+  resetTeamHqPasswordWithCode: (params: {
+    email: string;
+    recoveryInput: string;
+    newPassword: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  upsertInternalTeamMemberAccount: (params: {
+    id?: string;
+    fullName: string;
+    email: string;
+    role: InternalTeamRole;
+    password?: string;
+  }) => Promise<{ ok: boolean; member?: InternalTeamMember; error?: string }>;
+  toggleInternalTeamMemberStatus: (id: string) => { ok: boolean; error?: string };
+  resetInternalTeamMemberPassword: (params: {
+    id: string;
+    newPassword: string;
+  }) => Promise<{ ok: boolean; member?: InternalTeamMember; error?: string }>;
   loginAsSalesAgent: (
     emailOrCode: string,
     password?: string
@@ -1243,8 +1295,13 @@ interface PaySyncContextType {
 
   // Staff & RBAC
   staffMembers: StaffMember[];
-  addStaffMember: (staff: Omit<StaffMember, 'id' | 'lastActive'>) => void;
-  updateStaffMember: (id: string, updates: Partial<StaffMember>) => void;
+  addStaffMember: (
+    staff: Omit<StaffMember, 'id' | 'lastActive'> & { assignedPassword?: string }
+  ) => Promise<void>;
+  updateStaffMember: (
+    id: string,
+    updates: Partial<StaffMember> & { assignedPassword?: string }
+  ) => Promise<void>;
   deleteStaffMember: (id: string) => void;
   saveEmployeeRecord: (params: {
     id?: string;
@@ -1681,6 +1738,8 @@ const PRESERVED_TRADEOS_CONFIG_KEYS = new Set<string>([
   'paysyncos_exchange_rates_v1',
   'mbiteos_trial_30d_plans_migrated_v1',
   'mbiteos_trial_30d_policy_migrated_v1',
+  'mbite_storefront_standalone_url',
+  'mbiteos_external_url',
 ]);
 
 const PaySyncContext = createContext<PaySyncContextType | undefined>(undefined);
@@ -1694,6 +1753,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: saved.userId,
       name: saved.fullName,
       role: saved.role as StaffRole,
+      internalTeamRole: saved.internalTeamRole,
       email: saved.email,
       phone: saved.phone,
       storeName: saved.storeName || 'Your Business Workspace',
@@ -1704,6 +1764,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     const saved = loadCurrentAuthSession();
     return Boolean(saved && saved.portalKind !== 'storefront');
+  });
+  const [internalTeamMembers, setInternalTeamMembers] = useState<InternalTeamMember[]>(() =>
+    loadInternalTeamMembers()
+  );
+  const [requiresMasterPasswordUpdate, setRequiresMasterPasswordUpdate] = useState<boolean>(() => {
+    const saved = loadCurrentAuthSession();
+    if (!saved || saved.role !== 'paysyncos_internal_admin') return false;
+    const members = loadInternalTeamMembers();
+    const matched = members.find(
+      (m) => normalizeAuthEmail(m.email) === normalizeAuthEmail(saved.email)
+    );
+    return Boolean(matched?.mustChangePassword);
   });
   const resetLocalTradeOsRef = React.useRef<() => void>(() => {});
 
@@ -1722,6 +1794,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           id: saved.userId,
           name: saved.fullName,
           role: saved.role as StaffRole,
+          internalTeamRole: saved.internalTeamRole,
           email: saved.email,
           phone: saved.phone,
           storeName: saved.storeName || 'Your Business Workspace',
@@ -3900,42 +3973,119 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [staffMembers]);
 
-  const addStaffMember = (staff: Omit<StaffMember, 'id' | 'lastActive'>) => {
-    const normalizedEmail = normalizeAuthEmail(staff.email);
+  const addStaffMember = async (
+    staff: Omit<StaffMember, 'id' | 'lastActive'> & { assignedPassword?: string }
+  ) => {
+    const { assignedPassword, ...staffFields } = staff;
+    const normalizedEmail = normalizeAuthEmail(staffFields.email);
     const newStaff: StaffMember = {
-      ...staff,
+      ...staffFields,
       email: normalizedEmail,
       id: `stf-${Date.now()}`,
       lastActive: 'Just registered',
     };
     setStaffMembers((prev) => [newStaff, ...prev]);
-    if (normalizedEmail && staff.pin) {
-      void hashPasswordSalted(staff.pin).then((passwordHash) => {
-        const nowIso = new Date().toISOString();
-        upsertRegisteredUser({
-          id: newStaff.id,
-          fullName: newStaff.name,
-          email: normalizedEmail,
-          phone: newStaff.phone || '',
-          role: newStaff.role,
-          portalKind: 'merchant',
-          passwordHash,
-          emailVerified: true,
-          authProvider: 'local',
-          businessId: newStaff.businessId || activeBusinessId,
-          branchId: newStaff.branchId || 'main',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        });
+
+    const secretToHash = (assignedPassword || '').trim() || staffFields.pin || '';
+    if (normalizedEmail) {
+      const passwordHash = secretToHash ? await hashPasswordSalted(secretToHash) : '';
+      const nowIso = new Date().toISOString();
+      upsertRegisteredUser({
+        id: newStaff.id,
+        fullName: newStaff.name,
+        email: normalizedEmail,
+        phone: newStaff.phone || '',
+        role: newStaff.role,
+        portalKind: 'merchant',
+        passwordHash,
+        emailVerified: true,
+        authProvider: 'local',
+        businessId: newStaff.businessId || activeBusinessId,
+        branchId: newStaff.branchId || 'main',
+        createdAt: nowIso,
+        updatedAt: nowIso,
       });
     }
-    setSyncToast(`Staff ${newStaff.name} created with assigned 4-digit PIN.`);
+    setSyncToast(
+      assignedPassword?.trim()
+        ? `Staff ${newStaff.name} created with login password & 4-digit PIN.`
+        : `Staff ${newStaff.name} created with assigned 4-digit PIN.`
+    );
     setTimeout(() => setSyncToast(null), 3000);
   };
 
-  const updateStaffMember = (id: string, updates: Partial<StaffMember>) => {
-    setStaffMembers((prev) => prev.map((s) => (s.id === id ? { ...s, ...updates } : s)));
-    setSyncToast('Staff profile updated.');
+  const updateStaffMember = async (
+    id: string,
+    updates: Partial<StaffMember> & { assignedPassword?: string }
+  ) => {
+    const { assignedPassword, ...staffUpdates } = updates;
+    const existingStaff = staffMembers.find((s) => s.id === id);
+    const normalizedNewEmail =
+      staffUpdates.email !== undefined
+        ? normalizeAuthEmail(staffUpdates.email)
+        : normalizeAuthEmail(existingStaff?.email || '');
+    const cleanUpdates: Partial<StaffMember> = {
+      ...staffUpdates,
+      ...(staffUpdates.email !== undefined ? { email: normalizedNewEmail } : {}),
+    };
+
+    setStaffMembers((prev) => prev.map((s) => (s.id === id ? { ...s, ...cleanUpdates } : s)));
+
+    if (existingStaff) {
+      const mergedStaff: StaffMember = {
+        ...existingStaff,
+        ...cleanUpdates,
+        email: normalizedNewEmail,
+      };
+      if (mergedStaff.email) {
+        const previousEmail = normalizeAuthEmail(existingStaff.email);
+        const currentRegistered = loadRegisteredUsers();
+        const existingUser = currentRegistered.find(
+          (u) =>
+            u.id === mergedStaff.id ||
+            (previousEmail && normalizeAuthEmail(u.email) === previousEmail) ||
+            normalizeAuthEmail(u.email) === mergedStaff.email
+        );
+
+        let passwordHash = existingUser?.passwordHash || '';
+        const cleanAssignedPassword = (assignedPassword || '').trim();
+        if (cleanAssignedPassword) {
+          passwordHash = await hashPasswordSalted(cleanAssignedPassword);
+        } else if (!passwordHash && mergedStaff.pin) {
+          passwordHash = await hashPasswordSalted(mergedStaff.pin);
+        }
+
+        // Remove stale email record if email address was edited
+        if (previousEmail && previousEmail !== mergedStaff.email) {
+          saveRegisteredUsers(
+            currentRegistered.filter((u) => normalizeAuthEmail(u.email) !== previousEmail)
+          );
+        }
+
+        const nowIso = new Date().toISOString();
+        upsertRegisteredUser({
+          id: existingUser?.id || mergedStaff.id,
+          fullName: mergedStaff.name,
+          email: mergedStaff.email,
+          phone: mergedStaff.phone || '',
+          role: mergedStaff.role,
+          portalKind: 'merchant',
+          passwordHash,
+          emailVerified: true,
+          authProvider: existingUser?.authProvider || 'local',
+          businessId: mergedStaff.businessId || activeBusinessId,
+          branchId: mergedStaff.branchId || 'main',
+          createdAt: existingUser?.createdAt || nowIso,
+          updatedAt: nowIso,
+        });
+      }
+    }
+
+    setSyncToast(
+      assignedPassword?.trim()
+        ? 'Staff profile, role & login credentials updated.'
+        : 'Staff profile & permissions updated.'
+    );
     setTimeout(() => setSyncToast(null), 3000);
   };
 
@@ -10610,6 +10760,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const staffRole: StaffRole = (account.role as StaffRole) || 'owner';
     const branchId = account.branchId || activeBusiness?.defaultBranchId || 'main';
+    if (branches.some((b) => b.id === branchId)) {
+      setActiveBranchId(branchId);
+    }
     const user: AuthUser = {
       id: account.id,
       name: account.fullName,
@@ -10650,7 +10803,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
       setCurrentRoute('/app/billing');
       setActiveModule('billing');
-    } else if (user.role === 'cashier' || destination === 'pos') {
+    } else if (user.role === 'cashier') {
+      navigateTo('/app/pos', 'cashier');
+    } else if (user.role === 'hr_payroll') {
+      navigateTo('/workspace/hr-payroll', 'hr_payroll');
+    } else if (user.role === 'stock_manager') {
+      navigateTo('/app/dashboard/inventory', 'inventory');
+    } else if (destination === 'pos') {
       navigateTo('/app/pos', 'cashier');
     } else {
       navigateTo('/app/dashboard', 'owner');
@@ -10696,14 +10855,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { ok: true };
     }
 
-    // If user reset password via live Firebase email link on another device, verify via Firebase SDK
+    // If user reset password via live Firebase email link on another device, verify via Firebase SDK with fast timeout
     if (
       (authResult.errorCode === 'INCORRECT_PASSWORD' ||
         authResult.errorCode === 'USER_NOT_FOUND') &&
       normalizedEmail.includes('@')
     ) {
       try {
-        const fbCred = await signInWithEmailAndPassword(auth, normalizedEmail, password);
+        const fbCred = await Promise.race([
+          signInWithEmailAndPassword(auth, normalizedEmail, password),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('auth_timeout')), 3500)
+          ),
+        ]);
         const token = await fbCred.user.getIdToken();
         setFirebaseIdToken(token);
         const newHash = await hashPasswordSalted(password);
@@ -10738,7 +10902,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
         return { ok: true };
       } catch {
-        // Fall through to exact local error message
+        // Fall through to exact local error message immediately
       }
     }
 
@@ -10749,25 +10913,106 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   };
 
-  const loginAsInternalSuperAdmin = (
-    email: string,
-    _password: string
-  ): { success: boolean; error?: string } => {
-    const validation = validateInternalSuperAdminLogin(email);
-    if (!validation.allowed) {
+  const loginWithStaffPin = async (params: {
+    branchId?: string;
+    identifier: string;
+    pin: string;
+  }): Promise<{ ok: boolean; error?: string; errorCode?: AuthFailureCode }> => {
+    const pinResult = authenticateStaffPinCredentials({
+      identifier: params.identifier,
+      pin: params.pin,
+      branchId: params.branchId,
+      staffMembers,
+    });
+    if (!pinResult.ok) {
       return {
-        success: false,
-        error:
-          validation.errorMessage ||
-          'Team Portal login is strictly restricted to internal @paysyncos.com staff emails.',
+        ok: false,
+        errorCode: pinResult.errorCode,
+        error: pinResult.error,
       };
     }
 
+    const staff = pinResult.staff;
+    const nowIso = new Date().toISOString();
+    const resolvedBranchId = staff.branchId || activeBusiness?.defaultBranchId || 'main';
+    if (branches.some((b) => b.id === resolvedBranchId)) {
+      setActiveBranchId(resolvedBranchId);
+    }
+    const resolvedBranchName =
+      branches.find((b) => b.id === resolvedBranchId)?.name || 'Main Branch';
+
+    const user: AuthUser = {
+      id: staff.id,
+      name: staff.name,
+      role: staff.role,
+      email: normalizeAuthEmail(staff.email) || `${staff.id}@mbiteos.local`,
+      phone: staff.phone || '',
+      storeName: currentTenant?.businessName || activeBusiness.name,
+      branchId: resolvedBranchId,
+      branchName: resolvedBranchName,
+    };
+
+    setCurrentUser(user);
+    setAuthenticatedAgentId(null);
+    setIsAuthenticated(true);
+    saveCurrentAuthSession({
+      userId: user.id,
+      email: user.email,
+      fullName: user.name,
+      phone: user.phone,
+      role: user.role,
+      portalKind: 'merchant',
+      storeName: user.storeName,
+      branchId: user.branchId,
+      branchName: user.branchName,
+      agentId: null,
+      loggedInAt: nowIso,
+    });
+
+    if (
+      !isSubscriptionActiveOrTrial({
+        status: subscription.status,
+        expiresAt: subscription.expiresAt,
+      })
+    ) {
+      setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
+      setCurrentRoute('/app/billing');
+      setActiveModule('billing');
+    } else if (staff.role === 'cashier') {
+      navigateTo('/app/pos', 'cashier');
+    } else if (staff.role === 'hr_payroll') {
+      navigateTo('/workspace/hr-payroll', 'hr_payroll');
+    } else if (staff.role === 'stock_manager') {
+      navigateTo('/app/dashboard/inventory', 'inventory');
+    } else {
+      navigateTo('/app/dashboard', 'owner');
+    }
+    speakAlert(`Terminal unlocked for ${staff.name}.`);
+    return { ok: true };
+  };
+
+  const loginAsInternalSuperAdmin = async (
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; error?: string; requiresPasswordUpdate?: boolean }> => {
+    const authRes = await authenticateInternalTeamLogin({ email, password });
+    if (!authRes.ok) {
+      return {
+        success: false,
+        error: authRes.error,
+      };
+    }
+
+    const member = authRes.member;
+    setInternalTeamMembers(loadInternalTeamMembers());
+    setRequiresMasterPasswordUpdate(authRes.requiresPasswordUpdate);
+
     const adminUser: AuthUser = {
-      id: 'stf-internal-admin',
-      name: 'MbiteOS Admin',
+      id: member.id,
+      name: member.fullName,
       role: 'paysyncos_internal_admin',
-      email: validation.normalizedEmail,
+      internalTeamRole: member.role,
+      email: member.email,
       phone: '08090001111',
       storeName: 'MbiteOS Platform HQ',
       branchId: 'ikeja',
@@ -10782,6 +11027,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       fullName: adminUser.name,
       phone: adminUser.phone,
       role: adminUser.role,
+      internalTeamRole: member.role,
       portalKind: 'merchant',
       storeName: adminUser.storeName,
       branchId: adminUser.branchId,
@@ -10793,8 +11039,276 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (typeof window !== 'undefined' && window.location.pathname !== '/app/admin') {
       window.history.pushState(null, '', '/app/admin');
     }
-    speakAlert('Authenticated as MbiteOS Admin.');
-    return { success: true };
+    speakAlert(`Authenticated as ${member.fullName}.`);
+    return { success: true, requiresPasswordUpdate: authRes.requiresPasswordUpdate };
+  };
+
+  const completeFirstLoginMasterPasswordUpdate = async (params: {
+    newPassword: string;
+    email?: string;
+  }): Promise<{ ok: boolean; recoveryCode?: string; error?: string }> => {
+    const targetEmail = normalizeAuthEmail(
+      params.email || currentUser?.email || DEFAULT_BOOTSTRAP_MASTER_EMAIL
+    );
+    const updated = await updateInternalTeamPassword({
+      email: targetEmail,
+      newPassword: params.newPassword,
+      clearMustChange: true,
+    });
+    if (!updated.ok) {
+      return { ok: false, error: updated.error };
+    }
+
+    let generatedRecoveryCode: string | undefined;
+    if (!hasSavedMasterRecoveryCode()) {
+      generatedRecoveryCode = generateMasterRecoveryCode();
+      await saveMasterRecoveryCodeHash(generatedRecoveryCode);
+    }
+
+    setInternalTeamMembers(loadInternalTeamMembers());
+    setRequiresMasterPasswordUpdate(false);
+    appendAdminAuditLog({
+      actionType: 'TENANT_PLAN_UPDATED',
+      summary: `Updated Master / Team HQ password for ${targetEmail}.`,
+      beforeSummary: 'Initial bootstrap / previous credential',
+      afterSummary: 'Private salted SHA-256 credential active',
+    });
+    setSyncToast('Master Super Admin password updated.');
+    setTimeout(() => setSyncToast(null), 3000);
+    return { ok: true, recoveryCode: generatedRecoveryCode };
+  };
+
+  const rotateMasterRecoveryCode = async (): Promise<{
+    ok: boolean;
+    recoveryCode?: string;
+  }> => {
+    const code = generateMasterRecoveryCode();
+    await saveMasterRecoveryCodeHash(code);
+    appendAdminAuditLog({
+      actionType: 'TENANT_PLAN_UPDATED',
+      summary: `Rotated Master Recovery Code for Team HQ (${currentUser?.email || PRIMARY_MASTER_OWNER_EMAIL}).`,
+      beforeSummary: 'Previous recovery key',
+      afterSummary: 'New salted Master Recovery Code stored',
+    });
+    return { ok: true, recoveryCode: code };
+  };
+
+  const requestTeamHqPasswordReset = async (
+    emailInput: string
+  ): Promise<{
+    ok: boolean;
+    email?: string;
+    hasRecoveryKey: boolean;
+    verificationCode?: string;
+    error?: string;
+  }> => {
+    const normalized = normalizeAuthEmail(emailInput);
+    if (!isAuthorizedTeamHqEmail(normalized)) {
+      return {
+        ok: false,
+        hasRecoveryKey: false,
+        error:
+          'Access Restricted: Enter your primary owner email (d.investmenthub@gmail.com) or an authorized @mbiteos.com Team HQ email.',
+      };
+    }
+
+    const hasRecoveryKey = hasSavedMasterRecoveryCode();
+    const verificationCode = generateSixDigitResetCode();
+    storePendingResetCode(normalized, verificationCode);
+    return {
+      ok: true,
+      email: normalized,
+      hasRecoveryKey,
+      verificationCode,
+    };
+  };
+
+  const resetTeamHqPasswordWithCode = async (params: {
+    email: string;
+    recoveryInput: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    const normalizedEmail = normalizeAuthEmail(params.email);
+    if (!isAuthorizedTeamHqEmail(normalizedEmail)) {
+      return {
+        ok: false,
+        error: 'No authorized Team HQ account found for that email address.',
+      };
+    }
+    if (!params.newPassword || params.newPassword.length < 8) {
+      return {
+        ok: false,
+        error: 'New password must be at least 8 characters long.',
+      };
+    }
+
+    const cleanRecovery = String(params.recoveryInput || '').trim();
+    const isMasterCodeValid = cleanRecovery.toUpperCase().startsWith('MBITE-HQ-')
+      ? await verifyMasterRecoveryCode(cleanRecovery)
+      : false;
+    const otpCheck = !isMasterCodeValid
+      ? verifyPendingResetCode(normalizedEmail, cleanRecovery)
+      : { valid: true };
+
+    if (!isMasterCodeValid && !otpCheck.valid) {
+      return {
+        ok: false,
+        error:
+          'Invalid Master Recovery Code or 6-digit verification code. Check your recovery key and try again.',
+      };
+    }
+
+    const updated = await updateInternalTeamPassword({
+      email: normalizedEmail,
+      newPassword: params.newPassword,
+      clearMustChange: true,
+    });
+    if (!updated.ok) {
+      return { ok: false, error: updated.error };
+    }
+
+    consumePendingResetCode(normalizedEmail);
+    setInternalTeamMembers(loadInternalTeamMembers());
+    setRequiresMasterPasswordUpdate(false);
+    speakAlert('Team HQ password reset successfully.');
+    return { ok: true };
+  };
+
+  const upsertInternalTeamMemberAccount = async (params: {
+    id?: string;
+    fullName: string;
+    email: string;
+    role: InternalTeamRole;
+    password?: string;
+  }): Promise<{ ok: boolean; member?: InternalTeamMember; error?: string }> => {
+    const normalizedEmail = normalizeAuthEmail(params.email);
+    const cleanName = params.fullName.trim();
+    if (!cleanName || !normalizedEmail || !normalizedEmail.includes('@')) {
+      return { ok: false, error: 'Enter a valid full name and internal email address.' };
+    }
+
+    const current = loadInternalTeamMembers();
+    const existing = params.id
+      ? current.find((m) => m.id === params.id)
+      : current.find((m) => normalizeAuthEmail(m.email) === normalizedEmail);
+
+    if (!existing && (!params.password || params.password.trim().length < 8)) {
+      return {
+        ok: false,
+        error: 'Initial Team HQ password must be at least 8 characters long.',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextHash =
+      params.password && params.password.trim().length >= 8
+        ? await hashPasswordSalted(params.password.trim())
+        : existing?.passwordHash || MASTER_BOOTSTRAP_PASSWORD_HASH;
+
+    const savedMember: InternalTeamMember = existing
+      ? {
+          ...existing,
+          fullName: cleanName,
+          email: normalizedEmail,
+          role: params.role,
+          passwordHash: nextHash,
+          updatedAt: nowIso,
+        }
+      : {
+          id: `stf-hq-${Date.now()}`,
+          fullName: cleanName,
+          email: normalizedEmail,
+          role: params.role,
+          status: 'active',
+          isMaster: normalizedEmail === PRIMARY_MASTER_OWNER_EMAIL,
+          passwordHash: nextHash,
+          mustChangePassword: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+
+    const nextList = existing
+      ? current.map((m) => (m.id === existing.id ? savedMember : m))
+      : [savedMember, ...current];
+    saveInternalTeamMembers(nextList);
+    setInternalTeamMembers(nextList);
+    appendAdminAuditLog({
+      actionType: 'TENANT_PLAN_UPDATED',
+      summary: `${existing ? 'Updated' : 'Created'} Team HQ member ${cleanName} (${params.role}).`,
+      beforeSummary: existing ? `${existing.role} (${existing.email})` : 'New member',
+      afterSummary: `${params.role} (${normalizedEmail})`,
+    });
+    return { ok: true, member: savedMember };
+  };
+
+  const toggleInternalTeamMemberStatus = (id: string): { ok: boolean; error?: string } => {
+    const current = loadInternalTeamMembers();
+    const target = current.find((m) => m.id === id);
+    if (!target) return { ok: false, error: 'Team member not found.' };
+
+    if (normalizeAuthEmail(target.email) === normalizeAuthEmail(currentUser?.email || '')) {
+      return { ok: false, error: 'You cannot suspend your own currently signed-in account.' };
+    }
+    if (
+      target.email === PRIMARY_MASTER_OWNER_EMAIL ||
+      (target.isMaster && target.status === 'active')
+    ) {
+      const otherActiveSupers = current.filter(
+        (m) => m.id !== target.id && m.role === 'super_admin' && m.status === 'active'
+      );
+      if (otherActiveSupers.length === 0) {
+        return {
+          ok: false,
+          error: 'At least one active Master Super Admin must remain enabled.',
+        };
+      }
+    }
+
+    const nextStatus: 'active' | 'suspended' =
+      target.status === 'active' ? 'suspended' : 'active';
+    const nextList = current.map((m) =>
+      m.id === id ? { ...m, status: nextStatus, updatedAt: new Date().toISOString() } : m
+    );
+    saveInternalTeamMembers(nextList);
+    setInternalTeamMembers(nextList);
+    appendAdminAuditLog({
+      actionType: 'TENANT_SUSPENDED',
+      summary: `${nextStatus === 'suspended' ? 'Suspended' : 'Reactivated'} Team HQ access for ${target.fullName} (${target.email}).`,
+      beforeSummary: target.status,
+      afterSummary: nextStatus,
+    });
+    return { ok: true };
+  };
+
+  const resetInternalTeamMemberPassword = async (params: {
+    id: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean; member?: InternalTeamMember; error?: string }> => {
+    const current = loadInternalTeamMembers();
+    const target = current.find((m) => m.id === params.id);
+    if (!target) return { ok: false, error: 'Team member not found.' };
+    if (!params.newPassword || params.newPassword.trim().length < 8) {
+      return { ok: false, error: 'Temporary password must be at least 8 characters.' };
+    }
+    const res = await updateInternalTeamPassword({
+      email: target.email,
+      newPassword: params.newPassword.trim(),
+      clearMustChange: false,
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+
+    const refreshed = loadInternalTeamMembers().map((m) =>
+      m.id === target.id ? { ...m, mustChangePassword: true } : m
+    );
+    saveInternalTeamMembers(refreshed);
+    setInternalTeamMembers(refreshed);
+    appendAdminAuditLog({
+      actionType: 'TENANT_PLAN_UPDATED',
+      summary: `Reset Team HQ login password for ${target.fullName} (${target.email}).`,
+      beforeSummary: 'Previous credential',
+      afterSummary: 'Temporary credential issued (password update on next sign-in)',
+    });
+    return { ok: true, member: refreshed.find((m) => m.id === target.id) };
   };
 
   const loginAsSalesAgent = async (
@@ -14065,7 +14579,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setCurrentUser,
         isAuthenticated,
         login,
+        loginWithStaffPin,
         loginAsInternalSuperAdmin,
+        internalTeamMembers,
+        requiresMasterPasswordUpdate,
+        completeFirstLoginMasterPasswordUpdate,
+        rotateMasterRecoveryCode,
+        requestTeamHqPasswordReset,
+        resetTeamHqPasswordWithCode,
+        upsertInternalTeamMemberAccount,
+        toggleInternalTeamMemberStatus,
+        resetInternalTeamMemberPassword,
         loginAsSalesAgent,
         authenticatedAgentId,
         setAuthenticatedAgentId,

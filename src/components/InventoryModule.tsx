@@ -29,7 +29,9 @@ import {
   ChevronDown,
   ChevronUp,
   MoreHorizontal,
+  ArrowUpRight,
 } from 'lucide-react';
+import { resolveMbiteStorefrontUrl } from '../utils/ecosystemLinksLogic';
 import { PredictiveRestockBanner } from './copilot/PredictiveRestockBanner';
 import { VoiceStockIntakeModal } from './copilot/VoiceStockIntakeModal';
 import { calculateMarginHealth } from '../utils/aiCopilotLogic';
@@ -120,7 +122,30 @@ export const InventoryModule: React.FC = () => {
     activeGlobalCountry,
     writeOffDamagedStock,
     activeBusiness,
+    bankAccounts,
   } = useMbiteCore();
+
+  const externalStorefrontUrl = useMemo(() => {
+    const primaryBank =
+      bankAccounts.find((b) => b.branchId === activeBranchId && b.isDefaultForTransfers && b.active) ||
+      bankAccounts.find((b) => b.isDefaultForTransfers && b.active) ||
+      bankAccounts.find((b) => b.active);
+    return resolveMbiteStorefrontUrl({
+      includeSso: Boolean(activeBusiness),
+      ssoMerchant: activeBusiness
+        ? {
+            businessName: activeBusiness.tradingName || activeBusiness.name,
+            bankName: primaryBank?.bankName,
+            accountNumber: primaryBank?.accountNumber,
+            accountName: primaryBank?.accountName,
+            email: activeBusiness.primaryEmail || currentUser?.email,
+            phone: activeBusiness.primaryPhone || currentUser?.phone,
+            countryCode: activeGlobalCountry?.iso2,
+            currencyCode: activeCurrencyCode,
+          }
+        : null,
+    });
+  }, [activeBusiness, activeBranchId, bankAccounts, currentUser, activeGlobalCountry, activeCurrencyCode]);
 
   const defaultCategoryForBusiness = useMemo(() => {
     if (activeBusiness?.categories && activeBusiness.categories.length > 0) {
@@ -1128,11 +1153,12 @@ export const InventoryModule: React.FC = () => {
         </button>
 
         {/* Card 4: Mbite Storefront Sync */}
-        <button
-          type="button"
+        <a
+          href={externalStorefrontUrl}
+          target="_blank"
+          rel="noopener noreferrer"
           data-testid="inventory-kpi-storefront-card"
-          onClick={() => navigateTo('/app/dashboard/mbite', 'storefront_settings')}
-          className="text-left bg-white hover:bg-[#F7F7F5]/60 px-4 py-3.5 rounded-xl border border-[#E4E4E7] transition cursor-pointer"
+          className="block text-left bg-white hover:bg-[#F7F7F5]/60 px-4 py-3.5 rounded-xl border border-[#E4E4E7] transition cursor-pointer"
         >
           <div className="text-xs font-medium text-zinc-500 flex items-center justify-between gap-2">
             <span>Mbite Storefront Sync</span>
@@ -1143,11 +1169,13 @@ export const InventoryModule: React.FC = () => {
             <span className="text-xs font-medium text-zinc-500 font-sans">Synced</span>
           </div>
           <div className="text-[11px] text-zinc-500 mt-0.5 flex items-center gap-1.5">
-            <span className="text-[#10B981] font-semibold">● Live Online</span>
+            <span className="text-[#10B981] font-semibold">● Standalone App</span>
             <span aria-hidden="true">·</span>
-            <span>Sync settings →</span>
+            <span className="inline-flex items-center gap-0.5">
+              Launch <ArrowUpRight className="w-3 h-3" />
+            </span>
           </div>
-        </button>
+        </a>
       </div>
 
       {/* 3. Four Clean, Single-Row Plain-English Tabs */}

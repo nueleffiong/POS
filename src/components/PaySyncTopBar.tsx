@@ -40,6 +40,7 @@ import {
 import { canAccessModule } from '../utils/rbacLogic';
 import { getTierFeatureEntitlements } from '../utils/routeAndTierGuardLogic';
 import { PWAInstallButton } from './PWAInstallButton';
+import { resolveMbiteStorefrontUrl } from '../utils/ecosystemLinksLogic';
 
 export const PaySyncTopBar: React.FC = () => {
   const {
@@ -70,7 +71,30 @@ export const PaySyncTopBar: React.FC = () => {
     parkedOrders,
     setIsQueueDrawerOpen,
     formatAmount,
+    activeBusiness,
+    bankAccounts,
   } = usePaySync();
+
+  const externalStorefrontUrl = React.useMemo(() => {
+    const primaryBank =
+      bankAccounts.find((b) => b.branchId === activeBranchId && b.isDefaultForTransfers && b.active) ||
+      bankAccounts.find((b) => b.isDefaultForTransfers && b.active) ||
+      bankAccounts.find((b) => b.active);
+    return resolveMbiteStorefrontUrl({
+      includeSso: Boolean(activeBusiness),
+      ssoMerchant: activeBusiness
+        ? {
+            businessName: activeBusiness.tradingName || activeBusiness.name,
+            bankName: primaryBank?.bankName,
+            accountNumber: primaryBank?.accountNumber,
+            accountName: primaryBank?.accountName,
+            email: activeBusiness.primaryEmail || currentUser?.email,
+            phone: activeBusiness.primaryPhone || currentUser?.phone,
+            currencyCode: activeBusiness.currencyCode,
+          }
+        : null,
+    });
+  }, [activeBusiness, activeBranchId, bankAccounts, currentUser]);
 
   const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
   const isLiteTier = subscription.tier === 'Starter';
@@ -636,6 +660,20 @@ export const PaySyncTopBar: React.FC = () => {
         >
           {visibleNavItems.map((item) => {
             const isActive = activeModule === item.id;
+            if (item.id === 'storefront_settings') {
+              return (
+                <a
+                  key={item.id}
+                  href={externalStorefrontUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer text-slate-300 hover:text-white hover:bg-slate-800/80"
+                >
+                  <span className="shrink-0">{item.icon}</span>
+                  <span className="truncate">{item.label} ↗</span>
+                </a>
+              );
+            }
             return (
               <button
                 key={item.id}
@@ -679,6 +717,21 @@ export const PaySyncTopBar: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {visibleNavItems.map((item) => {
                 const isActive = activeModule === item.id;
+                if (item.id === 'storefront_settings') {
+                  return (
+                    <a
+                      key={item.id}
+                      href={externalStorefrontUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2.5 p-3 rounded-xl text-xs font-bold text-left border transition cursor-pointer bg-slate-900 text-slate-200 border-slate-800 hover:bg-slate-800"
+                    >
+                      <span className="shrink-0">{item.icon}</span>
+                      <span className="truncate">{item.label} ↗</span>
+                    </a>
+                  );
+                }
                 return (
                   <button
                     key={item.id}

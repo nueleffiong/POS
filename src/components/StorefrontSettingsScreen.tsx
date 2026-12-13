@@ -34,6 +34,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { resolveMbiteStorefrontUrl } from '../utils/ecosystemLinksLogic';
 
 export const StorefrontSettingsScreen: React.FC = () => {
   const {
@@ -271,15 +272,27 @@ export const StorefrontSettingsScreen: React.FC = () => {
             )}
           </button>
 
-          {/* Launch Public Storefront */}
-          <button
-            type="button"
-            onClick={() => navigateTo(branchStorePath as any, 'public_storefront')}
+          {/* Launch Independent Standalone Mbite Storefront */}
+          <a
+            href={resolveMbiteStorefrontUrl({
+              includeSso: true,
+              ssoMerchant: {
+                businessName: currentTenant.businessName,
+                bankName: registeredBankAccounts[0]?.bankName,
+                accountNumber: registeredBankAccounts[0]?.accountNumber,
+                accountName: registeredBankAccounts[0]?.accountName,
+                email: activeBranch.managerEmail,
+                phone: currentTenant.mbiteWhatsappPhone || activeBranch.phone,
+                currencyCode: activeCurrencyCode,
+              },
+            })}
+            target="_blank"
+            rel="noopener noreferrer"
             className="px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition shadow-xs"
           >
             <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Preview Storefront ({branchStorePath})</span>
-          </button>
+            <span>Open Mbite Storefront Standalone ↗</span>
+          </a>
         </div>
       </div>
 

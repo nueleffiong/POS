@@ -5,6 +5,16 @@ import {
   authenticateFieldAgentCredentials,
   mapMerchantSubscriptionRow,
   computeSuperAdminPlatformOverview,
+  PRIMARY_MASTER_OWNER_EMAIL,
+  loadInternalTeamMembers,
+  saveInternalTeamMembers,
+  authenticateInternalTeamLogin,
+  updateInternalTeamPassword,
+  generateMasterRecoveryCode,
+  saveMasterRecoveryCodeHash,
+  verifyMasterRecoveryCode,
+  canInternalRoleAccessTab,
+  isAuthorizedTeamHqEmail,
 } from './superAdminCommandLogic';
 import {
   INITIAL_SALES_AGENTS,
@@ -13,8 +23,36 @@ import {
 } from './salesAgentLogic';
 import { TenantMerchant } from '../types/paysync';
 
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.has(key) ? map.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(key, String(value));
+    },
+  };
+}
+
 describe('Super Admin Login, Agent Auth & Consolidated Command Tower Logic', () => {
-  it('strictly restricts /admin/login to @mbiteos.com (and legacy @paysyncos.com) emails or whitelisted admin IDs', () => {
+  it('strictly restricts /admin/login to primary owner, @mbiteos.com (and legacy @paysyncos.com) emails or whitelisted admin IDs', () => {
+    const validPrimaryOwner = validateInternalSuperAdminLogin(PRIMARY_MASTER_OWNER_EMAIL);
+    assert.equal(validPrimaryOwner.allowed, true);
+    assert.equal(validPrimaryOwner.errorMessage, null);
+
     const validMbiteStaff = validateInternalSuperAdminLogin('admin@mbiteos.com');
     assert.equal(validMbiteStaff.allowed, true);
     assert.equal(validMbiteStaff.errorMessage, null);
@@ -35,6 +73,93 @@ describe('Super Admin Login, Agent Auth & Consolidated Command Tower Logic', () 
     assert.ok(
       rejectedMerchant.errorMessage?.includes('@mbiteos.com')
     );
+  });
+
+  it('supports Team HQ bootstrap sign-in, first-login password update, recovery key hashing, and suspension blocking', async () => {
+    const storage = createMemoryStorage();
+    assert.equal(isAuthorizedTeamHqEmail('  D.InvestmentHub@gmail.com ', storage), true);
+    assert.equal(isAuthorizedTeamHqEmail('merchant@outside.com', storage), false);
+
+    // 1. Initial bootstrap login triggers requiresPasswordUpdate
+    const initialAuth = await authenticateInternalTeamLogin({
+      email: 'admin@mbiteos.com',
+      password: 'MbiteMaster#2026',
+      storageOverride: storage,
+    });
+    assert.equal(initialAuth.ok, true);
+    if (initialAuth.ok) {
+      assert.equal(initialAuth.requiresPasswordUpdate, true);
+      assert.equal(initialAuth.member.role, 'super_admin');
+    }
+
+    // 2. First-login update retires bootstrap credential & sets custom private password
+    const updated = await updateInternalTeamPassword({
+      email: PRIMARY_MASTER_OWNER_EMAIL,
+      newPassword: 'OwnerPrivateKey!99',
+      clearMustChange: true,
+      storageOverride: storage,
+    });
+    assert.equal(updated.ok, true);
+
+    const oldBootAttempt = await authenticateInternalTeamLogin({
+      email: PRIMARY_MASTER_OWNER_EMAIL,
+      password: 'MbiteMaster#2026',
+      storageOverride: storage,
+    });
+    assert.equal(oldBootAttempt.ok, false);
+
+    const newOwnerLogin = await authenticateInternalTeamLogin({
+      email: '  D.InvestmentHub@GMAIL.com ',
+      password: 'OwnerPrivateKey!99',
+      storageOverride: storage,
+    });
+    assert.equal(newOwnerLogin.ok, true);
+    if (newOwnerLogin.ok) {
+      assert.equal(newOwnerLogin.requiresPasswordUpdate, false);
+    }
+
+    // 3. Master Recovery Code is stored only as a salted hash and verifies case-insensitively
+    const recoveryCode = generateMasterRecoveryCode();
+    assert.match(recoveryCode, /^MBITE-HQ-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    const storedHash = await saveMasterRecoveryCodeHash(recoveryCode, storage);
+    assert.ok(storedHash.startsWith('sha256$'));
+    assert.equal(await verifyMasterRecoveryCode(recoveryCode.toLowerCase(), storage), true);
+    assert.equal(await verifyMasterRecoveryCode('MBITE-HQ-0000-0000', storage), false);
+
+    // 4. Suspended internal team member is blocked from Team HQ login
+    const roster = loadInternalTeamMembers(storage);
+    saveInternalTeamMembers(
+      roster.map((m) =>
+        m.email === 'admin@mbiteos.com' ? { ...m, status: 'suspended' } : m
+      ),
+      storage
+    );
+    const suspendedAuth = await authenticateInternalTeamLogin({
+      email: 'admin@mbiteos.com',
+      password: 'MbiteMaster#2026',
+      storageOverride: storage,
+    });
+    assert.equal(suspendedAuth.ok, false);
+    if (!suspendedAuth.ok) {
+      assert.ok(suspendedAuth.error.toLowerCase().includes('suspended'));
+    }
+  });
+
+  it('enforces RBAC tab permissions across Super Admin, Operations, Onboarding, and Finance roles', () => {
+    assert.equal(canInternalRoleAccessTab('super_admin', 'team_admin_access'), true);
+    assert.equal(canInternalRoleAccessTab('super_admin', 'settings_diagnostics'), true);
+
+    assert.equal(canInternalRoleAccessTab('operations_disputes', 'merchants'), true);
+    assert.equal(canInternalRoleAccessTab('operations_disputes', 'support_tickets'), true);
+    assert.equal(canInternalRoleAccessTab('operations_disputes', 'pricing_publisher'), false);
+    assert.equal(canInternalRoleAccessTab('operations_disputes', 'team_admin_access'), false);
+
+    assert.equal(canInternalRoleAccessTab('merchant_onboarding', 'commissions_payouts'), true);
+    assert.equal(canInternalRoleAccessTab('merchant_onboarding', 'wallets_rails'), false);
+
+    assert.equal(canInternalRoleAccessTab('finance_treasury', 'payment_queue'), true);
+    assert.equal(canInternalRoleAccessTab('finance_treasury', 'wallets_rails'), true);
+    assert.equal(canInternalRoleAccessTab('finance_treasury', 'team_admin_access'), false);
   });
 
   it('authenticates field sales agents by email, phone number, or referral code', () => {

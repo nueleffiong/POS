@@ -33,6 +33,7 @@ import {
 } from '../lib/analytics';
 import { MbiteSocialLinks } from './MbiteSocialLinks';
 import { LandingExplainerPlayer } from './LandingExplainerPlayer';
+import { resolveMbiteStorefrontUrl } from '../utils/ecosystemLinksLogic';
 
 // ============================================================================
 // SINGLE EDITABLE GLOBAL PRICING MATRIX
@@ -409,9 +410,10 @@ export const LandingPage: React.FC = () => {
     navigateTo('/app/login');
   };
 
-  const handleOpenStorefront = () => {
+  const externalStorefrontUrl = resolveMbiteStorefrontUrl();
+
+  const handleOpenStorefrontClick = () => {
     trackEvent('cta_click', { cta: 'explore_mbite_storefront', source: 'escrow_banner' });
-    navigateTo('/mbite');
   };
 
   const handleConsentSelection = (choice: 'granted' | 'denied') => {
@@ -1907,17 +1909,19 @@ export const LandingPage: React.FC = () => {
             </div>
 
             <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col items-stretch lg:items-end justify-center gap-3">
-              <button
-                type="button"
+              <a
+                href={externalStorefrontUrl}
+                target="_blank"
+                rel="noopener noreferrer"
                 data-testid="landing-escrow-cta"
-                onClick={handleOpenStorefront}
+                onClick={handleOpenStorefrontClick}
                 className="px-5 py-3.5 rounded-xl bg-white text-[#09090B] text-sm font-bold hover:bg-zinc-100 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
               >
                 <span>Explore Mbite Storefront</span>
                 <ArrowRight className="w-4 h-4" />
-              </button>
+              </a>
               <span className="text-xs text-zinc-400 font-mono text-center lg:text-right">
-                Standalone or synced to your branches
+                Opens Mbite Storefront Standalone
               </span>
             </div>
           </div>
@@ -2452,6 +2456,17 @@ export const LandingPage: React.FC = () => {
                 >
                   Explore Live Workspace
                 </button>
+              </li>
+              <li>
+                <a
+                  href={externalStorefrontUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="footer-external-storefront-link"
+                  className="hover:text-[#09090B] dark:hover:text-white inline-flex items-center gap-1"
+                >
+                  <span>Mbite Storefront ↗</span>
+                </a>
               </li>
             </ul>
           </div>

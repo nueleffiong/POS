@@ -35,6 +35,7 @@ import {
   MBITE_TEAM_ROLE_PERMISSIONS,
   type MbiteTeamRole,
 } from '../../utils/mbiteGrowthWalletLogic';
+import { MbiteEcosystemSwitcher } from './MbiteEcosystemSwitcher';
 
 export type MbiteDashboardTabId =
   | 'analytics'
@@ -425,7 +426,10 @@ export const MbiteDashboardWorkspaceShell: React.FC<MbiteDashboardWorkspaceShell
       </nav>
 
       {/* Bottom Workspace Controls */}
-      <div className="p-3 border-t border-[#E5E7EB] dark:border-[#262938] space-y-1.5">
+      <div className="p-3 border-t border-[#E5E7EB] dark:border-[#262938] space-y-2">
+        <div className="flex justify-center">
+          <MbiteEcosystemSwitcher compact className="w-full justify-between" />
+        </div>
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"

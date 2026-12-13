@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Briefcase,
   Check,
+  Coins,
   Copy,
   ExternalLink,
   FileCode2,
@@ -222,13 +224,13 @@ export const MbiteQuickEscrowDrawer: React.FC<MbiteQuickEscrowDrawerProps> = ({
           <form onSubmit={handleGenerate} className="space-y-4">
             <div className="space-y-1.5">
               <label className="block font-semibold text-[#0E1015] dark:text-[#FAFAFA]">
-                Product Category
+                Partner Escrow Category
               </label>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => setCategory('physical')}
-                  className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
+                  className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
                     category === 'physical'
                       ? 'border-[#4635F5] bg-[#EEF0FF]/70 dark:bg-[#4635F5]/15 text-[#0E1015] dark:text-[#FAFAFA]'
                       : 'border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-zinc-400'
@@ -236,7 +238,7 @@ export const MbiteQuickEscrowDrawer: React.FC<MbiteQuickEscrowDrawerProps> = ({
                 >
                   <div className="flex items-center gap-1.5 font-bold">
                     <Package className="w-3.5 h-3.5 text-[#4635F5]" />
-                    <span>Physical Item</span>
+                    <span>Physical Goods</span>
                   </div>
                   <div className="text-[11px] text-[#4B5563] dark:text-zinc-400 mt-0.5">
                     Courier dispatch, proof &amp; PIN
@@ -245,7 +247,7 @@ export const MbiteQuickEscrowDrawer: React.FC<MbiteQuickEscrowDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => setCategory('digital')}
-                  className={`p-3.5 rounded-2xl border text-left transition cursor-pointer ${
+                  className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
                     category === 'digital'
                       ? 'border-[#4635F5] bg-[#EEF0FF]/70 dark:bg-[#4635F5]/15 text-[#0E1015] dark:text-[#FAFAFA]'
                       : 'border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-zinc-400'
@@ -253,10 +255,44 @@ export const MbiteQuickEscrowDrawer: React.FC<MbiteQuickEscrowDrawerProps> = ({
                 >
                   <div className="flex items-center gap-1.5 font-bold">
                     <FileCode2 className="w-3.5 h-3.5 text-[#4635F5]" />
-                    <span>Digital / Service</span>
+                    <span>Digital Products</span>
                   </div>
                   <div className="text-[11px] text-[#4B5563] dark:text-zinc-400 mt-0.5">
                     Encrypted Pre-Delivery Vault
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCategory('crypto')}
+                  className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                    category === 'crypto'
+                      ? 'border-[#4635F5] bg-[#EEF0FF]/70 dark:bg-[#4635F5]/15 text-[#0E1015] dark:text-[#FAFAFA]'
+                      : 'border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-zinc-400'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <Coins className="w-3.5 h-3.5 text-[#10B981]" />
+                    <span>Crypto Buy / Sell</span>
+                  </div>
+                  <div className="text-[11px] text-[#4B5563] dark:text-zinc-400 mt-0.5">
+                    P2P USDT/USDC &amp; NGN OTC lock
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCategory('services')}
+                  className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                    category === 'services'
+                      ? 'border-[#4635F5] bg-[#EEF0FF]/70 dark:bg-[#4635F5]/15 text-[#0E1015] dark:text-[#FAFAFA]'
+                      : 'border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#4B5563] dark:text-zinc-400'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <Briefcase className="w-3.5 h-3.5 text-[#4635F5]" />
+                    <span>Services</span>
+                  </div>
+                  <div className="text-[11px] text-[#4B5563] dark:text-zinc-400 mt-0.5">
+                    Milestone deliverables &amp; sign-off
                   </div>
                 </button>
               </div>
@@ -274,6 +310,10 @@ export const MbiteQuickEscrowDrawer: React.FC<MbiteQuickEscrowDrawerProps> = ({
                 placeholder={
                   category === 'physical'
                     ? 'e.g. iPhone 16 Pro Max 256GB Desert Titanium'
+                    : category === 'crypto'
+                    ? 'e.g. 2,500 USDT TRC-20 P2P OTC Trade'
+                    : category === 'services'
+                    ? 'e.g. Full Brand Design & Web Delivery Milestone'
                     : 'e.g. Custom Brand Storefront Build + Figma Kit'
                 }
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] text-[#0E1015] dark:text-[#FAFAFA] font-medium focus:outline-none focus:border-[#4635F5]"
@@ -327,8 +367,8 @@ export const MbiteQuickEscrowDrawer: React.FC<MbiteQuickEscrowDrawerProps> = ({
                 <input
                   type="number"
                   min={0}
-                  disabled={category === 'digital'}
-                  value={category === 'digital' ? '0' : deliveryFeeInput}
+                  disabled={category !== 'physical'}
+                  value={category !== 'physical' ? '0' : deliveryFeeInput}
                   onChange={(e) => setDeliveryFeeInput(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#262938] bg-[#F8F9FC] dark:bg-[#0E1015] disabled:opacity-50 font-mono font-bold text-[#0E1015] dark:text-[#FAFAFA] tabular-nums"
                 />

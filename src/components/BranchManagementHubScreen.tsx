@@ -64,6 +64,7 @@ import {
   X,
 } from 'lucide-react';
 import { BusinessRulesPoliciesPanel } from './BusinessRulesPoliciesPanel';
+import { MbiteStorefrontConnectionCard } from './MbiteStorefrontConnectionCard';
 
 type WorkspaceTab =
   | 'branches'
@@ -1187,6 +1188,26 @@ export const BranchManagementHubScreen: React.FC = () => {
                 );
               })}
             </div>
+
+            <MbiteStorefrontConnectionCard
+              mode="workspace"
+              ssoMerchant={(() => {
+                const primaryBank =
+                  bankAccounts.find((b) => b.branchId === activeBranchId && b.isDefaultForTransfers && b.active) ||
+                  bankAccounts.find((b) => b.isDefaultForTransfers && b.active) ||
+                  bankAccounts.find((b) => b.active);
+                return {
+                  businessName: activeBusiness.tradingName || activeBusiness.name,
+                  bankName: primaryBank?.bankName,
+                  accountNumber: primaryBank?.accountNumber,
+                  accountName: primaryBank?.accountName,
+                  email: activeBusiness.primaryEmail,
+                  phone: activeBusiness.primaryPhone,
+                  countryCode: activeGlobalCountry?.iso2,
+                  currencyCode: activeBusiness.currencyCode,
+                };
+              })()}
+            />
           </div>
         )}
 
