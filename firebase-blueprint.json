@@ -14,6 +14,8 @@
         "countryCode": { "type": "string", "maxLength": 8 },
         "currencyCode": { "type": "string", "maxLength": 8 },
         "defaultBranchId": { "type": "string", "maxLength": 128 },
+        "storefrontConnected": { "type": "boolean" },
+        "storefrontStandaloneUrl": { "type": "string", "maxLength": 240 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "name", "updatedAt"]
@@ -36,7 +38,7 @@
     },
     "Product": {
       "title": "Product",
-      "description": "Branch-scoped SKU catalog item with retail/wholesale pricing, carton ratio, and stock counts.",
+      "description": "Branch-scoped SKU catalog item with retail/wholesale pricing, FIFO landed cost, carton ratio, and stock counts.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -48,10 +50,13 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 200 },
         "category": { "type": "string", "maxLength": 80 },
         "costPrice": { "type": "number" },
+        "landedCost": { "type": "number" },
         "retailPrice": { "type": "number" },
         "wholesalePrice": { "type": "number" },
         "stockQty": { "type": "number" },
         "cartonSize": { "type": "number" },
+        "fifoLots": { "type": "array" },
+        "serials": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "businessId", "branchId", "ownerUid", "sku", "name", "stockQty", "updatedAt"]
@@ -258,6 +263,118 @@
         "updated_at": { "type": "string", "format": "date-time" }
       },
       "required": ["agent_id", "email", "full_name", "referral_code", "tier", "role", "status", "updated_at"]
+    },
+    "SalesTransaction": {
+      "title": "SalesTransaction",
+      "description": "Branch-scoped counter POS sale transaction with itemized totals, cashier stamp, and payment method.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "subtotal": { "type": "number" },
+        "vatAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "maxLength": 32 },
+        "cashierName": { "type": "string", "maxLength": 120 },
+        "terminalId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "branchId", "receiptNumber", "totalAmount", "paymentMethod", "status", "updatedAt"]
+    },
+    "RegisterShift": {
+      "title": "RegisterShift",
+      "description": "Cashier POS counter shift session with opening float, declared counts, and Z-report totals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "shiftCode": { "type": "string", "maxLength": 64 },
+        "cashierId": { "type": "string", "maxLength": 128 },
+        "cashierName": { "type": "string", "maxLength": 120 },
+        "registerName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "maxLength": 32 },
+        "openingFloat": { "type": "number" },
+        "declaredCashCount": { "type": "number" },
+        "expectedCashTotal": { "type": "number" },
+        "cashVariance": { "type": "number" },
+        "grossSales": { "type": "number" },
+        "openedAt": { "type": "string", "maxLength": 64 },
+        "closedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "branchId", "shiftCode", "cashierId", "status", "openingFloat", "updatedAt"]
+    },
+    "B2BInvoiceRecord": {
+      "title": "B2BInvoiceRecord",
+      "description": "B2B, milestone, and commercial supply invoice under a tenant business.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "currencyCode": { "type": "string", "maxLength": 8 },
+        "subtotal": { "type": "number" },
+        "taxTotal": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 },
+        "issueDate": { "type": "string", "maxLength": 64 },
+        "dueDate": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "branchId", "invoiceNumber", "customerName", "grandTotal", "status", "updatedAt"]
+    },
+    "EscrowDealRecord": {
+      "title": "EscrowDealRecord",
+      "description": "Standalone 4-vertical escrow deal (Crypto, Physical Goods, Digital Products, Services) with vault state.",
+      "type": "object",
+      "properties": {
+        "dealId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderRef": { "type": "string", "maxLength": 64 },
+        "vendorSlug": { "type": "string", "maxLength": 140 },
+        "buyer_user_id": { "type": "string", "maxLength": 128 },
+        "buyerEmail": { "type": "string", "maxLength": 160 },
+        "currency": { "type": "string", "maxLength": 8 },
+        "collectionRail": { "type": "string", "maxLength": 32 },
+        "itemSubtotal": { "type": "number" },
+        "grossAmount": { "type": "number" },
+        "escrowFeeTotal": { "type": "number" },
+        "buyerTotalPayable": { "type": "number" },
+        "netMerchantPayout": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 },
+        "escrowStage": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dealId", "orderRef", "vendorSlug", "grossAmount", "status", "updatedAt"]
+    },
+    "DoubleEntryLedgerRecord": {
+      "title": "DoubleEntryLedgerRecord",
+      "description": "Immutable double-entry balanced accounting ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "dealId": { "type": "string", "maxLength": 128 },
+        "orderRef": { "type": "string", "maxLength": 64 },
+        "accountCode": { "type": "string", "maxLength": 64 },
+        "direction": { "type": "string", "maxLength": 16 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "accountCode", "direction", "amount", "currency", "createdAt"]
     }
   },
   "firestore": {
@@ -276,6 +393,26 @@
     "/stock_ledger/{entryId}": {
       "schema": { "$ref": "#/entities/StockLedgerEntry" },
       "description": "Append-only stock ledger movements per business and branch."
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/SalesTransaction" },
+      "description": "Counter POS sales transactions scoped by business and branch."
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/RegisterShift" },
+      "description": "Register shift opening floats and Z-report reconciliation sessions."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/B2BInvoiceRecord" },
+      "description": "B2B and milestone invoices scoped by business and branch."
+    },
+    "/escrow_deals/{dealId}": {
+      "schema": { "$ref": "#/entities/EscrowDealRecord" },
+      "description": "Standalone 4-vertical escrow deals and settlement milestones."
+    },
+    "/ledger_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/DoubleEntryLedgerRecord" },
+      "description": "Immutable append-only double-entry bookkeeping ledger records."
     },
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

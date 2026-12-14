@@ -47,7 +47,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'ownerUid', 'name', 'updatedAt']) &&
         data.keys().hasOnly([
           'id', 'ownerUid', 'name', 'storeCode', 'domain', 'businessType',
-          'countryCode', 'currencyCode', 'defaultBranchId', 'updatedAt'
+          'countryCode', 'currencyCode', 'defaultBranchId', 'storefrontConnected',
+          'storefrontStandaloneUrl', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.ownerUid) &&
@@ -58,6 +59,8 @@ service cloud.firestore {
         (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
         (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() <= 8)) &&
         (!('defaultBranchId' in data) || (data.defaultBranchId is string && data.defaultBranchId.size() <= 128)) &&
+        (!('storefrontConnected' in data) || data.storefrontConnected is bool) &&
+        (!('storefrontStandaloneUrl' in data) || (data.storefrontStandaloneUrl is string && data.storefrontStandaloneUrl.size() <= 240)) &&
         data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
@@ -82,8 +85,8 @@ service cloud.firestore {
       ]) &&
         data.keys().hasOnly([
           'id', 'businessId', 'branchId', 'ownerUid', 'sku', 'barcode', 'name',
-          'category', 'costPrice', 'retailPrice', 'wholesalePrice', 'stockQty',
-          'cartonSize', 'serials', 'updatedAt'
+          'category', 'costPrice', 'landedCost', 'retailPrice', 'wholesalePrice',
+          'stockQty', 'cartonSize', 'fifoLots', 'serials', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.businessId) &&
@@ -96,9 +99,11 @@ service cloud.firestore {
         (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 64)) &&
         (!('category' in data) || (data.category is string && data.category.size() <= 80)) &&
         (!('costPrice' in data) || data.costPrice is number) &&
+        (!('landedCost' in data) || data.landedCost is number) &&
         (!('retailPrice' in data) || data.retailPrice is number) &&
         (!('wholesalePrice' in data) || data.wholesalePrice is number) &&
         (!('cartonSize' in data) || data.cartonSize is number) &&
+        (!('fifoLots' in data) || (data.fifoLots is list && data.fifoLots.size() <= 50)) &&
         (!('serials' in data) || (
           data.serials is list &&
           data.serials.size() <= 250 &&
@@ -152,6 +157,134 @@ service cloud.firestore {
         data.timestamp is number;
     }
 
+    function isValidSale(data) {
+      return data.keys().hasAll([
+        'id', 'businessId', 'branchId', 'receiptNumber', 'totalAmount', 'paymentMethod', 'status', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'branchId', 'ownerUid', 'receiptNumber', 'subtotal',
+          'vatAmount', 'totalAmount', 'paymentMethod', 'status', 'cashierName',
+          'terminalId', 'createdAt', 'updatedAt', 'paidAmount', 'auditFlag'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.branchId) &&
+        (!('ownerUid' in data) || isValidId(data.ownerUid)) &&
+        data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 64 &&
+        data.totalAmount is number &&
+        (!('subtotal' in data) || data.subtotal is number) &&
+        (!('vatAmount' in data) || data.vatAmount is number) &&
+        data.paymentMethod is string && data.paymentMethod.size() <= 32 &&
+        data.status is string && data.status.size() <= 32 &&
+        (!('cashierName' in data) || (data.cashierName is string && data.cashierName.size() <= 120)) &&
+        (!('terminalId' in data) || (data.terminalId is string && data.terminalId.size() <= 64)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidShift(data) {
+      return data.keys().hasAll([
+        'id', 'businessId', 'branchId', 'shiftCode', 'cashierId', 'status', 'openingFloat', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'branchId', 'shiftCode', 'cashierId', 'cashierName',
+          'registerName', 'status', 'openingFloat', 'declaredCashCount',
+          'expectedCashTotal', 'cashVariance', 'totalsByPayment', 'grossSales',
+          'openedAt', 'closedAt', 'closingNotes', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.branchId) &&
+        data.shiftCode is string && data.shiftCode.size() >= 1 && data.shiftCode.size() <= 64 &&
+        data.cashierId is string && data.cashierId.size() >= 1 && data.cashierId.size() <= 128 &&
+        data.status is string && data.status.size() <= 32 &&
+        data.openingFloat is number &&
+        (!('declaredCashCount' in data) || data.declaredCashCount is number) &&
+        (!('expectedCashTotal' in data) || data.expectedCashTotal is number) &&
+        (!('cashVariance' in data) || data.cashVariance is number) &&
+        (!('grossSales' in data) || data.grossSales is number) &&
+        (!('cashierName' in data) || (data.cashierName is string && data.cashierName.size() <= 120)) &&
+        (!('registerName' in data) || (data.registerName is string && data.registerName.size() <= 120)) &&
+        (!('closingNotes' in data) || (data.closingNotes is string && data.closingNotes.size() <= 300)) &&
+        (!('openedAt' in data) || (data.openedAt is string && data.openedAt.size() <= 64)) &&
+        (!('closedAt' in data) || (data.closedAt is string && data.closedAt.size() <= 64)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+        'id', 'businessId', 'branchId', 'invoiceNumber', 'customerName', 'grandTotal', 'status', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'branchId', 'invoiceNumber', 'customerId', 'customerName',
+          'currencyCode', 'subtotal', 'taxTotal', 'grandTotal', 'amountPaid',
+          'balanceDue', 'status', 'issueDate', 'dueDate', 'payments', 'activityLog', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.branchId) &&
+        data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 64 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 140 &&
+        data.grandTotal is number &&
+        (!('subtotal' in data) || data.subtotal is number) &&
+        (!('taxTotal' in data) || data.taxTotal is number) &&
+        (!('amountPaid' in data) || data.amountPaid is number) &&
+        (!('balanceDue' in data) || data.balanceDue is number) &&
+        (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() <= 8)) &&
+        data.status is string && data.status.size() <= 32 &&
+        (!('issueDate' in data) || (data.issueDate is string && data.issueDate.size() <= 64)) &&
+        (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 64)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidEscrowDeal(data) {
+      return data.keys().hasAll([
+        'dealId', 'orderRef', 'vendorSlug', 'grossAmount', 'status', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'dealId', 'orderRef', 'vendorSlug', 'buyer_user_id', 'buyerEmail',
+          'currency', 'collectionRail', 'itemSubtotal', 'grossAmount',
+          'escrowFeeTotal', 'buyerTotalPayable', 'netMerchantPayout',
+          'status', 'escrowStage', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.dealId) &&
+        data.orderRef is string && data.orderRef.size() >= 1 && data.orderRef.size() <= 64 &&
+        data.vendorSlug is string && data.vendorSlug.size() >= 1 && data.vendorSlug.size() <= 140 &&
+        data.grossAmount is number &&
+        (!('itemSubtotal' in data) || data.itemSubtotal is number) &&
+        (!('escrowFeeTotal' in data) || data.escrowFeeTotal is number) &&
+        (!('buyerTotalPayable' in data) || data.buyerTotalPayable is number) &&
+        (!('netMerchantPayout' in data) || data.netMerchantPayout is number) &&
+        (!('currency' in data) || (data.currency is string && data.currency.size() <= 8)) &&
+        (!('collectionRail' in data) || (data.collectionRail is string && data.collectionRail.size() <= 32)) &&
+        (!('buyerEmail' in data) || (data.buyerEmail is string && data.buyerEmail.size() <= 160)) &&
+        (!('buyer_user_id' in data) || (data.buyer_user_id is string && data.buyer_user_id.size() <= 128)) &&
+        (!('escrowStage' in data) || (data.escrowStage is string && data.escrowStage.size() <= 64)) &&
+        data.status is string && data.status.size() <= 32 &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidDoubleEntryLedger(data) {
+      return data.keys().hasAll([
+        'id', 'accountCode', 'direction', 'amount', 'currency', 'createdAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'dealId', 'orderRef', 'accountCode', 'direction',
+          'amount', 'currency', 'description', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        (!('businessId' in data) || (data.businessId is string && data.businessId.size() <= 128)) &&
+        (!('dealId' in data) || (data.dealId is string && data.dealId.size() <= 128)) &&
+        (!('orderRef' in data) || (data.orderRef is string && data.orderRef.size() <= 64)) &&
+        data.accountCode is string && data.accountCode.size() >= 1 && data.accountCode.size() <= 64 &&
+        data.direction in ['debit', 'credit'] &&
+        data.amount is number &&
+        data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 8 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
     // Tenant Businesses
     match /businesses/{businessId} {
       allow get: if isValidId(businessId);
@@ -168,7 +301,8 @@ service cloud.firestore {
           incoming().id == existing().id &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'storeCode', 'domain', 'businessType', 'countryCode',
-            'currencyCode', 'defaultBranchId', 'updatedAt'
+            'currencyCode', 'defaultBranchId', 'storefrontConnected',
+            'storefrontStandaloneUrl', 'updatedAt'
           ])
         ));
       allow delete: if false;
@@ -227,6 +361,68 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(logId) && (isOwnerUid(existing().ownerUid) || isAdmin());
       allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
       allow create: if isVerifiedUser() && isValidId(logId) && isValidAuditLog(incoming()) && ownsBusiness(incoming().businessId);
+      allow update, delete: if false;
+    }
+
+    // Branch-Scoped Counter POS Sales Transactions (Client deletion prohibited)
+    match /sales/{saleId} {
+      allow get: if isValidId(saleId);
+      allow list: if isSignedIn() && (ownsBusiness(resource.data.businessId) || isAdmin());
+      allow create: if isValidId(saleId) && isValidSale(incoming()) && incoming().id == saleId && ownsBusiness(incoming().businessId);
+      allow update: if isValidId(saleId) &&
+        isValidSale(incoming()) &&
+        (isAdmin() || ownsBusiness(existing().businessId)) &&
+        incoming().businessId == existing().businessId &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmount', 'auditFlag', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Cashier Register Shift Reconciliation Sessions (Client deletion prohibited)
+    match /shifts/{shiftId} {
+      allow get: if isValidId(shiftId);
+      allow list: if isSignedIn() && (ownsBusiness(resource.data.businessId) || isAdmin());
+      allow create: if isValidId(shiftId) && isValidShift(incoming()) && incoming().id == shiftId && ownsBusiness(incoming().businessId);
+      allow update: if isValidId(shiftId) &&
+        isValidShift(incoming()) &&
+        (isAdmin() || ownsBusiness(existing().businessId)) &&
+        incoming().businessId == existing().businessId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'closedAt', 'declaredCashCount', 'expectedCashTotal',
+          'cashVariance', 'totalsByPayment', 'grossSales', 'closingNotes', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // B2B & Milestone Invoices (Client deletion prohibited)
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId);
+      allow list: if isSignedIn() && (ownsBusiness(resource.data.businessId) || isAdmin());
+      allow create: if isValidId(invoiceId) && isValidInvoice(incoming()) && incoming().id == invoiceId && ownsBusiness(incoming().businessId);
+      allow update: if isValidId(invoiceId) &&
+        isValidInvoice(incoming()) &&
+        (isAdmin() || ownsBusiness(existing().businessId)) &&
+        incoming().businessId == existing().businessId &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amountPaid', 'balanceDue', 'payments', 'activityLog', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Standalone 4-Vertical Escrow Deals (Client deletion prohibited)
+    match /escrow_deals/{dealId} {
+      allow get: if isValidId(dealId);
+      allow list: if isSignedIn();
+      allow create: if isValidId(dealId) && isValidEscrowDeal(incoming()) && incoming().dealId == dealId;
+      allow update: if isValidId(dealId) &&
+        isValidEscrowDeal(incoming()) &&
+        incoming().dealId == existing().dealId &&
+        (isAdmin() || (!isSignedIn() || request.auth.uid == existing().buyer_user_id || ownsBusiness(existing().vendorSlug)));
+      allow delete: if false;
+    }
+
+    // Immutable Append-Only Double-Entry Bookkeeping Ledger
+    match /ledger_entries/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if isSignedIn();
+      allow create: if isValidId(entryId) && isValidDoubleEntryLedger(incoming()) && incoming().id == entryId;
       allow update, delete: if false;
     }
 

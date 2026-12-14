@@ -32,7 +32,12 @@ export type SyncEntityCollection =
   | 'users'
   | 'staff_members'
   | 'field_agents'
-  | 'store_codes';
+  | 'store_codes'
+  | 'sales'
+  | 'shifts'
+  | 'invoices'
+  | 'escrow_deals'
+  | 'ledger_entries';
 
 export interface PersistedProductDoc {
   id: string;

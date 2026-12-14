@@ -22,6 +22,20 @@ function resolveActiveFirebaseConfig(): ActiveFirebaseConfig {
         };
       }
     }
+    const envApiKey = envMeta?.VITE_FIREBASE_API_KEY;
+    const envProjectId = envMeta?.VITE_FIREBASE_PROJECT_ID;
+    if (envApiKey && envProjectId) {
+      return {
+        ...defaultFirebaseConfig,
+        apiKey: envApiKey,
+        projectId: envProjectId,
+        authDomain: envMeta?.VITE_FIREBASE_AUTH_DOMAIN || `${envProjectId}.firebaseapp.com`,
+        storageBucket: envMeta?.VITE_FIREBASE_STORAGE_BUCKET || `${envProjectId}.firebasestorage.app`,
+        messagingSenderId: envMeta?.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId,
+        appId: envMeta?.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId,
+        firestoreDatabaseId: envMeta?.VITE_FIREBASE_FIRESTORE_DATABASE_ID || defaultFirebaseConfig.firestoreDatabaseId,
+      };
+    }
   } catch {
     // Fall back to bundled applet configuration
   }
