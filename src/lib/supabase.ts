@@ -8,8 +8,22 @@ export interface ActiveSupabaseConfig {
 function resolveSupabaseConfig(): ActiveSupabaseConfig | null {
   try {
     const envMeta = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
-    const url = String(envMeta?.VITE_SUPABASE_URL || '').trim();
-    const anonKey = String(envMeta?.VITE_SUPABASE_ANON_KEY || '').trim();
+    const url = String(
+      envMeta?.VITE_SUPABASE_URL ||
+        (typeof process !== 'undefined' ? process.env.VITE_SUPABASE_URL : '') ||
+        ''
+    ).trim();
+    const anonKey = String(
+      envMeta?.VITE_SUPABASE_ANON_KEY ||
+        envMeta?.VITE_SUPABASE_ANON ||
+        envMeta?.SUPABASE_ANON_KEY ||
+        (typeof process !== 'undefined'
+          ? process.env.VITE_SUPABASE_ANON_KEY ||
+            process.env.VITE_SUPABASE_ANON ||
+            process.env.SUPABASE_ANON_KEY
+          : '') ||
+        ''
+    ).trim();
     if (url && anonKey) {
       return {
         supabaseUrl: url.replace(/\/$/, ''),
