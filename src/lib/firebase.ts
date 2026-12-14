@@ -1,6 +1,14 @@
 import { getApp, getApps, initializeApp, type FirebaseOptions } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
 export interface ActiveFirebaseConfig extends FirebaseOptions {
@@ -9,6 +17,15 @@ export interface ActiveFirebaseConfig extends FirebaseOptions {
 }
 
 function resolveActiveFirebaseConfig(): ActiveFirebaseConfig {
+  const guaranteedConfig: ActiveFirebaseConfig = {
+    apiKey: 'AIzaSyDDvg4ehLmJFRgBZlRb7K0-jVO3iwFABHU',
+    authDomain: 'concise-theorem-m61jg.firebaseapp.com',
+    projectId: 'concise-theorem-m61jg',
+    storageBucket: 'concise-theorem-m61jg.firebasestorage.app',
+    messagingSenderId: '7036024637',
+    appId: '1:7036024637:web:8d56f87e78b80dd0d8f754',
+    firestoreDatabaseId: 'ai-studio-settleflownigeri-a9d6d264-4579-4fb5-b868-932796fe59ac',
+  };
   try {
     const envMeta = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
     const rawEnv = envMeta?.VITE_FIREBASE_CONFIG;
@@ -16,7 +33,7 @@ function resolveActiveFirebaseConfig(): ActiveFirebaseConfig {
       const parsed = JSON.parse(rawEnv) as Partial<ActiveFirebaseConfig>;
       if (parsed.projectId && parsed.apiKey) {
         return {
-          ...defaultFirebaseConfig,
+          ...guaranteedConfig,
           ...parsed,
           projectId: parsed.projectId,
         };
@@ -26,20 +43,18 @@ function resolveActiveFirebaseConfig(): ActiveFirebaseConfig {
     const envProjectId = envMeta?.VITE_FIREBASE_PROJECT_ID;
     if (envApiKey && envProjectId) {
       return {
-        ...defaultFirebaseConfig,
+        ...guaranteedConfig,
         apiKey: envApiKey,
         projectId: envProjectId,
         authDomain: envMeta?.VITE_FIREBASE_AUTH_DOMAIN || `${envProjectId}.firebaseapp.com`,
         storageBucket: envMeta?.VITE_FIREBASE_STORAGE_BUCKET || `${envProjectId}.firebasestorage.app`,
-        messagingSenderId: envMeta?.VITE_FIREBASE_MESSAGING_SENDER_ID || defaultFirebaseConfig.messagingSenderId,
-        appId: envMeta?.VITE_FIREBASE_APP_ID || defaultFirebaseConfig.appId,
-        firestoreDatabaseId: envMeta?.VITE_FIREBASE_FIRESTORE_DATABASE_ID || defaultFirebaseConfig.firestoreDatabaseId,
+        firestoreDatabaseId: envMeta?.VITE_FIREBASE_FIRESTORE_DATABASE_ID || guaranteedConfig.firestoreDatabaseId,
       };
     }
   } catch {
-    // Fall back to bundled applet configuration
+    // Fall back to guaranteed provisioned config
   }
-  return defaultFirebaseConfig as ActiveFirebaseConfig;
+  return guaranteedConfig;
 }
 
 const activeConfig = resolveActiveFirebaseConfig();
@@ -48,9 +63,21 @@ const app = getApps().length > 0 ? getApp() : initializeApp(activeConfig);
 
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
-export const db: Firestore = activeConfig.firestoreDatabaseId
-  ? getFirestore(app, activeConfig.firestoreDatabaseId)
-  : getFirestore(app);
+
+let resolvedDb: Firestore;
+try {
+  resolvedDb = initializeFirestore(app, {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager(),
+    }),
+  }, activeConfig.firestoreDatabaseId || undefined);
+} catch {
+  resolvedDb = activeConfig.firestoreDatabaseId
+    ? getFirestore(app, activeConfig.firestoreDatabaseId)
+    : getFirestore(app);
+}
+
+export const db: Firestore = resolvedDb;
 
 export function getActiveFirebaseConfig(): ActiveFirebaseConfig {
   return activeConfig;

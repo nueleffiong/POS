@@ -1155,6 +1155,7 @@ const PURGEABLE_TABLES_ORDERED = [
   'registered_bank_accounts',
   'merchant_settlement_accounts',
   'users_roles',
+  'users',
   'branches',
   'exchange_rates',
   'organizations',

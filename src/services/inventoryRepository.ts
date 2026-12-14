@@ -123,25 +123,38 @@ export function detectCloudBackendProvider(): {
 } {
   const supabaseUrl = getEnvValue('VITE_SUPABASE_URL');
   const supabaseAnonKey = getEnvValue('VITE_SUPABASE_ANON_KEY');
-  if (supabaseUrl && supabaseAnonKey) {
+  const hasSupabase = Boolean(supabaseUrl && supabaseAnonKey);
+  const hasFirebase = hasConfiguredFirebaseEnv();
+
+  if (hasSupabase && hasFirebase) {
+    const cfg = getActiveFirebaseConfig();
     return {
       provider: 'supabase_postgres',
-      providerLabel: 'Supabase PostgreSQL',
+      providerLabel: `Dual Cloud Active: Supabase + Firebase (${cfg.projectId})`,
+      supabaseUrl: supabaseUrl.replace(/\/$/, ''),
+      supabaseAnonKey,
+      firebaseProjectId: cfg.projectId,
+    };
+  }
+  if (hasSupabase) {
+    return {
+      provider: 'supabase_postgres',
+      providerLabel: 'Cloud DB Connected (Supabase)',
       supabaseUrl: supabaseUrl.replace(/\/$/, ''),
       supabaseAnonKey,
     };
   }
-  if (hasConfiguredFirebaseEnv()) {
+  if (hasFirebase) {
     const cfg = getActiveFirebaseConfig();
     return {
       provider: 'firebase_firestore',
-      providerLabel: `Google Cloud Firestore (${cfg.projectId})`,
+      providerLabel: `Cloud DB Connected (Firebase Firestore - ${cfg.projectId})`,
       firebaseProjectId: cfg.projectId,
     };
   }
   return {
     provider: 'indexeddb_local',
-    providerLabel: 'Offline IndexedDB Vault',
+    providerLabel: 'Local Mode — Connect Cloud DB in Settings to sync across devices',
   };
 }
 
