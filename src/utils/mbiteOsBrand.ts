@@ -123,6 +123,12 @@ export const MBITE_OS_SIDEBAR_SECTIONS: MbiteOsSidebarSection[] = [
         route: '/app/dashboard/settings/hardware',
         section: 'workspace',
       },
+      {
+        id: 'security_audit',
+        label: 'Security & Audit',
+        route: '/workspace/security',
+        section: 'workspace',
+      },
     ],
   },
 ];
@@ -209,6 +215,8 @@ export function getMbiteOsBreadcrumb(activeModule: ActiveModule, currentRoute?: 
       return { section: 'Workspace', page: 'HR & Payroll' };
     case 'hardware_hub':
       return { section: 'Workspace', page: 'Hardware & Receipts' };
+    case 'security_audit':
+      return { section: 'Workspace', page: 'Security & Audit' };
     case 'regional_setup':
       return { section: 'Workspace', page: 'Regional Payment Rails' };
     case 'billing':

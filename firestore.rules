@@ -1,0 +1,248 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Security Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerUid(ownerUid) {
+      return isSignedIn() && ownerUid == request.auth.uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function ownsBusiness(businessId) {
+      return isValidId(businessId) &&
+        exists(/databases/$(database)/documents/businesses/$(businessId)) &&
+        get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid;
+    }
+
+    // Validation Blueprints
+    function isValidBusiness(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'domain', 'businessType',
+          'countryCode', 'currencyCode', 'defaultBranchId', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        (!('domain' in data) || (data.domain is string && data.domain.size() <= 160)) &&
+        (!('businessType' in data) || (data.businessType is string && data.businessType.size() <= 64)) &&
+        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+        (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() <= 8)) &&
+        (!('defaultBranchId' in data) || (data.defaultBranchId is string && data.defaultBranchId.size() <= 128)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidBranch(data) {
+      return data.keys().hasAll(['id', 'businessId', 'ownerUid', 'name', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'ownerUid', 'name', 'code', 'address', 'isActive', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        (!('code' in data) || (data.code is string && data.code.size() <= 32)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+        (!('isActive' in data) || data.isActive is bool) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+        'id', 'businessId', 'branchId', 'ownerUid', 'sku', 'name', 'stockQty', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'branchId', 'ownerUid', 'sku', 'barcode', 'name',
+          'category', 'costPrice', 'retailPrice', 'wholesalePrice', 'stockQty',
+          'cartonSize', 'serials', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.branchId) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.stockQty is number &&
+        (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 64)) &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 80)) &&
+        (!('costPrice' in data) || data.costPrice is number) &&
+        (!('retailPrice' in data) || data.retailPrice is number) &&
+        (!('wholesalePrice' in data) || data.wholesalePrice is number) &&
+        (!('cartonSize' in data) || data.cartonSize is number) &&
+        (!('serials' in data) || (
+          data.serials is list &&
+          data.serials.size() <= 250 &&
+          (data.serials.size() == 0 || data.serials[0] is string)
+        )) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidStockLedgerEntry(data) {
+      return data.keys().hasAll([
+        'id', 'businessId', 'branchId', 'ownerUid', 'productId', 'deltaQty', 'reason', 'createdAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'branchId', 'ownerUid', 'productId', 'sku',
+          'deltaQty', 'beforeQty', 'afterQty', 'reason', 'actorName', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.branchId) &&
+        isValidId(data.ownerUid) &&
+        isValidId(data.productId) &&
+        data.ownerUid == request.auth.uid &&
+        data.deltaQty is number &&
+        (!('beforeQty' in data) || data.beforeQty is number) &&
+        (!('afterQty' in data) || data.afterQty is number) &&
+        (!('sku' in data) || (data.sku is string && data.sku.size() <= 64)) &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 140 &&
+        (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 120)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+        'id', 'businessId', 'ownerUid', 'category', 'actorName', 'details', 'timestamp'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'branchId', 'ownerUid', 'category', 'actorName',
+          'actorRole', 'authorizedBy', 'details', 'amount', 'timestamp'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        (!('actorRole' in data) || (data.actorRole is string && data.actorRole.size() <= 64)) &&
+        (!('authorizedBy' in data) || (data.authorizedBy is string && data.authorizedBy.size() <= 120)) &&
+        (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128)) &&
+        (!('amount' in data) || data.amount is number) &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
+        data.timestamp is number;
+    }
+
+    // Tenant Businesses
+    match /businesses/{businessId} {
+      allow get: if isSignedIn() && isValidId(businessId) && (isOwnerUid(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(businessId) && isValidBusiness(incoming()) && incoming().id == businessId;
+      allow update: if isVerifiedUser() &&
+        isValidId(businessId) &&
+        isValidBusiness(incoming()) &&
+        (isAdmin() || (
+          isOwnerUid(existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().id == existing().id &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'domain', 'businessType', 'countryCode', 'currencyCode', 'defaultBranchId', 'updatedAt'
+          ])
+        ));
+      allow delete: if false;
+    }
+
+    // Tenant Branches
+    match /branches/{branchId} {
+      allow get: if isSignedIn() && isValidId(branchId) && (isOwnerUid(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(branchId) && isValidBranch(incoming()) && ownsBusiness(incoming().businessId);
+      allow update: if isVerifiedUser() &&
+        isValidId(branchId) &&
+        isValidBranch(incoming()) &&
+        (isAdmin() || (
+          isOwnerUid(existing().ownerUid) &&
+          incoming().businessId == existing().businessId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'isActive', 'updatedAt'])
+        ));
+      allow delete: if false;
+    }
+
+    // Branch-Scoped Products
+    match /products/{productId} {
+      allow get: if isSignedIn() && isValidId(productId) && (isOwnerUid(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(productId) && isValidProduct(incoming()) && ownsBusiness(incoming().businessId);
+      allow update: if isVerifiedUser() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        (isAdmin() || (
+          isOwnerUid(existing().ownerUid) &&
+          incoming().businessId == existing().businessId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'branchId', 'sku', 'barcode', 'name', 'category', 'costPrice',
+            'retailPrice', 'wholesalePrice', 'stockQty', 'cartonSize', 'serials', 'updatedAt'
+          ])
+        ));
+      allow delete: if isVerifiedUser() && isValidId(productId) && (isOwnerUid(existing().ownerUid) || isAdmin());
+    }
+
+    // Immutable Append-Only Stock Ledger
+    match /stock_ledger/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (isOwnerUid(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(entryId) && isValidStockLedgerEntry(incoming()) && ownsBusiness(incoming().businessId);
+      allow update, delete: if false;
+    }
+
+    // Immutable Append-Only Security & POS Audit Trail
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (isOwnerUid(existing().ownerUid) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(logId) && isValidAuditLog(incoming()) && ownsBusiness(incoming().businessId);
+      allow update, delete: if false;
+    }
+
+    // Split PII User Subcollection
+    match /users/{userId}/private/{docId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create, update: if isVerifiedUser() && isValidId(userId) && isValidId(docId) &&
+        request.auth.uid == userId &&
+        incoming().keys().hasAll(['uid', 'email', 'role']) &&
+        incoming().keys().hasOnly(['uid', 'email', 'fullName', 'role', 'businessId']) &&
+        incoming().uid == userId &&
+        incoming().email is string && incoming().email.size() <= 160 &&
+        incoming().role is string && incoming().role.size() <= 64 &&
+        incoming().role != 'paysyncos_internal_admin';
+      allow delete: if false;
+    }
+
+    // Connectivity Health Probe (get only)
+    match /test/connection {
+      allow get: if true;
+    }
+  }
+}

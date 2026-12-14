@@ -140,6 +140,7 @@ export type AppRoute =
   | '/finance/invoices'
   | '/workspace/branches'
   | '/workspace/hr-payroll'
+  | '/workspace/security'
   | '/inventory/suppliers'
   | `/invoice/${string}`;
 
@@ -167,6 +168,7 @@ export type ActiveModule =
   | 'regional_setup'
   | 'team_roles'
   | 'hr_payroll'
+  | 'security_audit'
   | 'billing'
   | 'copilot'
   | 'agent_portal'
@@ -297,6 +299,7 @@ export interface BusinessRulesConfig {
     returnWindowDays: number;
     allowNegativeStockSales: boolean;
     requireCustomerAboveAmount: number | null;
+    posIdleLockTimeout?: 'off' | '5m' | '15m' | '30m';
   };
   invoicingRules: BusinessInvoicingRulesConfig;
 }
@@ -697,8 +700,10 @@ export interface StaffMember {
   secondaryBranchId?: string;
   phone: string;
   email: string;
-  pin: string; // 4-digit PIN for POS register login / supervisor overrides
-  overridePin?: string; // 4-digit Manager Override PIN (Store Owner / Manager)
+  pin: string; // Deprecated plaintext field (kept empty at rest); salted hash stored in pinHash
+  pinHash?: string; // sha256$<businessId>:<salt>$<hex>
+  overridePin?: string; // Deprecated plaintext field (kept empty at rest)
+  overridePinHash?: string; // sha256$<businessId>:<salt>$<hex>
   status: EmployeeDirectoryStatus;
   lastActive: string;
   shiftSchedule?: string;

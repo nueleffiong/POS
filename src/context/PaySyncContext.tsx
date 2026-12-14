@@ -138,6 +138,7 @@ import {
   anonymizeCustomerProfile,
   computePurchaseOrderStatus,
   validateManagerOverridePin as validateManagerPinHelper,
+  validateManagerOverridePinAsync,
 } from '../utils/globalCommercialLogic';
 import { stripeTerminalAdapter } from '../services/stripeTerminalAdapter';
 import {
@@ -365,6 +366,7 @@ import {
 } from '../utils/paymentRailsLogic';
 import {
   validateSupervisorPin,
+  validateSupervisorPinAsync,
   createAuditLog,
   calculateSubscriptionExtension,
   formatSaaSInvoiceNumber,
@@ -463,6 +465,30 @@ import {
   calculateAgentCommission,
   approveAndMarkCommissionsPaid,
 } from '../utils/salesAgentLogic';
+import {
+  type CloudSyncStateSnapshot,
+  flushSyncQueue,
+  getCloudSyncSnapshot,
+  hydrateWorkspaceCache,
+  recordEntityMutation,
+  registerBrowserOnlineSyncListener,
+  stockAdjustmentToLedgerRecord,
+  subscribeCloudSyncState,
+  syncWorkspaceFromCloud,
+  testCloudDatabaseConnection,
+  toPersistedProductDoc,
+} from '../services/inventoryRepository';
+import {
+  type SecurityAuditCategory,
+  type SecurityAuditEventRecord,
+  appendPersistedAuditEvent,
+  createSecurityAuditEvent,
+  loadPersistedAuditEvents,
+  sanitizeStaffListForStorage,
+  sanitizeStaffMemberForStorage,
+  stripPlaintextPinsSync,
+  verifySaltedSecret,
+} from '../utils/securityHardeningLogic';
 
 interface PaySyncContextType {
   // Portal & App Routing
@@ -578,6 +604,9 @@ interface PaySyncContextType {
     amount?: number;
   }) => void;
   verifySupervisorPin: (pin: string) => { isValid: boolean; authorizedUser?: StaffMember; error?: string };
+  verifySupervisorPinAsync: (
+    pin: string
+  ) => Promise<{ isValid: boolean; authorizedUser?: StaffMember; error?: string }>;
   supervisorModalState: {
     isOpen: boolean;
     title: string;
@@ -853,7 +882,7 @@ interface PaySyncContextType {
   discardParkedOrder: (
     parkedOrderId: string,
     managerPin?: string
-  ) => { success: boolean; error?: string };
+  ) => Promise<{ success: boolean; error?: string }>;
 
   // Checkout & Transactions
   orders: Order[];
@@ -1499,6 +1528,15 @@ interface PaySyncContextType {
     approver?: StaffMember;
     error?: string;
   };
+  verifyManagerOverridePinAsync: (pin: string) => Promise<{
+    isValid: boolean;
+    approver?: StaffMember;
+    error?: string;
+  }>;
+  verifyStaffPinForTerminalAsync: (
+    pin: string,
+    preferredCashierId?: string
+  ) => Promise<{ ok: boolean; staff?: StaffMember; error?: string }>;
   logManagerOverride: (
     entry: Omit<ManagerOverrideLog, 'id' | 'businessId' | 'branchId' | 'createdAt'> & {
       branchId?: string;
@@ -1630,6 +1668,34 @@ interface PaySyncContextType {
   loadSampleSandboxData: (
     vaultPasscode?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+
+  // Enterprise Security Audit Trail & Cloud Sync State
+  securityAuditEvents: SecurityAuditEventRecord[];
+  recordPosAuditEvent: (params: {
+    category: SecurityAuditCategory;
+    details: string;
+    authorizedBy?: string;
+    actorName?: string;
+    actorRole?: string;
+    amount?: number;
+    branchId?: string;
+    branchName?: string;
+    metadata?: Record<string, string | number | boolean>;
+  }) => SecurityAuditEventRecord;
+  cloudSyncState: CloudSyncStateSnapshot;
+  triggerCloudSyncNow: () => Promise<{
+    flushedCount: number;
+    remainingCount: number;
+    pulledCount: number;
+    error: string | null;
+  }>;
+  runCloudConnectionDiagnostic: () => Promise<{
+    ok: boolean;
+    provider: string;
+    providerLabel: string;
+    latencyMs: number;
+    message: string;
+  }>;
 }
 
 const EMPTY_WORKSPACE_FALLBACK: BusinessEntity = {
@@ -1864,6 +1930,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       if (window.location.pathname === '/workspace/hr-payroll') {
         return 'hr_payroll';
+      }
+      if (window.location.pathname === '/workspace/security') {
+        return 'security_audit';
       }
       if (window.location.pathname === '/onboarding') {
         return 'onboarding';
@@ -2244,6 +2313,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         path === '/app/dashboard/settings/hardware' ||
         path === '/app/dashboard/settings/regional-setup' ||
         path === '/app/dashboard/settings/team-roles' ||
+        path === '/workspace/security' ||
         path === '/app/pos' ||
         path === '/pos/sales-shifts' ||
         path === '/pos/analytics' ||
@@ -2309,6 +2379,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setActiveModule('billing');
         return;
       }
+    }
+
+    if (
+      (route === '/workspace/security' || module === 'security_audit') &&
+      currentUser?.role &&
+      !canAccessRoute(currentUser.role, '/workspace/security').allowed
+    ) {
+      setSyncToast('Access Denied: Security & Audit Trail is restricted to Owner, Manager, or Supervisor.');
+      if (currentUser.role === 'cashier') {
+        setCurrentRoute('/app/pos');
+        setActiveModule('cashier');
+      }
+      return;
     }
 
     // RBAC Route & Module Protection Guard (skip for standalone /mbite routes):
@@ -2397,6 +2480,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setActiveModule('team_roles');
     } else if (route === '/workspace/hr-payroll') {
       setActiveModule('hr_payroll');
+    } else if (route === '/workspace/security') {
+      setActiveModule('security_audit');
     } else if (route === '/app/billing' || route === '/app/dashboard/settings/billing') {
       setActiveModule('billing');
     } else if (route === '/app/dashboard/admin/agents') {
@@ -2466,6 +2551,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           '/app/dashboard/settings/regional-setup',
           '/app/dashboard/settings/team-roles',
           '/workspace/hr-payroll',
+          '/workspace/security',
           '/app/dashboard/settings/storefront',
           '/app/dashboard/mbite',
           '/app/dashboard/mbite-storefront',
@@ -2523,6 +2609,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setActiveModule('team_roles');
         } else if (path === '/workspace/hr-payroll') {
           setActiveModule('hr_payroll');
+        } else if (path === '/workspace/security') {
+          setActiveModule('security_audit');
         } else if (path === '/app/billing' || path === '/app/dashboard/settings/billing') {
           setActiveModule('billing');
         } else if (path === '/app/dashboard/admin/agents') {
@@ -2800,6 +2888,84 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [allSuppliers, setSuppliers] = useState<Supplier[]>([]);
   const [allPurchaseOrders, setPurchaseOrders] = useState<PurchaseOrderGRN[]>([]);
   const [stockAdjustments, setStockAdjustments] = useState<StockAdjustment[]>([]);
+
+  // Enterprise Cloud Sync + Security Audit Trail State
+  const [cloudSyncState, setCloudSyncState] = useState<CloudSyncStateSnapshot>(() =>
+    getCloudSyncSnapshot()
+  );
+  const [securityAuditEvents, setSecurityAuditEvents] = useState<SecurityAuditEventRecord[]>(() =>
+    loadPersistedAuditEvents()
+  );
+
+  useEffect(() => {
+    const unsubSync = subscribeCloudSyncState(setCloudSyncState);
+    const unsubOnline = registerBrowserOnlineSyncListener();
+    void testCloudDatabaseConnection();
+    return () => {
+      unsubSync();
+      unsubOnline();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const hydrate = async () => {
+      try {
+        const cached = await hydrateWorkspaceCache(activeBusinessId);
+        if (cancelled) return;
+        if (cached.businesses.length > 0) {
+          setBusinesses((prev) => {
+            const ids = new Set(prev.map((b) => b.id));
+            const missing = cached.businesses.filter((b) => !ids.has(b.id));
+            return missing.length > 0 ? [...prev, ...missing] : prev;
+          });
+        }
+        if (cached.branches.length > 0) {
+          setBranches((prev) => {
+            const ids = new Set(prev.map((b) => b.id));
+            const missing = cached.branches.filter((b) => !ids.has(b.id));
+            return missing.length > 0 ? [...prev, ...missing] : prev;
+          });
+        }
+        if (cached.products.length > 0) {
+          setProducts((prev) => {
+            const existingMap = new Map(prev.map((p) => [p.id, p]));
+            for (const cachedProd of cached.products) {
+              if (!existingMap.has(cachedProd.id)) {
+                existingMap.set(cachedProd.id, cachedProd);
+              }
+            }
+            return Array.from(existingMap.values());
+          });
+        }
+        if (cached.auditLogs.length > 0) {
+          setSecurityAuditEvents((prev) => {
+            const ids = new Set(prev.map((e) => e.id));
+            const missing = cached.auditLogs.filter((e) => !ids.has(e.id));
+            return missing.length > 0
+              ? [...prev, ...missing].sort((a, b) => b.timestamp - a.timestamp)
+              : prev;
+          });
+        }
+
+        const remote = await syncWorkspaceFromCloud(activeBusinessId);
+        if (cancelled || remote.products.length === 0) return;
+        setProducts((prev) => {
+          const existingMap = new Map(prev.map((p) => [p.id, p]));
+          for (const remoteProd of remote.products) {
+            existingMap.set(remoteProd.id, remoteProd);
+          }
+          return Array.from(existingMap.values());
+        });
+      } catch {
+        // Offline cache fallback active
+      }
+    };
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBusinessId]);
 
   const products = useMemo(
     () => scopeByBusinessId(allProducts, activeBusinessId),
@@ -3622,6 +3788,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
+    const targetBizRecord: BusinessEntity = {
+      ...activeBusiness,
+      id: activeBusinessId,
+      ...resolvedProfileUpdates,
+    };
+    void recordEntityMutation({
+      collection: 'businesses',
+      docId: activeBusinessId,
+      businessId: activeBusinessId,
+      branchId: activeBusiness.defaultBranchId || 'main',
+      payload: targetBizRecord as unknown as Record<string, unknown>,
+    });
+
     setSyncToast(`Company profile & compliance details saved for ${resolvedTradingName}.`);
     setTimeout(() => setSyncToast(null), 3500);
   };
@@ -3670,6 +3849,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     setBranches((prev) => [...prev, newBranch]);
+    void recordEntityMutation({
+      collection: 'branches',
+      docId: newBranch.id,
+      businessId: activeBusinessId,
+      branchId: newBranch.id,
+      payload: newBranch as unknown as Record<string, unknown>,
+    });
     try {
       await fetch('/api/branches', {
         method: 'POST',
@@ -3706,6 +3892,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       terminalsCount?: number;
     }
   ): Promise<void> => {
+    let updatedBranchRecord: Branch | null = null;
     setBranches((prev) =>
       prev.map((b) => {
         if (b.id !== branchId) return b;
@@ -3715,7 +3902,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           updates.managerEmail ??
           b.managerEmail ??
           buildBusinessDomainEmail(nextManagerName, activeBusiness.domain);
-        return {
+        updatedBranchRecord = {
           ...b,
           name: updates.name ?? b.name,
           code: updates.code !== undefined ? updates.code.trim().toUpperCase() || b.code : b.code,
@@ -3729,8 +3916,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           dailyTarget: updates.dailyTarget ?? b.dailyTarget,
           terminalsCount: updates.terminalsCount ?? b.terminalsCount,
         };
+        return updatedBranchRecord;
       })
     );
+    if (updatedBranchRecord) {
+      void recordEntityMutation({
+        collection: 'branches',
+        docId: branchId,
+        businessId: activeBusinessId,
+        branchId,
+        payload: updatedBranchRecord as unknown as Record<string, unknown>,
+      });
+    }
     try {
       await fetch(`/api/branches/${branchId}`, {
         method: 'PATCH',
@@ -3906,6 +4103,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }));
 
     setProducts((prev) => [...newProducts, ...prev]);
+    newProducts.forEach((prod) => {
+      const targetBr = prod.branchId || activeBranch.id || 'main';
+      void recordEntityMutation({
+        collection: 'products',
+        docId: prod.id,
+        businessId: activeBusinessId,
+        branchId: targetBr,
+        payload: toPersistedProductDoc(prod, activeBusinessId, targetBr) as unknown as Record<
+          string,
+          unknown
+        >,
+      });
+    });
     setBusinesses((prev) =>
       prev.map((biz) =>
         biz.id === activeBusinessId
@@ -3967,23 +4177,43 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     try {
-      localStorage.setItem('mbiteos_staff_members_v1', JSON.stringify(staffMembers));
+      const sanitizedForStorage = staffMembers.map(stripPlaintextPinsSync);
+      localStorage.setItem('mbiteos_staff_members_v1', JSON.stringify(sanitizedForStorage));
     } catch {
       // Ignore storage quota errors
     }
   }, [staffMembers]);
+
+  // Migrate any legacy in-memory/stored plaintext 4-digit PINs into salted SHA-256 hashes immediately
+  useEffect(() => {
+    const hasPlaintextPins = staffMembers.some(
+      (s) => /^\d{4}$/.test(String(s.pin || '').trim()) || /^\d{4}$/.test(String(s.overridePin || '').trim())
+    );
+    if (!hasPlaintextPins) return;
+    let cancelled = false;
+    void sanitizeStaffListForStorage(staffMembers, activeBusinessId).then((migrated) => {
+      if (!cancelled) {
+        setStaffMembers(migrated);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [staffMembers, activeBusinessId]);
 
   const addStaffMember = async (
     staff: Omit<StaffMember, 'id' | 'lastActive'> & { assignedPassword?: string }
   ) => {
     const { assignedPassword, ...staffFields } = staff;
     const normalizedEmail = normalizeAuthEmail(staffFields.email);
-    const newStaff: StaffMember = {
+    const rawStaff: StaffMember = {
       ...staffFields,
       email: normalizedEmail,
       id: `stf-${Date.now()}`,
+      businessId: staffFields.businessId || activeBusinessId,
       lastActive: 'Just registered',
     };
+    const newStaff = await sanitizeStaffMemberForStorage(rawStaff, activeBusinessId);
     setStaffMembers((prev) => [newStaff, ...prev]);
 
     const secretToHash = (assignedPassword || '').trim() || staffFields.pin || '';
@@ -4008,8 +4238,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     setSyncToast(
       assignedPassword?.trim()
-        ? `Staff ${newStaff.name} created with login password & 4-digit PIN.`
-        : `Staff ${newStaff.name} created with assigned 4-digit PIN.`
+        ? `Staff ${newStaff.name} created with login password & hashed 4-digit PIN.`
+        : `Staff ${newStaff.name} created with hashed 4-digit PIN.`
     );
     setTimeout(() => setSyncToast(null), 3000);
   };
@@ -4024,19 +4254,42 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       staffUpdates.email !== undefined
         ? normalizeAuthEmail(staffUpdates.email)
         : normalizeAuthEmail(existingStaff?.email || '');
-    const cleanUpdates: Partial<StaffMember> = {
+
+    const rawCandidate: StaffMember = {
+      ...(existingStaff || ({ id, name: '', role: 'cashier', branchId: 'main', phone: '', email: '', status: 'active', pin: '' } as StaffMember)),
       ...staffUpdates,
       ...(staffUpdates.email !== undefined ? { email: normalizedNewEmail } : {}),
+      pin:
+        staffUpdates.pin && staffUpdates.pin !== '••••' && /^\d{4}$/.test(staffUpdates.pin.trim())
+          ? staffUpdates.pin.trim()
+          : '',
+      overridePin:
+        staffUpdates.overridePin &&
+        staffUpdates.overridePin !== '••••' &&
+        /^\d{4}$/.test(staffUpdates.overridePin.trim())
+          ? staffUpdates.overridePin.trim()
+          : undefined,
     };
 
-    setStaffMembers((prev) => prev.map((s) => (s.id === id ? { ...s, ...cleanUpdates } : s)));
+    const sanitizedMember = await sanitizeStaffMemberForStorage(rawCandidate, activeBusinessId);
+
+    setStaffMembers((prev) => prev.map((s) => (s.id === id ? sanitizedMember : s)));
+
+    if (
+      (staffUpdates.pin && /^\d{4}$/.test(staffUpdates.pin.trim())) ||
+      (staffUpdates.overridePin && /^\d{4}$/.test(staffUpdates.overridePin.trim()))
+    ) {
+      recordPosAuditEvent({
+        category: 'staff_pin_reset',
+        actorName: currentUser?.name || 'Owner / Admin',
+        actorRole: currentUser?.role || 'owner',
+        authorizedBy: currentUser?.name || 'Owner / Admin',
+        details: `Updated hashed terminal PIN for ${sanitizedMember.name} (${sanitizedMember.role})`,
+      });
+    }
 
     if (existingStaff) {
-      const mergedStaff: StaffMember = {
-        ...existingStaff,
-        ...cleanUpdates,
-        email: normalizedNewEmail,
-      };
+      const mergedStaff = sanitizedMember;
       if (mergedStaff.email) {
         const previousEmail = normalizeAuthEmail(existingStaff.email);
         const currentRegistered = loadRegisteredUsers();
@@ -4049,10 +4302,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         let passwordHash = existingUser?.passwordHash || '';
         const cleanAssignedPassword = (assignedPassword || '').trim();
+        const plainPinEntered =
+          staffUpdates.pin && /^\d{4}$/.test(staffUpdates.pin.trim()) ? staffUpdates.pin.trim() : '';
         if (cleanAssignedPassword) {
           passwordHash = await hashPasswordSalted(cleanAssignedPassword);
-        } else if (!passwordHash && mergedStaff.pin) {
-          passwordHash = await hashPasswordSalted(mergedStaff.pin);
+        } else if (!passwordHash && plainPinEntered) {
+          passwordHash = await hashPasswordSalted(plainPinEntered);
         }
 
         // Remove stale email record if email address was edited
@@ -5710,10 +5965,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return recalledOrder;
   };
 
-  const discardParkedOrder = (
+  const discardParkedOrder = async (
     parkedOrderId: string,
     managerPin?: string
-  ): { success: boolean; error?: string } => {
+  ): Promise<{ success: boolean; error?: string }> => {
     const requiresPin = Boolean(activeBusinessRules?.posGuardrails?.pinRequiredFor?.voidSale);
 
     if (!requiresPin) {
@@ -5734,18 +5989,26 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { success: true };
     }
 
-    const validStaffPins = staffMembers
-      .filter((s) => s.role === 'owner' || s.role === 'manager' || s.role === 'supervisor')
-      .map((s) => s.pin);
-    const allValidPins = Array.from(new Set([...validStaffPins, '4829', '1234', '9012']));
+    const pinCheck = await validateManagerOverridePinAsync({
+      pin: managerPin || '',
+      staffMembers,
+      activeBusinessId,
+    });
 
-    const result = discardParkedOrderWithPin(
-      allParkedOrders,
-      parkedOrderId,
-      managerPin || '',
-      allValidPins
-    );
+    if (!pinCheck.isValid || !pinCheck.approver) {
+      recordPosAuditEvent({
+        category: 'failed_pin_attempt',
+        actorName: activeShiftSession?.cashierName || currentUser?.name || 'Cashier',
+        actorRole: currentUser?.role || 'cashier',
+        details: 'Failed Manager PIN entry attempting to discard held cart',
+      });
+      return {
+        success: false,
+        error: pinCheck.error || 'Invalid Manager PIN. Discard cancelled.',
+      };
+    }
 
+    const result = discardParkedOrderDirect(allParkedOrders, parkedOrderId);
     if (!result.success || !result.discardedOrder) {
       return { success: false, error: result.error };
     }
@@ -5753,14 +6016,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setAllParkedOrders(result.remainingQueue);
     logSecurityAction({
       actionType: 'cart_void',
-      authorizedBy: 'Manager PIN Verified',
+      authorizedBy: `${pinCheck.approver.name} (${pinCheck.approver.role})`,
       cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Cashier',
       branchName: activeBranch.name,
       details: `Discarded held cart "${result.discardedOrder.queueTag}" (${result.discardedOrder.itemCount} items)`,
       amount: result.discardedOrder.totalAmount,
     });
     setSyncToast(
-      `✓ Held cart "${result.discardedOrder.queueTag}" discarded with Manager PIN.`
+      `✓ Held cart "${result.discardedOrder.queueTag}" discarded (Approved by ${pinCheck.approver.name}).`
     );
     return { success: true };
   };
@@ -5945,11 +6208,43 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ? markProductDeviceUnitsSold(prod.deviceUnits, soldSelections, finalizedOrder.receiptNumber)
               : prod.deviceUnits;
 
-          return {
+          const updatedProduct = {
             ...prod,
             stock: nextStock,
             deviceUnits: nextDeviceUnits,
           };
+          const targetBranch = updatedProduct.branchId || activeBranch?.id || activeBranchId || 'main';
+          void recordEntityMutation({
+            collection: 'products',
+            docId: updatedProduct.id,
+            businessId: activeBusinessId,
+            branchId: targetBranch,
+            payload: toPersistedProductDoc(updatedProduct, activeBusinessId, targetBranch) as unknown as Record<
+              string,
+              unknown
+            >,
+          });
+          void recordEntityMutation({
+            collection: 'stock_ledger',
+            docId: `sale-led-${finalizedOrder.id}-${updatedProduct.id}`,
+            businessId: activeBusinessId,
+            branchId: targetBranch,
+            operation: 'append',
+            payload: {
+              id: `sale-led-${finalizedOrder.id}-${updatedProduct.id}`,
+              businessId: activeBusinessId,
+              branchId: targetBranch,
+              productId: updatedProduct.id,
+              sku: updatedProduct.sku,
+              deltaQty: -totalQtySold,
+              beforeQty: prod.stock,
+              afterQty: nextStock,
+              reason: `POS Sale (${finalizedOrder.receiptNumber})`,
+              actorName: finalizedOrder.cashierName || 'Cashier',
+              createdAt: new Date().toISOString(),
+            },
+          });
+          return updatedProduct;
         }
         return prod;
       })
@@ -6903,6 +7198,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: `prod-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
     };
     setProducts((prev) => [newProduct, ...prev]);
+    const targetBranch = newProduct.branchId || activeBranch?.id || activeBranchId || 'main';
+    void recordEntityMutation({
+      collection: 'products',
+      docId: newProduct.id,
+      businessId: activeBusinessId,
+      branchId: targetBranch,
+      payload: toPersistedProductDoc(newProduct, activeBusinessId, targetBranch) as unknown as Record<
+        string,
+        unknown
+      >,
+    });
   };
 
   const updateProduct = (id: string, updates: Partial<Product>) => {
@@ -6910,12 +7216,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       prev.map((p) => {
         if (p.id === id) {
           const nextPrice = updates.sellingPrice ?? updates.price ?? p.sellingPrice;
-          return {
+          const updated: Product = {
             ...p,
             ...updates,
             sellingPrice: nextPrice,
             price: nextPrice,
           };
+          const targetBranch = updated.branchId || activeBranch?.id || activeBranchId || 'main';
+          void recordEntityMutation({
+            collection: 'products',
+            docId: updated.id,
+            businessId: activeBusinessId,
+            branchId: targetBranch,
+            payload: toPersistedProductDoc(updated, activeBusinessId, targetBranch) as unknown as Record<
+              string,
+              unknown
+            >,
+          });
+          return updated;
         }
         return p;
       })
@@ -7203,7 +7521,39 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       });
 
-      return [...brandNewProducts, ...updated];
+      const nextList = [...brandNewProducts, ...updated];
+      brandNewProducts.forEach((createdProd) => {
+        void recordEntityMutation({
+          collection: 'products',
+          docId: createdProd.id,
+          businessId: activeBusinessId,
+          branchId: resolvedBranchId,
+          payload: toPersistedProductDoc(createdProd, activeBusinessId, resolvedBranchId) as unknown as Record<
+            string,
+            unknown
+          >,
+        });
+      });
+      updated.forEach((p) => {
+        const wasRestocked = grnData.items.some(
+          (i) =>
+            (i.productId && i.productId === p.id) ||
+            (i.sku && i.sku.trim().toUpperCase() === p.sku.trim().toUpperCase())
+        );
+        if (wasRestocked && (p.businessId || DEFAULT_BUSINESS_ID) === activeBusinessId) {
+          void recordEntityMutation({
+            collection: 'products',
+            docId: p.id,
+            businessId: activeBusinessId,
+            branchId: resolvedBranchId,
+            payload: toPersistedProductDoc(p, activeBusinessId, resolvedBranchId) as unknown as Record<
+              string,
+              unknown
+            >,
+          });
+        }
+      });
+      return nextList;
     });
 
     // 2. Log idempotent inventory movements ('restock')
@@ -7330,20 +7680,50 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const recordStockAdjustment = (adjData: Omit<StockAdjustment, 'id' | 'timestamp'>) => {
+    const targetProd = allProducts.find((p) => p.id === adjData.productId);
+    const previousStock = targetProd?.stock ?? adjData.previousStock ?? 0;
+    const nextStock = Math.max(0, previousStock + adjData.quantityAdjusted);
     const newAdj: StockAdjustment = {
       ...adjData,
+      previousStock,
+      newStock: nextStock,
       id: `adj-${Date.now()}`,
       timestamp: Date.now(),
     };
 
     // Deduct/adjust product stock
     setProducts((prev) =>
-      prev.map((p) =>
-        p.id === adjData.productId
-          ? { ...p, stock: Math.max(0, p.stock + adjData.quantityAdjusted) }
-          : p
-      )
+      prev.map((p) => {
+        if (p.id !== adjData.productId) return p;
+        const updated: Product = { ...p, stock: Math.max(0, p.stock + adjData.quantityAdjusted) };
+        const branchKey = updated.branchId || activeBranch?.id || activeBranchId || 'main';
+        void recordEntityMutation({
+          collection: 'products',
+          docId: updated.id,
+          businessId: activeBusinessId,
+          branchId: branchKey,
+          payload: toPersistedProductDoc(updated, activeBusinessId, branchKey) as unknown as Record<
+            string,
+            unknown
+          >,
+        });
+        return updated;
+      })
     );
+
+    const ledgerBranch = targetProd?.branchId || activeBranch?.id || activeBranchId || 'main';
+    void recordEntityMutation({
+      collection: 'stock_ledger',
+      docId: newAdj.id,
+      businessId: activeBusinessId,
+      branchId: ledgerBranch,
+      operation: 'append',
+      payload: stockAdjustmentToLedgerRecord(newAdj, {
+        businessId: activeBusinessId,
+        branchId: ledgerBranch,
+        sku: targetProd?.sku || '',
+      }) as unknown as Record<string, unknown>,
+    });
 
     setStockAdjustments((prev) => [newAdj, ...prev]);
   };
@@ -10918,7 +11298,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     identifier: string;
     pin: string;
   }): Promise<{ ok: boolean; error?: string; errorCode?: AuthFailureCode }> => {
-    const pinResult = authenticateStaffPinCredentials({
+    const pinResult = await authenticateStaffPinCredentials({
       identifier: params.identifier,
       pin: params.pin,
       branchId: params.branchId,
@@ -11987,6 +12367,44 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const recordPosAuditEvent = (params: {
+    category: SecurityAuditCategory;
+    details: string;
+    authorizedBy?: string;
+    actorName?: string;
+    actorRole?: string;
+    amount?: number;
+    branchId?: string;
+    branchName?: string;
+    metadata?: Record<string, string | number | boolean>;
+  }): SecurityAuditEventRecord => {
+    const resolvedBranchId = params.branchId || activeBranch?.id || activeBranchId || 'main';
+    const resolvedBranchName = params.branchName || activeBranch?.name || 'Main Branch';
+    const event = createSecurityAuditEvent({
+      businessId: activeBusinessId,
+      branchId: resolvedBranchId,
+      branchName: resolvedBranchName,
+      actorName: params.actorName || currentUser?.name || activeShiftSession?.cashierName || 'Staff',
+      actorRole: params.actorRole || currentUser?.role || 'cashier',
+      authorizedBy: params.authorizedBy,
+      category: params.category,
+      details: params.details,
+      amount: params.amount,
+      metadata: params.metadata,
+    });
+    const nextList = appendPersistedAuditEvent(event);
+    setSecurityAuditEvents(nextList);
+    void recordEntityMutation({
+      collection: 'audit_logs',
+      docId: event.id,
+      businessId: event.businessId,
+      branchId: event.branchId,
+      operation: 'append',
+      payload: event as unknown as Record<string, unknown>,
+    });
+    return event;
+  };
+
   // SECURITY AUDIT LOG & SUPERVISOR OVERRIDE
   const logSecurityAction = (action: {
     actionType: SecurityActionType;
@@ -12005,10 +12423,118 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       action.amount
     );
     setAuditLogs((prev) => [newLog, ...prev]);
+
+    const categoryMap: Record<SecurityActionType, SecurityAuditCategory> = {
+      cart_void: 'void_sale',
+      item_deletion: 'void_sale',
+      price_override: 'price_override',
+      custom_discount: 'discount_override',
+      pin_reset: 'staff_pin_reset',
+      stock_adjustment: 'stock_adjustment',
+    };
+    recordPosAuditEvent({
+      category: categoryMap[action.actionType] || 'pin_override',
+      actorName: action.cashierName,
+      actorRole: currentUser?.role || 'cashier',
+      authorizedBy: action.authorizedBy,
+      branchName: action.branchName,
+      details: action.details,
+      amount: action.amount,
+    });
   };
 
   const verifySupervisorPinWrapper = (pin: string) => {
     return validateSupervisorPin(pin, staffMembers);
+  };
+
+  const verifySupervisorPinAsync = async (pin: string) => {
+    return validateSupervisorPinAsync(pin, staffMembers, activeBusinessId);
+  };
+
+  const verifyStaffPinForTerminalAsync = async (
+    pin: string,
+    preferredCashierId?: string
+  ): Promise<{ ok: boolean; staff?: StaffMember; error?: string }> => {
+    const cleanPin = String(pin || '').trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      return { ok: false, error: 'Enter a valid 4-digit PIN.' };
+    }
+
+    const activeBizStaff = staffMembers.filter(
+      (s) => s.status === 'active' && (!s.businessId || s.businessId === activeBusinessId)
+    );
+
+    if (preferredCashierId) {
+      const target = activeBizStaff.find((s) => s.id === preferredCashierId);
+      if (target) {
+        const matchedTarget = await verifySaltedSecret(cleanPin, target.pinHash, target.pin);
+        if (matchedTarget) {
+          return { ok: true, staff: target };
+        }
+      }
+    }
+
+    for (const member of activeBizStaff) {
+      const isPreferredOrPrivileged =
+        member.id === preferredCashierId ||
+        member.role === 'owner' ||
+        member.role === 'manager' ||
+        member.role === 'supervisor' ||
+        member.role === 'paysyncos_internal_admin' ||
+        (!preferredCashierId && member.id === currentUser?.id);
+      if (!isPreferredOrPrivileged) continue;
+
+      const pinOk = await verifySaltedSecret(cleanPin, member.pinHash, member.pin);
+      if (pinOk) {
+        return { ok: true, staff: member };
+      }
+      if (member.overridePinHash || member.overridePin) {
+        const ovOk = await verifySaltedSecret(cleanPin, member.overridePinHash, member.overridePin);
+        if (ovOk) {
+          return { ok: true, staff: member };
+        }
+      }
+    }
+
+    return {
+      ok: false,
+      error: 'Invalid 4-digit PIN. Only the active cashier or a store supervisor/manager/owner can unlock this terminal.',
+    };
+  };
+
+  const triggerCloudSyncNow = async () => {
+    const flushed = await flushSyncQueue();
+    const pulled = await syncWorkspaceFromCloud(activeBusinessId);
+    if (pulled.products.length > 0) {
+      setProducts((prev) => {
+        const map = new Map(prev.map((p) => [p.id, p]));
+        for (const p of pulled.products) {
+          map.set(p.id, p);
+        }
+        return Array.from(map.values());
+      });
+    }
+    if (!flushed.error) {
+      setSyncToast(
+        flushed.flushedCount > 0
+          ? `Synced ${flushed.flushedCount} pending record(s) to cloud database.`
+          : 'All branch inventory & audit records are synced.'
+      );
+      setTimeout(() => setSyncToast(null), 3500);
+    }
+    return {
+      flushedCount: flushed.flushedCount,
+      remainingCount: flushed.remainingCount,
+      pulledCount: pulled.pulledCount,
+      error: flushed.error,
+    };
+  };
+
+  const runCloudConnectionDiagnostic = async () => {
+    const res = await testCloudDatabaseConnection();
+    setSyncToast(res.message);
+    setTimeout(() => setSyncToast(null), 4000);
+    return res;
   };
 
   const requestSupervisorAuthorization = (params: {
@@ -12682,6 +13208,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
+  const verifyManagerOverridePinAsync = (pin: string) => {
+    return validateManagerOverridePinAsync({
+      pin,
+      staffMembers,
+      activeBusinessId,
+    });
+  };
+
   const logManagerOverride = (
     entry: Omit<ManagerOverrideLog, 'id' | 'businessId' | 'branchId' | 'createdAt'> & {
       branchId?: string;
@@ -13213,6 +13747,32 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (seededSuppliers.length > 0) {
       setSuppliers((prev) => [...seededSuppliers, ...prev]);
     }
+    void recordEntityMutation({
+      collection: 'businesses',
+      docId: newBusinessId,
+      businessId: newBusinessId,
+      branchId: newBranchId,
+      payload: newBusiness as unknown as Record<string, unknown>,
+    });
+    void recordEntityMutation({
+      collection: 'branches',
+      docId: newBranchId,
+      businessId: newBusinessId,
+      branchId: newBranchId,
+      payload: newBranch as unknown as Record<string, unknown>,
+    });
+    seededProducts.forEach((prod) => {
+      void recordEntityMutation({
+        collection: 'products',
+        docId: prod.id,
+        businessId: newBusinessId,
+        branchId: newBranchId,
+        payload: toPersistedProductDoc(prod, newBusinessId, newBranchId) as unknown as Record<
+          string,
+          unknown
+        >,
+      });
+    });
 
     setCart([]);
     setIsVatApplied(Boolean(draft.taxEnabled));
@@ -14128,22 +14688,31 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
     }
 
-    const pinCheck = isPosPinUniqueAmongActiveStaff({
-      pin: params.staff.pin,
-      staffMembers,
-      excludeStaffId: params.id,
-    });
-    if (!pinCheck.valid) {
-      return { ok: false, error: pinCheck.error || 'Invalid or duplicate 4-digit POS PIN.' };
+    const rawInputPin = String(params.staff.pin || '').trim();
+    const isKeepingExistingPin = Boolean(params.id && (rawInputPin === '••••' || rawInputPin === ''));
+
+    const existingStaff = params.id ? staffMembers.find((s) => s.id === params.id) : undefined;
+    if (!isKeepingExistingPin) {
+      const pinCheck = isPosPinUniqueAmongActiveStaff({
+        pin: rawInputPin,
+        staffMembers,
+        excludeStaffId: params.id,
+      });
+      if (!pinCheck.valid) {
+        return { ok: false, error: pinCheck.error || 'Invalid or duplicate 4-digit POS PIN.' };
+      }
     }
 
     const nowMs = Date.now();
-    const existingStaff = params.id ? staffMembers.find((s) => s.id === params.id) : undefined;
     const staffId = existingStaff?.id || `stf-${nowMs}`;
 
-    const savedStaff: StaffMember = {
+    const rawStaffCandidate: StaffMember = {
       ...(existingStaff || {}),
       ...params.staff,
+      pin: isKeepingExistingPin ? '' : rawInputPin,
+      pinHash: isKeepingExistingPin ? existingStaff?.pinHash : undefined,
+      overridePin: undefined,
+      overridePinHash: isKeepingExistingPin ? existingStaff?.overridePinHash : undefined,
       email: normalizeAuthEmail(params.staff.email),
       id: staffId,
       businessId: activeBusinessId,
@@ -14156,10 +14725,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       lastActive: existingStaff ? 'Profile updated' : 'Just onboarded',
     };
 
+    const savedStaff = stripPlaintextPinsSync(rawStaffCandidate);
+
     const nextStaffList = existingStaff
       ? staffMembers.map((s) => (s.id === staffId ? savedStaff : s))
       : [savedStaff, ...staffMembers];
     setStaffMembers(nextStaffList);
+
+    if (!isKeepingExistingPin && /^\d{4}$/.test(rawInputPin)) {
+      void sanitizeStaffMemberForStorage(rawStaffCandidate, activeBusinessId).then((hashedMember) => {
+        setStaffMembers((prev) => prev.map((s) => (s.id === staffId ? hashedMember : s)));
+      });
+    }
 
     const housing = roundCurrency2(Math.max(0, Number(params.compensation.housingAllowance) || 0));
     const transport = roundCurrency2(
@@ -14224,7 +14801,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSyncToast(
       existingStaff
         ? `Updated ${savedStaff.name}'s full HR profile & synced payroll.`
-        : `Onboarded ${savedStaff.name} (PIN ${savedStaff.pin}) & synced to POS + Payroll.`
+        : `Onboarded ${savedStaff.name} with encrypted PIN & synced to POS + Payroll.`
     );
     setTimeout(() => setSyncToast(null), 3500);
     return { ok: true, staff: savedStaff };
@@ -14240,12 +14817,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { importedCount: 0 };
     }
     const nowMs = Date.now();
+    const rawEntriesToHash: StaffMember[] = [];
     const newStaffEntries: StaffMember[] = [];
     const newCompProfiles: StaffCompensationProfile[] = [];
 
     rows.forEach((row, idx) => {
       const staffId = `stf-csv-${nowMs}-${idx}`;
-      const staffEntry: StaffMember = {
+      const rawEntry: StaffMember = {
         ...row.staff,
         email: normalizeAuthEmail(row.staff.email),
         id: staffId,
@@ -14253,13 +14831,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         hrDocuments: buildDefaultHrDocuments(row.staff.hrDocuments),
         lastActive: 'Imported via CSV',
       };
-      newStaffEntries.push(staffEntry);
+      rawEntriesToHash.push(rawEntry);
+      newStaffEntries.push(stripPlaintextPinsSync(rawEntry));
       newCompProfiles.push({
         ...row.compensation,
         staffId,
         businessId: activeBusinessId,
-        branchId: row.compensation.branchId || staffEntry.branchId,
-        jobTitle: row.staff.jobTitle || getDefaultJobTitleForRole(staffEntry.role),
+        branchId: row.compensation.branchId || rawEntry.branchId,
+        jobTitle: row.staff.jobTitle || getDefaultJobTitleForRole(rawEntry.role),
         updatedAt: nowMs,
       });
     });
@@ -14268,6 +14847,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nextProfilesList = [...newCompProfiles, ...rawHrCompensationProfiles];
     setStaffMembers(nextStaffList);
     setRawHrCompensationProfiles(nextProfilesList);
+
+    void sanitizeStaffListForStorage(rawEntriesToHash, activeBusinessId).then((hashedBatch) => {
+      const byId = new Map(hashedBatch.map((h) => [h.id, h]));
+      setStaffMembers((prev) => prev.map((s) => byId.get(s.id) || s));
+    });
 
     syncOpenDraftPayrollRuns(
       nextStaffList,
@@ -14607,6 +15191,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         auditLogs,
         logSecurityAction,
         verifySupervisorPin: verifySupervisorPinWrapper,
+        verifySupervisorPinAsync,
         supervisorModalState,
         requestSupervisorAuthorization,
         closeSupervisorModal,
@@ -14924,6 +15509,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         writeOffDamagedStock,
         overrideLogs,
         verifyManagerOverridePin,
+        verifyManagerOverridePinAsync,
+        verifyStaffPinForTerminalAsync,
         logManagerOverride,
         supplierPurchaseOrders,
         createPurchaseOrder,
@@ -14972,6 +15559,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deletePayrollRun,
         purgeAllSandboxData,
         loadSampleSandboxData,
+        securityAuditEvents,
+        recordPosAuditEvent,
+        cloudSyncState,
+        triggerCloudSyncNow,
+        runCloudConnectionDiagnostic,
       }}
     >
       {children}

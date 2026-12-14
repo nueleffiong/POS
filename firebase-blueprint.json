@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "Business": {
+      "title": "Business",
+      "description": "Tenant merchant business workspace configuration and regional settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "domain": { "type": "string", "maxLength": 160 },
+        "businessType": { "type": "string", "maxLength": 64 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "currencyCode": { "type": "string", "maxLength": 8 },
+        "defaultBranchId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "name", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Physical store counter, warehouse, or wholesale depot under a tenant business.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "code": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 240 },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "ownerUid", "name", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Branch-scoped SKU catalog item with retail/wholesale pricing, carton ratio, and stock counts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "costPrice": { "type": "number" },
+        "retailPrice": { "type": "number" },
+        "wholesalePrice": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "cartonSize": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "branchId", "ownerUid", "sku", "name", "stockQty", "updatedAt"]
+    },
+    "StockLedgerEntry": {
+      "title": "StockLedgerEntry",
+      "description": "Immutable append-only stock movement record (sales, restocks, transfers, adjustments).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "deltaQty": { "type": "number" },
+        "beforeQty": { "type": "number" },
+        "afterQty": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 140 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "branchId", "ownerUid", "productId", "deltaQty", "reason", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and POS override audit trail entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 64 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 64 },
+        "authorizedBy": { "type": "string", "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 500 },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["id", "businessId", "ownerUid", "category", "actorName", "details", "timestamp"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Authenticated user profile and tenant membership metadata (PII isolated per user).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "role": { "type": "string", "maxLength": 64 },
+        "businessId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "ConnectivityProbe": {
+      "title": "ConnectivityProbe",
+      "description": "Publicly readable health document for Firestore startup connection check.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["status"]
+    }
+  },
+  "firestore": {
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "Tenant merchant business documents."
+    },
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Store branches linked to a tenant business."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Branch-scoped SKU catalog and real-time stock quantities."
+    },
+    "/stock_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/StockLedgerEntry" },
+      "description": "Append-only stock ledger movements per business and branch."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only POS and security audit trail."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "User PII isolated under user-owned subcollection."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/ConnectivityProbe" },
+      "description": "Connectivity probe path for getDocFromServer startup check."
+    }
+  }
+}

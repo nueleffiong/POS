@@ -12,6 +12,7 @@ import {
   VolumeX,
   Usb,
   Clock,
+  Flashlight,
 } from 'lucide-react';
 import { Product } from '../types/paysync';
 import {
@@ -26,6 +27,7 @@ import {
   LiveDecoderSession,
   startLiveBarcodeDecoding,
 } from '../utils/cameraBarcodeDecoder';
+import { useIsMobilePhone } from '../utils/deviceScannerLogic';
 
 interface CameraBarcodeScannerModalProps {
   isOpen: boolean;
@@ -48,9 +50,12 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
   title = 'Scan Barcode or QR Code',
   mode = 'product',
 }) => {
+  const isMobilePhone = useIsMobilePhone();
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [cameraStarting, setCameraStarting] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [torchSupported, setTorchSupported] = useState<boolean>(false);
+  const [torchOn, setTorchOn] = useState<boolean>(false);
   const [manualCode, setManualCode] = useState<string>('');
   const [imageDecodeError, setImageDecodeError] = useState<string | null>(null);
   const [decodingImage, setDecodingImage] = useState<boolean>(false);
@@ -116,6 +121,8 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       }
       videoRef.current.srcObject = null;
     }
+    setTorchSupported(false);
+    setTorchOn(false);
     setCameraActive(false);
     setCameraStarting(false);
   }, []);
@@ -144,6 +151,13 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       const sym = detectBarcodeSymbology(clean);
       if (soundEnabledRef.current) {
         playHardwareScannerBeep('confirm', true);
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(60);
+        } catch {
+          // Ignore vibration errors
+        }
       }
       universalScannerStore.recordExternalScan(clean, 'camera', false);
 
@@ -185,14 +199,26 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
         return;
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { exact: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      }
 
       // Immediately release hardware tracks if the modal closed while waiting for permission
       if (!isMountedRef.current || !isOpenRef.current) {
@@ -201,6 +227,16 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
       }
 
       streamRef.current = stream;
+      try {
+        const videoTrack = stream.getVideoTracks()[0];
+        const caps =
+          videoTrack && typeof videoTrack.getCapabilities === 'function'
+            ? (videoTrack.getCapabilities() as { torch?: boolean })
+            : null;
+        setTorchSupported(Boolean(caps && 'torch' in caps && caps.torch));
+      } catch {
+        setTorchSupported(false);
+      }
       setCameraActive(true);
       setCameraStarting(false);
 
@@ -248,7 +284,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
   }, [commitDecodedValue, stopCamera]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || !isMobilePhone) {
       stopCamera();
       setManualCode('');
       setImageDecodeError(null);
@@ -261,7 +297,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
     return () => {
       stopCamera();
     };
-  }, [isOpen, startCamera, stopCamera]);
+  }, [isOpen, isMobilePhone, startCamera, stopCamera]);
 
   const handleClose = () => {
     stopCamera();
@@ -307,6 +343,20 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
     universalScannerStore.updateConfig({ soundEnabled: next });
   };
 
+  const toggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track || typeof track.applyConstraints !== 'function') return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      setTorchSupported(false);
+    }
+  };
+
   const matchingCatalogItems = useMemo(() => {
     const inventory = sampleProducts || [];
     if (inventory.length === 0) return [];
@@ -341,7 +391,7 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
     return inventory.slice(0, 6);
   }, [sampleProducts, manualCode, recentCodes]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !isMobilePhone) return null;
 
   return (
     <div
@@ -360,11 +410,24 @@ export const CameraBarcodeScannerModal: React.FC<CameraBarcodeScannerModalProps>
             <div className="min-w-0">
               <h3 className="font-bold text-sm tracking-tight truncate">{title}</h3>
               <p className="text-[11px] text-zinc-400 truncate">
-                Point camera at a product barcode or gift card QR code, or scan with a handheld scanner.
+                Point rear camera at a product barcode or gift card QR code.
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0 ml-2">
+            {torchSupported && cameraActive && (
+              <button
+                type="button"
+                onClick={toggleTorch}
+                aria-label={torchOn ? 'Turn off flashlight' : 'Turn on flashlight'}
+                title={torchOn ? 'Flashlight on' : 'Toggle flashlight'}
+                className={`p-1.5 rounded-lg transition cursor-pointer ${
+                  torchOn ? 'bg-[#10B981] text-white' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Flashlight className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleSound}

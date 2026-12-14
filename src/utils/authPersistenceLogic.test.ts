@@ -290,6 +290,7 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
     assert.ok(generated.startsWith('Mbite#'));
     assert.ok(generated.length >= 12);
 
+    const hashedPin = await hashPasswordSalted('4821');
     const staffList: StaffMember[] = [
       {
         id: 'stf-cashier-1',
@@ -298,7 +299,8 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
         branchId: 'ikeja',
         phone: '08031112222',
         email: 'grace@store.ng',
-        pin: '4821',
+        pin: '',
+        pinHash: hashedPin,
         status: 'active',
         lastActive: 'Now',
       },
@@ -309,13 +311,14 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
         branchId: 'ikeja',
         phone: '08039998888',
         email: 'suspended@store.ng',
-        pin: '9999',
+        pin: '',
+        pinHash: await hashPasswordSalted('9999'),
         status: 'suspended',
         lastActive: 'Yesterday',
       },
     ];
 
-    const pinOk = authenticateStaffPinCredentials({
+    const pinOk = await authenticateStaffPinCredentials({
       identifier: '  GRACE@STORE.NG ',
       pin: '4821',
       branchId: 'ikeja',
@@ -326,7 +329,7 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
       assert.equal(pinOk.staff.id, 'stf-cashier-1');
     }
 
-    const wrongBranch = authenticateStaffPinCredentials({
+    const wrongBranch = await authenticateStaffPinCredentials({
       identifier: 'grace@store.ng',
       pin: '4821',
       branchId: 'alaba',
@@ -335,7 +338,7 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
     assert.equal(wrongBranch.ok, false);
     if (!wrongBranch.ok) assert.equal(wrongBranch.errorCode, 'WRONG_BRANCH');
 
-    const wrongPin = authenticateStaffPinCredentials({
+    const wrongPin = await authenticateStaffPinCredentials({
       identifier: 'grace@store.ng',
       pin: '0000',
       branchId: 'all',
@@ -344,7 +347,7 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
     assert.equal(wrongPin.ok, false);
     if (!wrongPin.ok) assert.equal(wrongPin.errorCode, 'INCORRECT_PASSWORD');
 
-    const suspendedPin = authenticateStaffPinCredentials({
+    const suspendedPin = await authenticateStaffPinCredentials({
       identifier: 'suspended@store.ng',
       pin: '9999',
       branchId: 'ikeja',

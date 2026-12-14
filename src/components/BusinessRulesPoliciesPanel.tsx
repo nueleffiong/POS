@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
 import { BusinessRulesConfig, DiscountStackingPolicy } from '../types/paysync';
 import { buildGiftCardPreviewCode } from '../utils/businessRulesLogic';
+import { IDLE_LOCK_OPTIONS, IdleLockTimeoutSetting } from '../utils/securityHardeningLogic';
 import {
   Check,
   ChevronDown,
@@ -1316,6 +1317,40 @@ export const BusinessRulesPoliciesPanel: React.FC = () => {
                 label="Block Selling Out-of-Stock Items"
                 description="Prevent cashiers from adding products with 0 available units to the POS cart."
               />
+            </div>
+
+            {/* POS Terminal Idle Auto-Lock Timeout */}
+            <div className="border-t border-[#E4E4E7] dark:border-zinc-800 pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-[#09090B] dark:text-zinc-100">
+                  POS Terminal Idle Auto-Lock Timeout
+                </div>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Automatically locks unattended POS tills after inactivity while keeping active cart items intact.
+                </p>
+              </div>
+              <select
+                disabled={!canEdit}
+                data-testid="select-pos-idle-lock"
+                aria-label="POS Terminal Idle Auto-Lock Timeout"
+                value={draft.posGuardrails.posIdleLockTimeout || '15m'}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    posGuardrails: {
+                      ...prev.posGuardrails,
+                      posIdleLockTimeout: e.target.value as IdleLockTimeoutSetting,
+                    },
+                  }))
+                }
+                className="px-3 py-2 rounded-lg border border-[#E4E4E7] dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs font-semibold text-[#09090B] dark:text-zinc-100 disabled:opacity-60"
+              >
+                {IDLE_LOCK_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         )}

@@ -1,6 +1,7 @@
 import type { BusinessEntity, StaffMember, StaffRole } from '../types/paysync';
 import type { SalesAgentRecord } from './salesAgentLogic';
 import type { StandaloneMbiteVendor } from './standaloneMbiteLogic';
+import { verifySaltedSecret } from './securityHardeningLogic';
 
 export const REGISTERED_USERS_STORAGE_KEY = 'mbite_registered_users';
 export const CURRENT_SESSION_STORAGE_KEY = 'mbite_current_session';
@@ -613,14 +614,15 @@ export function generateStaffPassword(): string {
   return `Mbite#${part1}${part2}`;
 }
 
-export function authenticateStaffPinCredentials(params: {
+export async function authenticateStaffPinCredentials(params: {
   identifier: string;
   pin: string;
   branchId?: string;
   staffMembers: StaffMember[];
-}):
+}): Promise<
   | { ok: true; staff: StaffMember }
-  | { ok: false; errorCode: AuthFailureCode; error: string } {
+  | { ok: false; errorCode: AuthFailureCode; error: string }
+> {
   const clean = normalizeAuthEmail(params.identifier);
   const cleanPhone = normalizeAuthPhone(params.identifier);
   const cleanPin = String(params.pin || '').trim();
@@ -682,22 +684,23 @@ export function authenticateStaffPinCredentials(params: {
     };
   }
 
-  const pinMatched = branchScoped.find(
-    (s) =>
-      s.status !== 'suspended' &&
-      s.status !== 'exited' &&
-      (s.pin === cleanPin || s.overridePin === cleanPin)
-  );
-
-  if (!pinMatched) {
-    return {
-      ok: false,
-      errorCode: 'INCORRECT_PASSWORD',
-      error: 'Incorrect 4-digit Terminal PIN. Check your PIN or ask your manager to reset it.',
-    };
+  for (const s of branchScoped) {
+    if (s.status === 'suspended' || s.status === 'exited') continue;
+    const pinOk = await verifySaltedSecret(cleanPin, s.pinHash, s.pin);
+    if (pinOk) {
+      return { ok: true, staff: s };
+    }
+    const overrideOk = await verifySaltedSecret(cleanPin, s.overridePinHash, s.overridePin);
+    if (overrideOk) {
+      return { ok: true, staff: s };
+    }
   }
 
-  return { ok: true, staff: pinMatched };
+  return {
+    ok: false,
+    errorCode: 'INCORRECT_PASSWORD',
+    error: 'Incorrect 4-digit Terminal PIN. Check your PIN or ask your manager to reset it.',
+  };
 }
 
 export async function updateRegisteredUserPassword(params: {

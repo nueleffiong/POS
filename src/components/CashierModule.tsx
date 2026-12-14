@@ -91,6 +91,7 @@ import {
   Tag,
   Sparkles,
   Award,
+  Delete,
 } from 'lucide-react';
 import { calculateShiftDiscrepancy } from '../utils/rbacLogic';
 import {
@@ -141,6 +142,18 @@ import {
   resolveCombinedCartDiscounts,
   validateGiftCardIssueAmount,
 } from '../utils/businessRulesLogic';
+import { useIsMobilePhone } from '../utils/deviceScannerLogic';
+import {
+  buildLockoutKey,
+  clearAuthLockout,
+  formatLockoutRemaining,
+  getAuthLockoutStatus,
+  idleLockSettingToMs,
+  loadPosTerminalLockState,
+  PersistedPosLockState,
+  recordFailedAuthAttempt,
+  savePosTerminalLockState,
+} from '../utils/securityHardeningLogic';
 
 export const CashierModule: React.FC = () => {
   const {
@@ -229,6 +242,8 @@ export const CashierModule: React.FC = () => {
     posTerminals,
     staffMembers,
     updateActiveShiftSettlement,
+    verifyStaffPinForTerminalAsync,
+    recordPosAuditEvent,
   } = usePaySync();
 
   const { t, isRtl, uiLanguage, receiptLanguage } = useI18n();
@@ -797,13 +812,141 @@ export const CashierModule: React.FC = () => {
   const [barcodeFeedback, setBarcodeFeedback] = useState<string | null>(null);
   const [mobilePosPane, setMobilePosPane] = useState<'catalog' | 'cart'>('catalog');
 
-  // Module 11: Barcode Scanner & Continuous Fast-Scan State
+  // Device-aware Barcode Scanner & Continuous Fast-Scan State
+  const isMobilePhone = useIsMobilePhone();
   const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
   const [isImeiCameraScannerOpen, setIsImeiCameraScannerOpen] = useState(false);
   const [continuousScanMode, setContinuousScanMode] = useState(false);
   const [continuousScanCount, setContinuousScanCount] = useState(0);
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Persistent POS Terminal Auto-Lock & Manual Lock State (cart preserved while locked)
+  const lockBusinessId = activeBusiness?.id || 'default';
+  const lockBranchId = activeBranch?.id || activeBranchId || 'main';
+  const [terminalLockState, setTerminalLockState] = useState<PersistedPosLockState | null>(() =>
+    loadPosTerminalLockState(lockBusinessId, lockBranchId)
+  );
+  const [unlockPin, setUnlockPin] = useState('');
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [isUnlocking, setIsUnlocking] = useState(false);
+  const [unlockNowMs, setUnlockNowMs] = useState<number>(() => Date.now());
+
+  const posUnlockLockoutKey = buildLockoutKey(
+    'pos_idle_unlock',
+    `${lockBusinessId}:${lockBranchId}`
+  );
+  const posUnlockLockout = getAuthLockoutStatus(posUnlockLockoutKey, unlockNowMs);
+
+  useEffect(() => {
+    setTerminalLockState(loadPosTerminalLockState(lockBusinessId, lockBranchId));
+  }, [lockBusinessId, lockBranchId]);
+
+  useEffect(() => {
+    if (!posUnlockLockout.locked) return;
+    const id = window.setInterval(() => setUnlockNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [posUnlockLockout.locked]);
+
+  const lockPosTerminal = (reason: 'idle_timeout' | 'manual_lock') => {
+    const nextState: PersistedPosLockState = {
+      locked: true,
+      lockedAt: Date.now(),
+      reason,
+      cashierId: currentUser?.id,
+      cashierName: activeShiftSession?.cashierName || currentUser?.name || 'Cashier',
+    };
+    savePosTerminalLockState(lockBusinessId, lockBranchId, nextState);
+    setTerminalLockState(nextState);
+    setUnlockPin('');
+    setUnlockError(null);
+    recordPosAuditEvent({
+      category: 'terminal_locked',
+      actorName: nextState.cashierName || 'Cashier',
+      actorRole: currentUser?.role || 'cashier',
+      branchId: lockBranchId,
+      branchName: activeBranch?.name || lockBranchId,
+      details:
+        reason === 'manual_lock'
+          ? 'Cashier manually locked POS register.'
+          : 'POS register auto-locked after configured inactivity timeout.',
+    });
+  };
+
+  const handleSubmitTerminalUnlock = async (candidatePin: string) => {
+    const activeLock = getAuthLockoutStatus(posUnlockLockoutKey, Date.now());
+    if (activeLock.locked) {
+      setUnlockNowMs(Date.now());
+      setUnlockError(
+        `Too many failed attempts. Locked for ${formatLockoutRemaining(activeLock.remainingMs)}.`
+      );
+      setUnlockPin('');
+      return;
+    }
+    setIsUnlocking(true);
+    try {
+      const check = await verifyStaffPinForTerminalAsync(
+        candidatePin,
+        terminalLockState?.cashierId || currentUser?.id
+      );
+      if (!check.ok || !check.staff) {
+        const failState = recordFailedAuthAttempt(posUnlockLockoutKey, Date.now());
+        setUnlockNowMs(Date.now());
+        recordPosAuditEvent({
+          category: 'failed_pin_attempt',
+          actorName: terminalLockState?.cashierName || currentUser?.name || 'Cashier',
+          actorRole: currentUser?.role || 'cashier',
+          branchId: lockBranchId,
+          branchName: activeBranch?.name || lockBranchId,
+          details: 'Failed 4-digit PIN entry on locked POS register.',
+        });
+        setUnlockError(
+          failState.locked
+            ? `Too many failed attempts. Locked for ${formatLockoutRemaining(
+                failState.remainingMs
+              )}.`
+            : `${check.error || 'Invalid 4-digit PIN.'} (${failState.remainingAttempts} left)`
+        );
+        setUnlockPin('');
+        return;
+      }
+
+      clearAuthLockout(posUnlockLockoutKey);
+      savePosTerminalLockState(lockBusinessId, lockBranchId, null);
+      setTerminalLockState(null);
+      setUnlockPin('');
+      setUnlockError(null);
+      recordPosAuditEvent({
+        category: 'terminal_unlocked',
+        actorName: check.staff.name,
+        actorRole: check.staff.role,
+        authorizedBy: `${check.staff.name} (${check.staff.role})`,
+        branchId: lockBranchId,
+        branchName: activeBranch?.name || lockBranchId,
+        details: `Unlocked POS register with verified 4-digit staff PIN (${
+          cart.length > 0 ? `${cart.length} cart line(s) preserved` : 'empty cart'
+        }).`,
+      });
+    } finally {
+      setIsUnlocking(false);
+    }
+  };
+
+  const handleUnlockDigit = (digit: string) => {
+    if (unlockPin.length >= 4 || isUnlocking || posUnlockLockout.locked) return;
+    setUnlockError(null);
+    const next = `${unlockPin}${digit}`;
+    setUnlockPin(next);
+    if (next.length === 4) {
+      void handleSubmitTerminalUnlock(next);
+    }
+  };
+
+  const handleUnlockBackspace = () => {
+    if (isUnlocking || posUnlockLockout.locked) return;
+    setUnlockError(null);
+    setUnlockPin((prev) => prev.slice(0, -1));
+  };
 
   // Mandatory 15-Digit IMEI / Appliance Serial Capture Modal State
   const [serialModalProduct, setSerialModalProduct] = useState<Product | null>(null);
@@ -1060,20 +1203,68 @@ export const CashierModule: React.FC = () => {
 
   // Persistent auto-focus on barcode scanner input for hardware USB/Bluetooth laser guns
   useEffect(() => {
-    barcodeInputRef.current?.focus();
-  }, []);
+    if (!terminalLockState?.locked) {
+      barcodeInputRef.current?.focus();
+    }
+  }, [terminalLockState?.locked]);
 
-  // Keyboard shortcut listener (F2 to focus barcode scanner when enabled)
+  // Keyboard shortcut listener (F2 focuses & clears barcode scanner input; digits unlock when locked)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (terminalLockState?.locked) {
+        if (e.key >= '0' && e.key <= '9') {
+          e.preventDefault();
+          handleUnlockDigit(e.key);
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          handleUnlockBackspace();
+        }
+        return;
+      }
       if (e.key === 'F2' && scopedHardwareProfile.cashier.f2FocusEnabled) {
         e.preventDefault();
+        setBarcodeInput('');
         barcodeInputRef.current?.focus();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [scopedHardwareProfile.cashier.f2FocusEnabled]);
+  });
+
+  // Configurable POS Inactivity Auto-Lock timer
+  useEffect(() => {
+    const timeoutMs = idleLockSettingToMs(activeBusinessRules?.posGuardrails?.posIdleLockTimeout);
+    if (!timeoutMs || terminalLockState?.locked || isShiftInitModalOpen) return;
+
+    let timerId: number | undefined;
+    const resetTimer = () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        lockPosTerminal('idle_timeout');
+      }, timeoutMs);
+    };
+
+    resetTimer();
+    const events: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'touchstart',
+      'click',
+    ];
+    events.forEach((evt) => window.addEventListener(evt, resetTimer, { passive: true }));
+
+    return () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      events.forEach((evt) => window.removeEventListener(evt, resetTimer));
+    };
+  }, [
+    activeBusinessRules?.posGuardrails?.posIdleLockTimeout,
+    terminalLockState?.locked,
+    isShiftInitModalOpen,
+    lockBusinessId,
+    lockBranchId,
+  ]);
 
   // Process a Barcode Scan (from Hardware Scanner, Manual Entry, or Camera)
   const processBarcodeScan = (rawCode: string, sourceLabel?: string) => {
@@ -1170,7 +1361,7 @@ export const CashierModule: React.FC = () => {
     recordExternalScan,
   } = useUniversalScanner({
     scope: serialModalProduct ? 'imei_modal' : 'pos',
-    enabled: true,
+    enabled: !terminalLockState?.locked,
     onScan: (scannedCode, event) => {
       // 1. If the IMEI / Serial Capture Modal is open -> populate the 15-digit IMEI/Serial field and auto-confirm
       if (serialModalProduct) {
@@ -1908,6 +2099,18 @@ export const CashierModule: React.FC = () => {
             )}
           </div>
 
+          {/* Manual Register Lock Button */}
+          <button
+            type="button"
+            data-testid="pos-lock-register-btn"
+            onClick={() => lockPosTerminal('manual_lock')}
+            title="Lock POS register with PIN (preserves active cart)"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-[#09090B] text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Lock className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />
+            <span>Lock</span>
+          </button>
+
           {/* Shift Controls: Check Shift & End Shift */}
           {activeCashierShift ? (
             <>
@@ -2039,15 +2242,25 @@ export const CashierModule: React.FC = () => {
                   >
                     Scan
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsCameraScannerOpen(true)}
-                    aria-label="Scan barcode using camera"
-                    className="w-7 h-7 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer shrink-0"
-                    title="Camera Barcode Scanner"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                  </button>
+                  {isMobilePhone ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsCameraScannerOpen(true)}
+                      aria-label="Scan barcode using camera"
+                      className="w-7 h-7 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer shrink-0"
+                      title="Camera Barcode Scanner"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <span
+                      data-testid="pos-hid-scanner-ready"
+                      className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#10B981]/10 border border-[#10B981]/25 text-[10px] font-mono font-bold text-[#059669] whitespace-nowrap shrink-0"
+                      title="Desktop / Tablet mode uses USB or Bluetooth HID barcode scanners"
+                    >
+                      USB / Bluetooth Scanner Ready (F2)
+                    </span>
+                  )}
                 </form>
 
                 {/* + Sell Gift Card Pill (hidden when rules.giftCards.enabled === false) */}
@@ -4159,14 +4372,20 @@ export const CashierModule: React.FC = () => {
                       : 'IMEI / Serial Number (Scan or Type) *'}
                   </label>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsImeiCameraScannerOpen(true)}
-                      className="px-2 py-0.5 rounded bg-[#2563EB] text-white text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Camera className="w-3 h-3" />
-                      <span>Camera</span>
-                    </button>
+                    {isMobilePhone ? (
+                      <button
+                        type="button"
+                        onClick={() => setIsImeiCameraScannerOpen(true)}
+                        className="px-2 py-0.5 rounded bg-[#2563EB] text-white text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Camera className="w-3 h-3" />
+                        <span>Camera</span>
+                      </button>
+                    ) : (
+                      <span className="text-[10px] font-mono font-semibold text-[#059669]">
+                        USB / Bluetooth Scanner Ready (F2)
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -4266,55 +4485,59 @@ export const CashierModule: React.FC = () => {
         />
       )}
 
-      {/* Camera Barcode Scanners */}
-      <CameraBarcodeScannerModal
-        isOpen={isCameraScannerOpen}
-        onClose={() => setIsCameraScannerOpen(false)}
-        onScan={(code) => {
-          recordExternalScan(code, 'camera', true);
-          processBarcodeScan(code, 'Camera');
-        }}
-        continuousMode={continuousScanMode}
-        onToggleContinuous={(enabled) => setContinuousScanMode(enabled)}
-        sampleProducts={products}
-        title="Scan Barcode or QR Code"
-        mode="product"
-      />
+      {/* Camera Barcode Scanners (Mobile Phones Only) */}
+      {isMobilePhone && (
+        <>
+          <CameraBarcodeScannerModal
+            isOpen={isCameraScannerOpen}
+            onClose={() => setIsCameraScannerOpen(false)}
+            onScan={(code) => {
+              recordExternalScan(code, 'camera', true);
+              processBarcodeScan(code, 'Camera');
+            }}
+            continuousMode={continuousScanMode}
+            onToggleContinuous={(enabled) => setContinuousScanMode(enabled)}
+            sampleProducts={products}
+            title="Scan Barcode or QR Code"
+            mode="product"
+          />
 
-      <CameraBarcodeScannerModal
-        isOpen={isImeiCameraScannerOpen}
-        onClose={() => setIsImeiCameraScannerOpen(false)}
-        onScan={(code) => {
-          setSerialInput(code);
-          recordExternalScan(code, 'camera', true);
-          const now = Date.now();
-          updateCashierHardware({
-            lastPosScan: {
-              code,
-              symbology: detectBarcodeSymbology(code),
-              timestamp: now,
-              modeLabel: 'Camera',
-            },
-          });
-          if (serialModalProduct) {
-            const check = validateSerialOrImei(code);
-            if (check.valid) {
-              addToCart(serialModalProduct, 'single', check.normalized);
-              setBarcodeFeedback(
-                `✓ Camera IMEI Bound: ${serialModalProduct.name} [IMEI/SN: ${check.normalized}]`
-              );
-              setTimeout(() => setBarcodeFeedback(null), 3500);
-              setSerialModalProduct(null);
-              setSerialInput('');
-              setSerialError(null);
-            }
-          }
-          setIsImeiCameraScannerOpen(false);
-        }}
-        continuousMode={false}
-        title="Scan Barcode or QR Code"
-        mode="imei"
-      />
+          <CameraBarcodeScannerModal
+            isOpen={isImeiCameraScannerOpen}
+            onClose={() => setIsImeiCameraScannerOpen(false)}
+            onScan={(code) => {
+              setSerialInput(code);
+              recordExternalScan(code, 'camera', true);
+              const now = Date.now();
+              updateCashierHardware({
+                lastPosScan: {
+                  code,
+                  symbology: detectBarcodeSymbology(code),
+                  timestamp: now,
+                  modeLabel: 'Camera',
+                },
+              });
+              if (serialModalProduct) {
+                const check = validateSerialOrImei(code);
+                if (check.valid) {
+                  addToCart(serialModalProduct, 'single', check.normalized);
+                  setBarcodeFeedback(
+                    `✓ Camera IMEI Bound: ${serialModalProduct.name} [IMEI/SN: ${check.normalized}]`
+                  );
+                  setTimeout(() => setBarcodeFeedback(null), 3500);
+                  setSerialModalProduct(null);
+                  setSerialInput('');
+                  setSerialError(null);
+                }
+              }
+              setIsImeiCameraScannerOpen(false);
+            }}
+            continuousMode={false}
+            title="Scan Barcode or QR Code"
+            mode="imei"
+          />
+        </>
+      )}
 
       {/* Start Shift Modal (One Simple Question) */}
       {isShiftInitModalOpen && (
@@ -4412,7 +4635,7 @@ export const CashierModule: React.FC = () => {
                   ) : (
                     eligiblePosCashiers.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.name} — {s.jobTitle || s.role} (PIN: {s.pin})
+                        {s.name} — {s.jobTitle || s.role}
                       </option>
                     ))
                   )}
@@ -5823,6 +6046,125 @@ export const CashierModule: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Blocking POS Terminal Lock Screen Modal (preserves cart items) */}
+      {terminalLockState?.locked && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="POS Terminal Locked"
+          data-testid="pos-idle-lock-modal"
+          className="fixed inset-0 z-[95] bg-[#09090B]/85 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm bg-white border border-[#E4E4E7] rounded-2xl shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E4E4E7] bg-[#F7F7F5] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-[#E11D48]/10 text-[#E11D48] flex items-center justify-center">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-[#09090B]">POS Terminal Locked</div>
+                  <div className="text-[11px] text-zinc-500">
+                    {terminalLockState.reason === 'manual_lock'
+                      ? 'Manual register lock'
+                      : 'Auto-locked due to inactivity'}
+                  </div>
+                </div>
+              </div>
+              <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#10B981]/10 text-[#059669] border border-[#10B981]/25">
+                {cart.reduce((s, i) => s + i.quantity, 0)} ITEM(S) HELD
+              </span>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="p-3 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] text-center space-y-0.5">
+                <div className="text-xs font-semibold text-[#09090B]">
+                  {terminalLockState.cashierName || currentUser?.name || 'Active Cashier'} ·{' '}
+                  {activeBranch.name}
+                </div>
+                <div className="text-[11px] text-zinc-500">
+                  Enter 4-digit staff or supervisor PIN to resume checkout
+                </div>
+              </div>
+
+              {/* 4-Dot Masked PIN Indicator */}
+              <div className="flex items-center justify-center gap-3 py-1" aria-label="4-digit unlock PIN">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-all ${
+                      unlockPin.length > idx
+                        ? 'border-[#09090B] bg-[#09090B]'
+                        : 'border-[#E4E4E7] bg-[#F7F7F5]'
+                    }`}
+                  >
+                    {unlockPin.length > idx && <span className="w-2.5 h-2.5 rounded-full bg-white" />}
+                  </div>
+                ))}
+              </div>
+
+              {(unlockError || posUnlockLockout.locked) && (
+                <div
+                  data-testid="pos-idle-lock-error"
+                  className="px-3 py-2 rounded-xl bg-[#E11D48]/[0.06] border border-[#E11D48]/30 text-xs font-semibold text-[#E11D48] flex items-center gap-1.5"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {posUnlockLockout.locked
+                      ? `Too many failed attempts. Try again in ${formatLockoutRemaining(
+                          posUnlockLockout.remainingMs
+                        )}.`
+                      : unlockError}
+                  </span>
+                </div>
+              )}
+
+              {/* Numeric Keypad */}
+              <div className="grid grid-cols-3 gap-2">
+                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    disabled={posUnlockLockout.locked || isUnlocking}
+                    onClick={() => handleUnlockDigit(d)}
+                    data-testid={`pos-unlock-key-${d}`}
+                    className="h-11 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] disabled:opacity-50 active:scale-[0.98] font-mono text-base font-bold text-[#09090B] transition-all cursor-pointer"
+                  >
+                    {d}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnlockPin('');
+                    setUnlockError(null);
+                  }}
+                  className="h-11 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-xs font-bold text-zinc-600 cursor-pointer"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  disabled={posUnlockLockout.locked || isUnlocking}
+                  onClick={() => handleUnlockDigit('0')}
+                  data-testid="pos-unlock-key-0"
+                  className="h-11 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] disabled:opacity-50 active:scale-[0.98] font-mono text-base font-bold text-[#09090B] transition-all cursor-pointer"
+                >
+                  0
+                </button>
+                <button
+                  type="button"
+                  disabled={posUnlockLockout.locked || isUnlocking}
+                  onClick={handleUnlockBackspace}
+                  aria-label="Backspace"
+                  className="h-11 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 disabled:opacity-50 flex items-center justify-center text-zinc-700 cursor-pointer"
+                >
+                  <Delete className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

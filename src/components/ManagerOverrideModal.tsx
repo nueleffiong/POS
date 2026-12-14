@@ -2,6 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { ShieldCheck, X, Delete, AlertCircle } from 'lucide-react';
 import { useMbiteCore } from '../context/MbiteCoreContext';
 import type { ManagerOverrideActionType, StaffMember } from '../types/paysync';
+import {
+  buildLockoutKey,
+  clearAuthLockout,
+  formatLockoutRemaining,
+  getAuthLockoutStatus,
+  recordFailedAuthAttempt,
+} from '../utils/securityHardeningLogic';
 
 interface ManagerOverrideModalProps {
   open: boolean;
@@ -20,53 +27,104 @@ export const ManagerOverrideModal: React.FC<ManagerOverrideModalProps> = ({
   onApproved,
   onCancel,
 }) => {
-  const { verifyManagerOverridePin, logManagerOverride, currentUser } = useMbiteCore();
+  const { verifyManagerOverridePinAsync, logManagerOverride, recordPosAuditEvent, currentUser } =
+    useMbiteCore();
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [approvedBanner, setApprovedBanner] = useState<string | null>(null);
+  const [isChecking, setIsChecking] = useState(false);
+  const [lockNowMs, setLockNowMs] = useState<number>(() => Date.now());
+
+  const lockoutKey = buildLockoutKey('manager_override', currentUser?.id || 'terminal');
+  const lockoutStatus = getAuthLockoutStatus(lockoutKey, lockNowMs);
+
+  useEffect(() => {
+    if (!lockoutStatus.locked) return;
+    const id = window.setInterval(() => setLockNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [lockoutStatus.locked]);
 
   useEffect(() => {
     if (!open) {
       setPin('');
       setError(null);
       setApprovedBanner(null);
+      setIsChecking(false);
     }
   }, [open]);
 
-  const submitPin = (candidate: string) => {
-    const check = verifyManagerOverridePin(candidate);
-    if (!check.isValid || !check.approver) {
-      setError(check.error || 'Invalid Manager PIN.');
+  const submitPin = async (candidate: string) => {
+    const activeLock = getAuthLockoutStatus(lockoutKey, Date.now());
+    if (activeLock.locked) {
+      setLockNowMs(Date.now());
+      setError(
+        `Too many failed attempts. Locked for ${formatLockoutRemaining(activeLock.remainingMs)}.`
+      );
       setPin('');
       return;
     }
 
-    logManagerOverride({
-      actionType,
-      requestedBy: currentUser?.name || 'Cashier',
-      approvedBy: check.approver.name,
-      details: actionDetails,
-    });
-    setError(null);
-    setApprovedBanner(`Approved by ${check.approver.name}`);
-    setTimeout(() => {
-      onApproved(check.approver!);
-      setPin('');
-      setApprovedBanner(null);
-    }, 300);
+    setIsChecking(true);
+    try {
+      const check = await verifyManagerOverridePinAsync(candidate);
+      if (!check.isValid || !check.approver) {
+        const failState = recordFailedAuthAttempt(lockoutKey, Date.now());
+        setLockNowMs(Date.now());
+        recordPosAuditEvent({
+          category: 'failed_pin_attempt',
+          actorName: currentUser?.name || 'Cashier',
+          actorRole: currentUser?.role || 'cashier',
+          details: `Failed Manager Override PIN entry for: ${actionTitle}`,
+        });
+        setError(
+          failState.locked
+            ? `Too many failed attempts. Locked for ${formatLockoutRemaining(
+                failState.remainingMs
+              )}.`
+            : `${check.error || 'Invalid Manager PIN.'} (${failState.remainingAttempts} left)`
+        );
+        setPin('');
+        return;
+      }
+
+      clearAuthLockout(lockoutKey);
+      logManagerOverride({
+        actionType,
+        requestedBy: currentUser?.name || 'Cashier',
+        approvedBy: check.approver.name,
+        details: actionDetails,
+      });
+      recordPosAuditEvent({
+        category: 'pin_override',
+        actorName: currentUser?.name || 'Cashier',
+        actorRole: currentUser?.role || 'cashier',
+        authorizedBy: `${check.approver.name} (${check.approver.role})`,
+        details: `${actionTitle}: ${actionDetails}`,
+      });
+      setError(null);
+      setApprovedBanner(`Approved by ${check.approver.name}`);
+      setTimeout(() => {
+        onApproved(check.approver!);
+        setPin('');
+        setApprovedBanner(null);
+      }, 300);
+    } finally {
+      setIsChecking(false);
+    }
   };
 
   const handleDigit = (digit: string) => {
-    if (pin.length >= 4 || approvedBanner) return;
+    if (pin.length >= 4 || approvedBanner || isChecking || lockoutStatus.locked) return;
     setError(null);
     const next = `${pin}${digit}`;
     setPin(next);
     if (next.length === 4) {
-      submitPin(next);
+      void submitPin(next);
     }
   };
 
   const handleBackspace = () => {
+    if (isChecking || lockoutStatus.locked) return;
     setError(null);
     setPin((prev) => prev.slice(0, -1));
   };
@@ -140,13 +198,19 @@ export const ManagerOverrideModal: React.FC<ManagerOverrideModalProps> = ({
             </div>
           )}
 
-          {error && (
+          {(error || lockoutStatus.locked) && (
             <div
               data-testid="manager-override-error"
               className="px-3 py-2 rounded-xl bg-[#E11D48]/[0.06] border border-[#E11D48]/30 text-xs font-semibold text-[#E11D48] flex items-center gap-1.5"
             >
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>{error}</span>
+              <span>
+                {lockoutStatus.locked
+                  ? `Too many failed attempts. Try again in ${formatLockoutRemaining(
+                      lockoutStatus.remainingMs
+                    )}.`
+                  : error}
+              </span>
             </div>
           )}
 
@@ -156,9 +220,10 @@ export const ManagerOverrideModal: React.FC<ManagerOverrideModalProps> = ({
               <button
                 key={d}
                 type="button"
+                disabled={lockoutStatus.locked || isChecking}
                 onClick={() => handleDigit(d)}
                 data-testid={`pin-key-${d}`}
-                className="h-11 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] active:scale-[0.98] font-mono text-base font-bold text-[#09090B] transition-all cursor-pointer"
+                className="h-11 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] disabled:opacity-50 active:scale-[0.98] font-mono text-base font-bold text-[#09090B] transition-all cursor-pointer"
               >
                 {d}
               </button>
@@ -172,24 +237,26 @@ export const ManagerOverrideModal: React.FC<ManagerOverrideModalProps> = ({
             </button>
             <button
               type="button"
+              disabled={lockoutStatus.locked || isChecking}
               onClick={() => handleDigit('0')}
               data-testid="pin-key-0"
-              className="h-11 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] active:scale-[0.98] font-mono text-base font-bold text-[#09090B] transition-all cursor-pointer"
+              className="h-11 rounded-xl border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] disabled:opacity-50 active:scale-[0.98] font-mono text-base font-bold text-[#09090B] transition-all cursor-pointer"
             >
               0
             </button>
             <button
               type="button"
+              disabled={lockoutStatus.locked || isChecking}
               onClick={handleBackspace}
               aria-label="Backspace"
-              className="h-11 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 flex items-center justify-center text-zinc-700 cursor-pointer"
+              className="h-11 rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 disabled:opacity-50 flex items-center justify-center text-zinc-700 cursor-pointer"
             >
               <Delete className="w-4 h-4" />
             </button>
           </div>
 
           <p className="text-[11px] text-center text-zinc-400">
-            Store Owner or Branch Manager PIN required (Demo PIN: <span className="font-mono font-semibold text-zinc-600">1234</span>)
+            Store Owner, Branch Manager, or Supervisor PIN required
           </p>
         </div>
       </div>

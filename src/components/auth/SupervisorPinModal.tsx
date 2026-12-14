@@ -1,14 +1,22 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { usePaySync } from '../../context/PaySyncContext';
-import { ShieldAlert, X, KeyRound, CheckCircle, AlertTriangle } from 'lucide-react';
+import { ShieldAlert, X, CheckCircle, AlertTriangle } from 'lucide-react';
 import { speakAlert } from '../../utils/speech';
+import {
+  buildLockoutKey,
+  clearAuthLockout,
+  formatLockoutRemaining,
+  getAuthLockoutStatus,
+  recordFailedAuthAttempt,
+} from '../../utils/securityHardeningLogic';
 
 export const SupervisorPinModal: React.FC = () => {
   const {
     supervisorModalState,
     closeSupervisorModal,
-    verifySupervisorPin,
+    verifySupervisorPinAsync,
     logSecurityAction,
+    recordPosAuditEvent,
     currentUser,
     activeBranch,
     formatAmount,
@@ -17,12 +25,31 @@ export const SupervisorPinModal: React.FC = () => {
   const [pin, setPin] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isAuthorizing, setIsAuthorizing] = useState(false);
+  const [lockNowMs, setLockNowMs] = useState<number>(() => Date.now());
+
+  const lockoutKey = buildLockoutKey('supervisor_pin', currentUser?.id || 'terminal');
+  const lockoutStatus = getAuthLockoutStatus(lockoutKey, lockNowMs);
+
+  useEffect(() => {
+    if (!lockoutStatus.locked) return;
+    const id = window.setInterval(() => setLockNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [lockoutStatus.locked]);
+
+  useEffect(() => {
+    if (!supervisorModalState?.isOpen) {
+      setPin('');
+      setErrorMsg(null);
+      setIsAuthorizing(false);
+    }
+  }, [supervisorModalState?.isOpen]);
 
   if (!supervisorModalState || !supervisorModalState.isOpen) {
     return null;
   }
 
   const handleDigitClick = (digit: string) => {
+    if (lockoutStatus.locked || isAuthorizing) return;
     if (pin.length < 4) {
       setPin((prev) => prev + digit);
       setErrorMsg(null);
@@ -30,40 +57,68 @@ export const SupervisorPinModal: React.FC = () => {
   };
 
   const handleBackspace = () => {
+    if (lockoutStatus.locked || isAuthorizing) return;
     setPin((prev) => prev.slice(0, -1));
     setErrorMsg(null);
   };
 
-  const handleAuthorize = (pinToVerify = pin) => {
+  const handleAuthorize = async (pinToVerify = pin) => {
+    const activeLock = getAuthLockoutStatus(lockoutKey, Date.now());
+    if (activeLock.locked) {
+      setLockNowMs(Date.now());
+      setErrorMsg(
+        `Too many failed attempts. Locked for ${formatLockoutRemaining(activeLock.remainingMs)}.`
+      );
+      return;
+    }
+
     if (pinToVerify.length !== 4) {
       setErrorMsg('Please enter a 4-digit supervisor PIN');
       return;
     }
 
     setIsAuthorizing(true);
-    const result = verifySupervisorPin(pinToVerify);
-
-    setTimeout(() => {
-      setIsAuthorizing(false);
+    try {
+      const result = await verifySupervisorPinAsync(pinToVerify);
       if (result.isValid && result.authorizedUser) {
-        // Log sensitive audit trail
+        clearAuthLockout(lockoutKey);
         logSecurityAction({
           actionType: supervisorModalState.actionType,
-          authorizedBy: `${result.authorizedUser.name} (${result.authorizedUser.role === 'owner' ? 'Owner' : 'Supervisor'})`,
-          cashierName: currentUser?.name || 'Cashier Blessing',
+          authorizedBy: `${result.authorizedUser.name} (${
+            result.authorizedUser.role === 'owner' ? 'Owner' : 'Supervisor'
+          })`,
+          cashierName: currentUser?.name || 'Cashier',
           branchName: activeBranch.name,
           details: supervisorModalState.actionDescription,
           amount: supervisorModalState.amount,
         });
 
         speakAlert(`Authorization granted by ${result.authorizedUser.name}`);
+        setPin('');
         supervisorModalState.onAuthorized();
       } else {
-        setErrorMsg(result.error || 'Invalid supervisor PIN. Access denied.');
+        const failState = recordFailedAuthAttempt(lockoutKey, Date.now());
+        setLockNowMs(Date.now());
+        recordPosAuditEvent({
+          category: 'failed_pin_attempt',
+          actorName: currentUser?.name || 'Cashier',
+          actorRole: currentUser?.role || 'cashier',
+          details: `Failed Supervisor PIN entry for: ${supervisorModalState.title}`,
+          amount: supervisorModalState.amount,
+        });
+        setErrorMsg(
+          failState.locked
+            ? `Too many failed attempts. Locked for ${formatLockoutRemaining(
+                failState.remainingMs
+              )}.`
+            : `${result.error || 'Invalid supervisor PIN.'} (${failState.remainingAttempts} left)`
+        );
         speakAlert('Invalid supervisor PIN. Action blocked.');
         setPin('');
       }
-    }, 400);
+    } finally {
+      setIsAuthorizing(false);
+    }
   };
 
   return (
@@ -132,10 +187,16 @@ export const SupervisorPinModal: React.FC = () => {
               })}
             </div>
 
-            {errorMsg && (
-              <p className="text-xs text-rose-600 font-semibold animate-shake flex items-center justify-center gap-1 pt-1">
+            {(errorMsg || lockoutStatus.locked) && (
+              <p className="text-xs text-[#E11D48] font-semibold flex items-center justify-center gap-1 pt-1">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>{errorMsg}</span>
+                <span>
+                  {lockoutStatus.locked
+                    ? `Too many failed attempts. Try again in ${formatLockoutRemaining(
+                        lockoutStatus.remainingMs
+                      )}.`
+                    : errorMsg}
+                </span>
               </p>
             )}
           </div>
@@ -146,34 +207,37 @@ export const SupervisorPinModal: React.FC = () => {
               <button
                 key={digit}
                 type="button"
+                disabled={lockoutStatus.locked || isAuthorizing}
                 onClick={() => handleDigitClick(digit)}
-                className="h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm transition cursor-pointer active:scale-95 flex items-center justify-center"
+                className="h-10 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 font-bold text-sm transition cursor-pointer active:scale-95 flex items-center justify-center"
               >
                 {digit}
               </button>
             ))}
             <button
               type="button"
+              disabled={lockoutStatus.locked || isAuthorizing}
               onClick={handleBackspace}
-              className="h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold transition cursor-pointer active:scale-95 flex items-center justify-center"
+              className="h-10 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-600 text-xs font-semibold transition cursor-pointer active:scale-95 flex items-center justify-center"
             >
               ⌫ Clear
             </button>
             <button
               type="button"
+              disabled={lockoutStatus.locked || isAuthorizing}
               onClick={() => handleDigitClick('0')}
-              className="h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm transition cursor-pointer active:scale-95 flex items-center justify-center"
+              className="h-10 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 font-bold text-sm transition cursor-pointer active:scale-95 flex items-center justify-center"
             >
               0
             </button>
             <button
               type="button"
-              disabled={pin.length !== 4 || isAuthorizing}
-              onClick={() => handleAuthorize()}
+              disabled={pin.length !== 4 || isAuthorizing || lockoutStatus.locked}
+              onClick={() => void handleAuthorize()}
               className="h-10 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer active:scale-95 flex items-center justify-center gap-1 shadow-sm"
             >
               <CheckCircle className="w-3.5 h-3.5" />
-              <span>Verify</span>
+              <span>{isAuthorizing ? 'Checking...' : 'Verify'}</span>
             </button>
           </div>
         </div>

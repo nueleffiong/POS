@@ -337,6 +337,23 @@ export function canAccessRoute(
     };
   }
 
+  // Security & POS Audit Trail requires Owner, Branch Manager, Supervisor, or Admin
+  if (route === '/workspace/security') {
+    if (
+      role === 'owner' ||
+      role === 'manager' ||
+      role === 'supervisor' ||
+      role === 'paysyncos_internal_admin'
+    ) {
+      return { allowed: true, redirectTo: route };
+    }
+    return {
+      allowed: false,
+      redirectTo: '/app/pos',
+      reason: 'Cashiers and warehouse staff cannot access Security & Audit Trail settings.',
+    };
+  }
+
   // Team Roles & Staff Management require Owner or Branch Manager
   if (route === '/app/dashboard/settings/team-roles') {
     if (
@@ -430,6 +447,7 @@ export function canAccessModule(
       module === 'business_profile' ||
       module === 'business_wizard' ||
       module === 'hardware_hub' ||
+      module === 'security_audit' ||
       ((module === 'bank_accounts' ||
         module === 'invoices_hub' ||
         module === 'campaigns_hub' ||
@@ -498,7 +516,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     return ['cashier', 'landing'];
   }
   if (role === 'supervisor') {
-    return ['cashier', 'shifts_hub', 'branches_hub', 'business_profile', 'inventory', 'suppliers_restock', 'hardware_hub', 'team_roles', 'copilot', 'landing'];
+    return ['cashier', 'shifts_hub', 'branches_hub', 'business_profile', 'inventory', 'suppliers_restock', 'hardware_hub', 'team_roles', 'security_audit', 'copilot', 'landing'];
   }
   if (role === 'manager') {
     return [
@@ -515,6 +533,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'hardware_hub',
       'business_wizard',
       'team_roles',
+      'security_audit',
       'copilot',
       'landing',
     ];
@@ -543,6 +562,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'owner',
       'team_roles',
       'hr_payroll',
+      'security_audit',
       'billing',
       'agent_portal',
       'admin_agents',
@@ -570,6 +590,7 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     'regional_setup',
     'team_roles',
     'hr_payroll',
+    'security_audit',
     'billing',
     'copilot',
     'landing',

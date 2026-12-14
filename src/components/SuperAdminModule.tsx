@@ -49,6 +49,10 @@ import {
 } from '../utils/superAdminCommandLogic';
 import { normalizeAuthEmail } from '../utils/authPersistenceLogic';
 import {
+  FIRESTORE_SECURITY_RULES_TEMPLATE,
+  SUPABASE_RLS_SQL_TEMPLATE,
+} from '../utils/securityHardeningLogic';
+import {
   SupportChannelsConfig,
   SupportTicketPriority,
   SupportTicketStatus,
@@ -181,6 +185,9 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     upsertInternalTeamMemberAccount,
     toggleInternalTeamMemberStatus,
     resetInternalTeamMemberPassword,
+    cloudSyncState,
+    triggerCloudSyncNow,
+    runCloudConnectionDiagnostic,
   } = usePaySync();
 
   const currentTeamMember = useMemo(() => {
@@ -254,6 +261,12 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [settingsSuccess, setSettingsSuccess] = useState<string | null>(null);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [cloudDiagnosticResult, setCloudDiagnosticResult] = useState<{
+    ok: boolean;
+    message: string;
+    latencyMs: number;
+  } | null>(null);
 
   // Sync draft when external updates happen (e.g., rails/announcement edited on other tabs)
   useEffect(() => {
@@ -2768,6 +2781,223 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                     <RotateCcw className={`w-3.5 h-3.5 ${settingsBusy ? 'animate-spin' : ''}`} />
                     <span>Load Sample Sandbox Data (Optional)</span>
                   </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Cloud Database Connection Settings */}
+            <div
+              data-testid="superadmin-cloud-db-card"
+              className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E4E4E7] dark:border-[#27272A] pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#2563EB]">
+                      <Database className="w-3 h-3" />
+                      CLOUD PERSISTENCE &amp; INDEXEDDB SYNC
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase border ${
+                        cloudSyncState.connectionStatus === 'connected'
+                          ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#059669]'
+                          : cloudSyncState.connectionStatus === 'offline' ||
+                            cloudSyncState.connectionStatus === 'error'
+                          ? 'bg-[#E11D48]/10 border-[#E11D48]/30 text-[#E11D48]'
+                          : 'bg-[#2563EB]/10 border-[#2563EB]/30 text-[#2563EB]'
+                      }`}
+                    >
+                      {cloudSyncState.connectionStatus === 'connected'
+                        ? 'CONNECTED'
+                        : cloudSyncState.connectionStatus === 'offline'
+                        ? 'OFFLINE'
+                        : cloudSyncState.connectionStatus === 'error'
+                        ? 'SYNC ERROR'
+                        : 'LOCAL INDEXEDDB CACHE'}
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA] mt-1.5">
+                    Cloud Database Connection Settings
+                  </h3>
+                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
+                    Auto-detects Google Cloud Firestore or Supabase PostgreSQL via environment config with resilient IndexedDB offline queueing.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="superadmin-test-cloud-btn"
+                    disabled={cloudSyncBusy}
+                    onClick={async () => {
+                      setCloudSyncBusy(true);
+                      try {
+                        const res = await runCloudConnectionDiagnostic();
+                        setCloudDiagnosticResult({
+                          ok: res.ok,
+                          message: res.message,
+                          latencyMs: res.latencyMs,
+                        });
+                      } finally {
+                        setCloudSyncBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] hover:bg-zinc-200/70 px-3.5 py-2 text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer disabled:opacity-50"
+                  >
+                    <Database className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>Test Connection</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="superadmin-cloud-sync-now-btn"
+                    disabled={cloudSyncBusy || !cloudSyncState.isOnline}
+                    onClick={async () => {
+                      setCloudSyncBusy(true);
+                      try {
+                        const res = await triggerCloudSyncNow();
+                        setCloudDiagnosticResult({
+                          ok: !res.error,
+                          message:
+                            res.error ||
+                            `Synced ${res.flushedCount} queued mutation(s) and pulled ${res.pulledCount} product record(s).`,
+                          latencyMs: 0,
+                        });
+                      } finally {
+                        setCloudSyncBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 px-3.5 py-2 text-xs font-bold text-white dark:text-[#09090B] cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncBusy ? 'animate-spin' : ''}`} />
+                    <span>Sync Now</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3">
+                  <div className="text-[10px] font-mono uppercase text-zinc-500">Active Provider</div>
+                  <div className="text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] mt-1">
+                    {cloudSyncState.providerLabel}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3">
+                  <div className="text-[10px] font-mono uppercase text-zinc-500">Network State</div>
+                  <div
+                    className={`text-xs font-bold mt-1 ${
+                      cloudSyncState.isOnline ? 'text-[#10B981]' : 'text-[#E11D48]'
+                    }`}
+                  >
+                    {cloudSyncState.isOnline ? 'Online' : 'Offline Mode'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3">
+                  <div className="text-[10px] font-mono uppercase text-zinc-500">Pending Queue</div>
+                  <div className="font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] mt-1 tabular-nums">
+                    {cloudSyncState.pendingCount} mutation(s)
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3">
+                  <div className="text-[10px] font-mono uppercase text-zinc-500">Last Synced</div>
+                  <div className="font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] mt-1">
+                    {cloudSyncState.lastSyncedAt
+                      ? new Date(cloudSyncState.lastSyncedAt).toLocaleTimeString()
+                      : 'Not synced yet'}
+                  </div>
+                </div>
+              </div>
+
+              {cloudDiagnosticResult && (
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold flex items-center justify-between gap-2 ${
+                    cloudDiagnosticResult.ok
+                      ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#059669]'
+                      : 'bg-[#E11D48]/10 border-[#E11D48]/30 text-[#E11D48]'
+                  }`}
+                >
+                  <span>{cloudDiagnosticResult.message}</span>
+                  {cloudDiagnosticResult.latencyMs > 0 && (
+                    <span className="font-mono text-[11px] shrink-0">
+                      {cloudDiagnosticResult.latencyMs}ms
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Security & Production Readiness (Firestore Rules & Supabase RLS) */}
+            <div
+              data-testid="superadmin-security-readiness-card"
+              className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-4"
+            >
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#059669]">
+                  <ShieldCheck className="w-3 h-3" />
+                  SECURITY &amp; PRODUCTION READINESS
+                </span>
+                <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA] mt-1.5">
+                  Tenant Isolation Rules (Firestore &amp; Supabase RLS)
+                </h3>
+                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
+                  Copy and verify hardened multi-tenant security rules enforcing ownerUid / JWT business_id isolation and append-only audit and stock ledgers.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] overflow-hidden">
+                  <div className="px-3.5 py-2 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+                    <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      firestore.rules
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyText('firestore-rules', FIRESTORE_SECURITY_RULES_TEMPLATE)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] cursor-pointer"
+                    >
+                      {copiedId === 'firestore-rules' ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#10B981]" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy Rules</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="p-3 font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-56 leading-relaxed">
+                    {FIRESTORE_SECURITY_RULES_TEMPLATE}
+                  </pre>
+                </div>
+
+                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] overflow-hidden">
+                  <div className="px-3.5 py-2 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+                    <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      supabase_rls.sql
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyText('supabase-rls', SUPABASE_RLS_SQL_TEMPLATE)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] cursor-pointer"
+                    >
+                      {copiedId === 'supabase-rls' ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#10B981]" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy SQL</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="p-3 font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-56 leading-relaxed">
+                    {SUPABASE_RLS_SQL_TEMPLATE}
+                  </pre>
                 </div>
               </div>
             </div>

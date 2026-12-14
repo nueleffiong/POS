@@ -132,6 +132,12 @@ export function isPosPinUniqueAmongActiveStaff(params: {
   excludeStaffId?: string;
 }): { valid: boolean; conflictStaffName?: string; error?: string } {
   const clean = (params.pin || '').trim();
+  if (clean === '••••' && params.excludeStaffId) {
+    const existing = params.staffMembers.find((s) => s.id === params.excludeStaffId);
+    if (existing?.pinHash || /^\d{4}$/.test(existing?.pin || '')) {
+      return { valid: true };
+    }
+  }
   if (!/^\d{4}$/.test(clean)) {
     return {
       valid: false,
@@ -1233,7 +1239,7 @@ export function exportStaffRosterCsv(params: {
       staff.employmentType || 'Full-Time',
       staff.status,
       staff.role,
-      staff.pin,
+      staff.pinHash ? '•••• (Hashed)' : '••••',
       staff.email,
       staff.phone,
       profile.payStructure === 'daily_shift_rate' ? 'Daily Shift Rate' : 'Monthly Salary',

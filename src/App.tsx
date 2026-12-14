@@ -19,6 +19,7 @@ import { AIAutopilotWatchtowerScreen } from './components/AIAutopilotWatchtowerS
 import { BranchManagementHubScreen } from './components/BranchManagementHubScreen';
 import { SuppliersAndRestockScreen } from './components/SuppliersAndRestockScreen';
 import { HardwarePeripheralsHubScreen } from './components/HardwarePeripheralsHubScreen';
+import { SecurityAuditTrailScreen } from './components/SecurityAuditTrailScreen';
 import { PaySyncAICopilotModule } from './components/copilot/PaySyncAICopilotModule';
 import { MerchantOnboardingModal } from './components/MerchantOnboardingModal';
 import { ThermalReceiptModal } from './components/ThermalReceiptModal';
@@ -605,6 +606,9 @@ function AppContent() {
             {activeModule === 'owner' && <OwnerModule />}
             {activeModule === 'regional_setup' && <RegionalPaymentSetupScreen />}
             {activeModule === 'team_roles' && <TeamRolesManagementScreen />}
+            {(activeModule === 'security_audit' || currentRoute === '/workspace/security') && (
+              <SecurityAuditTrailScreen />
+            )}
             {activeModule === 'hr_payroll' && <HrPayrollModule />}
             {activeModule === 'billing' && <SaaSBillingModule />}
             {activeModule === 'agent_portal' && <SalesAgentPortalScreen />}

@@ -269,9 +269,9 @@ export const ParkedOrdersDrawer: React.FC = () => {
     }
   };
 
-  const handleDiscardClick = (orderId: string) => {
+  const handleDiscardClick = async (orderId: string) => {
     if (!requireManagerPinToDiscard) {
-      discardParkedOrder(orderId);
+      await discardParkedOrder(orderId);
       setDiscardingOrderId(null);
       setManagerPin('');
       setPinError(null);
@@ -282,9 +282,9 @@ export const ParkedOrdersDrawer: React.FC = () => {
     setPinError(null);
   };
 
-  const handleConfirmDiscardWithPin = (e: React.FormEvent, orderId: string) => {
+  const handleConfirmDiscardWithPin = async (e: React.FormEvent, orderId: string) => {
     e.preventDefault();
-    const res = discardParkedOrder(orderId, managerPin);
+    const res = await discardParkedOrder(orderId, managerPin);
     if (!res.success) {
       setPinError(res.error || 'Invalid Manager PIN');
       return;

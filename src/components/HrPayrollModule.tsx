@@ -600,7 +600,7 @@ export const HrPayrollModule: React.FC = () => {
       hireDate: staff.hireDate || todayIso,
       status: staff.status || 'active',
       role: staff.role,
-      pin: staff.pin || generateUniqueFourDigitPin(staffMembers, staff.id),
+      pin: staff.pinHash || staff.pin ? '••••' : generateUniqueFourDigitPin(staffMembers, staff.id),
       payStructure: profile.payStructure || 'monthly_salary',
       payCadence: profile.payCadence === 'bi_weekly' ? 'bi_weekly' : 'monthly',
       basePay: String(profile.basePay ?? 0),
@@ -1620,8 +1620,11 @@ export const HrPayrollModule: React.FC = () => {
                               <span className="px-2 py-0.5 rounded-md bg-[#F7F7F5] dark:bg-zinc-800 border border-[#E4E4E7] dark:border-[#27272A] text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
                                 {dept}
                               </span>
-                              <span className="px-2 py-0.5 rounded-md bg-[#2563EB]/10 text-[#2563EB] font-mono text-[10px] font-bold">
-                                PIN: {staff.pin}
+                              <span
+                                className="px-2 py-0.5 rounded-md bg-[#2563EB]/10 text-[#2563EB] font-mono text-[10px] font-bold"
+                                title="Salted SHA-256 hash stored"
+                              >
+                                PIN: ••••
                               </span>
                             </div>
                           </td>
@@ -3272,7 +3275,7 @@ export const HrPayrollModule: React.FC = () => {
                               pin: e.target.value.replace(/\D/g, '').slice(0, 4),
                             }))
                           }
-                          placeholder="4 digits (e.g., 4192)"
+                          placeholder={employeeForm.id ? '•••• (keep existing)' : '4 digits (e.g., 4192)'}
                           className="w-full px-3 py-2 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] font-mono text-sm font-bold tracking-[0.25em] text-[#09090B] dark:text-[#FAFAFA]"
                         />
                         <div
@@ -3283,7 +3286,11 @@ export const HrPayrollModule: React.FC = () => {
                           {pinStatus.valid ? (
                             <>
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Unique POS Register PIN ready for cashier terminal sign-in.</span>
+                              <span>
+                                {employeeForm.pin === '••••'
+                                  ? 'Existing hashed PIN preserved. Type 4 digits or Auto-Generate to rotate.'
+                                  : 'Unique POS Register PIN ready for cashier terminal sign-in.'}
+                              </span>
                             </>
                           ) : (
                             <>
@@ -3950,7 +3957,7 @@ export const HrPayrollModule: React.FC = () => {
                             <td className="py-2 px-3 text-zinc-600 dark:text-zinc-300">
                               {getBranchName(row.staff.branchId)} · {row.staff.department}
                             </td>
-                            <td className="py-2 px-3 font-mono">{row.staff.pin}</td>
+                            <td className="py-2 px-3 font-mono">{row.staff.pin ? '••••' : '—'}</td>
                             <td className="py-2 px-3 text-right font-mono">
                               {formatAmount(row.compensation.basePay)}
                             </td>

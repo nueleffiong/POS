@@ -16,6 +16,13 @@ import {
   KeyRound,
   Building2,
 } from 'lucide-react';
+import {
+  buildLockoutKey,
+  clearAuthLockout,
+  formatLockoutRemaining,
+  getAuthLockoutStatus,
+  recordFailedAuthAttempt,
+} from '../../utils/securityHardeningLogic';
 
 interface LoginViewProps {
   mode?: 'merchant' | 'admin';
@@ -46,6 +53,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
   const [rememberMe, setRememberMe] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lockNowMs, setLockNowMs] = useState<number>(() => Date.now());
+
+  const activeLockScopeKey = buildLockoutKey(
+    'login_form',
+    `${isSuperAdminPortal ? 'admin' : portalTab}:${emailOrPhone.trim().toLowerCase() || 'global'}`
+  );
+  const lockoutStatus = getAuthLockoutStatus(activeLockScopeKey, lockNowMs);
+
+  useEffect(() => {
+    if (!lockoutStatus.locked) return;
+    const timer = window.setInterval(() => {
+      setLockNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutStatus.locked]);
 
   useEffect(() => {
     setError(null);
@@ -77,6 +99,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
       return;
     }
 
+    const currentLock = getAuthLockoutStatus(activeLockScopeKey, Date.now());
+    if (currentLock.locked) {
+      setLockNowMs(Date.now());
+      setError(
+        `Too many failed attempts. Sign-in temporarily locked for ${formatLockoutRemaining(
+          currentLock.remainingMs
+        )}.`
+      );
+      return;
+    }
+
     if (!isSuperAdminPortal && portalTab === 'staff' && staffAuthMode === 'pin') {
       if (!/^\d{4}$/.test(staffPin.trim())) {
         setError('Please enter your 4-digit Terminal PIN.');
@@ -90,9 +123,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
           pin: staffPin.trim(),
         });
         if (!pinRes.ok) {
+          const failState = recordFailedAuthAttempt(activeLockScopeKey, Date.now());
+          setLockNowMs(Date.now());
           setError(
-            pinRes.error || 'Could not sign in with Terminal PIN. Check your PIN and branch.'
+            failState.locked
+              ? `Too many failed attempts. Locked for ${formatLockoutRemaining(failState.remainingMs)}.`
+              : `${pinRes.error || 'Could not sign in with Terminal PIN.'} (${failState.remainingAttempts} attempt${failState.remainingAttempts === 1 ? '' : 's'} left)`
           );
+        } else {
+          clearAuthLockout(activeLockScopeKey);
         }
       } catch {
         setError('Unable to verify Terminal PIN right now. Please try again.');
@@ -112,10 +151,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
       if (isSuperAdminPortal) {
         const result = await loginAsInternalSuperAdmin(normalizedIdentifier, password);
         if (!result.success) {
+          const failState = recordFailedAuthAttempt(activeLockScopeKey, Date.now());
+          setLockNowMs(Date.now());
           setError(
-            result.error ||
-              'Access Restricted: Team Portal login is limited to authorized Team HQ accounts.'
+            failState.locked
+              ? `Too many failed attempts. Portal locked for ${formatLockoutRemaining(failState.remainingMs)}.`
+              : result.error ||
+                  'Access Restricted: Team Portal login is limited to authorized Team HQ accounts.'
           );
+        } else {
+          clearAuthLockout(activeLockScopeKey);
         }
         return;
       }
@@ -123,7 +168,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
       if (portalTab === 'agent') {
         const res = await loginAsSalesAgent(normalizedIdentifier, password);
         if (!res.ok) {
-          setError(res.error || 'No account found with this email or referral code.');
+          const failState = recordFailedAuthAttempt(activeLockScopeKey, Date.now());
+          setLockNowMs(Date.now());
+          setError(
+            failState.locked
+              ? `Too many failed attempts. Locked for ${formatLockoutRemaining(failState.remainingMs)}.`
+              : res.error || 'No account found with this email or referral code.'
+          );
+        } else {
+          clearAuthLockout(activeLockScopeKey);
         }
         return;
       }
@@ -134,9 +187,15 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
         destination: portalTab === 'staff' ? 'dashboard' : destination,
       });
       if (!res.ok) {
+        const failState = recordFailedAuthAttempt(activeLockScopeKey, Date.now());
+        setLockNowMs(Date.now());
         setError(
-          res.error || 'Invalid login credentials. Please check your email and password.'
+          failState.locked
+            ? `Too many failed attempts. Sign-in locked for ${formatLockoutRemaining(failState.remainingMs)}.`
+            : `${res.error || 'Invalid login credentials.'} (${failState.remainingAttempts} attempt${failState.remainingAttempts === 1 ? '' : 's'} left)`
         );
+      } else {
+        clearAuthLockout(activeLockScopeKey);
       }
     } catch {
       setError('Unable to verify credentials right now. Please check your details and try again.');
@@ -300,14 +359,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
           )}
 
           <form className="space-y-4" onSubmit={handleSubmit}>
-            {error && (
+            {(error || lockoutStatus.locked) && (
               <div
                 role="alert"
                 data-testid="login-error-alert"
                 className="p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-xs text-[#E11D48] font-semibold flex items-start gap-2"
               >
                 <ShieldAlert className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
-                <span>{error}</span>
+                <span>
+                  {lockoutStatus.locked
+                    ? `Too many failed attempts. Sign-in locked for ${formatLockoutRemaining(
+                        lockoutStatus.remainingMs
+                      )}.`
+                    : error}
+                </span>
               </div>
             )}
 

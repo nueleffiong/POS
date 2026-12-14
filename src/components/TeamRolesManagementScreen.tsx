@@ -88,9 +88,6 @@ export const TeamRolesManagementScreen: React.FC = () => {
   const [formDefaultBankAccountId, setFormDefaultBankAccountId] = useState<string>('');
   const [formDefaultPosTerminalId, setFormDefaultPosTerminalId] = useState<string>('');
 
-  // PIN reveal state
-  const [revealedPins, setRevealedPins] = useState<Record<string, boolean>>({});
-
   // Quick PIN reset modal
   const [pinResetStaff, setPinResetStaff] = useState<StaffMember | null>(null);
   const [newGeneratedPin, setNewGeneratedPin] = useState('');
@@ -171,7 +168,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
     setFormPhone(staff.phone);
     setFormBranchId(staff.branchId);
     setFormRole(staff.role);
-    setFormPin(staff.pin);
+    setFormPin(staff.pinHash || staff.pin ? '••••' : generateSupervisorPin());
     setFormAssignedPassword('');
     setShowAssignedPassword(false);
     setInviteCopied(false);
@@ -258,7 +255,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
       formAssignedPassword.trim()
         ? `Assigned Password: ${formAssignedPassword.trim()}`
         : `Password: Use existing assigned password (or Quick PIN Sign-In)`,
-      `4-Digit Terminal PIN: ${formPin}`,
+      `4-Digit Terminal PIN: ${formPin === '••••' ? 'Existing PIN preserved (hashed on file)' : formPin}`,
     ];
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(lines.join('\n'));
@@ -270,12 +267,12 @@ export const TeamRolesManagementScreen: React.FC = () => {
   // Quick reset PIN handler
   const handleOpenPinReset = (staff: StaffMember) => {
     setPinResetStaff(staff);
-    setNewGeneratedPin(staff.overridePin || staff.pin || generateSupervisorPin());
+    setNewGeneratedPin(generateSupervisorPin());
   };
 
   const handleConfirmPinReset = () => {
     if (!pinResetStaff || !/^\d{4}$/.test(newGeneratedPin)) return;
-    updateStaffMember(pinResetStaff.id, {
+    void updateStaffMember(pinResetStaff.id, {
       pin: newGeneratedPin,
       overridePin: newGeneratedPin,
     });
@@ -287,10 +284,6 @@ export const TeamRolesManagementScreen: React.FC = () => {
       details: `Updated 4-digit Manager Override PIN for ${pinResetStaff.name} (${pinResetStaff.role}).`,
     });
     setPinResetStaff(null);
-  };
-
-  const togglePinReveal = (staffId: string) => {
-    setRevealedPins((prev) => ({ ...prev, [staffId]: !prev[staffId] }));
   };
 
   return (
@@ -745,7 +738,6 @@ export const TeamRolesManagementScreen: React.FC = () => {
               {filteredStaff.map((staff) => {
                 const branch = branches.find((b) => b.id === staff.branchId);
                 const roleConfig = ROLE_CONFIGURATIONS[staff.role] || ROLE_CONFIGURATIONS.cashier;
-                const isRevealed = revealedPins[staff.id];
                 const isActiveShift =
                   staff.role === 'cashier' &&
                   activeShiftsList.some((s) => s.cashierName.toLowerCase().includes(staff.name.toLowerCase()));
@@ -847,20 +839,18 @@ export const TeamRolesManagementScreen: React.FC = () => {
                       )}
                     </td>
 
-                    {/* 4-Digit Supervisor PIN */}
+                    {/* 4-Digit Supervisor PIN (Always Masked / Salted Hash) */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm tracking-widest font-bold bg-slate-100 px-2.5 py-1 rounded border border-slate-200 text-slate-800">
-                          {isRevealed ? staff.pin : '••••'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => togglePinReveal(staff.id)}
-                          className="p-1 text-slate-400 hover:text-slate-600 transition cursor-pointer"
-                          title={isRevealed ? 'Hide PIN' : 'Reveal PIN'}
+                        <span
+                          className="font-mono text-sm tracking-widest font-bold bg-slate-100 px-2.5 py-1 rounded border border-slate-200 text-slate-800"
+                          title="Salted SHA-256 hash stored"
                         >
-                          {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        </button>
+                          ••••
+                        </span>
+                        <span className="text-[10px] font-mono uppercase text-[#10B981] font-semibold">
+                          Hashed
+                        </span>
                         <button
                           type="button"
                           onClick={() => handleOpenPinReset(staff)}
@@ -1092,12 +1082,17 @@ export const TeamRolesManagementScreen: React.FC = () => {
                   type="text"
                   maxLength={4}
                   value={formPin}
-                  onChange={(e) => setFormPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  placeholder="e.g. 4829"
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+                    setFormPin(digits);
+                  }}
+                  placeholder={editingStaff ? '•••• (leave masked to keep)' : 'e.g. 4829'}
                   className="w-full font-mono text-center text-lg font-bold tracking-widest px-3 py-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Used for Cashier PIN counter sign-in and Supervisor/Manager overrides on POS tills.
+                  {editingStaff && formPin === '••••'
+                    ? 'Stored as a salted SHA-256 hash. Type 4 digits or click Generate to rotate this PIN.'
+                    : 'Used for Cashier PIN counter sign-in and Supervisor/Manager overrides on POS tills.'}
                 </p>
               </div>
 

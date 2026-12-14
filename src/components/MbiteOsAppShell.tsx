@@ -101,6 +101,8 @@ const getNavIcon = (item: MbiteOsNavItem) => {
       return <Briefcase className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     case 'hardware_hub':
       return <Printer className="w-4 h-4 shrink-0 stroke-[1.75]" />;
+    case 'security_audit':
+      return <Lock className="w-4 h-4 shrink-0 stroke-[1.75]" />;
     default:
       return <Store className="w-4 h-4 shrink-0 stroke-[1.75]" />;
   }
@@ -143,6 +145,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     workspaceMode,
     platformBillingConfig,
     bankAccounts,
+    cloudSyncState,
   } = usePaySync();
   const { t, isRtl } = useI18n();
   const [dismissedAnnouncementAt, setDismissedAnnouncementAt] = useState<string | null>(null);
@@ -194,7 +197,8 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
   const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
   const isLiteTier = subscription.tier === 'Starter';
 
-  const pendingSyncCount = offlineQueue.length;
+  const pendingSyncCount = offlineQueue.length + (cloudSyncState?.pendingCount || 0);
+  const effectiveOffline = isOffline || cloudSyncState?.isOnline === false;
 
   const unresolvedAlertsCount = useMemo(
     () => cashierAnomalies.filter((a) => a.status !== 'resolved').length,
@@ -384,29 +388,27 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                 setBranchMenuOpen(false);
                 setOfflineSyncModalOpen(true);
               }}
-              title="View offline sales sync queue"
+              title="View offline sales & cloud database sync queue"
               className="w-full px-3 py-2 border-t border-[#E4E7EC] dark:border-[#27272A] flex items-center justify-between gap-2 hover:bg-[#F8F9FC] dark:hover:bg-zinc-900/60 transition-colors cursor-pointer"
             >
               <span
                 className={`font-mono text-[10px] font-bold uppercase inline-flex items-center gap-1.5 ${
-                  isOffline
+                  effectiveOffline || pendingSyncCount > 0
                     ? 'text-[#E11D48]'
-                    : pendingSyncCount > 0
-                    ? 'text-[#2563EB]'
                     : 'text-[#10B981]'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    isOffline
+                    effectiveOffline || pendingSyncCount > 0
                       ? 'bg-[#E11D48]'
-                      : pendingSyncCount > 0
-                      ? 'bg-[#2563EB]'
                       : 'bg-[#10B981]'
                   }`}
                 />
-                {isOffline
-                  ? t('shell.offlineMode')
+                {effectiveOffline
+                  ? pendingSyncCount > 0
+                    ? `OFFLINE · ${pendingSyncCount} PENDING SYNC`
+                    : t('shell.offlineMode')
                   : pendingSyncCount > 0
                   ? `${pendingSyncCount} ${t('shell.pendingSync')}`
                   : t('shell.onlineSynced')}
@@ -959,34 +961,30 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               </button>
             )}
 
-            {/* Offline Sync Status Indicator */}
+            {/* Offline & Cloud Sync Status Indicator */}
             <button
               type="button"
               data-testid="topbar-sync-indicator"
               onClick={() => setOfflineSyncModalOpen(true)}
-              title="View offline sales sync queue"
+              title="View offline sales & cloud database sync queue"
               className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-[10px] font-bold uppercase cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                isOffline
+                effectiveOffline || pendingSyncCount > 0
                   ? 'bg-[#E11D48]/[0.06] border-[#E11D48]/30 text-[#E11D48]'
-                  : pendingSyncCount > 0
-                  ? 'bg-[#2563EB]/[0.06] border-[#2563EB]/30 text-[#2563EB]'
                   : 'bg-[#10B981]/[0.06] border-[#10B981]/30 text-[#10B981]'
               }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  isOffline
-                    ? 'bg-[#E11D48]'
-                    : pendingSyncCount > 0
-                    ? 'bg-[#2563EB]'
-                    : 'bg-[#10B981]'
+                  effectiveOffline || pendingSyncCount > 0 ? 'bg-[#E11D48]' : 'bg-[#10B981]'
                 }`}
               />
               <span>
-                {isOffline
-                  ? t('shell.offlineMode')
+                {effectiveOffline
+                  ? pendingSyncCount > 0
+                    ? `OFFLINE · ${pendingSyncCount} PENDING SYNC`
+                    : t('shell.offlineMode')
                   : pendingSyncCount > 0
-                  ? `${pendingSyncCount} ${t('shell.pendingSync')}`
+                  ? `OFFLINE · ${pendingSyncCount} PENDING SYNC`
                   : t('shell.onlineSynced')}
               </span>
             </button>

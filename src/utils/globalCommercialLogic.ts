@@ -9,6 +9,7 @@ import type {
   ReturnLineItem,
   StaffMember,
 } from '../types/paysync';
+import { verifySaltedSecret } from './securityHardeningLogic';
 
 function roundCurrency(amount: number, decimals = 2): number {
   const factor = Math.pow(10, Math.max(0, Math.min(4, decimals)));
@@ -211,6 +212,47 @@ export function validateManagerOverridePin(params: {
   }
 
   return { isValid: true, approver: matched };
+}
+
+export async function validateManagerOverridePinAsync(params: {
+  pin: string;
+  staffMembers: StaffMember[];
+  activeBusinessId?: string;
+}): Promise<{ isValid: boolean; approver?: StaffMember; error?: string }> {
+  const clean = params.pin.trim();
+  if (!/^\d{4}$/.test(clean)) {
+    return { isValid: false, error: 'Enter a valid 4-digit Manager PIN.' };
+  }
+
+  const authorizedRoles = new Set(['owner', 'manager', 'supervisor', 'paysyncos_internal_admin']);
+  const candidates = params.staffMembers.filter((member) => {
+    if (member.status !== 'active') return false;
+    if (!authorizedRoles.has(member.role)) return false;
+    if (params.activeBusinessId && member.businessId && member.businessId !== params.activeBusinessId) {
+      return false;
+    }
+    return true;
+  });
+
+  for (const member of candidates) {
+    const matchedOverride = await verifySaltedSecret(
+      clean,
+      member.overridePinHash,
+      member.overridePin
+    );
+    if (matchedOverride) {
+      return { isValid: true, approver: member };
+    }
+    const matchedPin = await verifySaltedSecret(clean, member.pinHash, member.pin);
+    if (matchedPin) {
+      return { isValid: true, approver: member };
+    }
+  }
+
+  return {
+    isValid: false,
+    error: 'Invalid Manager PIN. Only a Store Owner, Manager, or Supervisor PIN can approve this action.',
+  };
 }
 
 export function computePurchaseOrderStatus(

@@ -54,6 +54,7 @@ import {
   LABEL_PAPER_PRESETS,
   LabelPresetId,
 } from '../utils/barcodeGenerator';
+import { useIsMobilePhone } from '../utils/deviceScannerLogic';
 
 type HardwareHubTab = 'banks_terminals' | 'printers_readers' | 'receipt_branding';
 
@@ -76,6 +77,7 @@ function resolveTabFromHash(hash: string): HardwareHubTab | null {
 }
 
 export const HardwarePeripheralsHubScreen: React.FC = () => {
+  const isMobilePhone = useIsMobilePhone();
   const {
     navigateTo,
     products,
@@ -1185,12 +1187,16 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
                             sub: 'Keyboard Gun / 2.4G',
                             icon: <Usb className="w-3.5 h-3.5" />,
                           },
-                          {
-                            id: 'camera' as ScannerInputMode,
-                            label: 'Camera Optical',
-                            sub: '1D & 2D Live Lens',
-                            icon: <Camera className="w-3.5 h-3.5" />,
-                          },
+                          ...(isMobilePhone
+                            ? [
+                                {
+                                  id: 'camera' as ScannerInputMode,
+                                  label: 'Camera Optical',
+                                  sub: '1D & 2D Live Lens',
+                                  icon: <Camera className="w-3.5 h-3.5" />,
+                                },
+                              ]
+                            : []),
                           {
                             id: 'serial_bt' as ScannerInputMode,
                             label: 'Bluetooth / COM',
@@ -1287,7 +1293,7 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
                         step={5}
                         value={scannerConfig.thresholdMs}
                         onChange={(e) =>
-                          updateScannerConfig({ thresholdMs: Number(e.target.value) || 40 })
+                          updateScannerConfig({ thresholdMs: Number(e.target.value) || 50 })
                         }
                         className="w-full accent-[#2563EB] cursor-pointer"
                       />
@@ -1380,14 +1386,20 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
                         placeholder="Scan barcode with USB/BT gun or type SKU + Enter..."
                         className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-[#E4E4E7] text-[#09090B] font-mono text-xs focus:outline-none focus:border-[#2563EB]"
                       />
-                      <button
-                        type="button"
-                        onClick={() => setCameraModalTarget('cashier')}
-                        className="px-3 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                        <span>Camera</span>
-                      </button>
+                      {isMobilePhone ? (
+                        <button
+                          type="button"
+                          onClick={() => setCameraModalTarget('cashier')}
+                          className="px-3 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>Camera</span>
+                        </button>
+                      ) : (
+                        <span className="px-3 py-2 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-[#059669] font-mono text-[10px] font-bold shrink-0">
+                          USB / Bluetooth Scanner Ready (F2)
+                        </span>
+                      )}
                     </div>
 
                     {/* Quick Test Barcodes */}
@@ -1506,7 +1518,9 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
                     [
                       { id: 'usb_hid' as InventoryScannerMode, label: 'USB HID' },
                       { id: 'wireless' as InventoryScannerMode, label: 'Wireless 2.4G' },
-                      { id: 'camera' as InventoryScannerMode, label: 'Camera' },
+                      ...(isMobilePhone
+                        ? [{ id: 'camera' as InventoryScannerMode, label: 'Camera' }]
+                        : []),
                     ] as const
                   ).map((mode) => {
                     const active = hardwareProfile.inventory.receivingScannerMode === mode.id;
@@ -1596,14 +1610,16 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
                   >
                     Log Scan
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setCameraModalTarget('inventory')}
-                    className="px-3 py-2 rounded-xl bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-[#09090B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#2563EB]" />
-                    <span>Camera</span>
-                  </button>
+                  {isMobilePhone && (
+                    <button
+                      type="button"
+                      onClick={() => setCameraModalTarget('inventory')}
+                      className="px-3 py-2 rounded-xl bg-white hover:bg-zinc-100 border border-[#E4E4E7] text-[#09090B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[#2563EB]" />
+                      <span>Camera</span>
+                    </button>
+                  )}
                 </form>
 
                 <div className="p-3 rounded-xl bg-white border border-[#E4E4E7] font-mono text-xs flex flex-wrap items-center justify-between gap-2">
@@ -1802,29 +1818,31 @@ export const HardwarePeripheralsHubScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Camera Scanner Modal for Cashier & Inventory Diagnostics */}
-      <CameraBarcodeScannerModal
-        isOpen={cameraModalTarget !== null}
-        onClose={() => setCameraModalTarget(null)}
-        onScan={(code) => {
-          const sym = detectBarcodeSymbology(code);
-          recordExternalScan(code, 'camera', true);
-          if (cameraModalTarget === 'inventory') {
-            recordInventoryScanSnapshot(code, sym, 'Camera');
-            showBanner(`Inventory Camera Decoded [${sym}]: ${code}`);
-          } else {
-            recordCashierScanSnapshot(code, sym, 'Camera');
-            showBanner(`Cashier Camera Decoded [${sym}]: ${code}`);
+      {/* Camera Scanner Modal for Cashier & Inventory Diagnostics (Mobile Phone Only) */}
+      {isMobilePhone && (
+        <CameraBarcodeScannerModal
+          isOpen={cameraModalTarget !== null}
+          onClose={() => setCameraModalTarget(null)}
+          onScan={(code) => {
+            const sym = detectBarcodeSymbology(code);
+            recordExternalScan(code, 'camera', true);
+            if (cameraModalTarget === 'inventory') {
+              recordInventoryScanSnapshot(code, sym, 'Camera');
+              showBanner(`Inventory Camera Decoded [${sym}]: ${code}`);
+            } else {
+              recordCashierScanSnapshot(code, sym, 'Camera');
+              showBanner(`Cashier Camera Decoded [${sym}]: ${code}`);
+            }
+            setCameraModalTarget(null);
+          }}
+          sampleProducts={products}
+          title={
+            cameraModalTarget === 'inventory'
+              ? 'Test Inventory Receiving Camera Scan'
+              : 'Test Cashier Camera Barcode Scan'
           }
-          setCameraModalTarget(null);
-        }}
-        sampleProducts={products}
-        title={
-          cameraModalTarget === 'inventory'
-            ? 'Test Inventory Receiving Camera Scan'
-            : 'Test Cashier Camera Barcode Scan'
-        }
-      />
+        />
+      )}
     </div>
   );
 };

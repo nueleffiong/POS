@@ -87,8 +87,10 @@ import {
 } from '../utils/inventorySummaryLogic';
 import { getDefaultMinAgeForCountry } from '../utils/globalCommercialLogic';
 import { normalizePharmacyProductCategory } from '../utils/posRewardsAndPromosLogic';
+import { useIsMobilePhone } from '../utils/deviceScannerLogic';
 
 export const InventoryModule: React.FC = () => {
+  const isMobilePhone = useIsMobilePhone();
   const {
     products,
     addProduct,
@@ -2266,15 +2268,21 @@ export const InventoryModule: React.FC = () => {
                       placeholder="2040112345674"
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setCameraScannerOpen(true)}
-                      className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer transition shadow-2xs"
-                      title="Scan manufacturer packaging barcode with device camera"
-                    >
-                      <Camera className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Scan</span>
-                    </button>
+                    {isMobilePhone ? (
+                      <button
+                        type="button"
+                        onClick={() => setCameraScannerOpen(true)}
+                        className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer transition shadow-2xs"
+                        title="Scan manufacturer packaging barcode with phone rear camera"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Scan</span>
+                      </button>
+                    ) : (
+                      <span className="px-2.5 py-1.5 bg-[#10B981]/10 text-[#059669] border border-[#10B981]/30 rounded-lg text-[10px] font-mono font-bold flex items-center gap-1 shrink-0">
+                        USB / Bluetooth Scanner Ready (F2)
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -3022,28 +3030,30 @@ export const InventoryModule: React.FC = () => {
         onClose={() => setVoiceModalOpen(false)}
       />
 
-      {/* Module 11: Barcode Camera Scanner Modal (for onboarding SKU or catalog filter) */}
-      <CameraBarcodeScannerModal
-        isOpen={cameraScannerOpen}
-        onClose={() => setCameraScannerOpen(false)}
-        onScan={(scannedCode) => {
-          const sym = detectBarcodeSymbology(scannedCode);
-          recordExternalScan(scannedCode, 'camera', true);
-          updateInventoryHardware({
-            lastScannerTestStatus: `Camera ${sym} (${scannedCode})`,
-            lastInventoryScan: {
-              code: scannedCode,
-              symbology: sym,
-              timestamp: Date.now(),
-              modeLabel: 'Camera',
-            },
-          });
-          setProductForm((prev) => ({ ...prev, barcode: scannedCode }));
-          setCameraScannerOpen(false);
-        }}
-        sampleProducts={products}
-        title="Scan Barcode or QR Code"
-      />
+      {/* Module 11: Barcode Camera Scanner Modal (Mobile Phone Only) */}
+      {isMobilePhone && (
+        <CameraBarcodeScannerModal
+          isOpen={cameraScannerOpen}
+          onClose={() => setCameraScannerOpen(false)}
+          onScan={(scannedCode) => {
+            const sym = detectBarcodeSymbology(scannedCode);
+            recordExternalScan(scannedCode, 'camera', true);
+            updateInventoryHardware({
+              lastScannerTestStatus: `Camera ${sym} (${scannedCode})`,
+              lastInventoryScan: {
+                code: scannedCode,
+                symbology: sym,
+                timestamp: Date.now(),
+                modeLabel: 'Camera',
+              },
+            });
+            setProductForm((prev) => ({ ...prev, barcode: scannedCode }));
+            setCameraScannerOpen(false);
+          }}
+          sampleProducts={products}
+          title="Scan Barcode or QR Code"
+        />
+      )}
 
       {/* Module 11: Barcode Label Studio & Price Tag Sticker Generator Modal */}
       <PrintBarcodeLabelModal

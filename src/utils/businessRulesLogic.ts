@@ -78,7 +78,7 @@ export function buildDefaultBusinessRules(params: {
     discountsAndCampaigns: {
       allowManualDiscounts: true,
       quickDiscountPresets: isWholesale ? [2, 5, 10] : [5, 10, 15],
-      cashierMaxDiscountPercent: 10,
+      cashierMaxDiscountPercent: 5,
       maxTotalCartDiscountPercent: 30,
       stackingPolicy: 'best_single_only',
       allowDiscountsOnWholesale: false,
@@ -121,6 +121,7 @@ export function buildDefaultBusinessRules(params: {
       returnWindowDays: isPharmacy ? 7 : 14,
       allowNegativeStockSales: false,
       requireCustomerAboveAmount: null,
+      posIdleLockTimeout: '15m',
     },
     invoicingRules: {
       defaultPaymentTermsDays: 14,
@@ -339,6 +340,10 @@ export function resolveEffectiveBusinessRules(
         existing?.posGuardrails?.requireCustomerAboveAmount !== undefined
           ? existing.posGuardrails.requireCustomerAboveAmount
           : defaults.posGuardrails.requireCustomerAboveAmount,
+      posIdleLockTimeout:
+        existing?.posGuardrails?.posIdleLockTimeout ??
+        defaults.posGuardrails.posIdleLockTimeout ??
+        '15m',
     },
     invoicingRules: {
       defaultPaymentTermsDays: Math.max(

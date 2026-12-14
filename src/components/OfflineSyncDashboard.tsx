@@ -41,11 +41,14 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
     syncOfflineQueueWithNibss,
     syncSingleOfflineItem,
     formatAmount,
+    cloudSyncState,
+    triggerCloudSyncNow,
   } = usePaySync();
 
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [syncingItemId, setSyncingItemId] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [isCloudSyncing, setIsCloudSyncing] = useState(false);
 
   const metrics = useMemo(
     () => computeOfflineSyncMetrics(offlineSyncQueue, isOffline),
@@ -209,6 +212,57 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
               </span>
             </div>
           </div>
+        </div>
+
+        {/* Cloud Database & IndexedDB Cache Strip */}
+        <div
+          data-testid="cloud-sync-modal-strip"
+          className="px-6 py-3 bg-white border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3 shrink-0"
+        >
+          <div className="flex items-center gap-2.5 text-xs">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                !cloudSyncState.isOnline || isOffline
+                  ? 'bg-[#E11D48]'
+                  : cloudSyncState.pendingCount > 0
+                  ? 'bg-[#2563EB]'
+                  : 'bg-[#10B981]'
+              }`}
+            />
+            <span className="font-bold text-[#09090B]">
+              Cloud Sync ({cloudSyncState.providerLabel})
+            </span>
+            <span className="font-mono text-[11px] text-zinc-500">
+              · {cloudSyncState.pendingCount} queued mutation(s)
+              {cloudSyncState.lastSyncedAt
+                ? ` · Last synced ${new Date(cloudSyncState.lastSyncedAt).toLocaleTimeString()}`
+                : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="cloud-sync-now-btn"
+            disabled={isCloudSyncing || !cloudSyncState.isOnline || isOffline}
+            onClick={async () => {
+              setIsCloudSyncing(true);
+              try {
+                const res = await triggerCloudSyncNow();
+                if (res.error) {
+                  setStatusNotice(`Cloud sync warning: ${res.error}`);
+                } else {
+                  setStatusNotice(
+                    `Cloud sync complete (${res.flushedCount} flushed, ${res.pulledCount} pulled).`
+                  );
+                }
+              } finally {
+                setIsCloudSyncing(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${isCloudSyncing ? 'animate-spin' : ''}`} />
+            <span>{isCloudSyncing ? 'Syncing...' : 'Sync Now'}</span>
+          </button>
         </div>
 
         {statusNotice && (

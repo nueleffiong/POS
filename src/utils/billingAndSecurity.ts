@@ -1,4 +1,5 @@
 import { StaffMember, SecurityAuditLog, SecurityActionType, SubscriptionTier } from '../types/paysync';
+import { verifySaltedSecret } from './securityHardeningLogic';
 
 export interface PlanPricing {
   tier: SubscriptionTier;
@@ -90,6 +91,55 @@ export function validateSupervisorPin(
   }
 
   return { isValid: true, authorizedUser: matched };
+}
+
+/**
+ * Validates whether the entered 4-digit PIN belongs to an active supervisor/manager/owner
+ * using salted SHA-256 hash comparison (with legacy migration fallback).
+ */
+export async function validateSupervisorPinAsync(
+  pin: string,
+  staffMembers: StaffMember[],
+  businessId?: string
+): Promise<{ isValid: boolean; authorizedUser?: StaffMember; error?: string }> {
+  const cleanPin = pin.trim();
+  if (!/^\d{4}$/.test(cleanPin)) {
+    return { isValid: false, error: 'PIN must be exactly 4 digits' };
+  }
+
+  let roleDeniedUser: StaffMember | undefined;
+
+  for (const member of staffMembers) {
+    if (member.status !== 'active') continue;
+    if (businessId && member.businessId && member.businessId !== businessId) continue;
+
+    const pinMatch = await verifySaltedSecret(cleanPin, member.pinHash, member.pin);
+    const overrideMatch =
+      !pinMatch && (member.overridePinHash || member.overridePin)
+        ? await verifySaltedSecret(cleanPin, member.overridePinHash, member.overridePin)
+        : false;
+
+    if (pinMatch || overrideMatch) {
+      if (
+        member.role === 'supervisor' ||
+        member.role === 'manager' ||
+        member.role === 'owner' ||
+        member.role === 'paysyncos_internal_admin'
+      ) {
+        return { isValid: true, authorizedUser: member };
+      }
+      roleDeniedUser = member;
+    }
+  }
+
+  if (roleDeniedUser) {
+    return {
+      isValid: false,
+      error: `Access Denied: ${roleDeniedUser.name} has role '${roleDeniedUser.role}', which is not authorized for supervisor overrides.`,
+    };
+  }
+
+  return { isValid: false, error: 'Invalid PIN. No staff member matched this PIN.' };
 }
 
 /**

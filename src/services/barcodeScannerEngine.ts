@@ -64,7 +64,7 @@ const STORAGE_KEY_SCANNER_LOG = 'paysyncos_hal_scanner_log_v1';
 
 const DEFAULT_SCANNER_CONFIG: ScannerConfig = {
   activeMode: 'hid_wedge',
-  thresholdMs: 40,
+  thresholdMs: 50,
   suffixKey: 'Enter',
   minChars: 4,
   serialBaudRate: 9600,
@@ -181,7 +181,7 @@ export function evaluateHidKeystrokeStream(
   samples: KeystrokeSample[],
   suffixKey: 'Enter' | 'Tab',
   config: Pick<ScannerConfig, 'thresholdMs' | 'suffixKey' | 'minChars'> = {
-    thresholdMs: 40,
+    thresholdMs: 50,
     suffixKey: 'Enter',
     minChars: 4,
   }
