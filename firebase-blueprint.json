@@ -8,6 +8,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "storeCode": { "type": "string", "maxLength": 64 },
         "domain": { "type": "string", "maxLength": 160 },
         "businessType": { "type": "string", "maxLength": 64 },
         "countryCode": { "type": "string", "maxLength": 8 },
@@ -114,6 +115,149 @@
         "status": { "type": "string", "maxLength": 32 }
       },
       "required": ["status"]
+    },
+    "InternalAdmin": {
+      "title": "InternalAdmin",
+      "description": "Cloud-synced Master Super Admin and Team HQ credential record using deterministic salted SHA-256 hashes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "role": { "type": "string", "maxLength": 64 },
+        "cloudRole": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "maxLength": 32 },
+        "isMaster": { "type": "boolean" },
+        "passwordHash": { "type": "string", "maxLength": 200 },
+        "recoveryCodeHash": { "type": "string", "maxLength": 200 },
+        "mustChangePassword": { "type": "boolean" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "fullName", "role", "cloudRole", "status", "passwordHash", "updatedAt"]
+    },
+    "InternalAdminRoster": {
+      "title": "InternalAdminRoster",
+      "description": "Keyed list of internal admin document keys for cross-device Team HQ synchronization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adminKeys": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "adminKeys", "updatedAt"]
+    },
+    "CloudUserAccount": {
+      "title": "CloudUserAccount",
+      "description": "Cross-device merchant owner, staff, agent, and storefront user credential record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "role": { "type": "string", "maxLength": 64 },
+        "portalKind": { "type": "string", "maxLength": 32 },
+        "passwordHash": { "type": "string", "maxLength": 200 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "branchName": { "type": "string", "maxLength": 140 },
+        "storeCode": { "type": "string", "maxLength": 64 },
+        "storeName": { "type": "string", "maxLength": 160 },
+        "storeSlug": { "type": "string", "maxLength": 140 },
+        "agentId": { "type": "string", "maxLength": 128 },
+        "referralCode": { "type": "string", "maxLength": 64 },
+        "emailVerified": { "type": "boolean" },
+        "status": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "fullName", "role", "portalKind", "passwordHash", "status", "updatedAt"]
+    },
+    "StaffMemberAuth": {
+      "title": "StaffMemberAuth",
+      "description": "Cloud-synced cashier and staff credential document for cross-device POS & Workspace login.",
+      "type": "object",
+      "properties": {
+        "staff_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "business_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branch_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "store_code": { "type": "string", "maxLength": 64 },
+        "full_name": { "type": "string", "maxLength": 140 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "role": { "type": "string", "maxLength": 64 },
+        "password_hash": { "type": "string", "maxLength": 200 },
+        "pin_hash": { "type": "string", "maxLength": 200 },
+        "override_pin_hash": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "maxLength": 32 },
+        "shift_schedule": { "type": "string", "maxLength": 120 },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staff_id", "business_id", "branch_id", "full_name", "email", "role", "status", "updated_at"]
+    },
+    "StoreCodeDirectory": {
+      "title": "StoreCodeDirectory",
+      "description": "Keyed store-code & business-id directory linking branches and staff auth keys for multi-device POS hydration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeCode": { "type": "string", "maxLength": 64 },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "countryCode": { "type": "string", "maxLength": 8 },
+        "currencyCode": { "type": "string", "maxLength": 8 },
+        "defaultBranchId": { "type": "string", "maxLength": 128 },
+        "branches": { "type": "array" },
+        "staffKeys": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "storeCode", "businessName", "updatedAt"]
+    },
+    "CloudOwner": {
+      "title": "CloudOwner",
+      "description": "Cloud-synced business owner credential and workspace mapping record.",
+      "type": "object",
+      "properties": {
+        "owner_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "full_name": { "type": "string", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "password_hash": { "type": "string", "maxLength": 200 },
+        "business_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branch_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "store_code": { "type": "string", "maxLength": 64 },
+        "store_name": { "type": "string", "maxLength": 160 },
+        "country_code": { "type": "string", "maxLength": 8 },
+        "role": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "maxLength": 32 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["owner_id", "email", "full_name", "password_hash", "business_id", "branch_id", "role", "status", "updated_at"]
+    },
+    "FieldAgentAuth": {
+      "title": "FieldAgentAuth",
+      "description": "Cloud-synced field sales agent credential and referral partner record.",
+      "type": "object",
+      "properties": {
+        "agent_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "full_name": { "type": "string", "maxLength": 140 },
+        "phone_number": { "type": "string", "maxLength": 64 },
+        "referral_code": { "type": "string", "maxLength": 64 },
+        "tier": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "maxLength": 32 },
+        "password_hash": { "type": "string", "maxLength": 200 },
+        "bank_name": { "type": "string", "maxLength": 120 },
+        "account_number": { "type": "string", "maxLength": 32 },
+        "account_name": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "maxLength": 32 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["agent_id", "email", "full_name", "referral_code", "tier", "role", "status", "updated_at"]
     }
   },
   "firestore": {
@@ -140,6 +284,34 @@
     "/users/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/UserPrivate" },
       "description": "User PII isolated under user-owned subcollection."
+    },
+    "/owners/{ownerKey}": {
+      "schema": { "$ref": "#/entities/CloudOwner" },
+      "description": "Keyed cross-device business owner credential and workspace lookup records."
+    },
+    "/users/{userKey}": {
+      "schema": { "$ref": "#/entities/CloudUserAccount" },
+      "description": "Keyed cross-device credential lookup records for business owners and team users."
+    },
+    "/internal_admins/{adminKey}": {
+      "schema": { "$ref": "#/entities/InternalAdmin" },
+      "description": "Keyed Master Super Admin & Team HQ credential records."
+    },
+    "/internal_admin_roster/{rosterId}": {
+      "schema": { "$ref": "#/entities/InternalAdminRoster" },
+      "description": "Keyed roster of internal admin keys for Team HQ synchronization."
+    },
+    "/staff_members/{staffKey}": {
+      "schema": { "$ref": "#/entities/StaffMemberAuth" },
+      "description": "Keyed cashier and staff credential records synced across devices."
+    },
+    "/field_agents/{agentKey}": {
+      "schema": { "$ref": "#/entities/FieldAgentAuth" },
+      "description": "Keyed field sales agent credential and referral partner records."
+    },
+    "/store_codes/{storeCodeKey}": {
+      "schema": { "$ref": "#/entities/StoreCodeDirectory" },
+      "description": "Keyed store-code & business-id metadata linking branches and staffKeys."
     },
     "/test/{docId}": {
       "schema": { "$ref": "#/entities/ConnectivityProbe" },

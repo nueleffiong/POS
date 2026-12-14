@@ -203,6 +203,7 @@ import {
   isProductExpired,
 } from '../utils/multiVerticalLogic';
 import {
+  MASTER_SUPER_ADMIN_EMAIL,
   PRIMARY_MASTER_OWNER_EMAIL,
   DEFAULT_BOOTSTRAP_MASTER_EMAIL,
   MASTER_BOOTSTRAP_PASSWORD_HASH,
@@ -219,6 +220,7 @@ import {
   hasSavedMasterRecoveryCode,
   verifyMasterRecoveryCode,
   isAuthorizedTeamHqEmail,
+  mapInternalRoleToCloudRole,
 } from '../utils/superAdminCommandLogic';
 import {
   PublishedSubscriptionPlan,
@@ -432,6 +434,8 @@ import { auth, googleAuthProvider } from '../lib/firebase';
 import {
   normalizeAuthEmail,
   hashPasswordSalted,
+  hashDeterministicAuthSecret,
+  deriveBusinessStoreCode,
   loadRegisteredUsers,
   saveRegisteredUsers,
   upsertRegisteredUser,
@@ -470,6 +474,7 @@ import {
   flushSyncQueue,
   getCloudSyncSnapshot,
   hydrateWorkspaceCache,
+  idbReadCollection,
   recordEntityMutation,
   registerBrowserOnlineSyncListener,
   stockAdjustmentToLedgerRecord,
@@ -478,6 +483,27 @@ import {
   testCloudDatabaseConnection,
   toPersistedProductDoc,
 } from '../services/inventoryRepository';
+import {
+  type CloudFieldAgentDoc,
+  type CloudStoreDirectoryDoc,
+  checkCloudAccountExists,
+  cloudDirectoryToBusinessAndBranches,
+  fetchInternalAdminFromCloud,
+  hydrateBusinessStaffFromCloud,
+  lookupCloudCredentials,
+  lookupCloudStaffForPin,
+  migrateLocalAccountsToCloud,
+  seedMasterSuperAdminInCloud,
+  syncAllInternalAdminsFromCloud,
+  syncBusinessAndBranchesToCloud,
+  syncStoreDirectoryToCloud,
+  updateCloudPasswordAcrossAuthStores,
+  upsertCloudOwnerAccount,
+  upsertCloudUserAccount,
+  upsertFieldAgentToCloud,
+  upsertInternalAdminToCloud,
+  upsertStaffMemberToCloud,
+} from '../services/cloudAuthRepository';
 import {
   type SecurityAuditCategory,
   type SecurityAuditEventRecord,
@@ -503,10 +529,13 @@ interface PaySyncContextType {
   login: (credentials: {
     emailOrPhone: string;
     password: string;
+    storeCode?: string;
     destination?: 'dashboard' | 'pos';
+    allowPinFallback?: boolean;
   }) => Promise<{ ok: boolean; error?: string; errorCode?: AuthFailureCode }>;
   loginWithStaffPin: (params: {
     branchId?: string;
+    storeCode?: string;
     identifier: string;
     pin: string;
   }) => Promise<{ ok: boolean; error?: string; errorCode?: AuthFailureCode }>;
@@ -1876,6 +1905,23 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => window.removeEventListener('mbite-auth-session-updated', handleSessionSync);
   }, []);
 
+  // Seed & sync Master Super Admin + internal Team HQ roster in Cloud DB on app startup
+  useEffect(() => {
+    let cancelled = false;
+    void seedMasterSuperAdminInCloud()
+      .then((roster) => {
+        if (!cancelled && Array.isArray(roster) && roster.length > 0) {
+          setInternalTeamMembers(roster);
+        }
+      })
+      .catch(() => {
+        // Offline local roster remains active
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Navigation & Routing
   const [activeModule, setActiveModuleState] = useState<ActiveModule>(() => {
     if (typeof window !== 'undefined') {
@@ -2714,6 +2760,42 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setCapturedReferralCode(fromUrl);
     }
 
+    idbReadCollection<CloudFieldAgentDoc>('field_agents')
+      .then((cachedAgents) => {
+        if (!Array.isArray(cachedAgents) || cachedAgents.length === 0) return;
+        const mapped: SalesAgentRecord[] = [];
+        const seen = new Set<string>();
+        for (const a of cachedAgents) {
+          if (!a?.agent_id || seen.has(a.agent_id)) continue;
+          seen.add(a.agent_id);
+          mapped.push({
+            id: a.agent_id,
+            userId: null,
+            fullName: a.full_name || 'Field Agent',
+            phoneNumber: a.phone_number || '',
+            email: normalizeAuthEmail(a.email),
+            referralCode: a.referral_code || '',
+            tier: (a.tier as SalesAgentTier) || 'scout',
+            bankName: a.bank_name || '',
+            accountNumber: a.account_number || '',
+            accountName: a.account_name || '',
+            isActive: a.status !== 'SUSPENDED',
+            sevenDayRetentionRate: 100,
+            createdAt: a.created_at || a.updated_at || new Date().toISOString(),
+          });
+        }
+        if (mapped.length > 0) {
+          setSalesAgents((prev) => {
+            const byId = new Map(prev.map((x) => [x.id, x]));
+            for (const m of mapped) {
+              if (!byId.has(m.id)) byId.set(m.id, m);
+            }
+            return Array.from(byId.values());
+          });
+        }
+      })
+      .catch(() => {});
+
     fetch('/api/agents/snapshot')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -2948,15 +3030,40 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           });
         }
 
-        const remote = await syncWorkspaceFromCloud(activeBusinessId);
-        if (cancelled || remote.products.length === 0) return;
-        setProducts((prev) => {
-          const existingMap = new Map(prev.map((p) => [p.id, p]));
-          for (const remoteProd of remote.products) {
-            existingMap.set(remoteProd.id, remoteProd);
-          }
-          return Array.from(existingMap.values());
-        });
+        const [remote, staffSync] = await Promise.all([
+          syncWorkspaceFromCloud(activeBusinessId),
+          hydrateBusinessStaffFromCloud(activeBusinessId),
+        ]);
+        if (cancelled) return;
+        if (remote.products.length > 0) {
+          setProducts((prev) => {
+            const existingMap = new Map(prev.map((p) => [p.id, p]));
+            for (const remoteProd of remote.products) {
+              existingMap.set(remoteProd.id, remoteProd);
+            }
+            return Array.from(existingMap.values());
+          });
+        }
+        if (staffSync.staff.length > 0) {
+          setStaffMembers((prev) => {
+            const map = new Map(prev.map((s) => [s.id, s]));
+            for (const rs of staffSync.staff) {
+              const existing = map.get(rs.id);
+              map.set(
+                rs.id,
+                existing
+                  ? {
+                      ...existing,
+                      ...rs,
+                      pinHash: rs.pinHash || existing.pinHash,
+                      overridePinHash: rs.overridePinHash || existing.overridePinHash,
+                    }
+                  : rs
+              );
+            }
+            return Array.from(map.values());
+          });
+        }
       } catch {
         // Offline cache fallback active
       }
@@ -3849,6 +3956,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     setBranches((prev) => [...prev, newBranch]);
+    void syncBusinessAndBranchesToCloud({
+      business: activeBusiness,
+      branches: [
+        ...branches.filter((b) => !b.businessId || b.businessId === activeBusinessId),
+        newBranch,
+      ],
+      ownerId: currentUser?.id,
+    });
     void recordEntityMutation({
       collection: 'branches',
       docId: newBranch.id,
@@ -3920,6 +4035,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
     );
     if (updatedBranchRecord) {
+      const nextBranchSnapshot = updatedBranchRecord;
+      void syncBusinessAndBranchesToCloud({
+        business: activeBusiness,
+        branches: branches
+          .map((b) => (b.id === branchId ? nextBranchSnapshot : b))
+          .filter((b) => !b.businessId || b.businessId === activeBusinessId),
+        ownerId: currentUser?.id,
+      });
       void recordEntityMutation({
         collection: 'branches',
         docId: branchId,
@@ -4201,6 +4324,38 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [staffMembers, activeBusinessId]);
 
+  // Auto-migrate existing local accounts, businesses, branches, staff, agents & team HQ records to Cloud DB on boot
+  useEffect(() => {
+    if (cloudSyncState.provider === 'indexeddb_local' || !cloudSyncState.isOnline) return;
+    let cancelled = false;
+    const runMigration = async () => {
+      try {
+        await migrateLocalAccountsToCloud({
+          registeredUsers: loadRegisteredUsers(),
+          businesses,
+          branches: allBranches,
+          staffMembers,
+          salesAgents,
+          internalTeamMembers: loadInternalTeamMembers(),
+        });
+      } catch {
+        // Non-fatal background sync
+      }
+      if (cancelled) return;
+    };
+    void runMigration();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    cloudSyncState.provider,
+    cloudSyncState.isOnline,
+    businesses,
+    allBranches,
+    staffMembers,
+    salesAgents,
+  ]);
+
   const addStaffMember = async (
     staff: Omit<StaffMember, 'id' | 'lastActive'> & { assignedPassword?: string }
   ) => {
@@ -4213,12 +4368,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       businessId: staffFields.businessId || activeBusinessId,
       lastActive: 'Just registered',
     };
-    const newStaff = await sanitizeStaffMemberForStorage(rawStaff, activeBusinessId);
+    const newStaff = await sanitizeStaffMemberForStorage(rawStaff, activeBusinessId, {
+      deterministic: true,
+    });
     setStaffMembers((prev) => [newStaff, ...prev]);
 
     const secretToHash = (assignedPassword || '').trim() || staffFields.pin || '';
+    const passwordHash = secretToHash ? await hashDeterministicAuthSecret(secretToHash) : '';
     if (normalizedEmail) {
-      const passwordHash = secretToHash ? await hashPasswordSalted(secretToHash) : '';
       const nowIso = new Date().toISOString();
       upsertRegisteredUser({
         id: newStaff.id,
@@ -4236,12 +4393,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updatedAt: nowIso,
       });
     }
+
+    const cloudRes = await upsertStaffMemberToCloud({
+      staff: newStaff,
+      passwordHash,
+      pinHash: newStaff.pinHash,
+      overridePinHash: newStaff.overridePinHash,
+      business: activeBusiness,
+      branches,
+    });
+
     setSyncToast(
-      assignedPassword?.trim()
-        ? `Staff ${newStaff.name} created with login password & hashed 4-digit PIN.`
-        : `Staff ${newStaff.name} created with hashed 4-digit PIN.`
+      cloudRes.syncedToCloud
+        ? 'Saved to Cloud — Cashier can now log in from any device'
+        : assignedPassword?.trim()
+        ? `Staff ${newStaff.name} created locally with login password & hashed 4-digit PIN.`
+        : `Staff ${newStaff.name} created locally with hashed 4-digit PIN.`
     );
-    setTimeout(() => setSyncToast(null), 3000);
+    setTimeout(() => setSyncToast(null), 4000);
   };
 
   const updateStaffMember = async (
@@ -4271,7 +4440,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           : undefined,
     };
 
-    const sanitizedMember = await sanitizeStaffMemberForStorage(rawCandidate, activeBusinessId);
+    const sanitizedMember = await sanitizeStaffMemberForStorage(rawCandidate, activeBusinessId, {
+      deterministic: true,
+    });
 
     setStaffMembers((prev) => prev.map((s) => (s.id === id ? sanitizedMember : s)));
 
@@ -4288,28 +4459,30 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
     }
 
+    let resolvedPasswordHash = '';
+    const cleanAssignedPassword = (assignedPassword || '').trim();
+    const plainPinEntered =
+      staffUpdates.pin && /^\d{4}$/.test(staffUpdates.pin.trim()) ? staffUpdates.pin.trim() : '';
+
     if (existingStaff) {
       const mergedStaff = sanitizedMember;
+      const previousEmail = normalizeAuthEmail(existingStaff.email);
+      const currentRegistered = loadRegisteredUsers();
+      const existingUser = currentRegistered.find(
+        (u) =>
+          u.id === mergedStaff.id ||
+          (previousEmail && normalizeAuthEmail(u.email) === previousEmail) ||
+          (mergedStaff.email && normalizeAuthEmail(u.email) === mergedStaff.email)
+      );
+
+      resolvedPasswordHash = existingUser?.passwordHash || '';
+      if (cleanAssignedPassword) {
+        resolvedPasswordHash = await hashDeterministicAuthSecret(cleanAssignedPassword);
+      } else if (!resolvedPasswordHash && plainPinEntered) {
+        resolvedPasswordHash = await hashDeterministicAuthSecret(plainPinEntered);
+      }
+
       if (mergedStaff.email) {
-        const previousEmail = normalizeAuthEmail(existingStaff.email);
-        const currentRegistered = loadRegisteredUsers();
-        const existingUser = currentRegistered.find(
-          (u) =>
-            u.id === mergedStaff.id ||
-            (previousEmail && normalizeAuthEmail(u.email) === previousEmail) ||
-            normalizeAuthEmail(u.email) === mergedStaff.email
-        );
-
-        let passwordHash = existingUser?.passwordHash || '';
-        const cleanAssignedPassword = (assignedPassword || '').trim();
-        const plainPinEntered =
-          staffUpdates.pin && /^\d{4}$/.test(staffUpdates.pin.trim()) ? staffUpdates.pin.trim() : '';
-        if (cleanAssignedPassword) {
-          passwordHash = await hashPasswordSalted(cleanAssignedPassword);
-        } else if (!passwordHash && plainPinEntered) {
-          passwordHash = await hashPasswordSalted(plainPinEntered);
-        }
-
         // Remove stale email record if email address was edited
         if (previousEmail && previousEmail !== mergedStaff.email) {
           saveRegisteredUsers(
@@ -4325,7 +4498,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           phone: mergedStaff.phone || '',
           role: mergedStaff.role,
           portalKind: 'merchant',
-          passwordHash,
+          passwordHash: resolvedPasswordHash,
           emailVerified: true,
           authProvider: existingUser?.authProvider || 'local',
           businessId: mergedStaff.businessId || activeBusinessId,
@@ -4334,14 +4507,29 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           updatedAt: nowIso,
         });
       }
+    } else if (cleanAssignedPassword) {
+      resolvedPasswordHash = await hashDeterministicAuthSecret(cleanAssignedPassword);
+    } else if (plainPinEntered) {
+      resolvedPasswordHash = await hashDeterministicAuthSecret(plainPinEntered);
     }
 
+    const cloudRes = await upsertStaffMemberToCloud({
+      staff: sanitizedMember,
+      passwordHash: resolvedPasswordHash || undefined,
+      pinHash: sanitizedMember.pinHash,
+      overridePinHash: sanitizedMember.overridePinHash,
+      business: activeBusiness,
+      branches,
+    });
+
     setSyncToast(
-      assignedPassword?.trim()
-        ? 'Staff profile, role & login credentials updated.'
-        : 'Staff profile & permissions updated.'
+      cloudRes.syncedToCloud
+        ? 'Saved to Cloud — Cashier can now log in from any device'
+        : assignedPassword?.trim()
+        ? 'Staff profile, role & login credentials updated locally.'
+        : 'Staff profile & permissions updated locally.'
     );
-    setTimeout(() => setSyncToast(null), 3000);
+    setTimeout(() => setSyncToast(null), 4000);
   };
 
   const deleteStaffMember = (id: string) => {
@@ -4358,6 +4546,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
     setStaffMembers((prev) => prev.filter((s) => s.id !== id));
+    void upsertStaffMemberToCloud({
+      staff: { ...target, status: 'suspended' },
+      business: activeBusiness,
+      branches,
+    });
     setSyncToast(`Removed ${target.name} from staff directory.`);
     setTimeout(() => setSyncToast(null), 3000);
   };
@@ -11197,10 +11390,61 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     speakAlert(`Welcome back, ${user.name}`);
   };
 
+  const hydrateBusinessFromCloudDirectory = async (
+    dir?: CloudStoreDirectoryDoc | null,
+    extraStaff?: StaffMember | null
+  ): Promise<{ business: BusinessEntity; branches: Branch[] } | null> => {
+    if (dir && dir.businessId) {
+      const converted = cloudDirectoryToBusinessAndBranches(dir);
+      setBusinesses((prev) => {
+        const exists = prev.some((b) => b.id === converted.business.id);
+        return exists
+          ? prev.map((b) =>
+              b.id === converted.business.id
+                ? { ...b, storeCode: converted.business.storeCode || b.storeCode }
+                : b
+            )
+          : [...prev, converted.business];
+      });
+      if (converted.branches.length > 0) {
+        setBranches((prev) => {
+          const existingIds = new Set(prev.map((b) => b.id));
+          const missing = converted.branches.filter((b) => !existingIds.has(b.id));
+          return missing.length > 0 ? [...prev, ...missing] : prev;
+        });
+      }
+      setActiveBusinessIdState(converted.business.id);
+      const { staff: cloudStaff } = await hydrateBusinessStaffFromCloud(dir.businessId);
+      if (cloudStaff.length > 0 || extraStaff) {
+        setStaffMembers((prev) => {
+          const map = new Map(prev.map((s) => [s.id, s]));
+          for (const cs of cloudStaff) map.set(cs.id, cs);
+          if (extraStaff) map.set(extraStaff.id, extraStaff);
+          return Array.from(map.values());
+        });
+      }
+      return converted;
+    }
+    if (extraStaff) {
+      if (extraStaff.businessId) {
+        setActiveBusinessIdState(extraStaff.businessId);
+      }
+      setStaffMembers((prev) => {
+        const exists = prev.some((s) => s.id === extraStaff.id);
+        return exists
+          ? prev.map((s) => (s.id === extraStaff.id ? { ...s, ...extraStaff } : s))
+          : [extraStaff, ...prev];
+      });
+    }
+    return null;
+  };
+
   const login = async (credentials: {
     emailOrPhone: string;
     password: string;
+    storeCode?: string;
     destination?: 'dashboard' | 'pos';
+    allowPinFallback?: boolean;
   }): Promise<{ ok: boolean; error?: string; errorCode?: AuthFailureCode }> => {
     const cleanInput = credentials.emailOrPhone.trim();
     const normalizedEmail = normalizeAuthEmail(cleanInput);
@@ -11217,210 +11461,394 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const registeredUsers = loadRegisteredUsers();
     const vendors = readStandaloneVendorsFromStorage();
 
-    const authResult = await authenticateCrossRoleCredentials({
-      identifier: cleanInput,
-      password,
-      registeredUsers,
-      staffMembers,
-      salesAgents,
-      businesses,
-      vendors,
-    });
-
-    if (authResult.ok) {
-      completeMatchedAccountSignIn({
-        account: authResult.account,
-        destination: credentials.destination,
+    try {
+      // 1. Check Cloud DB FIRST across owners, staff_members, field_agents, and users
+      const cloudResult = await lookupCloudCredentials({
+        identifier: cleanInput,
+        password,
+        storeCode: credentials.storeCode,
+        allowPinFallback: credentials.allowPinFallback,
       });
-      return { ok: true };
-    }
 
-    // If user reset password via live Firebase email link on another device, verify via Firebase SDK with fast timeout
-    if (
-      (authResult.errorCode === 'INCORRECT_PASSWORD' ||
-        authResult.errorCode === 'USER_NOT_FOUND') &&
-      normalizedEmail.includes('@')
-    ) {
-      try {
-        const fbCred = await Promise.race([
-          signInWithEmailAndPassword(auth, normalizedEmail, password),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('auth_timeout')), 3500)
-          ),
-        ]);
-        const token = await fbCred.user.getIdToken();
-        setFirebaseIdToken(token);
-        const newHash = await hashPasswordSalted(password);
-        const nowIso = new Date().toISOString();
-        const existingLocal = registeredUsers.find(
-          (u) => normalizeAuthEmail(u.email) === normalizedEmail
-        );
-        const syncedAccount = {
-          id: existingLocal?.id || fbCred.user.uid,
-          fullName:
-            existingLocal?.fullName || fbCred.user.displayName || normalizedEmail.split('@')[0],
-          email: normalizedEmail,
-          phone: existingLocal?.phone || fbCred.user.phoneNumber || '',
-          role: existingLocal?.role || ('owner' as const),
-          portalKind: existingLocal?.portalKind || ('merchant' as const),
-          passwordHash: newHash,
-          emailVerified: fbCred.user.emailVerified !== false,
-          authProvider: 'firebase' as const,
-          storeName: existingLocal?.storeName,
-          storeSlug: existingLocal?.storeSlug,
-          branchId: existingLocal?.branchId,
-          branchName: existingLocal?.branchName,
-          agentId: existingLocal?.agentId,
-          referralCode: existingLocal?.referralCode,
-          createdAt: existingLocal?.createdAt || nowIso,
-          updatedAt: nowIso,
-        };
-        upsertRegisteredUser(syncedAccount);
+      if (cloudResult.ok) {
+        if (cloudResult.agentDoc) {
+          const agDoc = cloudResult.agentDoc;
+          const hydratedAgent: SalesAgentRecord = {
+            id: agDoc.agent_id,
+            userId: null,
+            fullName: agDoc.full_name,
+            phoneNumber: agDoc.phone_number || '',
+            email: normalizeAuthEmail(agDoc.email),
+            referralCode: agDoc.referral_code,
+            tier: (agDoc.tier as SalesAgentTier) || 'scout',
+            bankName: agDoc.bank_name || '',
+            accountNumber: agDoc.account_number || '',
+            accountName: agDoc.account_name || '',
+            isActive: agDoc.status !== 'SUSPENDED',
+            sevenDayRetentionRate: 100,
+            createdAt: agDoc.created_at || agDoc.updated_at,
+          };
+          setSalesAgents((prev) => {
+            const exists = prev.some((a) => a.id === hydratedAgent.id);
+            return exists
+              ? prev.map((a) => (a.id === hydratedAgent.id ? { ...a, ...hydratedAgent } : a))
+              : [hydratedAgent, ...prev];
+          });
+        }
+        const extraStaff: StaffMember | null = cloudResult.staffDoc
+          ? {
+              id: cloudResult.staffDoc.staff_id,
+              businessId: cloudResult.staffDoc.business_id,
+              name: cloudResult.staffDoc.full_name,
+              role: cloudResult.staffDoc.role,
+              branchId: cloudResult.staffDoc.branch_id,
+              phone: cloudResult.staffDoc.phone || '',
+              email: normalizeAuthEmail(cloudResult.staffDoc.email),
+              pin: '',
+              pinHash: cloudResult.staffDoc.pin_hash || undefined,
+              overridePinHash: cloudResult.staffDoc.override_pin_hash || undefined,
+              status: cloudResult.staffDoc.status === 'SUSPENDED' ? 'suspended' : 'active',
+              lastActive: 'Active now',
+              shiftSchedule: cloudResult.staffDoc.shift_schedule || undefined,
+            }
+          : null;
+        await hydrateBusinessFromCloudDirectory(cloudResult.storeDirectory, extraStaff);
+        if (cloudResult.account.businessId) {
+          setActiveBusinessIdState(cloudResult.account.businessId);
+        }
         completeMatchedAccountSignIn({
-          account: syncedAccount,
+          account: cloudResult.account,
           destination: credentials.destination,
         });
+        void migrateLocalAccountsToCloud({
+          registeredUsers: loadRegisteredUsers(),
+          businesses,
+          branches,
+          staffMembers,
+          salesAgents,
+          internalTeamMembers: loadInternalTeamMembers(),
+        });
         return { ok: true };
-      } catch {
-        // Fall through to exact local error message immediately
       }
-    }
 
-    return {
-      ok: false,
-      errorCode: authResult.errorCode,
-      error: authResult.error,
-    };
+      if (!cloudResult.notFoundInCloud) {
+        return {
+          ok: false,
+          errorCode: cloudResult.errorCode,
+          error: cloudResult.error,
+        };
+      }
+
+      // 2. Local registered/staff/agent/vendor fallback (offline or pre-cloud local account)
+      const authResult = await authenticateCrossRoleCredentials({
+        identifier: cleanInput,
+        password,
+        registeredUsers,
+        staffMembers,
+        salesAgents,
+        businesses,
+        vendors,
+      });
+
+      if (authResult.ok) {
+        completeMatchedAccountSignIn({
+          account: authResult.account,
+          destination: credentials.destination,
+        });
+        const matchedBiz =
+          businesses.find((b) => b.id === authResult.account.businessId) ||
+          (businesses.length > 0 ? businesses[0] : null);
+        if (authResult.account.role === 'owner') {
+          void upsertCloudOwnerAccount({
+            account: authResult.account,
+            business: matchedBiz,
+            branches,
+          });
+        } else if (authResult.account.portalKind === 'merchant') {
+          void upsertCloudUserAccount({
+            account: authResult.account,
+            business: matchedBiz,
+          });
+        }
+        void migrateLocalAccountsToCloud({
+          registeredUsers: loadRegisteredUsers(),
+          businesses,
+          branches,
+          staffMembers,
+          salesAgents,
+          internalTeamMembers: loadInternalTeamMembers(),
+        });
+        return { ok: true };
+      }
+
+      // 3. Firebase Auth fallback with fast timeout
+      if (
+        (authResult.errorCode === 'INCORRECT_PASSWORD' ||
+          authResult.errorCode === 'USER_NOT_FOUND') &&
+        normalizedEmail.includes('@')
+      ) {
+        try {
+          const fbCred = await Promise.race([
+            signInWithEmailAndPassword(auth, normalizedEmail, password),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('auth_timeout')), 3500)
+            ),
+          ]);
+          const token = await fbCred.user.getIdToken();
+          setFirebaseIdToken(token);
+          const newHash = await hashDeterministicAuthSecret(password);
+          const nowIso = new Date().toISOString();
+          const existingLocal = registeredUsers.find(
+            (u) => normalizeAuthEmail(u.email) === normalizedEmail
+          );
+          const syncedAccount = {
+            id: existingLocal?.id || fbCred.user.uid,
+            fullName:
+              existingLocal?.fullName || fbCred.user.displayName || normalizedEmail.split('@')[0],
+            email: normalizedEmail,
+            phone: existingLocal?.phone || fbCred.user.phoneNumber || '',
+            role: existingLocal?.role || ('owner' as const),
+            portalKind: existingLocal?.portalKind || ('merchant' as const),
+            passwordHash: newHash,
+            emailVerified: fbCred.user.emailVerified !== false,
+            authProvider: 'firebase' as const,
+            businessId: existingLocal?.businessId,
+            storeName: existingLocal?.storeName,
+            storeSlug: existingLocal?.storeSlug,
+            branchId: existingLocal?.branchId,
+            branchName: existingLocal?.branchName,
+            agentId: existingLocal?.agentId,
+            referralCode: existingLocal?.referralCode,
+            createdAt: existingLocal?.createdAt || nowIso,
+            updatedAt: nowIso,
+          };
+          upsertRegisteredUser(syncedAccount);
+          void upsertCloudUserAccount({ account: syncedAccount, business: activeBusiness });
+          completeMatchedAccountSignIn({
+            account: syncedAccount,
+            destination: credentials.destination,
+          });
+          return { ok: true };
+        } catch {
+          // Fall through cleanly
+        }
+      }
+
+      return {
+        ok: false,
+        errorCode: authResult.errorCode,
+        error:
+          authResult.errorCode === 'USER_NOT_FOUND'
+            ? cloudResult.error || authResult.error
+            : authResult.error,
+      };
+    } catch {
+      return {
+        ok: false,
+        errorCode: 'USER_NOT_FOUND',
+        error: 'Unable to verify credentials right now. Check your network or try again.',
+      };
+    }
   };
 
   const loginWithStaffPin = async (params: {
     branchId?: string;
+    storeCode?: string;
     identifier: string;
     pin: string;
   }): Promise<{ ok: boolean; error?: string; errorCode?: AuthFailureCode }> => {
-    const pinResult = await authenticateStaffPinCredentials({
-      identifier: params.identifier,
-      pin: params.pin,
-      branchId: params.branchId,
-      staffMembers,
-    });
-    if (!pinResult.ok) {
+    try {
+      let matchedStaff: StaffMember | null = null;
+      let matchedStoreDir: CloudStoreDirectoryDoc | null = null;
+
+      // 1. Check Cloud DB FIRST so Quick Counter PIN works on any POS terminal/browser
+      const cloudPinRes = await lookupCloudStaffForPin({
+        identifier: params.identifier,
+        pin: params.pin,
+        storeCode: params.storeCode,
+        branchId: params.branchId,
+      });
+
+      if (cloudPinRes.ok) {
+        matchedStaff = cloudPinRes.staff;
+        matchedStoreDir = cloudPinRes.storeDirectory || null;
+        await hydrateBusinessFromCloudDirectory(matchedStoreDir, matchedStaff);
+      } else if (!cloudPinRes.notFoundInCloud) {
+        return {
+          ok: false,
+          errorCode: cloudPinRes.errorCode,
+          error: cloudPinRes.error,
+        };
+      } else {
+        // 2. Fallback to local staff directory on this device
+        const pinResult = await authenticateStaffPinCredentials({
+          identifier: params.identifier,
+          pin: params.pin,
+          branchId: params.branchId,
+          staffMembers,
+        });
+        if (!pinResult.ok) {
+          return {
+            ok: false,
+            errorCode: pinResult.errorCode,
+            error:
+              pinResult.errorCode === 'USER_NOT_FOUND'
+                ? cloudPinRes.error || pinResult.error
+                : pinResult.error,
+          };
+        }
+        matchedStaff = pinResult.staff;
+      }
+
+      const staff = matchedStaff;
+      const nowIso = new Date().toISOString();
+      const resolvedBranchId =
+        staff.branchId || matchedStoreDir?.defaultBranchId || activeBusiness?.defaultBranchId || 'main';
+      const branchPool = matchedStoreDir?.branches?.length ? matchedStoreDir.branches : branches;
+      if (branchPool.some((b) => b.id === resolvedBranchId)) {
+        setActiveBranchId(resolvedBranchId);
+      }
+      const resolvedBranchName =
+        branchPool.find((b) => b.id === resolvedBranchId)?.name || 'Main Branch';
+
+      const user: AuthUser = {
+        id: staff.id,
+        name: staff.name,
+        role: staff.role,
+        email: normalizeAuthEmail(staff.email) || `${staff.id}@mbiteos.local`,
+        phone: staff.phone || '',
+        storeName:
+          matchedStoreDir?.businessName || currentTenant?.businessName || activeBusiness.name,
+        branchId: resolvedBranchId,
+        branchName: resolvedBranchName,
+      };
+
+      setCurrentUser(user);
+      setAuthenticatedAgentId(null);
+      setIsAuthenticated(true);
+      saveCurrentAuthSession({
+        userId: user.id,
+        email: user.email,
+        fullName: user.name,
+        phone: user.phone,
+        role: user.role,
+        portalKind: 'merchant',
+        storeName: user.storeName,
+        branchId: user.branchId,
+        branchName: user.branchName,
+        agentId: null,
+        loggedInAt: nowIso,
+      });
+
+      if (
+        !isSubscriptionActiveOrTrial({
+          status: subscription.status,
+          expiresAt: subscription.expiresAt,
+        })
+      ) {
+        setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
+        setCurrentRoute('/app/billing');
+        setActiveModule('billing');
+      } else if (staff.role === 'cashier') {
+        navigateTo('/app/pos', 'cashier');
+      } else if (staff.role === 'hr_payroll') {
+        navigateTo('/workspace/hr-payroll', 'hr_payroll');
+      } else if (staff.role === 'stock_manager') {
+        navigateTo('/app/dashboard/inventory', 'inventory');
+      } else {
+        navigateTo('/app/dashboard', 'owner');
+      }
+      speakAlert(`Terminal unlocked for ${staff.name}.`);
+      return { ok: true };
+    } catch {
       return {
         ok: false,
-        errorCode: pinResult.errorCode,
-        error: pinResult.error,
+        errorCode: 'USER_NOT_FOUND',
+        error: 'Unable to verify Terminal PIN right now. Please try again.',
       };
     }
-
-    const staff = pinResult.staff;
-    const nowIso = new Date().toISOString();
-    const resolvedBranchId = staff.branchId || activeBusiness?.defaultBranchId || 'main';
-    if (branches.some((b) => b.id === resolvedBranchId)) {
-      setActiveBranchId(resolvedBranchId);
-    }
-    const resolvedBranchName =
-      branches.find((b) => b.id === resolvedBranchId)?.name || 'Main Branch';
-
-    const user: AuthUser = {
-      id: staff.id,
-      name: staff.name,
-      role: staff.role,
-      email: normalizeAuthEmail(staff.email) || `${staff.id}@mbiteos.local`,
-      phone: staff.phone || '',
-      storeName: currentTenant?.businessName || activeBusiness.name,
-      branchId: resolvedBranchId,
-      branchName: resolvedBranchName,
-    };
-
-    setCurrentUser(user);
-    setAuthenticatedAgentId(null);
-    setIsAuthenticated(true);
-    saveCurrentAuthSession({
-      userId: user.id,
-      email: user.email,
-      fullName: user.name,
-      phone: user.phone,
-      role: user.role,
-      portalKind: 'merchant',
-      storeName: user.storeName,
-      branchId: user.branchId,
-      branchName: user.branchName,
-      agentId: null,
-      loggedInAt: nowIso,
-    });
-
-    if (
-      !isSubscriptionActiveOrTrial({
-        status: subscription.status,
-        expiresAt: subscription.expiresAt,
-      })
-    ) {
-      setSubscriptionGuardBanner(SUBSCRIPTION_REQUIRED_BANNER_MESSAGE);
-      setCurrentRoute('/app/billing');
-      setActiveModule('billing');
-    } else if (staff.role === 'cashier') {
-      navigateTo('/app/pos', 'cashier');
-    } else if (staff.role === 'hr_payroll') {
-      navigateTo('/workspace/hr-payroll', 'hr_payroll');
-    } else if (staff.role === 'stock_manager') {
-      navigateTo('/app/dashboard/inventory', 'inventory');
-    } else {
-      navigateTo('/app/dashboard', 'owner');
-    }
-    speakAlert(`Terminal unlocked for ${staff.name}.`);
-    return { ok: true };
   };
 
   const loginAsInternalSuperAdmin = async (
     email: string,
     password: string
   ): Promise<{ success: boolean; error?: string; requiresPasswordUpdate?: boolean }> => {
-    const authRes = await authenticateInternalTeamLogin({ email, password });
-    if (!authRes.ok) {
+    try {
+      let cloudMembersOverride: InternalTeamMember[] = [];
+      try {
+        const [cloudAdmin, cloudRoster] = await Promise.all([
+          fetchInternalAdminFromCloud(email),
+          syncAllInternalAdminsFromCloud(),
+        ]);
+        const mergedMap = new Map<string, InternalTeamMember>();
+        for (const m of cloudRoster) {
+          mergedMap.set(normalizeAuthEmail(m.email), m);
+        }
+        if (cloudAdmin) {
+          mergedMap.set(normalizeAuthEmail(cloudAdmin.email), cloudAdmin);
+        }
+        cloudMembersOverride = Array.from(mergedMap.values());
+      } catch {
+        // Offline / local roster fallback
+      }
+
+      const authRes = await authenticateInternalTeamLogin({
+        email,
+        password,
+        cloudMembersOverride,
+      });
+      if (!authRes.ok) {
+        return {
+          success: false,
+          error: authRes.error,
+        };
+      }
+
+      const member = authRes.member;
+      setInternalTeamMembers(loadInternalTeamMembers());
+      setRequiresMasterPasswordUpdate(authRes.requiresPasswordUpdate);
+      void upsertInternalAdminToCloud(member);
+
+      const adminUser: AuthUser = {
+        id: member.id,
+        name: member.fullName,
+        role: 'paysyncos_internal_admin',
+        internalTeamRole: member.role,
+        email: member.email,
+        phone: '08090001111',
+        storeName: 'MbiteOS Platform HQ',
+        branchId: 'ikeja',
+        branchName: 'Platform Operations HQ',
+      };
+      setCurrentUser(adminUser);
+      setAuthenticatedAgentId(null);
+      setIsAuthenticated(true);
+      saveCurrentAuthSession({
+        userId: adminUser.id,
+        email: adminUser.email,
+        fullName: adminUser.name,
+        phone: adminUser.phone,
+        role: adminUser.role,
+        internalTeamRole: member.role,
+        portalKind: 'merchant',
+        storeName: adminUser.storeName,
+        branchId: adminUser.branchId,
+        branchName: adminUser.branchName,
+        loggedInAt: new Date().toISOString(),
+      });
+      setCurrentRoute('/app/admin');
+      setActiveModule('superadmin');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/app/admin') {
+        window.history.pushState(null, '', '/app/admin');
+      }
+      speakAlert(`Authenticated as ${member.fullName}.`);
+      return { success: true, requiresPasswordUpdate: authRes.requiresPasswordUpdate };
+    } catch {
       return {
         success: false,
-        error: authRes.error,
+        error: 'Unable to authenticate Team HQ credentials right now. Please try again.',
       };
     }
-
-    const member = authRes.member;
-    setInternalTeamMembers(loadInternalTeamMembers());
-    setRequiresMasterPasswordUpdate(authRes.requiresPasswordUpdate);
-
-    const adminUser: AuthUser = {
-      id: member.id,
-      name: member.fullName,
-      role: 'paysyncos_internal_admin',
-      internalTeamRole: member.role,
-      email: member.email,
-      phone: '08090001111',
-      storeName: 'MbiteOS Platform HQ',
-      branchId: 'ikeja',
-      branchName: 'Platform Operations HQ',
-    };
-    setCurrentUser(adminUser);
-    setAuthenticatedAgentId(null);
-    setIsAuthenticated(true);
-    saveCurrentAuthSession({
-      userId: adminUser.id,
-      email: adminUser.email,
-      fullName: adminUser.name,
-      phone: adminUser.phone,
-      role: adminUser.role,
-      internalTeamRole: member.role,
-      portalKind: 'merchant',
-      storeName: adminUser.storeName,
-      branchId: adminUser.branchId,
-      branchName: adminUser.branchName,
-      loggedInAt: new Date().toISOString(),
-    });
-    setCurrentRoute('/app/admin');
-    setActiveModule('superadmin');
-    if (typeof window !== 'undefined' && window.location.pathname !== '/app/admin') {
-      window.history.pushState(null, '', '/app/admin');
-    }
-    speakAlert(`Authenticated as ${member.fullName}.`);
-    return { success: true, requiresPasswordUpdate: authRes.requiresPasswordUpdate };
   };
 
   const completeFirstLoginMasterPasswordUpdate = async (params: {
@@ -11428,33 +11856,54 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     email?: string;
   }): Promise<{ ok: boolean; recoveryCode?: string; error?: string }> => {
     const targetEmail = normalizeAuthEmail(
-      params.email || currentUser?.email || DEFAULT_BOOTSTRAP_MASTER_EMAIL
+      params.email || currentUser?.email || MASTER_SUPER_ADMIN_EMAIL || DEFAULT_BOOTSTRAP_MASTER_EMAIL
     );
+    let cloudRoster: InternalTeamMember[] = [];
+    try {
+      cloudRoster = await syncAllInternalAdminsFromCloud();
+    } catch {}
+
     const updated = await updateInternalTeamPassword({
       email: targetEmail,
       newPassword: params.newPassword,
       clearMustChange: true,
+      cloudMembersOverride: cloudRoster,
     });
-    if (!updated.ok) {
+    if (!updated.ok || !updated.member) {
       return { ok: false, error: updated.error };
     }
 
     let generatedRecoveryCode: string | undefined;
-    if (!hasSavedMasterRecoveryCode()) {
+    let recoveryCodeHash = updated.member.recoveryCodeHash;
+    if (!hasSavedMasterRecoveryCode() && !recoveryCodeHash) {
       generatedRecoveryCode = generateMasterRecoveryCode();
-      await saveMasterRecoveryCodeHash(generatedRecoveryCode);
+      recoveryCodeHash = await saveMasterRecoveryCodeHash(generatedRecoveryCode);
     }
 
-    setInternalTeamMembers(loadInternalTeamMembers());
+    const syncedMember: InternalTeamMember = {
+      ...updated.member,
+      ...(recoveryCodeHash ? { recoveryCodeHash } : {}),
+    };
+    const nextRoster = loadInternalTeamMembers().map((m) =>
+      normalizeAuthEmail(m.email) === normalizeAuthEmail(syncedMember.email) ? syncedMember : m
+    );
+    saveInternalTeamMembers(nextRoster);
+    setInternalTeamMembers(nextRoster);
     setRequiresMasterPasswordUpdate(false);
+
+    const cloudWrite = await upsertInternalAdminToCloud(syncedMember);
     appendAdminAuditLog({
       actionType: 'TENANT_PLAN_UPDATED',
       summary: `Updated Master / Team HQ password for ${targetEmail}.`,
       beforeSummary: 'Initial bootstrap / previous credential',
-      afterSummary: 'Private salted SHA-256 credential active',
+      afterSummary: 'Private salted SHA-256 credential active (Cloud synced)',
     });
-    setSyncToast('Master Super Admin password updated.');
-    setTimeout(() => setSyncToast(null), 3000);
+    setSyncToast(
+      cloudWrite.syncedToCloud
+        ? 'Master Super Admin password updated & synced to Cloud.'
+        : 'Master Super Admin password updated.'
+    );
+    setTimeout(() => setSyncToast(null), 3500);
     return { ok: true, recoveryCode: generatedRecoveryCode };
   };
 
@@ -11463,10 +11912,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     recoveryCode?: string;
   }> => {
     const code = generateMasterRecoveryCode();
-    await saveMasterRecoveryCodeHash(code);
+    const recoveryHash = await saveMasterRecoveryCodeHash(code);
+    const targetEmail = normalizeAuthEmail(currentUser?.email || MASTER_SUPER_ADMIN_EMAIL);
+    const updatedRoster = loadInternalTeamMembers().map((m) =>
+      normalizeAuthEmail(m.email) === targetEmail || m.isMaster
+        ? { ...m, recoveryCodeHash: recoveryHash, updatedAt: new Date().toISOString() }
+        : m
+    );
+    saveInternalTeamMembers(updatedRoster);
+    setInternalTeamMembers(updatedRoster);
+    const masterMember =
+      updatedRoster.find((m) => normalizeAuthEmail(m.email) === targetEmail) ||
+      updatedRoster.find((m) => m.isMaster);
+    if (masterMember) {
+      void upsertInternalAdminToCloud(masterMember);
+    }
     appendAdminAuditLog({
       actionType: 'TENANT_PLAN_UPDATED',
-      summary: `Rotated Master Recovery Code for Team HQ (${currentUser?.email || PRIMARY_MASTER_OWNER_EMAIL}).`,
+      summary: `Rotated Master Recovery Code for Team HQ (${currentUser?.email || MASTER_SUPER_ADMIN_EMAIL}).`,
       beforeSummary: 'Previous recovery key',
       afterSummary: 'New salted Master Recovery Code stored',
     });
@@ -11483,12 +11946,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     error?: string;
   }> => {
     const normalized = normalizeAuthEmail(emailInput);
-    if (!isAuthorizedTeamHqEmail(normalized)) {
+    let cloudRoster: InternalTeamMember[] = [];
+    try {
+      cloudRoster = await syncAllInternalAdminsFromCloud();
+    } catch {}
+
+    if (!isAuthorizedTeamHqEmail(normalized, undefined, cloudRoster)) {
       return {
         ok: false,
         hasRecoveryKey: false,
         error:
-          'Access Restricted: Enter your primary owner email (d.investmenthub@gmail.com) or an authorized @mbiteos.com Team HQ email.',
+          'Access Restricted: Enter superadmin@mbiteos.com or an authorized Team HQ email.',
       };
     }
 
@@ -11509,7 +11977,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     newPassword: string;
   }): Promise<{ ok: boolean; error?: string }> => {
     const normalizedEmail = normalizeAuthEmail(params.email);
-    if (!isAuthorizedTeamHqEmail(normalizedEmail)) {
+    let cloudRoster: InternalTeamMember[] = [];
+    try {
+      cloudRoster = await syncAllInternalAdminsFromCloud();
+    } catch {}
+
+    if (!isAuthorizedTeamHqEmail(normalizedEmail, undefined, cloudRoster)) {
       return {
         ok: false,
         error: 'No authorized Team HQ account found for that email address.',
@@ -11522,9 +11995,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
     }
 
+    const targetMember = cloudRoster.find(
+      (m) => normalizeAuthEmail(m.email) === normalizedEmail
+    );
     const cleanRecovery = String(params.recoveryInput || '').trim();
-    const isMasterCodeValid = cleanRecovery.toUpperCase().startsWith('MBITE-HQ-')
-      ? await verifyMasterRecoveryCode(cleanRecovery)
+    const isMasterCodeValid = cleanRecovery
+      ? await verifyMasterRecoveryCode(cleanRecovery, undefined, targetMember?.recoveryCodeHash)
       : false;
     const otpCheck = !isMasterCodeValid
       ? verifyPendingResetCode(normalizedEmail, cleanRecovery)
@@ -11534,7 +12010,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return {
         ok: false,
         error:
-          'Invalid Master Recovery Code or 6-digit verification code. Check your recovery key and try again.',
+          'Invalid Master Recovery Code (e.g. 849205 / MBITE-HQ-...) or 6-digit verification code.',
       };
     }
 
@@ -11542,11 +12018,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       email: normalizedEmail,
       newPassword: params.newPassword,
       clearMustChange: true,
+      cloudMembersOverride: cloudRoster,
     });
-    if (!updated.ok) {
+    if (!updated.ok || !updated.member) {
       return { ok: false, error: updated.error };
     }
 
+    await upsertInternalAdminToCloud(updated.member);
     consumePendingResetCode(normalizedEmail);
     setInternalTeamMembers(loadInternalTeamMembers());
     setRequiresMasterPasswordUpdate(false);
@@ -11564,10 +12042,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const normalizedEmail = normalizeAuthEmail(params.email);
     const cleanName = params.fullName.trim();
     if (!cleanName || !normalizedEmail || !normalizedEmail.includes('@')) {
-      return { ok: false, error: 'Enter a valid full name and internal email address.' };
+      return { ok: false, error: 'Enter a valid full name and email address.' };
     }
 
-    const current = loadInternalTeamMembers();
+    let current = loadInternalTeamMembers();
+    try {
+      const remoteRoster = await syncAllInternalAdminsFromCloud();
+      if (remoteRoster.length > 0) current = remoteRoster;
+    } catch {}
+
     const existing = params.id
       ? current.find((m) => m.id === params.id)
       : current.find((m) => normalizeAuthEmail(m.email) === normalizedEmail);
@@ -11582,8 +12065,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nowIso = new Date().toISOString();
     const nextHash =
       params.password && params.password.trim().length >= 8
-        ? await hashPasswordSalted(params.password.trim())
+        ? await hashDeterministicAuthSecret(params.password.trim())
         : existing?.passwordHash || MASTER_BOOTSTRAP_PASSWORD_HASH;
+
+    const isMasterEmail =
+      normalizedEmail === MASTER_SUPER_ADMIN_EMAIL ||
+      normalizedEmail === PRIMARY_MASTER_OWNER_EMAIL ||
+      Boolean(existing?.isMaster);
 
     const savedMember: InternalTeamMember = existing
       ? {
@@ -11591,7 +12079,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           fullName: cleanName,
           email: normalizedEmail,
           role: params.role,
+          cloudRole: mapInternalRoleToCloudRole(params.role, isMasterEmail),
           passwordHash: nextHash,
+          mustChangePassword: params.password?.trim() ? false : existing.mustChangePassword,
           updatedAt: nowIso,
         }
       : {
@@ -11599,10 +12089,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           fullName: cleanName,
           email: normalizedEmail,
           role: params.role,
+          cloudRole: mapInternalRoleToCloudRole(params.role, isMasterEmail),
           status: 'active',
-          isMaster: normalizedEmail === PRIMARY_MASTER_OWNER_EMAIL,
+          isMaster: isMasterEmail,
           passwordHash: nextHash,
-          mustChangePassword: true,
+          mustChangePassword: false,
           createdAt: nowIso,
           updatedAt: nowIso,
         };
@@ -11612,6 +12103,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       : [savedMember, ...current];
     saveInternalTeamMembers(nextList);
     setInternalTeamMembers(nextList);
+
+    const cloudWrite = await upsertInternalAdminToCloud(savedMember);
+    setSyncToast(
+      cloudWrite.syncedToCloud
+        ? `Saved ${cleanName} to Cloud — Team HQ login active on any device.`
+        : `Saved ${cleanName} locally — cloud sync queued.`
+    );
+    setTimeout(() => setSyncToast(null), 3500);
+
     appendAdminAuditLog({
       actionType: 'TENANT_PLAN_UPDATED',
       summary: `${existing ? 'Updated' : 'Created'} Team HQ member ${cleanName} (${params.role}).`,
@@ -11630,6 +12130,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { ok: false, error: 'You cannot suspend your own currently signed-in account.' };
     }
     if (
+      target.email === MASTER_SUPER_ADMIN_EMAIL ||
       target.email === PRIMARY_MASTER_OWNER_EMAIL ||
       (target.isMaster && target.status === 'active')
     ) {
@@ -11646,11 +12147,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const nextStatus: 'active' | 'suspended' =
       target.status === 'active' ? 'suspended' : 'active';
-    const nextList = current.map((m) =>
-      m.id === id ? { ...m, status: nextStatus, updatedAt: new Date().toISOString() } : m
-    );
+    const updatedTarget: InternalTeamMember = {
+      ...target,
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextList = current.map((m) => (m.id === id ? updatedTarget : m));
     saveInternalTeamMembers(nextList);
     setInternalTeamMembers(nextList);
+    void upsertInternalAdminToCloud(updatedTarget);
     appendAdminAuditLog({
       actionType: 'TENANT_SUSPENDED',
       summary: `${nextStatus === 'suspended' ? 'Suspended' : 'Reactivated'} Team HQ access for ${target.fullName} (${target.email}).`,
@@ -11673,22 +12178,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const res = await updateInternalTeamPassword({
       email: target.email,
       newPassword: params.newPassword.trim(),
-      clearMustChange: false,
+      clearMustChange: true,
     });
-    if (!res.ok) return { ok: false, error: res.error };
+    if (!res.ok || !res.member) return { ok: false, error: res.error };
 
-    const refreshed = loadInternalTeamMembers().map((m) =>
-      m.id === target.id ? { ...m, mustChangePassword: true } : m
-    );
-    saveInternalTeamMembers(refreshed);
-    setInternalTeamMembers(refreshed);
+    await upsertInternalAdminToCloud(res.member);
+    setInternalTeamMembers(loadInternalTeamMembers());
     appendAdminAuditLog({
       actionType: 'TENANT_PLAN_UPDATED',
       summary: `Reset Team HQ login password for ${target.fullName} (${target.email}).`,
       beforeSummary: 'Previous credential',
-      afterSummary: 'Temporary credential issued (password update on next sign-in)',
+      afterSummary: 'Deterministic salted SHA-256 credential synced to Cloud DB',
     });
-    return { ok: true, member: refreshed.find((m) => m.id === target.id) };
+    return { ok: true, member: res.member };
   };
 
   const loginAsSalesAgent = async (
@@ -11712,8 +12214,81 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const registeredUsers = loadRegisteredUsers();
     const vendors = readStandaloneVendorsFromStorage();
 
-    // Check cross-role credentials first so registered users across any role sign in seamlessly
+    // Check Cloud DB + cross-role credentials first so registered users across any role sign in seamlessly on any device
     if (password) {
+      const cloudResult = await lookupCloudCredentials({
+        identifier: cleanInput,
+        password,
+        allowPinFallback: false,
+      });
+
+      if (cloudResult.ok) {
+        let matchedAgent: SalesAgentRecord | null = null;
+        if (cloudResult.agentDoc) {
+          const agDoc = cloudResult.agentDoc;
+          matchedAgent = {
+            id: agDoc.agent_id,
+            userId: null,
+            fullName: agDoc.full_name,
+            phoneNumber: agDoc.phone_number || '',
+            email: normalizeAuthEmail(agDoc.email),
+            referralCode: agDoc.referral_code,
+            tier: (agDoc.tier as SalesAgentTier) || 'scout',
+            bankName: agDoc.bank_name || '',
+            accountNumber: agDoc.account_number || '',
+            accountName: agDoc.account_name || '',
+            isActive: agDoc.status !== 'SUSPENDED',
+            sevenDayRetentionRate: 100,
+            createdAt: agDoc.created_at || agDoc.updated_at,
+          };
+          setSalesAgents((prev) => {
+            const exists = prev.some((a) => a.id === matchedAgent!.id);
+            return exists
+              ? prev.map((a) => (a.id === matchedAgent!.id ? { ...a, ...matchedAgent! } : a))
+              : [matchedAgent!, ...prev];
+          });
+        }
+        const extraStaff: StaffMember | null = cloudResult.staffDoc
+          ? {
+              id: cloudResult.staffDoc.staff_id,
+              businessId: cloudResult.staffDoc.business_id,
+              name: cloudResult.staffDoc.full_name,
+              role: cloudResult.staffDoc.role,
+              branchId: cloudResult.staffDoc.branch_id,
+              phone: cloudResult.staffDoc.phone || '',
+              email: normalizeAuthEmail(cloudResult.staffDoc.email),
+              pin: '',
+              pinHash: cloudResult.staffDoc.pin_hash || undefined,
+              overridePinHash: cloudResult.staffDoc.override_pin_hash || undefined,
+              status: cloudResult.staffDoc.status === 'SUSPENDED' ? 'suspended' : 'active',
+              lastActive: 'Active now',
+              shiftSchedule: cloudResult.staffDoc.shift_schedule || undefined,
+            }
+          : null;
+        await hydrateBusinessFromCloudDirectory(cloudResult.storeDirectory, extraStaff);
+        if (cloudResult.account.businessId) {
+          setActiveBusinessIdState(cloudResult.account.businessId);
+        }
+        completeMatchedAccountSignIn({ account: cloudResult.account });
+        void migrateLocalAccountsToCloud({
+          registeredUsers: loadRegisteredUsers(),
+          businesses,
+          branches,
+          staffMembers,
+          salesAgents,
+          internalTeamMembers: loadInternalTeamMembers(),
+        });
+        return { ok: true, agent: matchedAgent };
+      }
+
+      if (!cloudResult.notFoundInCloud) {
+        return {
+          ok: false,
+          errorCode: cloudResult.errorCode,
+          error: cloudResult.error,
+        };
+      }
+
       const authResult = await authenticateCrossRoleCredentials({
         identifier: cleanInput,
         password,
@@ -11732,6 +12307,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
               normalizeAuthEmail(a.email) === authResult.account.email ||
               a.id === authResult.account.agentId
           ) || null;
+        if (matchedAgent) {
+          void upsertFieldAgentToCloud({
+            agent: matchedAgent,
+            passwordHash: authResult.account.passwordHash,
+          });
+        }
         return { ok: true, agent: matchedAgent };
       }
 
@@ -11778,7 +12359,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return {
         ok: false,
         errorCode: authResult.errorCode,
-        error: authResult.error,
+        error:
+          authResult.errorCode === 'USER_NOT_FOUND'
+            ? cloudResult.error || authResult.error
+            : authResult.error,
       };
     }
 
@@ -11828,7 +12412,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const existingAccount = existingUsers.find(
       (u) => normalizeAuthEmail(u.email) === normalizedEmail
     );
-    if (existingAccount) {
+    const existsInCloud = !existingAccount ? await checkCloudAccountExists(normalizedEmail) : true;
+    if (existingAccount || existsInCloud) {
       return {
         ok: false,
         error:
@@ -11836,9 +12421,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
     }
 
-    const passwordHash = await hashPasswordSalted(merchantData.password);
+    const passwordHash = await hashDeterministicAuthSecret(merchantData.password);
+    const nowTs = Date.now();
     let authProvider: 'local' | 'firebase' = 'local';
-    let ownerUid = `stf-owner-${Date.now()}`;
+    let ownerUid = `stf-owner-${nowTs}`;
 
     try {
       const fbCred = await createUserWithEmailAndPassword(
@@ -11858,11 +12444,82 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const businessLabel =
       merchantData.storeName?.trim() || `${merchantData.fullName.trim()}'s Workspace`;
     const branchLabel = merchantData.branchLocation?.trim() || 'Main Office';
+    const country = getCountryByIso2(merchantData.countryCode || 'US');
+    const currency = getCurrencyByCode(country.defaultCurrency);
+    const bizSlug =
+      businessLabel
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 18) || 'store';
+    const initialBusinessId = `biz-${bizSlug}-${String(nowTs).slice(-5)}`;
+    const initialBranchId = `br-main-${String(nowTs).slice(-5)}`;
+    const initialStoreCode = deriveBusinessStoreCode({
+      id: initialBusinessId,
+      name: businessLabel,
+    });
+    const domain = `${bizSlug.replace(/-/g, '') || 'store'}.com`;
+
+    const initialBusiness: BusinessEntity = {
+      id: initialBusinessId,
+      storeCode: initialStoreCode,
+      name: businessLabel,
+      domain,
+      businessType: 'supermarket',
+      workspaceMode: 'pos_and_b2b',
+      categories: ['General'],
+      brands: [],
+      defaultBranchId: initialBranchId,
+      countryCode: country.iso2,
+      currencyCode: currency.code,
+      dateFormat: country.dateFormat,
+      paperSize: country.paperSize,
+      taxEnabled: false,
+      taxLabel: country.taxLabel,
+      taxIdLabel: country.taxIdLabel,
+      taxRatePercent: 0,
+      taxMode: 'exclusive',
+      localPaymentLabels: country.localPaymentLabels,
+      uiLanguage: 'en',
+      receiptLanguage: country.iso2 === 'AE' || country.iso2 === 'SA' ? 'en_ar_bilingual' : 'match_ui',
+      primaryEmail: normalizedEmail,
+      primaryPhone: merchantData.phone.trim(),
+      rules: buildDefaultBusinessRules({
+        businessName: businessLabel,
+        currencyCode: currency.code,
+        businessType: 'supermarket',
+      }),
+      onboardingCompletedAt: undefined,
+    };
+
+    const initialBranch: Branch = {
+      id: initialBranchId,
+      businessId: initialBusinessId,
+      name: branchLabel,
+      code: 'HQ-01',
+      type: 'supermarket',
+      address: branchLabel,
+      phone: merchantData.phone.trim(),
+      managerName: merchantData.fullName.trim(),
+      managerPhone: merchantData.phone.trim(),
+      managerEmail: normalizedEmail,
+      isActive: true,
+      activeCashiers: 1,
+      terminalsCount: 1,
+      dailyTarget: convertUsdToLocalRetailPrice(2500, currency.code),
+      accentColor: '#2563EB',
+    };
+
+    setBusinesses((prev) => [...prev, initialBusiness]);
+    setBranches((prev) => [...prev, initialBranch]);
+    setActiveBusinessIdState(initialBusinessId);
+    setActiveBranchIdState(initialBranchId);
+
     const newTenant: TenantMerchant = {
-      id: `ten-${Date.now()}`,
+      id: `ten-${nowTs}`,
       businessName: businessLabel,
       location: branchLabel,
-      state: merchantData.countryCode || 'US',
+      state: country.iso2,
       ownerName: merchantData.fullName.trim(),
       ownerPhone: merchantData.phone.trim(),
       subscriptionTier: 'Growth',
@@ -11899,26 +12556,36 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       email: normalizedEmail,
       phone: merchantData.phone.trim(),
       storeName: businessLabel,
-      branchId: 'main',
+      branchId: initialBranchId,
       branchName: branchLabel,
     };
 
-    upsertRegisteredUser({
+    const registeredOwnerRecord = {
       id: ownerUid,
       fullName: newUser.name,
       email: normalizedEmail,
       phone: newUser.phone,
-      role: 'owner',
-      portalKind: 'merchant',
+      role: 'owner' as const,
+      portalKind: 'merchant' as const,
       passwordHash,
       emailVerified: true,
       authProvider,
+      businessId: initialBusinessId,
       storeName: businessLabel,
-      branchId: 'main',
+      branchId: initialBranchId,
       branchName: branchLabel,
       createdAt: nowIso,
       updatedAt: nowIso,
+    };
+
+    // Persist owner account, initial business, and branch to Cloud DB & await confirmation before completing signup
+    const ownerCloudRes = await upsertCloudOwnerAccount({
+      account: registeredOwnerRecord,
+      business: initialBusiness,
+      branches: [initialBranch],
+      countryCode: country.iso2,
     });
+    upsertRegisteredUser(registeredOwnerRecord);
 
     setStaffMembers((prev) => {
       if (prev.some((s) => normalizeAuthEmail(s.email) === normalizedEmail)) {
@@ -11927,12 +12594,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return [
         {
           id: ownerUid,
+          businessId: initialBusinessId,
           name: newUser.name,
           role: 'owner',
-          branchId: 'main',
+          branchId: initialBranchId,
           phone: newUser.phone,
           email: normalizedEmail,
-          pin: '0000',
+          pin: '',
           status: 'active',
           lastActive: 'Active now',
         },
@@ -11951,7 +12619,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       role: 'owner',
       portalKind: 'merchant',
       storeName: businessLabel,
-      branchId: 'main',
+      branchId: initialBranchId,
       branchName: branchLabel,
       agentId: null,
       loggedInAt: nowIso,
@@ -11978,6 +12646,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       countryCode: merchantData.countryCode,
       isFirstTimeSignup: true,
     });
+    if (ownerCloudRes.syncedToCloud) {
+      setSyncToast('Workspace & owner account synced to Cloud — sign in from any device.');
+      setTimeout(() => setSyncToast(null), 4000);
+    }
     navigateTo('/onboarding', 'onboarding');
     speakAlert(`Welcome to MbiteOS, ${newUser.name}. Let's set up your business.`);
     return { ok: true };
@@ -12160,6 +12832,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     consumePendingResetCode(updated.normalizedEmail);
+    if (updated.newPasswordHash) {
+      await updateCloudPasswordAcrossAuthStores({
+        email: updated.normalizedEmail,
+        newPasswordHash: updated.newPasswordHash,
+      });
+    }
     speakAlert('Password reset successfully. You can now sign in with your new credentials.');
     return { ok: true };
   };
@@ -12193,10 +12871,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           await verifyPasswordResetCode(auth, params.oobCode)
         );
         await confirmPasswordReset(auth, params.oobCode, params.newPassword);
-        await updateRegisteredUserPassword({
+        const upd = await updateRegisteredUserPassword({
           emailOrIdentifier: recoveredEmail,
           newPassword: params.newPassword,
         });
+        if (upd.newPasswordHash) {
+          await updateCloudPasswordAcrossAuthStores({
+            email: recoveredEmail,
+            newPasswordHash: upd.newPasswordHash,
+          });
+        }
         return { ok: true, email: recoveredEmail };
       } catch {
         return {
@@ -12227,10 +12911,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
         const recoveredEmail = normalizeAuthEmail(data?.email || '');
         if (recoveredEmail) {
-          await updateRegisteredUserPassword({
+          const upd = await updateRegisteredUserPassword({
             emailOrIdentifier: recoveredEmail,
             newPassword: params.newPassword,
           });
+          if (upd.newPasswordHash) {
+            await updateCloudPasswordAcrossAuthStores({
+              email: recoveredEmail,
+              newPasswordHash: upd.newPasswordHash,
+            });
+          }
         }
         return { ok: true, email: recoveredEmail };
       } catch {
@@ -12629,19 +13319,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     accountName: string;
     tier?: SalesAgentTier;
   }) => {
+    let updatedAgentRecord: SalesAgentRecord | null = null;
     setSalesAgents((prev) =>
-      prev.map((a) =>
-        a.id === params.agentId
-          ? {
-              ...a,
-              bankName: params.bankName.trim(),
-              accountNumber: params.accountNumber.trim().slice(0, 10),
-              accountName: params.accountName.trim().toUpperCase(),
-              tier: params.tier || a.tier,
-            }
-          : a
-      )
+      prev.map((a) => {
+        if (a.id !== params.agentId) return a;
+        updatedAgentRecord = {
+          ...a,
+          bankName: params.bankName.trim(),
+          accountNumber: params.accountNumber.trim().slice(0, 10),
+          accountName: params.accountName.trim().toUpperCase(),
+          tier: params.tier || a.tier,
+        };
+        return updatedAgentRecord;
+      })
     );
+
+    if (updatedAgentRecord) {
+      void upsertFieldAgentToCloud({ agent: updatedAgentRecord });
+    }
 
     try {
       await fetch(`/api/agents/${params.agentId}/bank`, {
@@ -12694,14 +13389,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (res.ok) {
         const data = await res.json();
         if (data?.agent?.id) {
+          const syncedAgent: SalesAgentRecord = { ...optimisticAgent, id: data.agent.id };
           setSalesAgents((prev) =>
-            prev.map((a) => (a.id === optimisticAgent.id ? { ...a, id: data.agent.id } : a))
+            prev.map((a) => (a.id === optimisticAgent.id ? syncedAgent : a))
           );
+          await upsertFieldAgentToCloud({ agent: syncedAgent });
+          setSyncToast(`Partner agent ${syncedAgent.fullName} (${cleanRef}) registered & synced.`);
+          setTimeout(() => setSyncToast(null), 3500);
+          return syncedAgent;
         }
       }
     } catch {}
 
-    setSyncToast(`Partner agent ${optimisticAgent.fullName} (${cleanRef}) registered.`);
+    await upsertFieldAgentToCloud({ agent: optimisticAgent });
+    setSyncToast(`Partner agent ${optimisticAgent.fullName} (${cleanRef}) registered & synced.`);
     setTimeout(() => setSyncToast(null), 3500);
     return optimisticAgent;
   };
@@ -13672,8 +14373,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ? draft.businessPhone.trim()
       : `${country.dialCode} ${draft.businessPhone.trim()}`;
 
+    const generatedStoreCode = deriveBusinessStoreCode({
+      id: newBusinessId,
+      name: draft.businessName.trim(),
+    });
     const newBusiness: BusinessEntity = {
       id: newBusinessId,
+      storeCode: generatedStoreCode,
       name: draft.businessName.trim(),
       domain,
       businessType: draft.businessType,
@@ -13747,6 +14453,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (seededSuppliers.length > 0) {
       setSuppliers((prev) => [...seededSuppliers, ...prev]);
     }
+    void syncBusinessAndBranchesToCloud({
+      business: newBusiness,
+      branches: [newBranch],
+      ownerId: currentUser?.id,
+    });
     void recordEntityMutation({
       collection: 'businesses',
       docId: newBusinessId,
@@ -13786,11 +14497,46 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }));
 
     if (currentUser) {
-      setCurrentUser({
+      const ownerEmailNorm = normalizeAuthEmail(currentUser.email);
+      const localReg = loadRegisteredUsers().find(
+        (u) => normalizeAuthEmail(u.email) === ownerEmailNorm
+      );
+      if (localReg) {
+        const updatedReg = {
+          ...localReg,
+          businessId: newBusinessId,
+          storeName: newBusiness.name,
+          branchId: newBranchId,
+          branchName: newBranch.name,
+          updatedAt: new Date().toISOString(),
+        };
+        upsertRegisteredUser(updatedReg);
+        void upsertCloudOwnerAccount({
+          account: updatedReg,
+          business: newBusiness,
+          branches: [newBranch],
+          countryCode: country.iso2,
+        });
+      }
+      const nextOwnerUser = {
         ...currentUser,
         storeName: newBusiness.name,
         branchId: newBranchId,
         branchName: newBranch.name,
+      };
+      setCurrentUser(nextOwnerUser);
+      saveCurrentAuthSession({
+        userId: nextOwnerUser.id,
+        email: ownerEmailNorm,
+        fullName: nextOwnerUser.name,
+        phone: nextOwnerUser.phone,
+        role: nextOwnerUser.role,
+        portalKind: 'merchant',
+        storeName: newBusiness.name,
+        branchId: newBranchId,
+        branchName: newBranch.name,
+        agentId: null,
+        loggedInAt: new Date().toISOString(),
       });
     } else {
       setCurrentUser({
@@ -14733,8 +15479,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setStaffMembers(nextStaffList);
 
     if (!isKeepingExistingPin && /^\d{4}$/.test(rawInputPin)) {
-      void sanitizeStaffMemberForStorage(rawStaffCandidate, activeBusinessId).then((hashedMember) => {
+      void sanitizeStaffMemberForStorage(rawStaffCandidate, activeBusinessId, {
+        deterministic: true,
+      }).then((hashedMember) => {
         setStaffMembers((prev) => prev.map((s) => (s.id === staffId ? hashedMember : s)));
+        void upsertStaffMemberToCloud({
+          staff: hashedMember,
+          pinHash: hashedMember.pinHash,
+          overridePinHash: hashedMember.overridePinHash,
+          business: activeBusiness,
+          branches,
+        });
+      });
+    } else {
+      void upsertStaffMemberToCloud({
+        staff: savedStaff,
+        pinHash: savedStaff.pinHash,
+        overridePinHash: savedStaff.overridePinHash,
+        business: activeBusiness,
+        branches,
       });
     }
 

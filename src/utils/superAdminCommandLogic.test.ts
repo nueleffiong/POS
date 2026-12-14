@@ -15,6 +15,8 @@ import {
   verifyMasterRecoveryCode,
   canInternalRoleAccessTab,
   isAuthorizedTeamHqEmail,
+  MASTER_SUPER_ADMIN_EMAIL,
+  buildMasterSuperAdminRecord,
 } from './superAdminCommandLogic';
 import {
   INITIAL_SALES_AGENTS,
@@ -236,5 +238,39 @@ describe('Super Admin Login, Agent Auth & Consolidated Command Tower Logic', () 
     assert.ok(overview.totalMrrNaira > 6840000);
     assert.equal(overview.activeAgentsCount, INITIAL_SALES_AGENTS.length);
     assert.ok(overview.payableCommissionsNaira > 0);
+  });
+
+  it('authenticates Master Super Admin (superadmin@mbiteos.com), verifies recovery code 849205, and permits custom-domain Team HQ members', async () => {
+    const storage = createMemoryStorage();
+    const masterAuth = await authenticateInternalTeamLogin({
+      email: '  SUPERADMIN@mbiteos.com ',
+      password: 'MbiteHQ#2026Master!',
+      storageOverride: storage,
+    });
+    assert.equal(masterAuth.ok, true);
+    if (masterAuth.ok) {
+      assert.equal(masterAuth.member.email, MASTER_SUPER_ADMIN_EMAIL);
+      assert.equal(masterAuth.member.isMaster, true);
+      assert.equal(masterAuth.requiresPasswordUpdate, false);
+    }
+
+    assert.equal(await verifyMasterRecoveryCode('849205', storage), true);
+
+    const customTeamMember = {
+      ...buildMasterSuperAdminRecord(),
+      id: 'stf-team-custom',
+      name: 'Partner Director',
+      email: 'director@partnerfirm.io',
+      role: 'operations_disputes' as const,
+      isMaster: false,
+    };
+
+    const allowedCustom = validateInternalSuperAdminLogin(
+      'director@partnerfirm.io',
+      undefined,
+      [customTeamMember]
+    );
+    assert.equal(allowedCustom.allowed, true);
+    assert.equal(isAuthorizedTeamHqEmail('director@partnerfirm.io', storage, [customTeamMember]), true);
   });
 });

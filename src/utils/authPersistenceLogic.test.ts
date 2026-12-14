@@ -19,6 +19,11 @@ import {
   authenticateStaffPinCredentials,
   generateStaffPassword,
   updateRegisteredUserPassword,
+  hashDeterministicAuthSecret,
+  computeDeterministicSha256Hex,
+  AUTH_FIXED_SALT,
+  normalizeStoreCode,
+  deriveBusinessStoreCode,
   type RegisteredAccountRecord,
 } from './authPersistenceLogic';
 import type { StaffMember } from '../types/paysync';
@@ -385,6 +390,118 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
     assert.equal(suspendedPassLogin.ok, false);
     if (!suspendedPassLogin.ok) {
       assert.equal(suspendedPassLogin.errorCode, 'ACCOUNT_SUSPENDED');
+    }
+  });
+
+  it('produces identical deterministic SHA-256 hashes across devices and normalizes business store codes', async () => {
+    const hashA = await hashDeterministicAuthSecret('CashierPass#1');
+    const hashB = await hashDeterministicAuthSecret('CashierPass#1');
+    assert.equal(hashA, hashB);
+    assert.ok(hashA.startsWith('sha256$mbite_auth_v1$'));
+    assert.equal(await verifyPasswordSalted('CashierPass#1', hashA), true);
+    assert.equal(await verifyPasswordSalted('WrongPass#1', hashA), false);
+
+    assert.equal(normalizeStoreCode('  lagos-hub 01 '), 'LAGOS-HUB01');
+    const code1 = deriveBusinessStoreCode({ id: 'biz-17345', name: 'Eko Mega Supermarket' });
+    const code2 = deriveBusinessStoreCode({ id: 'biz-17345', name: 'Eko Mega Supermarket' });
+    assert.equal(code1, code2);
+    assert.ok(code1.length >= 6);
+  });
+
+  it('derives deterministic cloud auth keys and authenticates owners, cashiers, and agents across tabs', async () => {
+    const emailRaw = '  NewOwner@MultiDeviceStore.NG ';
+    const normalized = normalizeAuthEmail(emailRaw);
+    const key1 = await computeDeterministicSha256Hex(`${AUTH_FIXED_SALT}:owner:${normalized}`);
+    const key2 = await computeDeterministicSha256Hex(`${AUTH_FIXED_SALT}:owner:newowner@multidevicestore.ng`);
+    assert.equal(key1, key2);
+    assert.equal(key1.length, 64);
+
+    const ownerHash = await hashDeterministicAuthSecret('OwnerPass#2026');
+    const cashierHash = await hashDeterministicAuthSecret('CashierPass#2026');
+    const agentHash = await hashDeterministicAuthSecret('AgentPass#2026');
+    const now = new Date().toISOString();
+
+    const accounts: RegisteredAccountRecord[] = [
+      {
+        id: 'stf-owner-100',
+        fullName: 'Emeka Founder',
+        email: normalized,
+        phone: '+2348012345678',
+        role: 'owner',
+        portalKind: 'merchant',
+        passwordHash: ownerHash,
+        emailVerified: true,
+        authProvider: 'local',
+        businessId: 'biz-eko-100',
+        branchId: 'br-main-100',
+        storeName: 'Eko Superstore',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'stf-cashier-200',
+        fullName: 'Bola Cashier',
+        email: 'bola.cashier@multidevicestore.ng',
+        phone: '+2348087654321',
+        role: 'cashier',
+        portalKind: 'merchant',
+        passwordHash: cashierHash,
+        emailVerified: true,
+        authProvider: 'local',
+        businessId: 'biz-eko-100',
+        branchId: 'br-main-100',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'agent-usr-300',
+        fullName: 'Musa Field',
+        email: 'musa.agent@mbiteos.com',
+        phone: '+2348099990000',
+        role: 'sales_agent',
+        portalKind: 'agent',
+        agentId: 'agent-300',
+        referralCode: 'MUSA2026',
+        passwordHash: agentHash,
+        emailVerified: true,
+        authProvider: 'local',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    const ownerSignIn = await authenticateCrossRoleCredentials({
+      identifier: '  NEWOWNER@MULTIDEVICESTORE.NG ',
+      password: 'OwnerPass#2026',
+      registeredUsers: accounts,
+    });
+    assert.equal(ownerSignIn.ok, true);
+    if (ownerSignIn.ok) {
+      assert.equal(ownerSignIn.account.role, 'owner');
+      assert.equal(ownerSignIn.account.businessId, 'biz-eko-100');
+      assert.equal(ownerSignIn.account.branchId, 'br-main-100');
+    }
+
+    const cashierSignIn = await authenticateCrossRoleCredentials({
+      identifier: 'BOLA.CASHIER@multidevicestore.ng',
+      password: 'CashierPass#2026',
+      registeredUsers: accounts,
+    });
+    assert.equal(cashierSignIn.ok, true);
+    if (cashierSignIn.ok) {
+      assert.equal(cashierSignIn.account.role, 'cashier');
+      assert.equal(cashierSignIn.account.portalKind, 'merchant');
+    }
+
+    const agentByCode = await authenticateCrossRoleCredentials({
+      identifier: 'musa2026',
+      password: 'AgentPass#2026',
+      registeredUsers: accounts,
+    });
+    assert.equal(agentByCode.ok, true);
+    if (agentByCode.ok) {
+      assert.equal(agentByCode.account.role, 'sales_agent');
+      assert.equal(agentByCode.account.portalKind, 'agent');
     }
   });
 });

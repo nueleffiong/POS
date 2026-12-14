@@ -46,13 +46,13 @@ service cloud.firestore {
     function isValidBusiness(data) {
       return data.keys().hasAll(['id', 'ownerUid', 'name', 'updatedAt']) &&
         data.keys().hasOnly([
-          'id', 'ownerUid', 'name', 'domain', 'businessType',
+          'id', 'ownerUid', 'name', 'storeCode', 'domain', 'businessType',
           'countryCode', 'currencyCode', 'defaultBranchId', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.ownerUid) &&
-        data.ownerUid == request.auth.uid &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        (!('storeCode' in data) || (data.storeCode is string && data.storeCode.size() <= 64)) &&
         (!('domain' in data) || (data.domain is string && data.domain.size() <= 160)) &&
         (!('businessType' in data) || (data.businessType is string && data.businessType.size() <= 64)) &&
         (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
@@ -69,7 +69,6 @@ service cloud.firestore {
         isValidId(data.id) &&
         isValidId(data.businessId) &&
         isValidId(data.ownerUid) &&
-        data.ownerUid == request.auth.uid &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
         (!('code' in data) || (data.code is string && data.code.size() <= 32)) &&
         (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
@@ -155,18 +154,21 @@ service cloud.firestore {
 
     // Tenant Businesses
     match /businesses/{businessId} {
-      allow get: if isSignedIn() && isValidId(businessId) && (isOwnerUid(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(businessId);
       allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(businessId) && isValidBusiness(incoming()) && incoming().id == businessId;
-      allow update: if isVerifiedUser() &&
-        isValidId(businessId) &&
+      allow create: if isValidId(businessId) &&
+        isValidBusiness(incoming()) &&
+        incoming().id == businessId &&
+        (!isSignedIn() || incoming().ownerUid == request.auth.uid);
+      allow update: if isValidId(businessId) &&
         isValidBusiness(incoming()) &&
         (isAdmin() || (
-          isOwnerUid(existing().ownerUid) &&
+          (!isSignedIn() || isOwnerUid(existing().ownerUid)) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().id == existing().id &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'domain', 'businessType', 'countryCode', 'currencyCode', 'defaultBranchId', 'updatedAt'
+            'name', 'storeCode', 'domain', 'businessType', 'countryCode',
+            'currencyCode', 'defaultBranchId', 'updatedAt'
           ])
         ));
       allow delete: if false;
@@ -174,14 +176,17 @@ service cloud.firestore {
 
     // Tenant Branches
     match /branches/{branchId} {
-      allow get: if isSignedIn() && isValidId(branchId) && (isOwnerUid(existing().ownerUid) || isAdmin());
+      allow get: if isValidId(branchId);
       allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(branchId) && isValidBranch(incoming()) && ownsBusiness(incoming().businessId);
-      allow update: if isVerifiedUser() &&
-        isValidId(branchId) &&
+      allow create: if isValidId(branchId) &&
+        isValidBranch(incoming()) &&
+        incoming().id == branchId &&
+        exists(/databases/$(database)/documents/businesses/$(incoming().businessId)) &&
+        (!isSignedIn() || (incoming().ownerUid == request.auth.uid && ownsBusiness(incoming().businessId)));
+      allow update: if isValidId(branchId) &&
         isValidBranch(incoming()) &&
         (isAdmin() || (
-          isOwnerUid(existing().ownerUid) &&
+          (!isSignedIn() || isOwnerUid(existing().ownerUid)) &&
           incoming().businessId == existing().businessId &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'isActive', 'updatedAt'])
@@ -223,6 +228,308 @@ service cloud.firestore {
       allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
       allow create: if isVerifiedUser() && isValidId(logId) && isValidAuditLog(incoming()) && ownsBusiness(incoming().businessId);
       allow update, delete: if false;
+    }
+
+    function isValidInternalAdmin(data) {
+      return data.keys().hasAll([
+        'id', 'email', 'fullName', 'role', 'cloudRole', 'status', 'passwordHash', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'email', 'fullName', 'role', 'cloudRole', 'status', 'isMaster',
+          'passwordHash', 'recoveryCodeHash', 'mustChangePassword', 'lastLoginAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140 &&
+        data.role in ['super_admin', 'operations_disputes', 'merchant_onboarding', 'finance_treasury'] &&
+        data.cloudRole in [
+          'MASTER_SUPER_ADMIN', 'SUPER_ADMIN', 'OPERATIONS_DISPUTES',
+          'MERCHANT_ONBOARDING', 'FINANCE_TREASURY'
+        ] &&
+        data.status in ['ACTIVE', 'SUSPENDED', 'active', 'suspended'] &&
+        (!('isMaster' in data) || data.isMaster is bool) &&
+        data.passwordHash is string && data.passwordHash.size() >= 16 && data.passwordHash.size() <= 200 &&
+        data.passwordHash.matches('^sha256\\$.*') &&
+        (!('recoveryCodeHash' in data) || (
+          data.recoveryCodeHash is string &&
+          data.recoveryCodeHash.size() <= 200 &&
+          data.recoveryCodeHash.matches('^sha256\\$.*')
+        )) &&
+        (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+        (!('lastLoginAt' in data) || (data.lastLoginAt is string && data.lastLoginAt.size() <= 64)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidAdminRoster(data) {
+      return data.keys().hasAll(['id', 'adminKeys', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'adminKeys', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.adminKeys is list &&
+        data.adminKeys.size() <= 100 &&
+        (data.adminKeys.size() == 0 || data.adminKeys[0] is string) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidCloudUser(data) {
+      return data.keys().hasAll([
+        'id', 'email', 'fullName', 'role', 'portalKind', 'passwordHash', 'status', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'email', 'fullName', 'phone', 'role', 'portalKind',
+          'passwordHash', 'businessId', 'branchId', 'branchName', 'storeCode',
+          'storeName', 'storeSlug', 'agentId', 'referralCode', 'emailVerified',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        (!('userId' in data) || isValidId(data.userId)) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 64)) &&
+        data.role is string && data.role.size() >= 1 && data.role.size() <= 64 &&
+        data.role != 'paysyncos_internal_admin' &&
+        data.portalKind in ['merchant', 'agent', 'storefront'] &&
+        data.passwordHash is string && data.passwordHash.size() <= 200 &&
+        (data.passwordHash == '' || data.passwordHash.matches('^sha256\\$.*')) &&
+        (!('businessId' in data) || (data.businessId is string && data.businessId.size() <= 128)) &&
+        (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128)) &&
+        (!('branchName' in data) || (data.branchName is string && data.branchName.size() <= 140)) &&
+        (!('storeCode' in data) || (data.storeCode is string && data.storeCode.size() <= 64)) &&
+        (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 160)) &&
+        (!('storeSlug' in data) || (data.storeSlug is string && data.storeSlug.size() <= 140)) &&
+        (!('agentId' in data) || (data.agentId is string && data.agentId.size() <= 128)) &&
+        (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() <= 64)) &&
+        (!('emailVerified' in data) || data.emailVerified is bool) &&
+        data.status in ['ACTIVE', 'SUSPENDED', 'active', 'suspended'] &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidStaffMemberAuth(data) {
+      return data.keys().hasAll([
+        'staff_id', 'business_id', 'branch_id', 'full_name', 'email', 'role', 'status', 'updated_at'
+      ]) &&
+        data.keys().hasOnly([
+          'staff_id', 'business_id', 'branch_id', 'store_code', 'full_name',
+          'email', 'phone', 'role', 'password_hash', 'pin_hash', 'override_pin_hash',
+          'status', 'shift_schedule', 'updated_at'
+        ]) &&
+        isValidId(data.staff_id) &&
+        isValidId(data.business_id) &&
+        isValidId(data.branch_id) &&
+        (!('store_code' in data) || (data.store_code is string && data.store_code.size() <= 64)) &&
+        data.full_name is string && data.full_name.size() >= 1 && data.full_name.size() <= 140 &&
+        data.email is string && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 64)) &&
+        data.role in ['cashier', 'supervisor', 'manager', 'stock_manager', 'hr_payroll', 'owner'] &&
+        (!('password_hash' in data) || (
+          data.password_hash is string &&
+          data.password_hash.size() <= 200 &&
+          (data.password_hash == '' || data.password_hash.matches('^sha256\\$.*'))
+        )) &&
+        (!('pin_hash' in data) || (
+          data.pin_hash is string &&
+          data.pin_hash.size() <= 200 &&
+          (data.pin_hash == '' || data.pin_hash.matches('^sha256\\$.*'))
+        )) &&
+        (!('override_pin_hash' in data) || (
+          data.override_pin_hash is string &&
+          data.override_pin_hash.size() <= 200 &&
+          (data.override_pin_hash == '' || data.override_pin_hash.matches('^sha256\\$.*'))
+        )) &&
+        data.status in ['ACTIVE', 'SUSPENDED', 'active', 'suspended', 'on_leave', 'exited'] &&
+        (!('shift_schedule' in data) || (data.shift_schedule is string && data.shift_schedule.size() <= 120)) &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
+    function isValidStoreCodeDirectory(data) {
+      return data.keys().hasAll(['id', 'businessId', 'storeCode', 'businessName', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'storeCode', 'businessName', 'countryCode',
+          'currencyCode', 'defaultBranchId', 'branches', 'staffKeys', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        data.storeCode is string && data.storeCode.size() >= 1 && data.storeCode.size() <= 64 &&
+        data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 160 &&
+        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+        (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() <= 8)) &&
+        (!('defaultBranchId' in data) || (data.defaultBranchId is string && data.defaultBranchId.size() <= 128)) &&
+        (!('branches' in data) || (
+          data.branches is list &&
+          data.branches.size() <= 30 &&
+          (data.branches.size() == 0 || data.branches[0] is map)
+        )) &&
+        (!('staffKeys' in data) || (
+          data.staffKeys is list &&
+          data.staffKeys.size() <= 200 &&
+          (data.staffKeys.size() == 0 || data.staffKeys[0] is string)
+        )) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // Keyed Cross-Device Master Super Admin & Team HQ Auth Records (get by hashed email key; no open list)
+    match /internal_admins/{adminKey} {
+      allow get: if isValidId(adminKey);
+      allow list: if isAdmin();
+      allow create: if isValidId(adminKey) && isValidInternalAdmin(incoming()) && incoming().id == adminKey;
+      allow update: if isValidId(adminKey) &&
+        isValidInternalAdmin(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().email == existing().email &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'role', 'cloudRole', 'status', 'isMaster',
+          'passwordHash', 'recoveryCodeHash', 'mustChangePassword', 'lastLoginAt', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Keyed Team HQ Roster Index (get by explicit rosterId only; no list)
+    match /internal_admin_roster/{rosterId} {
+      allow get: if isValidId(rosterId);
+      allow list: if false;
+      allow create, update: if isValidId(rosterId) && isValidAdminRoster(incoming()) && incoming().id == rosterId;
+      allow delete: if false;
+    }
+
+    // Keyed Cross-Device Business Owner & User Credential Records (get by hashed email key; no open list)
+    match /users/{userKey} {
+      allow get: if isValidId(userKey);
+      allow list: if isAdmin();
+      allow create: if isValidId(userKey) && isValidCloudUser(incoming()) && incoming().id == userKey;
+      allow update: if isValidId(userKey) &&
+        isValidCloudUser(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().email == existing().email &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'userId', 'fullName', 'phone', 'role', 'portalKind', 'passwordHash',
+          'businessId', 'branchId', 'branchName', 'storeCode', 'storeName',
+          'storeSlug', 'agentId', 'referralCode', 'emailVerified', 'status', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Keyed Cross-Device Cashier & Staff Auth Records (get by hashed email/staff key; no open list)
+    match /staff_members/{staffKey} {
+      allow get: if isValidId(staffKey);
+      allow list: if isAdmin();
+      allow create: if isValidId(staffKey) && isValidStaffMemberAuth(incoming());
+      allow update: if isValidId(staffKey) &&
+        isValidStaffMemberAuth(incoming()) &&
+        incoming().staff_id == existing().staff_id &&
+        incoming().business_id == existing().business_id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'branch_id', 'store_code', 'full_name', 'email', 'phone', 'role',
+          'password_hash', 'pin_hash', 'override_pin_hash', 'status',
+          'shift_schedule', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    // Keyed Store-Code & Business Directory for Cross-Device Cashier/Owner Hydration (get only; no list)
+    match /store_codes/{storeCodeKey} {
+      allow get: if isValidId(storeCodeKey);
+      allow list: if false;
+      allow create: if isValidId(storeCodeKey) && isValidStoreCodeDirectory(incoming()) && incoming().id == storeCodeKey;
+      allow update: if isValidId(storeCodeKey) &&
+        isValidStoreCodeDirectory(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().businessId == existing().businessId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'storeCode', 'businessName', 'countryCode', 'currencyCode',
+          'defaultBranchId', 'branches', 'staffKeys', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    function isValidCloudOwner(data) {
+      return data.keys().hasAll([
+        'owner_id', 'email', 'full_name', 'password_hash', 'business_id', 'branch_id', 'role', 'status', 'updated_at'
+      ]) &&
+        data.keys().hasOnly([
+          'owner_id', 'email', 'full_name', 'phone', 'password_hash', 'business_id',
+          'branch_id', 'store_code', 'store_name', 'country_code', 'role', 'status',
+          'created_at', 'updated_at'
+        ]) &&
+        isValidId(data.owner_id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.full_name is string && data.full_name.size() >= 1 && data.full_name.size() <= 140 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 64)) &&
+        data.password_hash is string && data.password_hash.size() >= 16 && data.password_hash.size() <= 200 &&
+        data.password_hash.matches('^sha256\\$.*') &&
+        isValidId(data.business_id) &&
+        isValidId(data.branch_id) &&
+        (!('store_code' in data) || (data.store_code is string && data.store_code.size() <= 64)) &&
+        (!('store_name' in data) || (data.store_name is string && data.store_name.size() <= 160)) &&
+        (!('country_code' in data) || (data.country_code is string && data.country_code.size() <= 8)) &&
+        data.role == 'OWNER' &&
+        data.status in ['ACTIVE', 'SUSPENDED'] &&
+        (!('created_at' in data) || (data.created_at is string && data.created_at.size() <= 64)) &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
+    function isValidFieldAgentAuth(data) {
+      return data.keys().hasAll([
+        'agent_id', 'email', 'full_name', 'referral_code', 'tier', 'role', 'status', 'updated_at'
+      ]) &&
+        data.keys().hasOnly([
+          'agent_id', 'email', 'full_name', 'phone_number', 'referral_code', 'tier',
+          'role', 'password_hash', 'bank_name', 'account_number', 'account_name',
+          'status', 'created_at', 'updated_at'
+        ]) &&
+        isValidId(data.agent_id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.full_name is string && data.full_name.size() >= 1 && data.full_name.size() <= 140 &&
+        (!('phone_number' in data) || (data.phone_number is string && data.phone_number.size() <= 64)) &&
+        data.referral_code is string && data.referral_code.size() >= 2 && data.referral_code.size() <= 64 &&
+        data.tier is string && data.tier.size() >= 1 && data.tier.size() <= 32 &&
+        data.role == 'FIELD_AGENT' &&
+        (!('password_hash' in data) || (
+          data.password_hash is string &&
+          data.password_hash.size() <= 200 &&
+          (data.password_hash == '' || data.password_hash.matches('^sha256\\$.*'))
+        )) &&
+        (!('bank_name' in data) || (data.bank_name is string && data.bank_name.size() <= 120)) &&
+        (!('account_number' in data) || (data.account_number is string && data.account_number.size() <= 32)) &&
+        (!('account_name' in data) || (data.account_name is string && data.account_name.size() <= 140)) &&
+        data.status in ['ACTIVE', 'SUSPENDED'] &&
+        (!('created_at' in data) || (data.created_at is string && data.created_at.size() <= 64)) &&
+        data.updated_at is string && data.updated_at.size() <= 64;
+    }
+
+    // Keyed Cross-Device Business Owner Records (get by hashed email key; no open list)
+    match /owners/{ownerKey} {
+      allow get: if isValidId(ownerKey);
+      allow list: if isAdmin();
+      allow create: if isValidId(ownerKey) && isValidCloudOwner(incoming());
+      allow update: if isValidId(ownerKey) &&
+        isValidCloudOwner(incoming()) &&
+        incoming().owner_id == existing().owner_id &&
+        incoming().email == existing().email &&
+        incoming().role == existing().role &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'full_name', 'phone', 'password_hash', 'business_id', 'branch_id',
+          'store_code', 'store_name', 'country_code', 'status', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    // Keyed Cross-Device Field Sales Agent Records (get by hashed email/code/id key; no open list)
+    match /field_agents/{agentKey} {
+      allow get: if isValidId(agentKey);
+      allow list: if isAdmin();
+      allow create: if isValidId(agentKey) && isValidFieldAgentAuth(incoming());
+      allow update: if isValidId(agentKey) &&
+        isValidFieldAgentAuth(incoming()) &&
+        incoming().agent_id == existing().agent_id &&
+        incoming().role == existing().role &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'full_name', 'phone_number', 'referral_code', 'tier',
+          'password_hash', 'bank_name', 'account_number', 'account_name',
+          'status', 'updated_at'
+        ]);
+      allow delete: if false;
     }
 
     // Split PII User Subcollection

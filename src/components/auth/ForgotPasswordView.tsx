@@ -131,7 +131,7 @@ export const ForgotPasswordView: React.FC = () => {
         if (!adminRes.ok) {
           setError(
             adminRes.error ||
-              'Access Restricted: Enter your primary owner email or an authorized @mbiteos.com Team HQ email.'
+              'Access Restricted: Enter superadmin@mbiteos.com or an authorized Team HQ email.'
           );
           return;
         }
@@ -181,7 +181,7 @@ export const ForgotPasswordView: React.FC = () => {
     const cleanCode = otpCode.trim();
     if (isFromAdmin || isAdminResetFlow) {
       if (!cleanCode) {
-        setError('Enter your Master Recovery Code (MBITE-HQ-...) or 6-digit verification code.');
+        setError('Enter your Master Recovery Code (e.g. 849205 or MBITE-HQ-...) or 6-digit verification code.');
         return;
       }
     } else if (!/^\d{6}$/.test(cleanCode)) {
@@ -286,7 +286,7 @@ export const ForgotPasswordView: React.FC = () => {
         <p className="mt-1 text-center text-xs text-zinc-500">
           {step === 'request' &&
             (isFromAdmin
-              ? 'Enter your primary owner email (d.investmenthub@gmail.com) or @mbiteos.com team email.'
+              ? 'Enter your Master Super Admin email (superadmin@mbiteos.com) or authorized Team HQ email.'
               : 'Enter your registered email address to verify your account and reset your password.')}
           {step === 'verify_code' &&
             (isFromAdmin || isAdminResetFlow
@@ -462,7 +462,7 @@ export const ForgotPasswordView: React.FC = () => {
                       type="text"
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value)}
-                      placeholder="MBITE-HQ-XXXX-XXXX or 6-digit code"
+                      placeholder="849205, MBITE-HQ-XXXX-XXXX, or 6-digit code"
                       className="mt-1 block w-full px-3 py-2.5 text-center font-mono tracking-wider text-sm font-bold rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] text-[#09090B]"
                       required
                     />

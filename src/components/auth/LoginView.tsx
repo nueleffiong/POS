@@ -15,6 +15,8 @@ import {
   UserCheck,
   KeyRound,
   Building2,
+  Cloud,
+  CloudOff,
 } from 'lucide-react';
 import {
   buildLockoutKey,
@@ -38,6 +40,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
     loginWithGooglePopup,
     branches,
     navigateTo,
+    cloudSyncState,
   } = usePaySync();
 
   const isSuperAdminPortal = mode === 'admin' || currentRoute === '/admin/login';
@@ -46,6 +49,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
   const [staffAuthMode, setStaffAuthMode] = useState<'password' | 'pin'>('password');
   const [selectedPinBranchId, setSelectedPinBranchId] = useState<string>('all');
   const [emailOrPhone, setEmailOrPhone] = useState('');
+  const [storeCode, setStoreCode] = useState('');
   const [password, setPassword] = useState('');
   const [staffPin, setStaffPin] = useState('');
   const [destination, setDestination] = useState<'dashboard' | 'pos'>('dashboard');
@@ -72,6 +76,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
   useEffect(() => {
     setError(null);
     setEmailOrPhone('');
+    setStoreCode('');
     setPassword('');
     setStaffPin('');
     setIsSubmitting(false);
@@ -119,6 +124,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
       try {
         const pinRes = await loginWithStaffPin({
           branchId: selectedPinBranchId,
+          storeCode: storeCode.trim() || undefined,
           identifier: normalizedIdentifier,
           pin: staffPin.trim(),
         });
@@ -184,7 +190,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
       const res = await login({
         emailOrPhone: normalizedIdentifier,
         password,
+        storeCode: portalTab === 'staff' ? storeCode.trim() || undefined : undefined,
         destination: portalTab === 'staff' ? 'dashboard' : destination,
+        allowPinFallback: portalTab === 'staff',
       });
       if (!res.ok) {
         const failState = recordFailedAuthAttempt(activeLockScopeKey, Date.now());
@@ -317,8 +325,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                 Master &amp; Team HQ Access Control
               </div>
               <div className="text-zinc-300 text-[11px] mt-0.5">
-                Authorized for <code className="font-mono text-white">d.investmenthub@gmail.com</code> and{' '}
-                <code className="font-mono text-white">@mbiteos.com</code> team accounts.
+                Cloud-synced for <code className="font-mono text-white">superadmin@mbiteos.com</code>{' '}
+                and any internal team member added in Team &amp; Admin Access.
               </div>
             </div>
           </div>
@@ -407,10 +415,39 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
               </div>
             )}
 
+            {/* Optional Store Code for Cross-Device Staff Sign-In */}
+            {!isSuperAdminPortal && portalTab === 'staff' && (
+              <div>
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="login-store-code-input"
+                    className="block text-xs font-bold text-zinc-700"
+                  >
+                    Store Code <span className="font-normal text-zinc-400">(Optional)</span>
+                  </label>
+                  <span className="text-[10px] font-mono text-zinc-400">Cross-device lookup</span>
+                </div>
+                <div className="mt-1 relative rounded-xl">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
+                    <Store className="w-4 h-4" />
+                  </div>
+                  <input
+                    id="login-store-code-input"
+                    data-testid="login-store-code-input"
+                    type="text"
+                    value={storeCode}
+                    onChange={(e) => setStoreCode(e.target.value.toUpperCase())}
+                    placeholder="e.g. MB-STORE-1234"
+                    className="block w-full pl-9 pr-3 py-2 text-xs font-mono uppercase rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] text-[#09090B]"
+                  />
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-bold text-zinc-700">
                 {isSuperAdminPortal
-                  ? 'Master Owner or Team HQ Email *'
+                  ? 'Master Super Admin or Team HQ Email *'
                   : portalTab === 'agent'
                   ? 'Agent Email Address or Referral Code *'
                   : portalTab === 'staff' && staffAuthMode === 'pin'
@@ -431,7 +468,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                   onChange={(e) => setEmailOrPhone(e.target.value)}
                   placeholder={
                     isSuperAdminPortal
-                      ? 'd.investmenthub@gmail.com or name@mbiteos.com'
+                      ? 'superadmin@mbiteos.com or team@yourcompany.com'
                       : portalTab === 'agent'
                       ? 'Enter agent email or referral code'
                       : portalTab === 'staff' && staffAuthMode === 'pin'
@@ -637,6 +674,45 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                   : 'Isolated Branch Ledger & 256-Bit Shift Vault Security'}
               </span>
             </div>
+
+            {(() => {
+              const isCloudBackendConfigured =
+                (cloudSyncState.provider === 'firebase_firestore' ||
+                  cloudSyncState.provider === 'supabase_postgres') &&
+                cloudSyncState.connectionStatus !== 'local_cache_only';
+              if (isCloudBackendConfigured) {
+                const isOffline =
+                  !cloudSyncState.isOnline || cloudSyncState.connectionStatus === 'offline';
+                return (
+                  <div
+                    data-testid="login-cloud-status-pill"
+                    className={`inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-semibold ${
+                      isOffline
+                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                        : 'bg-[#10B981]/10 border-[#10B981]/30 text-emerald-800'
+                    }`}
+                  >
+                    {isOffline ? (
+                      <CloudOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    ) : (
+                      <Cloud className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                    )}
+                    <span>
+                      {isOffline ? 'Cloud Sync: Offline (Cached)' : 'Cloud Sync: Connected'}
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <div
+                  data-testid="login-cloud-status-pill"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] text-[11px] font-medium text-zinc-600"
+                >
+                  <CloudOff className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <span>Local Device Mode — Connect Cloud DB in Settings to sync across devices</span>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

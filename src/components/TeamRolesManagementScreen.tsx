@@ -9,6 +9,7 @@ import {
 } from '../utils/rbacLogic';
 import { getCurrencySymbol } from '../utils/formatMoney';
 import {
+  deriveBusinessStoreCode,
   generateStaffPassword,
   normalizeAuthEmail,
 } from '../utils/authPersistenceLogic';
@@ -59,11 +60,14 @@ export const TeamRolesManagementScreen: React.FC = () => {
     logSecurityAction,
     formatAmount,
     activeCurrencyCode,
+    activeBusiness,
     overrideLogs,
     bankAccounts,
     posTerminals,
   } = usePaySync();
 
+  const activeStoreCode = deriveBusinessStoreCode(activeBusiness);
+  const [storeCodeCopied, setStoreCodeCopied] = useState(false);
   const currencySymbol = getCurrencySymbol(activeCurrencyCode);
   const isOwner = currentUser?.role === 'owner' || currentUser?.role === 'paysyncos_internal_admin';
 
@@ -248,6 +252,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
       typeof window !== 'undefined' ? `${window.location.origin}/app/login` : '/app/login';
     const lines = [
       `MbiteOS Staff Login Invite — ${formName || 'Team Member'}`,
+      `Store Code: ${activeStoreCode}`,
       `Role: ${ROLE_CONFIGURATIONS[formRole]?.title || formRole}`,
       `Branch: ${branchLabel}`,
       `Login URL: ${origin}`,
@@ -310,7 +315,30 @@ export const TeamRolesManagementScreen: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            data-testid="copy-store-code-btn"
+            onClick={() => {
+              if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                void navigator.clipboard.writeText(activeStoreCode);
+              }
+              setStoreCodeCopied(true);
+              setTimeout(() => setStoreCodeCopied(false), 2000);
+            }}
+            className="flex items-center gap-2 px-3 py-2 bg-[#F7F7F5] hover:bg-zinc-100 border border-[#E4E4E7] rounded-xl text-xs cursor-pointer"
+            title="Share this Store Code for cross-device Cashier / Staff sign-in"
+          >
+            <span className="text-[10px] font-mono uppercase text-zinc-500 font-bold">
+              Store Code
+            </span>
+            <span className="font-mono font-bold text-[#09090B]">{activeStoreCode}</span>
+            {storeCodeCopied ? (
+              <Check className="w-3.5 h-3.5 text-[#10B981]" />
+            ) : (
+              <Copy className="w-3.5 h-3.5 text-[#2563EB]" />
+            )}
+          </button>
           <button
             type="button"
             data-testid="team-enroll-staff-btn"

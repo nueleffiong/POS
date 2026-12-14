@@ -6,6 +6,7 @@ import { verifySaltedSecret } from './securityHardeningLogic';
 export const REGISTERED_USERS_STORAGE_KEY = 'mbite_registered_users';
 export const CURRENT_SESSION_STORAGE_KEY = 'mbite_current_session';
 export const PASSWORD_RESET_CODES_STORAGE_KEY = 'mbite_password_reset_codes_v1';
+export const AUTH_FIXED_SALT = 'mbite_auth_v1';
 
 export type RegisteredPortalKind = 'merchant' | 'agent' | 'storefront';
 
@@ -72,6 +73,28 @@ export function normalizeAuthPhone(rawPhone: string): string {
   return String(rawPhone || '').replace(/[\s()-]/g, '').trim();
 }
 
+export function normalizeStoreCode(rawStoreCode?: string | null): string {
+  return String(rawStoreCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '');
+}
+
+export function deriveBusinessStoreCode(business?: Pick<BusinessEntity, 'id' | 'name' | 'storeCode'> | null): string {
+  if (!business) return 'MB-MAIN';
+  const explicit = normalizeStoreCode(business.storeCode);
+  if (explicit) return explicit;
+  const cleaned = String(business.name || business.id || 'MAIN')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6);
+  const idSuffix = String(business.id || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(-4);
+  return `MB-${cleaned || 'STORE'}${idSuffix ? `-${idSuffix}` : ''}`;
+}
+
 function getStorage(preferSession = false): Storage | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -118,6 +141,20 @@ async function computeSha256Hex(input: string): Promise<string> {
   return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
+export async function computeDeterministicSha256Hex(input: string): Promise<string> {
+  return computeSha256Hex(input);
+}
+
+/**
+ * Computes a deterministic cross-device SHA-256 secret hash using fixed salt `mbite_auth_v1`:
+ * `sha256$mbite_auth_v1$<hex>` where `<hex> = SHA-256("mbite_auth_v1:" + plainText)`.
+ * Guarantees every phone, laptop, or POS terminal produces the exact same hash.
+ */
+export async function hashDeterministicAuthSecret(plainText: string): Promise<string> {
+  const digest = await computeSha256Hex(`${AUTH_FIXED_SALT}:${String(plainText || '')}`);
+  return `sha256$${AUTH_FIXED_SALT}$${digest}`;
+}
+
 export async function hashPasswordSalted(
   password: string,
   saltOverride?: string
@@ -131,7 +168,7 @@ export async function verifyPasswordSalted(
   password: string,
   storedHashOrLegacy?: string | null
 ): Promise<boolean> {
-  const stored = String(storedHashOrLegacy || '');
+  const stored = String(storedHashOrLegacy || '').trim();
   if (!stored || !password) return false;
   if (stored.startsWith('sha256$')) {
     const parts = stored.split('$');
@@ -142,6 +179,15 @@ export async function verifyPasswordSalted(
     let diff = 0;
     for (let i = 0; i < candidateHex.length; i++) {
       diff |= candidateHex.charCodeAt(i) ^ expectedHex.charCodeAt(i);
+    }
+    return diff === 0;
+  }
+  if (/^[0-9a-f]{64}$/i.test(stored)) {
+    const candidateFixedHex = await computeSha256Hex(`${AUTH_FIXED_SALT}:${password}`);
+    const lowerStored = stored.toLowerCase();
+    let diff = 0;
+    for (let i = 0; i < candidateFixedHex.length; i++) {
+      diff |= candidateFixedHex.charCodeAt(i) ^ lowerStored.charCodeAt(i);
     }
     return diff === 0;
   }
@@ -707,14 +753,14 @@ export async function updateRegisteredUserPassword(params: {
   emailOrIdentifier: string;
   newPassword: string;
   storageOverride?: Storage | null;
-}): Promise<{ ok: boolean; updatedCount: number; normalizedEmail: string }> {
+}): Promise<{ ok: boolean; updatedCount: number; normalizedEmail: string; newPasswordHash: string }> {
   const cleanEmail = normalizeAuthEmail(params.emailOrIdentifier);
   const cleanPhone = normalizeAuthPhone(params.emailOrIdentifier);
   if (!cleanEmail || !params.newPassword) {
-    return { ok: false, updatedCount: 0, normalizedEmail: cleanEmail };
+    return { ok: false, updatedCount: 0, normalizedEmail: cleanEmail, newPasswordHash: '' };
   }
 
-  const newHash = await hashPasswordSalted(params.newPassword);
+  const newHash = await hashDeterministicAuthSecret(params.newPassword);
   const existing = loadRegisteredUsers(params.storageOverride);
   let updatedCount = 0;
 
@@ -736,5 +782,5 @@ export async function updateRegisteredUserPassword(params: {
   if (updatedCount > 0) {
     saveRegisteredUsers(next, params.storageOverride);
   }
-  return { ok: updatedCount > 0, updatedCount, normalizedEmail: cleanEmail };
+  return { ok: updatedCount > 0, updatedCount, normalizedEmail: cleanEmail, newPasswordHash: newHash };
 }

@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
 import {
+  MASTER_SUPER_ADMIN_EMAIL,
   PRIMARY_MASTER_OWNER_EMAIL,
   INTERNAL_TEAM_ROLE_DEFINITIONS,
   type InternalTeamMember,
@@ -3140,6 +3141,87 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                 </div>
               )}
 
+              {/* Master Admin Credentials & Team Assignment Summary Panel */}
+              <div
+                data-testid="master-admin-credentials-panel"
+                className="rounded-xl border border-[#2563EB]/25 bg-white dark:bg-[#111113] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-md bg-[#09090B] text-white px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase">
+                      MASTER_SUPER_ADMIN
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[#047857]">
+                      Cloud-Synced Across Devices
+                    </span>
+                  </div>
+                  <h2 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    Master Admin Credentials &amp; Team Assignment
+                  </h2>
+                  <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                    Primary Master account:{' '}
+                    <code className="font-mono font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      {MASTER_SUPER_ADMIN_EMAIL}
+                    </code>{' '}
+                    · Sign-In Portal:{' '}
+                    <code className="font-mono text-[#2563EB]">/admin/login</code> · Custom-domain
+                    emails added below authenticate immediately from any device.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="copy-master-login-details-btn"
+                    onClick={() =>
+                      copyText(
+                        'master-details',
+                        [
+                          'MbiteOS Master Super Admin (TEAM HQ)',
+                          `Portal URL: ${
+                            typeof window !== 'undefined'
+                              ? `${window.location.origin}/admin/login`
+                              : '/admin/login'
+                          }`,
+                          `Master Email: ${MASTER_SUPER_ADMIN_EMAIL}`,
+                          'Role: MASTER_SUPER_ADMIN',
+                          'Password & Recovery Code: Stored securely as salted SHA-256 hashes in Cloud DB.',
+                        ].join('\n')
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-100 px-3 py-2 text-xs font-semibold text-[#09090B] cursor-pointer"
+                  >
+                    {copiedId === 'master-details' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#10B981]" />
+                        <span>Copied Master Info</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <span>Copy Master Portal Info</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingTeamMember(null);
+                      setTeamFormName('');
+                      setTeamFormEmail('');
+                      setTeamFormRole('operations_disputes');
+                      setTeamFormPassword(generateInternalTeamPassword());
+                      setTeamFormShowPassword(true);
+                      setTeamFormError(null);
+                      setTeamMemberModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Assign Team Login</span>
+                  </button>
+                </div>
+              </div>
+
               {/* Card 1: Master Super Admin Security & Recovery */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-4">
@@ -3154,7 +3236,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                       <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
                         Signed in as{' '}
                         <span className="font-mono font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                          {currentUser?.email || PRIMARY_MASTER_OWNER_EMAIL}
+                          {currentUser?.email || MASTER_SUPER_ADMIN_EMAIL}
                         </span>
                       </p>
                     </div>
@@ -3249,12 +3331,14 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                       Master Recovery Code Protection
                     </h2>
                     <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-                      Primary owner email{' '}
+                      Master Super Admin{' '}
                       <code className="font-mono text-[#09090B] dark:text-[#FAFAFA]">
-                        {PRIMARY_MASTER_OWNER_EMAIL}
+                        {MASTER_SUPER_ADMIN_EMAIL}
                       </code>{' '}
-                      can reset Team HQ access anytime on <code className="font-mono">/admin/login</code>{' '}
-                      via <strong>Forgot password?</strong> using your Master Recovery Code. Only a salted hash is stored.
+                      (and <code className="font-mono">{PRIMARY_MASTER_OWNER_EMAIL}</code>) can reset
+                      Team HQ access anytime on <code className="font-mono">/admin/login</code> via{' '}
+                      <strong>Forgot password?</strong> using the Master Recovery Code. Only a salted
+                      SHA-256 hash is stored.
                     </p>
                   </div>
                   <div className="pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
@@ -3643,13 +3727,13 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Internal Email Address *</label>
+                <label className="block font-semibold mb-1">Team Email Address (Any Domain) *</label>
                 <input
                   type="email"
                   data-testid="team-member-email-input"
                   value={teamFormEmail}
                   onChange={(e) => setTeamFormEmail(e.target.value)}
-                  placeholder="name@mbiteos.com"
+                  placeholder="team@company.com or ops@mbiteos.com"
                   className="w-full rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-3 py-2"
                   required
                 />

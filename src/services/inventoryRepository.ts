@@ -26,7 +26,13 @@ export type SyncEntityCollection =
   | 'branches'
   | 'products'
   | 'stock_ledger'
-  | 'audit_logs';
+  | 'audit_logs'
+  | 'internal_admins'
+  | 'owners'
+  | 'users'
+  | 'staff_members'
+  | 'field_agents'
+  | 'store_codes';
 
 export interface PersistedProductDoc {
   id: string;
@@ -278,7 +284,7 @@ function writeFallbackQueue(queue: OfflineSyncMutation[]): void {
   }
 }
 
-async function idbPutEntity(
+export async function idbPutEntity(
   collectionName: SyncEntityCollection,
   docId: string,
   businessId: string,
@@ -314,7 +320,7 @@ async function idbPutEntity(
   });
 }
 
-async function idbReadCollection<T>(
+export async function idbReadCollection<T>(
   collectionName: SyncEntityCollection,
   businessId?: string
 ): Promise<T[]> {

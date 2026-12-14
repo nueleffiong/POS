@@ -199,6 +199,7 @@ export type BusinessWorkspaceMode =
 
 export interface BusinessEntity {
   id: string;
+  storeCode?: string;
   name: string;
   domain: string;
   businessType: BusinessVerticalType;

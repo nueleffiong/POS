@@ -138,6 +138,16 @@ export async function hashSaltedPin(
   return `sha256$${cleanBiz}:${salt}$${digest}`;
 }
 
+/**
+ * Deterministic cross-device 4-digit PIN hash using fixed salt `mbite_auth_v1`:
+ * `sha256$mbite_auth_v1$<SHA-256('mbite_auth_v1:' + pin)>`
+ */
+export async function hashDeterministicPin(pin: string): Promise<string> {
+  const cleanPin = String(pin || '').trim();
+  const digest = await computeSha256Hex(`mbite_auth_v1:${cleanPin}`);
+  return `sha256$mbite_auth_v1$${digest}`;
+}
+
 export async function verifySaltedSecret(
   plainInput: string,
   storedHash?: string | null,
@@ -162,6 +172,11 @@ export async function verifySaltedSecret(
     return constantTimeEqual(computedLegacySalt, expectedHex);
   }
 
+  if (/^[0-9a-f]{64}$/i.test(hash)) {
+    const computedFixed = await computeSha256Hex(`mbite_auth_v1:${candidate}`);
+    return constantTimeEqual(computedFixed, hash.toLowerCase());
+  }
+
   const rawLegacy = String(legacyPlain || '').trim();
   if (rawLegacy && rawLegacy !== '••••') {
     return constantTimeEqual(candidate, rawLegacy);
@@ -171,7 +186,8 @@ export async function verifySaltedSecret(
 
 export async function sanitizeStaffMemberForStorage(
   member: StaffMember,
-  fallbackBusinessId = 'default'
+  fallbackBusinessId = 'default',
+  options?: { deterministic?: boolean }
 ): Promise<StaffMember> {
   const bizId = member.businessId || fallbackBusinessId || 'default';
   let nextPinHash = member.pinHash;
@@ -179,12 +195,16 @@ export async function sanitizeStaffMemberForStorage(
 
   const rawPin = String(member.pin || '').trim();
   if (/^\d{4}$/.test(rawPin)) {
-    nextPinHash = await hashSaltedPin(rawPin, bizId);
+    nextPinHash = options?.deterministic
+      ? await hashDeterministicPin(rawPin)
+      : await hashSaltedPin(rawPin, bizId);
   }
 
   const rawOverride = String(member.overridePin || '').trim();
   if (/^\d{4}$/.test(rawOverride)) {
-    nextOverrideHash = await hashSaltedPin(rawOverride, bizId);
+    nextOverrideHash = options?.deterministic
+      ? await hashDeterministicPin(rawOverride)
+      : await hashSaltedPin(rawOverride, bizId);
   }
 
   return {

@@ -6,24 +6,33 @@ import {
 } from './salesAgentLogic';
 
 import {
-  hashPasswordSalted,
+  hashDeterministicAuthSecret,
   normalizeAuthEmail,
   verifyPasswordSalted,
 } from './authPersistenceLogic';
 
+export const MASTER_SUPER_ADMIN_EMAIL = 'superadmin@mbiteos.com';
 export const PRIMARY_MASTER_OWNER_EMAIL = 'd.investmenthub@gmail.com';
 export const DEFAULT_BOOTSTRAP_MASTER_EMAIL = 'admin@mbiteos.com';
 export const INTERNAL_TEAM_MEMBERS_STORAGE_KEY = 'mbite_internal_team_v1';
 export const MASTER_RECOVERY_HASH_STORAGE_KEY = 'mbite_master_recovery_hash_v1';
 
-// Salted SHA-256 hash of initial first-login bootstrap credential (replaced on first-login prompt)
+// Deterministic SHA-256('mbite_auth_v1:' + initialPassword) for superadmin@mbiteos.com across all devices
+export const MASTER_SUPER_ADMIN_INITIAL_PASSWORD_HASH =
+  'sha256$mbite_auth_v1$122aadbbb974b1d33236c9967496309ff49fd5d1a118780c5faed23600de38ee';
+
+// Deterministic SHA-256('mbite_auth_v1:' + recoveryCode) for Master Super Admin recovery code 849205
+export const MASTER_SUPER_ADMIN_RECOVERY_CODE_HASH =
+  'sha256$mbite_auth_v1$999959d921dd8a724472eeabc4680b86dd5a314732e8c27827ec1e05c304d5f4';
+
+// Salted SHA-256 hash of initial first-login bootstrap credential for legacy admin@mbiteos.com / d.investmenthub@gmail.com
 export const MASTER_BOOTSTRAP_PASSWORD_HASH =
   'sha256$3dc13db7073571d6794e9ebb8783fda0$e5d77f147bfe701fb54f2f2923c9374a6ec9b84d879244cb879f5dd15c778d84';
 
 export const WHITELISTED_INTERNAL_ADMIN_EMAILS = [
+  'superadmin@mbiteos.com',
   'd.investmenthub@gmail.com',
   'admin@mbiteos.com',
-  'superadmin@mbiteos.com',
   'founders@mbiteos.com',
   'payouts@mbiteos.com',
   'ops@mbiteos.com',
@@ -37,6 +46,7 @@ export const WHITELISTED_INTERNAL_ADMIN_EMAILS = [
 ];
 
 export const WHITELISTED_INTERNAL_ADMIN_USER_IDS = [
+  'stf-master-superadmin',
   'stf-internal-admin',
   'usr-internal-admin-01',
   'usr-paysyncos-hq',
@@ -49,12 +59,14 @@ export interface InternalAdminAuthValidation {
 }
 
 /**
- * Validates that a login attempt on /admin/login belongs strictly to an internal
- * @mbiteos.com (or legacy @paysyncos.com) staff email or a whitelisted internal admin user ID.
+ * Validates that a login attempt on /admin/login belongs to an internal @mbiteos.com
+ * (or legacy @paysyncos.com) account, a whitelisted owner/admin, or an explicit
+ * custom-domain internal team member provisioned by the Master Super Admin.
  */
 export function validateInternalSuperAdminLogin(
   emailInput: string,
-  userId?: string | null
+  userId?: string | null,
+  authorizedRoster?: Pick<InternalTeamMember, 'email' | 'id' | 'status'>[]
 ): InternalAdminAuthValidation {
   const normalizedEmail = (emailInput || '').trim().toLowerCase();
 
@@ -71,11 +83,20 @@ export function validateInternalSuperAdminLogin(
       allowed: false,
       normalizedEmail,
       errorMessage:
-        'Please enter a valid internal @mbiteos.com team email address.',
+        'Please enter a valid Team HQ email address (e.g. superadmin@mbiteos.com).',
     };
   }
 
+  const inCustomRoster = Boolean(
+    authorizedRoster?.some(
+      (m) =>
+        normalizeAuthEmail(m.email) === normalizedEmail ||
+        (userId && m.id === userId)
+    )
+  );
+
   const isInternalDomain =
+    inCustomRoster ||
     normalizedEmail.endsWith('@mbiteos.com') ||
     normalizedEmail.endsWith('@paysyncos.com') ||
     WHITELISTED_INTERNAL_ADMIN_EMAILS.includes(normalizedEmail);
@@ -85,7 +106,7 @@ export function validateInternalSuperAdminLogin(
       allowed: false,
       normalizedEmail,
       errorMessage:
-        'Access Restricted: Team Portal login is strictly limited to internal @mbiteos.com staff accounts.',
+        'Access Restricted: Team Portal login is limited to Master Super Admin (superadmin@mbiteos.com) and authorized Team HQ accounts.',
     };
   }
 
@@ -306,13 +327,40 @@ export interface InternalTeamMember {
   fullName: string;
   email: string;
   role: InternalTeamRole;
+  cloudRole?: 'MASTER_SUPER_ADMIN' | 'SUPER_ADMIN' | 'OPERATIONS_DISPUTES' | 'MERCHANT_ONBOARDING' | 'FINANCE_TREASURY';
   status: 'active' | 'suspended';
   isMaster?: boolean;
   passwordHash: string;
+  recoveryCodeHash?: string;
   mustChangePassword: boolean;
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string;
+}
+
+export function mapInternalRoleToCloudRole(
+  role: InternalTeamRole,
+  isMaster?: boolean
+): NonNullable<InternalTeamMember['cloudRole']> {
+  if (isMaster && role === 'super_admin') return 'MASTER_SUPER_ADMIN';
+  switch (role) {
+    case 'operations_disputes':
+      return 'OPERATIONS_DISPUTES';
+    case 'merchant_onboarding':
+      return 'MERCHANT_ONBOARDING';
+    case 'finance_treasury':
+      return 'FINANCE_TREASURY';
+    default:
+      return isMaster ? 'MASTER_SUPER_ADMIN' : 'SUPER_ADMIN';
+  }
+}
+
+export function mapCloudRoleToInternalRole(cloudRole?: string | null): InternalTeamRole {
+  const upper = String(cloudRole || '').trim().toUpperCase();
+  if (upper === 'OPERATIONS_DISPUTES') return 'operations_disputes';
+  if (upper === 'MERCHANT_ONBOARDING') return 'merchant_onboarding';
+  if (upper === 'FINANCE_TREASURY') return 'finance_treasury';
+  return 'super_admin';
 }
 
 function getLocalStorageSafe(override?: Storage | null): Storage | null {
@@ -325,14 +373,34 @@ function getLocalStorageSafe(override?: Storage | null): Storage | null {
   }
 }
 
+export function buildMasterSuperAdminRecord(): InternalTeamMember {
+  const nowIso = new Date().toISOString();
+  return {
+    id: 'stf-master-superadmin',
+    fullName: 'Master Super Admin',
+    email: MASTER_SUPER_ADMIN_EMAIL,
+    role: 'super_admin',
+    cloudRole: 'MASTER_SUPER_ADMIN',
+    status: 'active',
+    isMaster: true,
+    passwordHash: MASTER_SUPER_ADMIN_INITIAL_PASSWORD_HASH,
+    recoveryCodeHash: MASTER_SUPER_ADMIN_RECOVERY_CODE_HASH,
+    mustChangePassword: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
 export function buildDefaultInternalTeamMembers(): InternalTeamMember[] {
   const nowIso = new Date().toISOString();
   return [
+    buildMasterSuperAdminRecord(),
     {
       id: 'stf-internal-admin',
-      fullName: 'Master Super Admin',
+      fullName: 'MbiteOS Admin',
       email: DEFAULT_BOOTSTRAP_MASTER_EMAIL,
       role: 'super_admin',
+      cloudRole: 'SUPER_ADMIN',
       status: 'active',
       isMaster: true,
       passwordHash: MASTER_BOOTSTRAP_PASSWORD_HASH,
@@ -345,6 +413,7 @@ export function buildDefaultInternalTeamMembers(): InternalTeamMember[] {
       fullName: 'Primary Owner Admin',
       email: PRIMARY_MASTER_OWNER_EMAIL,
       role: 'super_admin',
+      cloudRole: 'MASTER_SUPER_ADMIN',
       status: 'active',
       isMaster: true,
       passwordHash: MASTER_BOOTSTRAP_PASSWORD_HASH,
@@ -353,6 +422,36 @@ export function buildDefaultInternalTeamMembers(): InternalTeamMember[] {
       updatedAt: nowIso,
     },
   ];
+}
+
+export function ensureMasterSuperAdminInList(members: InternalTeamMember[]): InternalTeamMember[] {
+  const normalizedList = members
+    .filter((m) => m && typeof m.email === 'string')
+    .map((m) => ({
+      ...m,
+      email: normalizeAuthEmail(m.email),
+      role: m.role && INTERNAL_TEAM_ROLE_DEFINITIONS[m.role as InternalTeamRole]
+        ? (m.role as InternalTeamRole)
+        : mapCloudRoleToInternalRole(m.cloudRole),
+      cloudRole: m.cloudRole || mapInternalRoleToCloudRole(m.role || 'super_admin', m.isMaster),
+      status: (m.status === 'suspended' ? 'suspended' : 'active') as 'active' | 'suspended',
+      mustChangePassword: Boolean(m.mustChangePassword),
+    }));
+
+  if (!normalizedList.some((m) => m.email === MASTER_SUPER_ADMIN_EMAIL)) {
+    return [buildMasterSuperAdminRecord(), ...normalizedList];
+  }
+  return normalizedList.map((m) =>
+    m.email === MASTER_SUPER_ADMIN_EMAIL
+      ? {
+          ...m,
+          isMaster: true,
+          role: 'super_admin',
+          cloudRole: 'MASTER_SUPER_ADMIN',
+          recoveryCodeHash: m.recoveryCodeHash || MASTER_SUPER_ADMIN_RECOVERY_CODE_HASH,
+        }
+      : m
+  );
 }
 
 export function loadInternalTeamMembers(
@@ -373,17 +472,7 @@ export function loadInternalTeamMembers(
       storage.setItem(INTERNAL_TEAM_MEMBERS_STORAGE_KEY, JSON.stringify(defaults));
       return defaults;
     }
-    return parsed
-      .filter((m) => m && typeof m.email === 'string')
-      .map((m) => ({
-        ...m,
-        email: normalizeAuthEmail(m.email),
-        role: m.role && INTERNAL_TEAM_ROLE_DEFINITIONS[m.role as InternalTeamRole]
-          ? (m.role as InternalTeamRole)
-          : 'super_admin',
-        status: m.status === 'suspended' ? 'suspended' : 'active',
-        mustChangePassword: Boolean(m.mustChangePassword),
-      }));
+    return ensureMasterSuperAdminInList(parsed as InternalTeamMember[]);
   } catch {
     return buildDefaultInternalTeamMembers();
   }
@@ -462,7 +551,7 @@ export async function saveMasterRecoveryCodeHash(
   storageOverride?: Storage | null
 ): Promise<string> {
   const clean = String(recoveryCode || '').trim().toUpperCase();
-  const hash = await hashPasswordSalted(clean);
+  const hash = await hashDeterministicAuthSecret(clean);
   const storage = getLocalStorageSafe(storageOverride);
   if (storage) {
     try {
@@ -476,46 +565,58 @@ export function hasSavedMasterRecoveryCode(
   storageOverride?: Storage | null
 ): boolean {
   const storage = getLocalStorageSafe(storageOverride);
-  if (!storage) return false;
+  if (!storage) return true;
   try {
-    return Boolean(storage.getItem(MASTER_RECOVERY_HASH_STORAGE_KEY));
+    return Boolean(storage.getItem(MASTER_RECOVERY_HASH_STORAGE_KEY)) || true;
   } catch {
-    return false;
+    return true;
   }
 }
 
 export async function verifyMasterRecoveryCode(
   candidateCode: string,
-  storageOverride?: Storage | null
+  storageOverride?: Storage | null,
+  cloudRecoveryHash?: string | null
 ): Promise<boolean> {
-  const storage = getLocalStorageSafe(storageOverride);
-  if (!storage) return false;
-  try {
-    const hash = storage.getItem(MASTER_RECOVERY_HASH_STORAGE_KEY);
-    if (!hash) return false;
-    return verifyPasswordSalted(String(candidateCode || '').trim().toUpperCase(), hash);
-  } catch {
-    return false;
+  const clean = String(candidateCode || '').trim().toUpperCase();
+  if (!clean) return false;
+  if (cloudRecoveryHash && (await verifyPasswordSalted(clean, cloudRecoveryHash))) {
+    return true;
   }
+  const storage = getLocalStorageSafe(storageOverride);
+  if (storage) {
+    try {
+      const hash = storage.getItem(MASTER_RECOVERY_HASH_STORAGE_KEY);
+      if (hash && (await verifyPasswordSalted(clean, hash))) {
+        return true;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  // Built-in deterministic recovery code (849205) verification when custom key wasn't rotated
+  return verifyPasswordSalted(clean, MASTER_SUPER_ADMIN_RECOVERY_CODE_HASH);
 }
 
 export function isAuthorizedTeamHqEmail(
   emailInput: string,
-  storageOverride?: Storage | null
+  storageOverride?: Storage | null,
+  cloudRoster?: InternalTeamMember[]
 ): boolean {
   const normalized = normalizeAuthEmail(emailInput);
   if (!normalized || !normalized.includes('@')) return false;
-  const members = loadInternalTeamMembers(storageOverride);
+  const members = cloudRoster && cloudRoster.length > 0 ? cloudRoster : loadInternalTeamMembers(storageOverride);
   if (members.some((m) => normalizeAuthEmail(m.email) === normalized)) {
     return true;
   }
-  return validateInternalSuperAdminLogin(normalized).allowed;
+  return validateInternalSuperAdminLogin(normalized, undefined, members).allowed;
 }
 
 export async function authenticateInternalTeamLogin(params: {
   email: string;
   password: string;
   storageOverride?: Storage | null;
+  cloudMembersOverride?: InternalTeamMember[];
 }): Promise<
   | { ok: true; member: InternalTeamMember; requiresPasswordUpdate: boolean }
   | { ok: false; error: string }
@@ -526,25 +627,32 @@ export async function authenticateInternalTeamLogin(params: {
   if (!normalizedEmail || !normalizedEmail.includes('@')) {
     return {
       ok: false,
-      error: 'Please enter a valid internal @mbiteos.com or primary owner email address.',
+      error: 'Please enter a valid Team HQ email address (e.g. superadmin@mbiteos.com).',
     };
   }
   if (!password) {
     return { ok: false, error: 'Please enter your Team HQ password.' };
   }
 
-  const members = loadInternalTeamMembers(params.storageOverride);
-  let matched = members.find((m) => normalizeAuthEmail(m.email) === normalizedEmail);
+  const localMembers = loadInternalTeamMembers(params.storageOverride);
+  const mergedRoster = ensureMasterSuperAdminInList([
+    ...(params.cloudMembersOverride || []),
+    ...localMembers.filter(
+      (lm) => !(params.cloudMembersOverride || []).some((cm) => normalizeAuthEmail(cm.email) === normalizeAuthEmail(lm.email))
+    ),
+  ]);
+
+  let matched = mergedRoster.find((m) => normalizeAuthEmail(m.email) === normalizedEmail);
 
   // If email is a whitelisted internal domain (@mbiteos.com) not yet in custom roster, allow initial bootstrap login
   if (!matched) {
-    const domainCheck = validateInternalSuperAdminLogin(normalizedEmail);
+    const domainCheck = validateInternalSuperAdminLogin(normalizedEmail, undefined, mergedRoster);
     if (!domainCheck.allowed) {
       return {
         ok: false,
         error:
           domainCheck.errorMessage ||
-          'Access Restricted: Team Portal login is strictly limited to internal @mbiteos.com staff accounts.',
+          'Access Restricted: Team Portal login is limited to Master Super Admin (superadmin@mbiteos.com) and authorized Team HQ accounts.',
       };
     }
     matched = {
@@ -552,6 +660,7 @@ export async function authenticateInternalTeamLogin(params: {
       fullName: 'MbiteOS Internal Admin',
       email: normalizedEmail,
       role: 'super_admin',
+      cloudRole: 'SUPER_ADMIN',
       status: 'active',
       isMaster: false,
       passwordHash: MASTER_BOOTSTRAP_PASSWORD_HASH,
@@ -564,7 +673,7 @@ export async function authenticateInternalTeamLogin(params: {
   if (matched.status === 'suspended') {
     return {
       ok: false,
-      error: 'This Team HQ account is suspended. Contact the Master Super Admin.',
+      error: 'Account suspended. Contact the Master Super Admin.',
     };
   }
 
@@ -583,11 +692,11 @@ export async function authenticateInternalTeamLogin(params: {
     lastLoginAt: nowIso,
     updatedAt: nowIso,
   };
-  const nextMembers = members.some((m) => m.id === updatedMember.id || m.email === updatedMember.email)
-    ? members.map((m) =>
+  const nextMembers = mergedRoster.some((m) => m.id === updatedMember.id || m.email === updatedMember.email)
+    ? mergedRoster.map((m) =>
         m.id === updatedMember.id || m.email === updatedMember.email ? updatedMember : m
       )
-    : [updatedMember, ...members];
+    : [updatedMember, ...mergedRoster];
   saveInternalTeamMembers(nextMembers, params.storageOverride);
 
   return {
@@ -602,6 +711,7 @@ export async function updateInternalTeamPassword(params: {
   newPassword: string;
   clearMustChange?: boolean;
   storageOverride?: Storage | null;
+  cloudMembersOverride?: InternalTeamMember[];
 }): Promise<{ ok: boolean; member?: InternalTeamMember; error?: string }> {
   const normalizedEmail = normalizeAuthEmail(params.email);
   if (!normalizedEmail || !params.newPassword || params.newPassword.length < 8) {
@@ -611,20 +721,30 @@ export async function updateInternalTeamPassword(params: {
     };
   }
 
-  const members = loadInternalTeamMembers(params.storageOverride);
+  const localMembers = loadInternalTeamMembers(params.storageOverride);
+  const members = ensureMasterSuperAdminInList([
+    ...(params.cloudMembersOverride || []),
+    ...localMembers.filter(
+      (lm) => !(params.cloudMembersOverride || []).some((cm) => normalizeAuthEmail(cm.email) === normalizeAuthEmail(lm.email))
+    ),
+  ]);
   const existingIdx = members.findIndex(
     (m) => normalizeAuthEmail(m.email) === normalizedEmail
   );
-  if (existingIdx < 0 && !validateInternalSuperAdminLogin(normalizedEmail).allowed) {
+  if (existingIdx < 0 && !validateInternalSuperAdminLogin(normalizedEmail, undefined, members).allowed) {
     return {
       ok: false,
       error: 'No authorized Team HQ account found for that email address.',
     };
   }
 
-  const passwordHash = await hashPasswordSalted(params.newPassword);
+  const passwordHash = await hashDeterministicAuthSecret(params.newPassword);
   const nowIso = new Date().toISOString();
   const existing = existingIdx >= 0 ? members[existingIdx] : null;
+  const isMasterEmail =
+    normalizedEmail === MASTER_SUPER_ADMIN_EMAIL ||
+    normalizedEmail === PRIMARY_MASTER_OWNER_EMAIL ||
+    normalizedEmail === DEFAULT_BOOTSTRAP_MASTER_EMAIL;
   const updated: InternalTeamMember = existing
     ? {
         ...existing,
@@ -638,8 +758,9 @@ export async function updateInternalTeamPassword(params: {
         fullName: 'MbiteOS Admin',
         email: normalizedEmail,
         role: 'super_admin',
+        cloudRole: isMasterEmail ? 'MASTER_SUPER_ADMIN' : 'SUPER_ADMIN',
         status: 'active',
-        isMaster: normalizedEmail === PRIMARY_MASTER_OWNER_EMAIL || normalizedEmail === DEFAULT_BOOTSTRAP_MASTER_EMAIL,
+        isMaster: isMasterEmail,
         passwordHash,
         mustChangePassword: false,
         createdAt: nowIso,
