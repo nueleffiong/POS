@@ -1,10 +1,10 @@
-import { createBrowserClient } from "@supabase/ssr";
+import { createBrowserClient } from '@supabase/ssr';
+import { getActiveSupabaseConfig } from '../../lib/supabase';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || (import.meta as any).env?.VITE_SUPABASE_URL || 'https://vbttpebfcpsetwoxrahx.supabase.co';
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || 'sb_publishable_sXhBx5OQTUgDSSDLD0Lu1Q_-WZKE-61';
-
-export const createClient = () =>
-  createBrowserClient(
-    supabaseUrl,
-    supabaseKey,
-  );
+export const createClient = () => {
+  const cfg = getActiveSupabaseConfig();
+  if (!cfg) {
+    return null;
+  }
+  return createBrowserClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+};

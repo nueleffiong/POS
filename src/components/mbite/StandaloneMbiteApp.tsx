@@ -98,6 +98,10 @@ import { MbitePaymentGatewaysTab } from './MbitePaymentGatewaysTab';
 import { MbitePayoutAccountsTab } from './MbitePayoutAccountsTab';
 import { formatVerifiedPayoutDestinationSummary } from '../../utils/mbiteNubanPayoutLogic';
 import {
+  recordEntityMutation,
+  syncEscrowDealsFromCloud,
+} from '../../services/inventoryRepository';
+import {
   INITIAL_QUICK_ESCROW_LINKS,
   computeDeterministicFileHash,
   buildWatermarkedDownloadToken,
@@ -850,6 +854,64 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
     escrowLedgerEntries,
     quickEscrowLinks,
   ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void syncEscrowDealsFromCloud(activeVendorSlug || undefined)
+      .then((remoteDeals) => {
+        if (cancelled || !Array.isArray(remoteDeals) || remoteDeals.length === 0) return;
+        setEscrowDeals((prev) => {
+          const map = new Map(prev.map((d) => [d.dealId, d]));
+          for (const raw of remoteDeals) {
+            const dealId = String(raw.dealId || raw.deal_id || '');
+            if (!dealId) continue;
+            const existing = map.get(dealId);
+            if (!existing) {
+              const splitRaw = String(raw.escrowFeeSplitMode || 'buyer');
+              const validSplit: MbiteEscrowDeal['escrowFeeSplitMode'] =
+                splitRaw === 'seller' || splitRaw === 'split_50_50' ? splitRaw : 'buyer';
+              map.set(dealId, {
+                dealId,
+                orderId: String(raw.orderId || raw.order_id || dealId),
+                orderRef: String(raw.orderRef || raw.order_ref || dealId),
+                vendorSlug: String(raw.vendorSlug || raw.vendor_slug || activeVendorSlug || 'store'),
+                vendorName: String(raw.vendorName || 'Mbite Storefront'),
+                buyer_user_id: String(raw.buyer_user_id || raw.buyerEmail || raw.buyer_email || 'buyer'),
+                buyerName: String(raw.buyerName || 'Storefront Buyer'),
+                buyerEmail: String(raw.buyerEmail || raw.buyer_email || ''),
+                buyerPhone: String(raw.buyerPhone || ''),
+                currency: (raw.currency || 'NGN') as MbiteEscrowDeal['currency'],
+                collectionRail: (raw.collectionRail || raw.collection_rail || 'monnify') as MbiteEscrowDeal['collectionRail'],
+                escrowFeeSplitMode: validSplit,
+                itemSubtotal: Number(raw.itemSubtotal ?? 0),
+                deliveryFee: Number(raw.deliveryFee ?? 0),
+                escrowFeeTotal: Number(raw.escrowFeeTotal ?? raw.totalEscrowFee ?? 0),
+                buyerFeeShare: Number(raw.buyerFeeShare ?? raw.buyerEscrowFeeShare ?? 0),
+                sellerFeeShare: Number(raw.sellerFeeShare ?? raw.merchantEscrowFeeShare ?? 0),
+                buyerTotalPayable: Number(raw.buyerTotalPayable ?? raw.grossAmount ?? raw.gross_amount ?? 0),
+                grossAmount: Number(raw.grossAmount ?? raw.gross_amount ?? 0),
+                netMerchantPayout: Number(raw.netMerchantPayout ?? raw.net_merchant_payout ?? 0),
+                status: (raw.status || 'escrow_funded') as MbiteEscrowDeal['status'],
+                escrowStage: (raw.escrowStage || raw.escrow_stage || 'in_vault') as MbiteEscrowDeal['escrowStage'],
+                createdAt: String(raw.createdAt || raw.updatedAt || raw.updated_at || new Date().toISOString()),
+                settledAt: raw.settledAt ? String(raw.settledAt) : undefined,
+              });
+            } else {
+              map.set(dealId, {
+                ...existing,
+                status: (raw.status || existing.status) as MbiteEscrowDeal['status'],
+                escrowStage: (raw.escrowStage || raw.escrow_stage || existing.escrowStage) as MbiteEscrowDeal['escrowStage'],
+              });
+            }
+          }
+          return Array.from(map.values());
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVendorSlug]);
 
   const activeVendor = useMemo(() => {
     const found =
@@ -1739,6 +1801,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
           prev.map((d) => (d.dealId === deal.dealId ? res.deal : d))
         );
         setEscrowLedgerEntries(res.ledgerEntries);
+        void recordEntityMutation({
+          collection: 'escrow_deals',
+          docId: res.deal.dealId,
+          businessId: res.deal.vendorSlug || 'storefront',
+          branchId: 'storefront',
+          payload: { ...res.deal, updatedAt: new Date().toISOString() },
+        });
       }
     }
     showToast('✓ Delivery confirmed! Escrow funds released to your settled payout balance.');
@@ -2773,6 +2842,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       setEscrowDeals((prev) => [dealPack.deal, ...prev]);
       setVirtualAccounts((prev) => [dealPack.virtualAccount, ...prev]);
       setEscrowLedgerEntries((prev) => [...dealPack.ledgerEntries, ...prev]);
+      void recordEntityMutation({
+        collection: 'escrow_deals',
+        docId: dealPack.deal.dealId,
+        businessId: dealPack.deal.vendorSlug || 'storefront',
+        branchId: 'storefront',
+        payload: { ...dealPack.deal, updatedAt: new Date().toISOString() },
+      });
     }
 
     const finalOrderTotal =
@@ -3195,6 +3271,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
       setEscrowDeals((prev) => [dealPack.deal, ...prev]);
       setVirtualAccounts((prev) => [dealPack.virtualAccount, ...prev]);
       setEscrowLedgerEntries((prev) => [...dealPack.ledgerEntries, ...prev]);
+      void recordEntityMutation({
+        collection: 'escrow_deals',
+        docId: dealPack.deal.dealId,
+        businessId: dealPack.deal.vendorSlug || 'storefront',
+        branchId: 'storefront',
+        payload: { ...dealPack.deal, updatedAt: new Date().toISOString() },
+      });
 
       const webhookDigitalVault = applyDigitalVaultToOrderAndCatalog({
         cart: buyerCart,
@@ -3541,6 +3624,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
                 prev.map((d) => (d.dealId === deal.dealId ? settled.deal : d))
               );
               setEscrowLedgerEntries(settled.ledgerEntries);
+              void recordEntityMutation({
+                collection: 'escrow_deals',
+                docId: settled.deal.dealId,
+                businessId: settled.deal.vendorSlug || 'storefront',
+                branchId: 'storefront',
+                payload: { ...settled.deal, updatedAt: new Date().toISOString() },
+              });
             }
           }
         }}
@@ -3786,6 +3876,13 @@ export const StandaloneMbiteApp: React.FC<StandaloneMbiteAppProps> = ({
             prev.map((d) => (d.dealId === dealId ? settled.deal : d))
           );
           setEscrowLedgerEntries(settled.ledgerEntries);
+          void recordEntityMutation({
+            collection: 'escrow_deals',
+            docId: settled.deal.dealId,
+            businessId: settled.deal.vendorSlug || 'storefront',
+            branchId: 'storefront',
+            payload: { ...settled.deal, updatedAt: new Date().toISOString() },
+          });
         }}
         onImpersonateVendor={(slug) => {
           setActiveVendorSlug(slug);

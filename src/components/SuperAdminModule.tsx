@@ -38,6 +38,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { usePaySync } from '../context/PaySyncContext';
+import { getSupabaseEnvDiagnostics } from '../lib/supabase';
 import {
   MASTER_SUPER_ADMIN_EMAIL,
   PRIMARY_MASTER_OWNER_EMAIL,
@@ -189,6 +190,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     cloudSyncState,
     triggerCloudSyncNow,
     runCloudConnectionDiagnostic,
+    activeBusinessId,
   } = usePaySync();
 
   const currentTeamMember = useMemo(() => {
@@ -2907,6 +2909,49 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   </div>
                 </div>
               </div>
+
+              {(() => {
+                const envDiag = getSupabaseEnvDiagnostics();
+                return (
+                  <div
+                    data-testid="superadmin-supabase-env-diagnostics"
+                    className="grid grid-cols-1 sm:grid-cols-4 gap-3"
+                  >
+                    <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3">
+                      <div className="text-[10px] font-mono uppercase text-zinc-500">VITE_SUPABASE_URL</div>
+                      <div
+                        className={`font-mono text-xs font-bold mt-1 ${
+                          envDiag.urlLoaded ? 'text-[#10B981]' : 'text-[#E11D48]'
+                        }`}
+                      >
+                        {envDiag.urlLoaded ? 'Loaded' : 'Missing'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3">
+                      <div className="text-[10px] font-mono uppercase text-zinc-500">VITE_SUPABASE_ANON_KEY</div>
+                      <div
+                        className={`font-mono text-xs font-bold mt-1 ${
+                          envDiag.anonKeyLoaded ? 'text-[#10B981]' : 'text-[#E11D48]'
+                        }`}
+                      >
+                        {envDiag.anonKeyLoaded ? 'Loaded' : 'Missing'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3">
+                      <div className="text-[10px] font-mono uppercase text-zinc-500">Active Business ID</div>
+                      <div className="font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] mt-1 truncate">
+                        {activeBusinessId}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] p-3">
+                      <div className="text-[10px] font-mono uppercase text-zinc-500">Synced Products</div>
+                      <div className="font-mono text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] mt-1 tabular-nums">
+                        {products.length} item(s)
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {cloudDiagnosticResult && (
                 <div

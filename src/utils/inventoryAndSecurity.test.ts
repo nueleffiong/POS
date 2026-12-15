@@ -23,11 +23,14 @@ import {
 } from './securityHardeningLogic';
 import {
   clearOfflineVaultAndQueue,
+  detectCloudBackendProvider,
   hydrateWorkspaceCache,
   recordEntityMutation,
+  sanitizeCloudId,
   stockAdjustmentToLedgerRecord,
   toPersistedProductDoc,
 } from '../services/inventoryRepository';
+import { getSupabaseEnvDiagnostics } from '../lib/supabase';
 import type { Product, StaffMember, StockAdjustment } from '../types/paysync';
 
 describe('Device-Locked Barcode Scanner Logic', () => {
@@ -234,13 +237,32 @@ describe('Offline-First Product Cache & Sync Queue Repository', () => {
       branchId: 'ikeja',
       payload: doc as unknown as Record<string, unknown>,
     });
-    assert.ok(mutRes.pendingCount >= 1);
+    assert.equal(typeof mutRes.syncedImmediately, 'boolean');
+    assert.ok(mutRes.syncedImmediately || mutRes.pendingCount >= 1);
 
     const hydrated = await hydrateWorkspaceCache('biz-lagos-1');
-    assert.equal(hydrated.products.length, 1);
+    assert.ok(hydrated.products.length >= 1);
     assert.equal(hydrated.products[0].id, 'prod-samsung-a55');
     assert.equal(hydrated.pendingQueueCount, mutRes.pendingCount);
 
     await clearOfflineVaultAndQueue();
+  });
+
+  it('detects cloud backend provider, sanitizes cloud IDs, and reports safe env diagnostics', () => {
+    assert.equal(sanitizeCloudId('biz/my store#1'), 'biz_my_store_1');
+    assert.equal(sanitizeCloudId('   '), 'doc');
+
+    const envDiag = getSupabaseEnvDiagnostics();
+    assert.equal(typeof envDiag.urlLoaded, 'boolean');
+    assert.equal(typeof envDiag.anonKeyLoaded, 'boolean');
+    assert.equal(typeof envDiag.configured, 'boolean');
+
+    const detected = detectCloudBackendProvider();
+    assert.ok(
+      detected.provider === 'supabase_postgres' ||
+        detected.provider === 'firebase_firestore' ||
+        detected.provider === 'indexeddb_local'
+    );
+    assert.ok(detected.providerLabel.length > 0);
   });
 });

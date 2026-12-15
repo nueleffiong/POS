@@ -42,6 +42,8 @@ export interface RegisteredAccountRecord {
 export interface PersistedAuthSession {
   userId: string;
   email: string;
+  ownerEmail?: string;
+  businessId?: string;
   fullName: string;
   phone: string;
   role: StaffRole | 'storefront_vendor';

@@ -479,6 +479,7 @@ import {
   registerBrowserOnlineSyncListener,
   stockAdjustmentToLedgerRecord,
   subscribeCloudSyncState,
+  subscribeToBusinessProductsRealtime,
   syncWorkspaceFromCloud,
   testCloudDatabaseConnection,
   toPersistedProductDoc,
@@ -2937,13 +2938,34 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [businesses]);
 
-  const [activeBusinessId, setActiveBusinessIdState] = useState<string>(
-    () => businesses[0]?.id || 'biz-default'
-  );
+  const [activeBusinessId, setActiveBusinessIdState] = useState<string>(() => {
+    const savedSession = loadCurrentAuthSession();
+    if (savedSession?.businessId) {
+      return savedSession.businessId;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const persistedBiz = window.localStorage.getItem('mbiteos_active_business_id_v1');
+        if (persistedBiz) return persistedBiz;
+      } catch {}
+    }
+    return businesses[0]?.id || 'biz-default';
+  });
   useEffect(() => {
+    if (typeof window !== 'undefined' && activeBusinessId) {
+      try {
+        window.localStorage.setItem('mbiteos_active_business_id_v1', activeBusinessId);
+      } catch {}
+    }
+  }, [activeBusinessId]);
+  useEffect(() => {
+    const savedBizId = loadCurrentAuthSession()?.businessId;
+    if (savedBizId && activeBusinessId === savedBizId) {
+      return;
+    }
     if (businesses.length > 0 && !businesses.some((b) => b.id === activeBusinessId)) {
       setActiveBusinessIdState(businesses[0].id);
-    } else if (businesses.length === 0 && activeBusinessId !== 'biz-default') {
+    } else if (businesses.length === 0 && !savedBizId && activeBusinessId !== 'biz-default') {
       setActiveBusinessIdState('biz-default');
     }
   }, [businesses, activeBusinessId]);
@@ -3069,8 +3091,47 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     };
     void hydrate();
+
+    const mergeRemoteProducts = (remoteProducts: Product[]) => {
+      if (!remoteProducts || remoteProducts.length === 0 || cancelled) return;
+      setProducts((prev) => {
+        const existingMap = new Map(prev.map((p) => [p.id, p]));
+        for (const remoteProd of remoteProducts) {
+          existingMap.set(remoteProd.id, remoteProd);
+        }
+        return Array.from(existingMap.values());
+      });
+    };
+
+    const unsubRealtime = subscribeToBusinessProductsRealtime(
+      activeBusinessId,
+      mergeRemoteProducts
+    );
+
+    let lastFocusSyncAt = 0;
+    const handleFocusOrOnlineRefresh = () => {
+      if (cancelled) return;
+      const now = Date.now();
+      if (now - lastFocusSyncAt < 2500) return;
+      lastFocusSyncAt = now;
+      void syncWorkspaceFromCloud(activeBusinessId).then((res) => {
+        if (res.products.length > 0) {
+          mergeRemoteProducts(res.products);
+        }
+      });
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleFocusOrOnlineRefresh);
+      window.addEventListener('online', handleFocusOrOnlineRefresh);
+    }
+
     return () => {
       cancelled = true;
+      unsubRealtime();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleFocusOrOnlineRefresh);
+        window.removeEventListener('online', handleFocusOrOnlineRefresh);
+      }
     };
   }, [activeBusinessId]);
 
@@ -6535,7 +6596,29 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       prev.map((t) => (t.id === currentTenant.id ? { ...t, monthlyGmv: t.monthlyGmv + finalizedOrder.totalAmount } : t))
     );
 
-    // 5. QUEUE OR POST
+    // 5. QUEUE OR POST + PERSIST SALE TO CLOUD DB (SUPABASE / FIRESTORE)
+    void recordEntityMutation({
+      collection: 'sales',
+      docId: finalizedOrder.id,
+      businessId: finalizedOrder.businessId || activeBusinessId,
+      branchId: finalizedOrder.branchId || activeBranch?.id || activeBranchId || 'main',
+      operation: 'append',
+      payload: {
+        id: finalizedOrder.id,
+        businessId: finalizedOrder.businessId || activeBusinessId,
+        branchId: finalizedOrder.branchId || activeBranch?.id || activeBranchId || 'main',
+        receiptNumber: finalizedOrder.receiptNumber,
+        subtotal: Number(finalizedOrder.subtotal ?? finalizedOrder.totalAmount) || 0,
+        vatAmount: Number(finalizedOrder.vatAmount ?? 0) || 0,
+        totalAmount: Number(finalizedOrder.totalAmount) || 0,
+        paymentMethod: finalizedOrder.paymentMethod,
+        status: finalizedOrder.refundStatus || 'completed',
+        cashierName: finalizedOrder.cashierName || 'Cashier',
+        terminalId: finalizedOrder.terminalId || '',
+        createdAt: new Date(finalizedOrder.createdAt || Date.now()).toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    });
     if (isOffline) {
       setOfflineQueue((prev) => [finalizedOrder, ...prev]);
       const syncItem = orderToOfflineSyncItem(finalizedOrder, activeBranchId, activeBranch.name, 'pending_sync');
@@ -11332,6 +11415,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     const staffRole: StaffRole = (account.role as StaffRole) || 'owner';
+    const canonicalBusinessId = account.businessId || activeBusinessId;
+    if (account.businessId) {
+      setActiveBusinessIdState(account.businessId);
+    }
     const branchId = account.branchId || activeBusiness?.defaultBranchId || 'main';
     if (branches.some((b) => b.id === branchId)) {
       setActiveBranchId(branchId);
@@ -11340,7 +11427,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: account.id,
       name: account.fullName,
       role: staffRole,
-      email: account.email,
+      email: normalizeAuthEmail(account.email),
       phone: account.phone,
       storeName: account.storeName || currentTenant?.businessName || activeBusiness.name,
       branchId,
@@ -11356,6 +11443,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     saveCurrentAuthSession({
       userId: user.id,
       email: user.email,
+      ownerEmail: user.email,
+      businessId: canonicalBusinessId,
       fullName: user.name,
       phone: user.phone,
       role: user.role,
@@ -11702,6 +11791,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const staff = matchedStaff;
       const nowIso = new Date().toISOString();
+      const canonicalStaffBizId =
+        staff.businessId || matchedStoreDir?.businessId || activeBusinessId;
+      if (canonicalStaffBizId) {
+        setActiveBusinessIdState(canonicalStaffBizId);
+      }
       const resolvedBranchId =
         staff.branchId || matchedStoreDir?.defaultBranchId || activeBusiness?.defaultBranchId || 'main';
       const branchPool = matchedStoreDir?.branches?.length ? matchedStoreDir.branches : branches;
@@ -11729,6 +11823,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       saveCurrentAuthSession({
         userId: user.id,
         email: user.email,
+        ownerEmail: user.email,
+        businessId: canonicalStaffBizId,
         fullName: user.name,
         phone: user.phone,
         role: user.role,
@@ -12614,6 +12710,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     saveCurrentAuthSession({
       userId: newUser.id,
       email: normalizedEmail,
+      ownerEmail: normalizedEmail,
+      businessId: initialBusinessId,
       fullName: newUser.name,
       phone: newUser.phone,
       role: 'owner',
@@ -14528,6 +14626,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       saveCurrentAuthSession({
         userId: nextOwnerUser.id,
         email: ownerEmailNorm,
+        ownerEmail: ownerEmailNorm,
+        businessId: newBusinessId,
         fullName: nextOwnerUser.name,
         phone: nextOwnerUser.phone,
         role: nextOwnerUser.role,

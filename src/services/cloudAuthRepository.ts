@@ -151,6 +151,22 @@ export interface CloudStoreDirectoryDoc {
   updatedAt: string;
 }
 
+export interface CloudAppUserDoc {
+  id: string;
+  email: string;
+  full_name: string;
+  phone?: string;
+  business_id?: string;
+  branch_id?: string;
+  store_code?: string;
+  store_name?: string;
+  role: string;
+  password_hash: string;
+  pin_hash?: string;
+  status: 'ACTIVE' | 'SUSPENDED';
+  updated_at: string;
+}
+
 const CLOUD_REQUEST_TIMEOUT_MS = 4500;
 const HQ_ROSTER_DOC_ID = 'hq';
 
@@ -247,7 +263,7 @@ async function cloudGetDoc<T>(collectionName: string, docId: string): Promise<T 
   if (!isOnlineBrowser()) return null;
   const detected = detectCloudBackendProvider();
 
-  if (detected.provider === 'supabase_postgres' && detected.supabaseUrl && detected.supabaseAnonKey) {
+  if (detected.hasSupabase && detected.supabaseUrl && detected.supabaseAnonKey) {
     try {
       const idColumn =
         collectionName === 'staff_members'
@@ -271,11 +287,11 @@ async function cloudGetDoc<T>(collectionName: string, docId: string): Promise<T 
         if (Array.isArray(rows) && rows.length > 0) return rows[0];
       }
     } catch {
-      return null;
+      // Fall through to Firebase Firestore if Dual Cloud is active
     }
   }
 
-  if (detected.provider === 'firebase_firestore') {
+  if (detected.hasFirebase) {
     try {
       const snap = await withCloudTimeout(getDoc(doc(db, collectionName, docId)));
       return snap.exists() ? (snap.data() as T) : null;
@@ -294,7 +310,7 @@ async function cloudQuerySupabaseByField<T>(
 ): Promise<T[]> {
   if (!isOnlineBrowser()) return [];
   const detected = detectCloudBackendProvider();
-  if (detected.provider !== 'supabase_postgres' || !detected.supabaseUrl || !detected.supabaseAnonKey) {
+  if (!detected.hasSupabase || !detected.supabaseUrl || !detected.supabaseAnonKey) {
     return [];
   }
   try {
@@ -326,7 +342,12 @@ async function cloudUpsertDoc(
   const detected = detectCloudBackendProvider();
   const cleanPayload = stripUndefined(payload);
 
-  if (detected.provider === 'supabase_postgres' && detected.supabaseUrl && detected.supabaseAnonKey) {
+  let supaOk = false;
+  let supaError: string | undefined;
+  let fbOk = false;
+  let fbError: string | undefined;
+
+  if (detected.hasSupabase && detected.supabaseUrl && detected.supabaseAnonKey) {
     try {
       const res = await withCloudTimeout(
         fetch(`${detected.supabaseUrl}/rest/v1/${collectionName}`, {
@@ -340,25 +361,96 @@ async function cloudUpsertDoc(
           body: JSON.stringify(cleanPayload),
         })
       );
-      if (!res.ok) {
-        return { ok: false, error: `Supabase HTTP ${res.status}` };
+      if (res.ok) {
+        supaOk = true;
+      } else {
+        supaError = `Supabase HTTP ${res.status}`;
       }
-      return { ok: true };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : 'Supabase write failed' };
+      supaError = err instanceof Error ? err.message : 'Supabase write failed';
     }
   }
 
-  if (detected.provider === 'firebase_firestore') {
+  if (detected.hasFirebase && collectionName !== 'app_users') {
     try {
       await withCloudTimeout(setDoc(doc(db, collectionName, docId), cleanPayload, { merge: true }));
-      return { ok: true };
+      fbOk = true;
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : 'Firestore write failed' };
+      fbError = err instanceof Error ? err.message : 'Firestore write failed';
     }
   }
 
-  return { ok: false, error: 'local_cache_only' };
+  if (supaOk || fbOk) {
+    return { ok: true };
+  }
+
+  if (!detected.hasSupabase && !detected.hasFirebase) {
+    return { ok: false, error: 'local_cache_only' };
+  }
+
+  return { ok: false, error: fbError || supaError || 'Cloud write failed' };
+}
+
+function mapToSupabaseAppUserRole(role: string, isMaster?: boolean): string {
+  const upper = String(role || '').trim().toUpperCase();
+  if (isMaster || upper === 'MASTER_SUPER_ADMIN') return 'MASTER_SUPER_ADMIN';
+  if (upper === 'SUPER_ADMIN') return 'SUPER_ADMIN';
+  if (upper === 'MANAGER' || upper === 'BRANCH_MANAGER') return 'BRANCH_MANAGER';
+  if (upper === 'SALES_AGENT' || upper === 'FIELD_AGENT') return 'FIELD_AGENT';
+  if (upper === 'PAYSYNCOS_INTERNAL_ADMIN') return 'SUPER_ADMIN';
+  return upper || 'OWNER';
+}
+
+function mapSupabaseAppUserRoleToLocal(role: string): StaffRole | 'storefront_vendor' {
+  const lower = String(role || '').trim().toLowerCase();
+  if (lower === 'master_super_admin' || lower === 'super_admin' || lower === 'paysyncos_internal_admin') {
+    return 'paysyncos_internal_admin';
+  }
+  if (lower === 'branch_manager' || lower === 'manager') return 'manager';
+  if (lower === 'field_agent' || lower === 'sales_agent') return 'sales_agent';
+  if (lower === 'cashier') return 'cashier';
+  if (lower === 'supervisor') return 'supervisor';
+  if (lower === 'stock_manager') return 'stock_manager';
+  if (lower === 'hr_payroll') return 'hr_payroll';
+  if (lower === 'storefront_vendor') return 'storefront_vendor';
+  return 'owner';
+}
+
+async function upsertSupabaseAppUser(docData: CloudAppUserDoc): Promise<boolean> {
+  const normalizedEmail = normalizeAuthEmail(docData.email);
+  if (!normalizedEmail) return false;
+  const record: CloudAppUserDoc = {
+    ...docData,
+    email: normalizedEmail,
+  };
+  await idbPutEntity(
+    'app_users',
+    record.id,
+    record.business_id || 'global',
+    record as unknown as Record<string, unknown>
+  );
+  if (!isOnlineBrowser()) return false;
+  const detected = detectCloudBackendProvider();
+  if (!detected.hasSupabase || !detected.supabaseUrl || !detected.supabaseAnonKey) {
+    return false;
+  }
+  try {
+    const res = await withCloudTimeout(
+      fetch(`${detected.supabaseUrl}/rest/v1/app_users`, {
+        method: 'POST',
+        headers: {
+          apikey: detected.supabaseAnonKey,
+          Authorization: `Bearer ${detected.supabaseAnonKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify(stripUndefined(record as unknown as Record<string, unknown>)),
+      })
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 function toInternalTeamMember(docData: CloudInternalAdminDoc): InternalTeamMember {
@@ -427,9 +519,9 @@ export async function seedMasterSuperAdminInCloud(): Promise<InternalTeamMember[
   const master = buildMasterSuperAdminRecord();
   const masterKey = await buildAdminDocKey(master.email);
   const existingCloud = await cloudGetDoc<CloudInternalAdminDoc>('internal_admins', masterKey);
+  const masterDoc = toCloudInternalAdminDoc(masterKey, master);
 
   if (!existingCloud) {
-    const masterDoc = toCloudInternalAdminDoc(masterKey, master);
     await idbPutEntity(
       'internal_admins',
       masterKey,
@@ -451,6 +543,19 @@ export async function seedMasterSuperAdminInCloud(): Promise<InternalTeamMember[
     );
     await registerAdminKeyInCloudRoster(masterKey);
   }
+
+  const effectiveMaster = existingCloud || masterDoc;
+  await upsertSupabaseAppUser({
+    id: masterKey,
+    email: normalizeAuthEmail(effectiveMaster.email),
+    full_name: effectiveMaster.fullName,
+    business_id: 'hq',
+    branch_id: 'hq',
+    role: 'MASTER_SUPER_ADMIN',
+    password_hash: effectiveMaster.passwordHash,
+    status: effectiveMaster.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
+    updated_at: effectiveMaster.updatedAt || new Date().toISOString(),
+  });
 
   return syncAllInternalAdminsFromCloud();
 }
@@ -476,11 +581,10 @@ export async function fetchInternalAdminFromCloud(
   }
 
   if (isOnlineBrowser()) {
-    const supaRows = await cloudQuerySupabaseByField<CloudInternalAdminDoc>(
-      'internal_admins',
-      'email',
-      normalized
-    );
+    const [supaRows, appUserRows] = await Promise.all([
+      cloudQuerySupabaseByField<CloudInternalAdminDoc>('internal_admins', 'email', normalized),
+      cloudQuerySupabaseByField<CloudAppUserDoc>('app_users', 'email', normalized),
+    ]);
     if (supaRows.length > 0) {
       await idbPutEntity(
         'internal_admins',
@@ -489,6 +593,37 @@ export async function fetchInternalAdminFromCloud(
         supaRows[0] as unknown as Record<string, unknown>
       );
       return toInternalTeamMember(supaRows[0]);
+    }
+    const adminAppUser = appUserRows.find((u) => {
+      const roleUpper = String(u.role || '').trim().toUpperCase();
+      return (
+        roleUpper === 'MASTER_SUPER_ADMIN' ||
+        roleUpper === 'SUPER_ADMIN' ||
+        roleUpper === 'PAYSYNCOS_INTERNAL_ADMIN'
+      );
+    });
+    if (adminAppUser && adminAppUser.password_hash) {
+      const isMaster = String(adminAppUser.role || '').trim().toUpperCase() === 'MASTER_SUPER_ADMIN';
+      const mappedDoc: CloudInternalAdminDoc = {
+        id: adminKey,
+        email: normalized,
+        fullName: adminAppUser.full_name || 'MbiteOS HQ Admin',
+        role: 'super_admin',
+        cloudRole: isMaster ? 'MASTER_SUPER_ADMIN' : 'SUPER_ADMIN',
+        status: adminAppUser.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
+        passwordHash: adminAppUser.password_hash,
+        isMaster,
+        mustChangePassword: false,
+        createdAt: adminAppUser.updated_at || new Date().toISOString(),
+        updatedAt: adminAppUser.updated_at || new Date().toISOString(),
+      };
+      await idbPutEntity(
+        'internal_admins',
+        adminKey,
+        'hq',
+        mappedDoc as unknown as Record<string, unknown>
+      );
+      return toInternalTeamMember(mappedDoc);
     }
   }
 
@@ -506,7 +641,7 @@ export async function syncAllInternalAdminsFromCloud(): Promise<InternalTeamMemb
 
   if (isOnlineBrowser()) {
     const detected = detectCloudBackendProvider();
-    if (detected.provider === 'supabase_postgres' && detected.supabaseUrl && detected.supabaseAnonKey) {
+    if (detected.hasSupabase && detected.supabaseUrl && detected.supabaseAnonKey) {
       try {
         const res = await withCloudTimeout(
           fetch(`${detected.supabaseUrl}/rest/v1/internal_admins?limit=100`, {
@@ -527,9 +662,10 @@ export async function syncAllInternalAdminsFromCloud(): Promise<InternalTeamMemb
           }
         }
       } catch {
-        // Fall through to IndexedDB + local
+        // Fall through to Firestore / IndexedDB cleanly
       }
-    } else if (detected.provider === 'firebase_firestore') {
+    }
+    if (detected.hasFirebase) {
       const rosterDoc = await cloudGetDoc<{ id: string; adminKeys: string[] }>(
         'internal_admin_roster',
         HQ_ROSTER_DOC_ID
@@ -597,13 +733,24 @@ export async function upsertInternalAdminToCloud(
     adminKey,
     cloudDoc as unknown as Record<string, unknown>
   );
+  const appUserOk = await upsertSupabaseAppUser({
+    id: adminKey,
+    email: normalizeAuthEmail(member.email),
+    full_name: member.fullName,
+    business_id: 'hq',
+    branch_id: 'hq',
+    role: mapToSupabaseAppUserRole(cloudDoc.cloudRole, member.isMaster),
+    password_hash: cloudDoc.passwordHash,
+    status: cloudDoc.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
+    updated_at: cloudDoc.updatedAt,
+  });
   if (writeRes.ok) {
     await registerAdminKeyInCloudRoster(adminKey);
   }
 
   return {
     ok: true,
-    syncedToCloud: writeRes.ok,
+    syncedToCloud: writeRes.ok || appUserOk,
     error: writeRes.error,
   };
 }
@@ -721,10 +868,24 @@ export async function upsertCloudUserAccount(params: {
     userKey,
     cloudDoc as unknown as Record<string, unknown>
   );
+  const appUserOk = await upsertSupabaseAppUser({
+    id: userKey,
+    email: normalizedEmail,
+    full_name: cloudDoc.fullName,
+    phone: cloudDoc.phone,
+    business_id: cloudDoc.businessId,
+    branch_id: cloudDoc.branchId,
+    store_code: cloudDoc.storeCode,
+    store_name: cloudDoc.storeName,
+    role: mapToSupabaseAppUserRole(cloudDoc.role),
+    password_hash: cloudDoc.passwordHash,
+    status: 'ACTIVE',
+    updated_at: nowIso,
+  });
 
   return {
     ok: true,
-    syncedToCloud: writeRes.ok,
+    syncedToCloud: writeRes.ok || appUserOk,
     error: writeRes.error,
   };
 }
@@ -911,13 +1072,14 @@ export async function checkCloudAccountExists(email: string): Promise<boolean> {
     buildStaffEmailDocKey(normalized),
     buildFieldAgentEmailDocKey(normalized),
   ]);
-  const [ownerDoc, userDoc, staffDoc, agentDoc] = await Promise.all([
+  const [ownerDoc, userDoc, staffDoc, agentDoc, appUserRows] = await Promise.all([
     cloudGetDoc<CloudOwnerDoc>('owners', ownerKey),
     cloudGetDoc<CloudUserDoc>('users', userKey),
     cloudGetDoc<CloudStaffMemberDoc>('staff_members', staffKey),
     cloudGetDoc<CloudFieldAgentDoc>('field_agents', agentKey),
+    cloudQuerySupabaseByField<CloudAppUserDoc>('app_users', 'email', normalized),
   ]);
-  return Boolean(ownerDoc || userDoc || staffDoc || agentDoc);
+  return Boolean(ownerDoc || userDoc || staffDoc || agentDoc || appUserRows.length > 0);
 }
 
 export async function syncStoreDirectoryToCloud(params: {
@@ -1087,7 +1249,6 @@ export async function upsertStaffMemberToCloud(params: {
     else if (res.error) lastError = res.error;
   }
 
-  // Also mirror into users collection when email exists so Email + Password login finds staff on any device
   if (normalizedEmail) {
     let resolvedUserHash = staffDoc.password_hash || staffDoc.pin_hash || '';
     if (!resolvedUserHash) {
@@ -1117,7 +1278,22 @@ export async function upsertStaffMemberToCloud(params: {
       },
       business: params.business,
     });
-    if (userWrite.syncedToCloud) anyCloudSynced = true;
+    const staffAppUserOk = await upsertSupabaseAppUser({
+      id: await buildStaffEmailDocKey(normalizedEmail),
+      email: normalizedEmail,
+      full_name: params.staff.name,
+      phone: params.staff.phone || '',
+      business_id: businessId,
+      branch_id: branchId,
+      store_code: storeCode,
+      store_name: params.business?.name,
+      role: mapToSupabaseAppUserRole(params.staff.role),
+      password_hash: staffDoc.password_hash || resolvedUserHash,
+      pin_hash: staffDoc.pin_hash || undefined,
+      status: staffDoc.status,
+      updated_at: nowIso,
+    });
+    if (userWrite.syncedToCloud || staffAppUserOk) anyCloudSynced = true;
   }
 
   if (params.business) {
@@ -1245,6 +1421,21 @@ export async function updateCloudPasswordAcrossAuthStores(params: {
       updatedAgent as unknown as Record<string, unknown>
     );
     if (res1.ok || res2.ok) anyOk = true;
+  }
+
+  const appUserRows = await cloudQuerySupabaseByField<CloudAppUserDoc>(
+    'app_users',
+    'email',
+    normalized
+  );
+  if (appUserRows.length > 0) {
+    const updatedAppUser: CloudAppUserDoc = {
+      ...appUserRows[0],
+      password_hash: params.newPasswordHash,
+      updated_at: nowIso,
+    };
+    const appOk = await upsertSupabaseAppUser(updatedAppUser);
+    if (appOk) anyOk = true;
   }
 
   return anyOk;
@@ -1417,9 +1608,10 @@ export async function lookupCloudCredentials(params: {
   let candidateStaff: CloudStaffMemberDoc | null = null;
   let candidateAgent: CloudFieldAgentDoc | null = null;
   let candidateUser: CloudUserDoc | null = null;
+  let candidateAppUser: CloudAppUserDoc | null = null;
   let storeDir: CloudStoreDirectoryDoc | null = null;
 
-  // 1. Unified Online Cloud DB Query across owners, staff_members, field_agents, and users
+  // 1. Unified Online Cloud DB Query across owners, staff_members, field_agents, users, and app_users
   if (isOnlineBrowser()) {
     if (normalizedEmail.includes('@')) {
       const [ownerKey, staffKey, agentKey, userKey] = await Promise.all([
@@ -1428,11 +1620,12 @@ export async function lookupCloudCredentials(params: {
         buildFieldAgentEmailDocKey(normalizedEmail),
         buildUserDocKey(normalizedEmail),
       ]);
-      const [fetchedOwner, fetchedStaff, fetchedAgent, fetchedUser] = await Promise.all([
+      const [fetchedOwner, fetchedStaff, fetchedAgent, fetchedUser, fetchedAppUsers] = await Promise.all([
         cloudGetDoc<CloudOwnerDoc>('owners', ownerKey),
         cloudGetDoc<CloudStaffMemberDoc>('staff_members', staffKey),
         cloudGetDoc<CloudFieldAgentDoc>('field_agents', agentKey),
         cloudGetDoc<CloudUserDoc>('users', userKey),
+        cloudQuerySupabaseByField<CloudAppUserDoc>('app_users', 'email', normalizedEmail),
       ]);
       if (fetchedOwner) {
         candidateOwner = fetchedOwner;
@@ -1468,6 +1661,15 @@ export async function lookupCloudCredentials(params: {
           userKey,
           fetchedUser.businessId || 'global',
           fetchedUser as unknown as Record<string, unknown>
+        );
+      }
+      if (fetchedAppUsers.length > 0) {
+        candidateAppUser = fetchedAppUsers[0];
+        await idbPutEntity(
+          'app_users',
+          candidateAppUser.id || `usr_${normalizedEmail}`,
+          candidateAppUser.business_id || 'global',
+          candidateAppUser as unknown as Record<string, unknown>
         );
       }
     } else {
@@ -1519,13 +1721,14 @@ export async function lookupCloudCredentials(params: {
     }
   }
 
-  // 2. IndexedDB cache fallback across all 4 auth stores (offline or cached on this device)
-  if (!candidateOwner && !candidateStaff && !candidateAgent && !candidateUser) {
-    const [cachedOwners, cachedStaff, cachedAgents, cachedUsers] = await Promise.all([
+  // 2. IndexedDB cache fallback across all 5 auth stores (offline or cached on this device)
+  if (!candidateOwner && !candidateStaff && !candidateAgent && !candidateUser && !candidateAppUser) {
+    const [cachedOwners, cachedStaff, cachedAgents, cachedUsers, cachedAppUsers] = await Promise.all([
       idbReadCollection<CloudOwnerDoc>('owners'),
       idbReadCollection<CloudStaffMemberDoc>('staff_members'),
       idbReadCollection<CloudFieldAgentDoc>('field_agents'),
       idbReadCollection<CloudUserDoc>('users'),
+      idbReadCollection<CloudAppUserDoc>('app_users'),
     ]);
     const cleanPhone = normalizeAuthPhone(cleanId);
     const upperCode = cleanId.toUpperCase();
@@ -1560,9 +1763,17 @@ export async function lookupCloudCredentials(params: {
             (u.referralCode && u.referralCode.toUpperCase() === upperCode) ||
             (cleanPhone.length >= 6 && normalizeAuthPhone(u.phone) === cleanPhone))
       ) || null;
+    candidateAppUser =
+      cachedAppUsers.find(
+        (u) =>
+          u &&
+          (normalizeAuthEmail(u.email) === normalizedEmail ||
+            (u.id && u.id.toLowerCase() === cleanId.toLowerCase()) ||
+            (cleanPhone.length >= 6 && u.phone && normalizeAuthPhone(u.phone) === cleanPhone))
+      ) || null;
   }
 
-  if (!candidateOwner && !candidateStaff && !candidateAgent && !candidateUser) {
+  if (!candidateOwner && !candidateStaff && !candidateAgent && !candidateUser && !candidateAppUser) {
     return {
       ok: false,
       errorCode: 'USER_NOT_FOUND',
@@ -1576,7 +1787,8 @@ export async function lookupCloudCredentials(params: {
     candidateStaff?.status === 'SUSPENDED' ||
     candidateOwner?.status === 'SUSPENDED' ||
     candidateAgent?.status === 'SUSPENDED' ||
-    candidateUser?.status === 'SUSPENDED'
+    candidateUser?.status === 'SUSPENDED' ||
+    candidateAppUser?.status === 'SUSPENDED'
   ) {
     return {
       ok: false,
@@ -1587,7 +1799,7 @@ export async function lookupCloudCredentials(params: {
   }
 
   // Verify credentials across all matched records and auto-detect true role
-  let verifiedSource: 'staff' | 'owner' | 'agent' | 'user' | null = null;
+  let verifiedSource: 'staff' | 'owner' | 'agent' | 'user' | 'app_user' | null = null;
 
   if (candidateStaff) {
     if (
@@ -1623,6 +1835,22 @@ export async function lookupCloudCredentials(params: {
     }
   }
 
+  if (!verifiedSource && candidateAppUser) {
+    if (
+      candidateAppUser.password_hash &&
+      (await verifyPasswordSalted(cleanPassword, candidateAppUser.password_hash))
+    ) {
+      verifiedSource = 'app_user';
+    } else if (
+      allowPinFallback &&
+      candidateAppUser.pin_hash &&
+      /^\d{4}$/.test(cleanPassword.trim()) &&
+      (await verifySaltedSecret(cleanPassword.trim(), candidateAppUser.pin_hash))
+    ) {
+      verifiedSource = 'app_user';
+    }
+  }
+
   if (!verifiedSource) {
     return {
       ok: false,
@@ -1634,14 +1862,19 @@ export async function lookupCloudCredentials(params: {
 
   const businessId =
     (verifiedSource === 'staff' ? candidateStaff?.business_id : undefined) ||
+    (verifiedSource === 'app_user' ? candidateAppUser?.business_id : undefined) ||
     candidateOwner?.business_id ||
     candidateStaff?.business_id ||
-    candidateUser?.businessId;
-  if (!storeDir && businessId) {
+    candidateUser?.businessId ||
+    candidateAppUser?.business_id;
+  if (!storeDir && businessId && businessId !== 'hq') {
     storeDir = await fetchStoreDirectoryFromCloud({ businessId });
   }
 
   const nowIso = new Date().toISOString();
+  const appUserMappedRole = candidateAppUser
+    ? mapSupabaseAppUserRoleToLocal(candidateAppUser.role)
+    : undefined;
   const resolvedRole: StaffRole | 'storefront_vendor' =
     verifiedSource === 'agent' || (verifiedSource === 'user' && candidateUser?.role === 'sales_agent')
       ? 'sales_agent'
@@ -1649,7 +1882,11 @@ export async function lookupCloudCredentials(params: {
       ? 'owner'
       : verifiedSource === 'staff' && candidateStaff
       ? candidateStaff.role
-      : ((candidateUser?.role || candidateStaff?.role || 'owner') as StaffRole | 'storefront_vendor');
+      : verifiedSource === 'app_user' && appUserMappedRole
+      ? appUserMappedRole
+      : ((candidateUser?.role || candidateStaff?.role || appUserMappedRole || 'owner') as
+          | StaffRole
+          | 'storefront_vendor');
 
   const resolvedPortalKind: 'merchant' | 'agent' | 'storefront' =
     resolvedRole === 'sales_agent'
@@ -1663,24 +1900,29 @@ export async function lookupCloudCredentials(params: {
       (verifiedSource === 'owner' && candidateOwner?.owner_id) ||
       (verifiedSource === 'staff' && candidateStaff?.staff_id) ||
       (verifiedSource === 'agent' && candidateAgent ? `agent-usr-${candidateAgent.agent_id}` : '') ||
+      (verifiedSource === 'app_user' && candidateAppUser?.id) ||
       candidateUser?.userId ||
       candidateUser?.id ||
       candidateOwner?.owner_id ||
       candidateStaff?.staff_id ||
+      candidateAppUser?.id ||
       `usr-${Date.now()}`,
     fullName:
       (verifiedSource === 'owner' && candidateOwner?.full_name) ||
       (verifiedSource === 'staff' && candidateStaff?.full_name) ||
       (verifiedSource === 'agent' && candidateAgent?.full_name) ||
+      (verifiedSource === 'app_user' && candidateAppUser?.full_name) ||
       candidateUser?.fullName ||
       candidateOwner?.full_name ||
       candidateStaff?.full_name ||
+      candidateAppUser?.full_name ||
       normalizedEmail.split('@')[0],
     email: normalizeAuthEmail(
       candidateOwner?.email ||
         candidateStaff?.email ||
         candidateAgent?.email ||
         candidateUser?.email ||
+        candidateAppUser?.email ||
         normalizedEmail
     ),
     phone:
@@ -1688,6 +1930,7 @@ export async function lookupCloudCredentials(params: {
       candidateStaff?.phone ||
       candidateAgent?.phone_number ||
       candidateUser?.phone ||
+      candidateAppUser?.phone ||
       '',
     role: resolvedRole,
     portalKind: resolvedPortalKind,
@@ -1696,6 +1939,7 @@ export async function lookupCloudCredentials(params: {
       candidateStaff?.password_hash ||
       candidateAgent?.password_hash ||
       candidateUser?.passwordHash ||
+      candidateAppUser?.password_hash ||
       '',
     emailVerified: true,
     authProvider: 'local',
@@ -1708,21 +1952,26 @@ export async function lookupCloudCredentials(params: {
     storeSlug: candidateUser?.storeSlug,
     branchId:
       (verifiedSource === 'staff' && candidateStaff?.branch_id) ||
+      (verifiedSource === 'app_user' && candidateAppUser?.branch_id) ||
       candidateOwner?.branch_id ||
       candidateUser?.branchId ||
+      candidateAppUser?.branch_id ||
       storeDir?.defaultBranchId ||
       'main',
     branchName:
       storeDir?.branches.find(
         (b) =>
           b.id ===
-          (candidateStaff?.branch_id || candidateOwner?.branch_id || candidateUser?.branchId)
+          (candidateStaff?.branch_id ||
+            candidateOwner?.branch_id ||
+            candidateUser?.branchId ||
+            candidateAppUser?.branch_id)
       )?.name ||
       candidateUser?.branchName ||
       (candidateAgent ? `Field Rep (${candidateAgent.referral_code})` : undefined),
     agentId: candidateAgent?.agent_id || candidateUser?.agentId,
     referralCode: candidateAgent?.referral_code || candidateUser?.referralCode,
-    createdAt: candidateOwner?.created_at || candidateUser?.createdAt || nowIso,
+    createdAt: candidateOwner?.created_at || candidateUser?.createdAt || candidateAppUser?.updated_at || nowIso,
     updatedAt: nowIso,
   };
 

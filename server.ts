@@ -13,6 +13,7 @@ import { mbitePspVault } from './src/services/mbitePspSecretVault.ts';
 import { MbiteMerchantGatewayVaultService } from './src/services/mbiteMerchantGatewayVault.ts';
 import { resolveNigerianNubanAccount } from './src/services/mbiteNubanResolverService.ts';
 import { NIGERIAN_CBN_BANKS } from './src/utils/mbiteNubanPayoutLogic.ts';
+import { getServerSupabaseEnvStatus } from './src/utils/supabase/server.ts';
 import {
   getOrCreateUser,
   getPaySyncCoreSnapshot,
@@ -71,7 +72,11 @@ async function startServer() {
   );
 
   app.get('/api/health', (_req, res) => {
-    res.status(200).json({ ok: true, status: 'healthy' });
+    res.status(200).json({
+      ok: true,
+      status: 'healthy',
+      supabase: getServerSupabaseEnvStatus(),
+    });
   });
 
   app.use(

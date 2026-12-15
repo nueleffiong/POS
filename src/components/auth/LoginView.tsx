@@ -698,7 +698,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                       <Cloud className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                     )}
                     <span>
-                      {isOffline ? 'Cloud Sync: Offline (Cached)' : 'Cloud Sync: Connected'}
+                      {isOffline
+                        ? `${cloudSyncState.providerLabel} — Offline (Cached)`
+                        : cloudSyncState.providerLabel}
                     </span>
                   </div>
                 );

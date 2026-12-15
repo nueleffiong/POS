@@ -92,7 +92,7 @@ service cloud.firestore {
         isValidId(data.businessId) &&
         isValidId(data.branchId) &&
         isValidId(data.ownerUid) &&
-        data.ownerUid == request.auth.uid &&
+        (!isSignedIn() || data.ownerUid == request.auth.uid || ownsBusiness(data.businessId)) &&
         data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
         data.stockQty is number &&
@@ -125,7 +125,7 @@ service cloud.firestore {
         isValidId(data.branchId) &&
         isValidId(data.ownerUid) &&
         isValidId(data.productId) &&
-        data.ownerUid == request.auth.uid &&
+        (!isSignedIn() || data.ownerUid == request.auth.uid || ownsBusiness(data.businessId)) &&
         data.deltaQty is number &&
         (!('beforeQty' in data) || data.beforeQty is number) &&
         (!('afterQty' in data) || data.afterQty is number) &&
@@ -146,7 +146,7 @@ service cloud.firestore {
         isValidId(data.id) &&
         isValidId(data.businessId) &&
         isValidId(data.ownerUid) &&
-        data.ownerUid == request.auth.uid &&
+        (!isSignedIn() || data.ownerUid == request.auth.uid || ownsBusiness(data.businessId)) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
         data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
         (!('actorRole' in data) || (data.actorRole is string && data.actorRole.size() <= 64)) &&
@@ -328,50 +328,62 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Branch-Scoped Products
+    // Branch-Scoped Products (Accessible across devices sharing canonical businessId)
     match /products/{productId} {
-      allow get: if isSignedIn() && isValidId(productId) && (isOwnerUid(existing().ownerUid) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(productId) && isValidProduct(incoming()) && ownsBusiness(incoming().businessId);
-      allow update: if isVerifiedUser() &&
-        isValidId(productId) &&
+      allow get: if isValidId(productId);
+      allow list: if isValidId(existing().businessId);
+      allow create: if isValidId(productId) &&
         isValidProduct(incoming()) &&
+        incoming().id == productId &&
+        exists(/databases/$(database)/documents/businesses/$(incoming().businessId));
+      allow update: if isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().businessId == existing().businessId &&
         (isAdmin() || (
-          isOwnerUid(existing().ownerUid) &&
-          incoming().businessId == existing().businessId &&
-          incoming().ownerUid == existing().ownerUid &&
+          (!isSignedIn() || isOwnerUid(existing().ownerUid) || ownsBusiness(existing().businessId)) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'branchId', 'sku', 'barcode', 'name', 'category', 'costPrice',
-            'retailPrice', 'wholesalePrice', 'stockQty', 'cartonSize', 'serials', 'updatedAt'
+            'branchId', 'ownerUid', 'sku', 'barcode', 'name', 'category', 'costPrice',
+            'landedCost', 'retailPrice', 'wholesalePrice', 'stockQty', 'cartonSize',
+            'fifoLots', 'serials', 'updatedAt'
           ])
         ));
-      allow delete: if isVerifiedUser() && isValidId(productId) && (isOwnerUid(existing().ownerUid) || isAdmin());
+      allow delete: if isValidId(productId) && (isAdmin() || isOwnerUid(existing().ownerUid) || ownsBusiness(existing().businessId));
     }
 
     // Immutable Append-Only Stock Ledger
     match /stock_ledger/{entryId} {
-      allow get: if isSignedIn() && isValidId(entryId) && (isOwnerUid(existing().ownerUid) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(entryId) && isValidStockLedgerEntry(incoming()) && ownsBusiness(incoming().businessId);
+      allow get: if isValidId(entryId);
+      allow list: if isValidId(existing().businessId);
+      allow create: if isValidId(entryId) &&
+        isValidStockLedgerEntry(incoming()) &&
+        incoming().id == entryId &&
+        exists(/databases/$(database)/documents/businesses/$(incoming().businessId));
       allow update, delete: if false;
     }
 
     // Immutable Append-Only Security & POS Audit Trail
     match /audit_logs/{logId} {
-      allow get: if isSignedIn() && isValidId(logId) && (isOwnerUid(existing().ownerUid) || isAdmin());
-      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
-      allow create: if isVerifiedUser() && isValidId(logId) && isValidAuditLog(incoming()) && ownsBusiness(incoming().businessId);
+      allow get: if isValidId(logId);
+      allow list: if isValidId(existing().businessId);
+      allow create: if isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        exists(/databases/$(database)/documents/businesses/$(incoming().businessId));
       allow update, delete: if false;
     }
 
     // Branch-Scoped Counter POS Sales Transactions (Client deletion prohibited)
     match /sales/{saleId} {
       allow get: if isValidId(saleId);
-      allow list: if isSignedIn() && (ownsBusiness(resource.data.businessId) || isAdmin());
-      allow create: if isValidId(saleId) && isValidSale(incoming()) && incoming().id == saleId && ownsBusiness(incoming().businessId);
+      allow list: if isValidId(existing().businessId);
+      allow create: if isValidId(saleId) &&
+        isValidSale(incoming()) &&
+        incoming().id == saleId &&
+        exists(/databases/$(database)/documents/businesses/$(incoming().businessId));
       allow update: if isValidId(saleId) &&
         isValidSale(incoming()) &&
-        (isAdmin() || ownsBusiness(existing().businessId)) &&
+        (!isSignedIn() || isAdmin() || ownsBusiness(existing().businessId)) &&
         incoming().businessId == existing().businessId &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmount', 'auditFlag', 'updatedAt']);
       allow delete: if false;
@@ -380,11 +392,14 @@ service cloud.firestore {
     // Cashier Register Shift Reconciliation Sessions (Client deletion prohibited)
     match /shifts/{shiftId} {
       allow get: if isValidId(shiftId);
-      allow list: if isSignedIn() && (ownsBusiness(resource.data.businessId) || isAdmin());
-      allow create: if isValidId(shiftId) && isValidShift(incoming()) && incoming().id == shiftId && ownsBusiness(incoming().businessId);
+      allow list: if isValidId(existing().businessId);
+      allow create: if isValidId(shiftId) &&
+        isValidShift(incoming()) &&
+        incoming().id == shiftId &&
+        exists(/databases/$(database)/documents/businesses/$(incoming().businessId));
       allow update: if isValidId(shiftId) &&
         isValidShift(incoming()) &&
-        (isAdmin() || ownsBusiness(existing().businessId)) &&
+        (!isSignedIn() || isAdmin() || ownsBusiness(existing().businessId)) &&
         incoming().businessId == existing().businessId &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'closedAt', 'declaredCashCount', 'expectedCashTotal',
@@ -396,11 +411,14 @@ service cloud.firestore {
     // B2B & Milestone Invoices (Client deletion prohibited)
     match /invoices/{invoiceId} {
       allow get: if isValidId(invoiceId);
-      allow list: if isSignedIn() && (ownsBusiness(resource.data.businessId) || isAdmin());
-      allow create: if isValidId(invoiceId) && isValidInvoice(incoming()) && incoming().id == invoiceId && ownsBusiness(incoming().businessId);
+      allow list: if isValidId(existing().businessId);
+      allow create: if isValidId(invoiceId) &&
+        isValidInvoice(incoming()) &&
+        incoming().id == invoiceId &&
+        exists(/databases/$(database)/documents/businesses/$(incoming().businessId));
       allow update: if isValidId(invoiceId) &&
         isValidInvoice(incoming()) &&
-        (isAdmin() || ownsBusiness(existing().businessId)) &&
+        (!isSignedIn() || isAdmin() || ownsBusiness(existing().businessId)) &&
         incoming().businessId == existing().businessId &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amountPaid', 'balanceDue', 'payments', 'activityLog', 'updatedAt']);
       allow delete: if false;
@@ -409,7 +427,7 @@ service cloud.firestore {
     // Standalone 4-Vertical Escrow Deals (Client deletion prohibited)
     match /escrow_deals/{dealId} {
       allow get: if isValidId(dealId);
-      allow list: if isSignedIn();
+      allow list: if isValidId(existing().dealId);
       allow create: if isValidId(dealId) && isValidEscrowDeal(incoming()) && incoming().dealId == dealId;
       allow update: if isValidId(dealId) &&
         isValidEscrowDeal(incoming()) &&
@@ -421,7 +439,7 @@ service cloud.firestore {
     // Immutable Append-Only Double-Entry Bookkeeping Ledger
     match /ledger_entries/{entryId} {
       allow get: if isValidId(entryId);
-      allow list: if isSignedIn();
+      allow list: if isValidId(existing().id);
       allow create: if isValidId(entryId) && isValidDoubleEntryLedger(incoming()) && incoming().id == entryId;
       allow update, delete: if false;
     }

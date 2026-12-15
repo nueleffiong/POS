@@ -30,6 +30,9 @@ import {
   ChevronUp,
   MoreHorizontal,
   ArrowUpRight,
+  Cloud,
+  CloudOff,
+  RefreshCw,
 } from 'lucide-react';
 import { resolveMbiteStorefrontUrl } from '../utils/ecosystemLinksLogic';
 import { PredictiveRestockBanner } from './copilot/PredictiveRestockBanner';
@@ -125,7 +128,12 @@ export const InventoryModule: React.FC = () => {
     writeOffDamagedStock,
     activeBusiness,
     bankAccounts,
+    cloudSyncState,
+    triggerCloudSyncNow,
+    activeBusinessId,
   } = useMbiteCore();
+
+  const [cloudRefreshing, setCloudRefreshing] = useState(false);
 
   const externalStorefrontUrl = useMemo(() => {
     const primaryBank =
@@ -817,7 +825,7 @@ export const InventoryModule: React.FC = () => {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4">
       {/* 1. Clean Single-Row Header & Action Strip (4 Controls Total) */}
       <div className="space-y-3" data-testid="inventory-header">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-[#09090B]">
               Products &amp; Stock
@@ -826,6 +834,69 @@ export const InventoryModule: React.FC = () => {
               Manage your items, stock levels, restocks, and branch transfers
             </p>
           </div>
+
+          {(() => {
+            const isCloudConfigured =
+              (cloudSyncState.provider === 'firebase_firestore' ||
+                cloudSyncState.provider === 'supabase_postgres') &&
+              cloudSyncState.connectionStatus !== 'local_cache_only';
+            const isOffline =
+              !cloudSyncState.isOnline || cloudSyncState.connectionStatus === 'offline';
+            const statusText = !isCloudConfigured
+              ? 'Local Mode — Cloud DB Not Configured'
+              : isOffline
+              ? `${cloudSyncState.providerLabel} (Offline Cached)`
+              : cloudSyncState.providerLabel;
+
+            return (
+              <div
+                data-testid="inventory-cloud-sync-indicator"
+                className="flex flex-wrap items-center gap-2"
+              >
+                <div
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                    !isCloudConfigured
+                      ? 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-700'
+                      : isOffline
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
+                      : 'bg-[#10B981]/10 border-[#10B981]/30 text-emerald-900'
+                  }`}
+                >
+                  {isCloudConfigured && !isOffline ? (
+                    <Cloud className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                  ) : (
+                    <CloudOff className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                  )}
+                  <span className="font-semibold">{statusText}</span>
+                  <span className="text-zinc-400">·</span>
+                  <span className="font-mono text-[11px]" title="Active canonical businessId">
+                    {activeBusinessId}
+                  </span>
+                  <span className="text-zinc-400">·</span>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums">
+                    {products.length} synced
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="inventory-refresh-cloud-btn"
+                  disabled={cloudRefreshing}
+                  onClick={async () => {
+                    setCloudRefreshing(true);
+                    try {
+                      await triggerCloudSyncNow();
+                    } finally {
+                      setCloudRefreshing(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-xs font-semibold text-[#09090B] transition cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${cloudRefreshing ? 'animate-spin' : ''}`} />
+                  <span>{cloudRefreshing ? 'Syncing…' : 'Refresh / Sync Cloud'}</span>
+                </button>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Single Horizontal Action Strip: Left = Branch Selector + Station Hardware Status | Right = Import/Export, More, + Add Product */}
