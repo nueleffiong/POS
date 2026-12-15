@@ -13,7 +13,8 @@ import { mbitePspVault } from './src/services/mbitePspSecretVault.ts';
 import { MbiteMerchantGatewayVaultService } from './src/services/mbiteMerchantGatewayVault.ts';
 import { resolveNigerianNubanAccount } from './src/services/mbiteNubanResolverService.ts';
 import { NIGERIAN_CBN_BANKS } from './src/utils/mbiteNubanPayoutLogic.ts';
-import { getServerSupabaseEnvStatus } from './src/utils/supabase/server.ts';
+import { getServerSupabaseEnvStatus, resolveServerSupabaseEnv } from './src/utils/supabase/server.ts';
+import { supabaseSessionRefreshMiddleware } from './src/utils/supabase/middleware.ts';
 import {
   getOrCreateUser,
   getPaySyncCoreSnapshot,
@@ -52,6 +53,7 @@ import {
   purgeAllDatabaseTablesRecord,
 } from './src/db/users.ts';
 
+dotenv.config({ path: '.env.local' });
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -59,6 +61,7 @@ const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = express();
+  app.use(supabaseSessionRefreshMiddleware);
   const server = http.createServer(app);
   const io = new SocketIOServer(server, {
     cors: { origin: '*' },
@@ -112,7 +115,7 @@ async function startServer() {
       try {
         const uid = req.user?.uid;
         const email = req.user?.email || 'merchant@paysyncos.africa';
-        const name = req.user?.name;
+        const name = String(req.user?.app_metadata?.full_name || req.user?.email?.split('@')[0] || 'Merchant');
         if (!uid) {
           return res.status(400).json({ error: 'Invalid user UID in token' });
         }
@@ -1018,15 +1021,21 @@ async function startServer() {
       const rawToken = authHeader.slice(7).trim();
       if (rawToken) {
         try {
-          const { adminAuth } = await import('./src/lib/firebase-admin.ts');
-          const decoded = await adminAuth.verifyIdToken(rawToken);
-          const email = (decoded.email || '').toLowerCase();
-          if (
-            email.endsWith('@mbiteos.com') ||
-            email.endsWith('@paysyncos.com') ||
-            email.endsWith('@mbite.store')
-          ) {
-            return { ok: true, actorEmail: email };
+          const supaEnv = resolveServerSupabaseEnv();
+          if (supaEnv.supabaseUrl && supaEnv.publishableKey) {
+            const { createClient: createSupaClient } = await import('@supabase/supabase-js');
+            const supaClient = createSupaClient(supaEnv.supabaseUrl, supaEnv.publishableKey, {
+              auth: { persistSession: false, autoRefreshToken: false },
+            });
+            const { data } = await supaClient.auth.getUser(rawToken);
+            const email = (data?.user?.email || '').toLowerCase();
+            if (
+              email.endsWith('@mbiteos.com') ||
+              email.endsWith('@paysyncos.com') ||
+              email.endsWith('@mbite.store')
+            ) {
+              return { ok: true, actorEmail: email };
+            }
           }
         } catch {
           // fall through to 401/403 response

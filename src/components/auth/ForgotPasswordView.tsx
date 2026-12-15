@@ -30,7 +30,6 @@ export const ForgotPasswordView: React.FC = () => {
     resetPassword,
     requestTeamHqPasswordReset,
     resetTeamHqPasswordWithCode,
-    verifyFirebaseRecoveryCode,
     completeLiveRecoveryReset,
     navigateTo,
   } = usePaySync();
@@ -84,28 +83,6 @@ export const ForgotPasswordView: React.FC = () => {
     const hashParams = new URLSearchParams(rawHash);
     const hashType = hashParams.get('type');
     const hashAccessToken = hashParams.get('access_token');
-
-    if (oobCode && (!mode || mode === 'resetPassword')) {
-      setLiveOobCode(oobCode);
-      setIsVerifyingLink(true);
-      setError(null);
-      verifyFirebaseRecoveryCode(oobCode)
-        .then((res) => {
-          if (res.ok) {
-            if (res.email) setResolvedEmail(res.email);
-            setStep('live_recovery_form');
-          } else {
-            setError(
-              res.error ||
-                'This password reset link is invalid or has expired. Request a new reset link below.'
-            );
-            setLiveOobCode(null);
-            setStep('request');
-          }
-        })
-        .finally(() => setIsVerifyingLink(false));
-      return;
-    }
 
     if (hashType === 'recovery' && hashAccessToken) {
       setLiveAccessToken(hashAccessToken);

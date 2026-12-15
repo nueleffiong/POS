@@ -1,32 +1,12 @@
 import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  setDoc,
-  where,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  getActiveFirebaseConfig,
-  handleFirestoreError,
-  hasConfiguredFirebaseEnv,
-  OperationType,
-  testFirestoreConnection,
-} from '../lib/firebase';
-import {
   getActiveSupabaseConfig,
   getSupabaseEnvDiagnostics,
-  hasConfiguredSupabaseEnv,
   supabase,
 } from '../lib/supabase';
 import type { Branch, BusinessEntity, Product, StockAdjustment } from '../types/paysync';
 import type { SecurityAuditEventRecord } from '../utils/securityHardeningLogic';
 
-export type CloudBackendProvider = 'firebase_firestore' | 'supabase_postgres' | 'indexeddb_local';
+export type CloudBackendProvider = 'supabase_postgres' | 'indexeddb_local';
 
 export type SyncEntityCollection =
   | 'businesses'
@@ -44,6 +24,7 @@ export type SyncEntityCollection =
   | 'sales'
   | 'shifts'
   | 'invoices'
+  | 'expenses'
   | 'escrow_deals'
   | 'ledger_entries';
 
@@ -106,7 +87,7 @@ export interface CloudSyncStateSnapshot {
   connectionStatus: 'connected' | 'local_cache_only' | 'offline' | 'error';
 }
 
-const DB_NAME = 'MbiteOS_CloudCache_v1';
+const DB_NAME = 'MbiteOS_SupabaseCache_v1';
 const DB_VERSION = 1;
 const STORE_ENTITIES = 'entities';
 const STORE_QUEUE = 'sync_queue';
@@ -124,52 +105,51 @@ export function detectCloudBackendProvider(): {
   provider: CloudBackendProvider;
   providerLabel: string;
   hasSupabase: boolean;
-  hasFirebase: boolean;
   supabaseUrl?: string;
   supabaseAnonKey?: string;
-  firebaseProjectId?: string;
 } {
   const supabaseCfg = getActiveSupabaseConfig();
   const hasSupabase = Boolean(supabaseCfg?.supabaseUrl && supabaseCfg?.supabaseAnonKey);
-  const hasFirebase = hasConfiguredFirebaseEnv();
 
-  if (hasSupabase && hasFirebase && supabaseCfg) {
-    const cfg = getActiveFirebaseConfig();
-    return {
-      provider: 'supabase_postgres',
-      providerLabel: `Dual Cloud Active: Supabase + Firebase (${cfg.projectId})`,
-      hasSupabase: true,
-      hasFirebase: true,
-      supabaseUrl: supabaseCfg.supabaseUrl,
-      supabaseAnonKey: supabaseCfg.supabaseAnonKey,
-      firebaseProjectId: cfg.projectId,
-    };
-  }
   if (hasSupabase && supabaseCfg) {
     return {
       provider: 'supabase_postgres',
-      providerLabel: 'Cloud DB Connected (Supabase)',
+      providerLabel: 'ONLINE & SYNCED (Supabase)',
       hasSupabase: true,
-      hasFirebase: false,
       supabaseUrl: supabaseCfg.supabaseUrl,
       supabaseAnonKey: supabaseCfg.supabaseAnonKey,
-    };
-  }
-  if (hasFirebase) {
-    const cfg = getActiveFirebaseConfig();
-    return {
-      provider: 'firebase_firestore',
-      providerLabel: `Cloud DB Connected (Firebase Firestore - ${cfg.projectId})`,
-      hasSupabase: false,
-      hasFirebase: true,
-      firebaseProjectId: cfg.projectId,
     };
   }
   return {
     provider: 'indexeddb_local',
-    providerLabel: 'Local Mode — Connect Cloud DB in Settings to sync across devices',
+    providerLabel: 'CONFIG REQUIRED',
     hasSupabase: false,
-    hasFirebase: false,
+  };
+}
+
+export function formatCloudSyncBadgeState(snap: CloudSyncStateSnapshot): {
+  label: string;
+  color: string;
+  status: 'connected' | 'offline' | 'config_required';
+} {
+  if (!snap.isOnline || snap.pendingCount > 0) {
+    return {
+      label: snap.pendingCount > 0 ? `OFFLINE · ${snap.pendingCount} QUEUED` : 'OFFLINE',
+      color: '#F59E0B',
+      status: 'offline',
+    };
+  }
+  if (snap.provider === 'indexeddb_local' || snap.connectionStatus === 'local_cache_only') {
+    return {
+      label: 'CONFIG REQUIRED',
+      color: '#EF4444',
+      status: 'config_required',
+    };
+  }
+  return {
+    label: 'ONLINE & SYNCED (Supabase)',
+    color: '#10B981',
+    status: 'connected',
   };
 }
 
@@ -201,7 +181,7 @@ function notifySyncListeners(): void {
     try {
       cb(snapshot);
     } catch {
-      // ignore subscriber errors
+      // ignore
     }
   });
 }
@@ -286,7 +266,7 @@ function writeFallbackEntities(map: Record<string, Record<string, unknown>>): vo
   try {
     storage.setItem(FALLBACK_CACHE_KEY, JSON.stringify(map));
   } catch {
-    // ignore quota errors
+    // ignore
   }
 }
 
@@ -313,7 +293,7 @@ function writeFallbackQueue(queue: OfflineSyncMutation[]): void {
   try {
     storage.setItem(FALLBACK_QUEUE_KEY, JSON.stringify(queue));
   } catch {
-    // ignore quota errors
+    // ignore
   }
 }
 
@@ -470,7 +450,6 @@ export function toPersistedProductDoc(
     id: product.id,
     businessId,
     branchId: product.branchId || branchId || 'main',
-    ownerUid: auth.currentUser?.uid || sanitizeCloudId(businessId, 120) || 'owner',
     sku: product.sku,
     barcode: product.barcode || '',
     name: product.name,
@@ -500,7 +479,6 @@ export function stockAdjustmentToLedgerRecord(
     id: adj.id,
     businessId: bizId,
     branchId: meta?.branchId || 'main',
-    ownerUid: auth.currentUser?.uid || sanitizeCloudId(bizId, 120) || 'owner',
     productId: adj.productId,
     sku: meta?.sku || '',
     deltaQty,
@@ -512,264 +490,36 @@ export function stockAdjustmentToLedgerRecord(
   };
 }
 
-const verifiedFirestoreBusinessIds = new Set<string>();
-
-async function ensureFirestoreBusinessDocExists(businessId: string): Promise<void> {
-  const cleanBizId = sanitizeCloudId(businessId, 120);
-  if (!cleanBizId || verifiedFirestoreBusinessIds.has(cleanBizId)) return;
-  try {
-    const ownerUid = sanitizeCloudId(auth.currentUser?.uid || cleanBizId, 120);
-    await setDoc(
-      doc(db, 'businesses', cleanBizId),
-      {
-        id: cleanBizId,
-        ownerUid,
-        name: cleanBizId === 'biz-default' ? 'My Store Workspace' : cleanBizId,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
-    verifiedFirestoreBusinessIds.add(cleanBizId);
-  } catch {
-    // Best-effort parent document check; rules will surface any error on child write
-  }
-}
-
-const FIRESTORE_ALLOWED_KEYS: Partial<Record<SyncEntityCollection, readonly string[]>> = {
-  businesses: [
-    'id',
-    'ownerUid',
-    'name',
-    'storeCode',
-    'domain',
-    'businessType',
-    'countryCode',
-    'currencyCode',
-    'defaultBranchId',
-    'storefrontConnected',
-    'storefrontStandaloneUrl',
-    'updatedAt',
-  ],
-  branches: ['id', 'businessId', 'ownerUid', 'name', 'code', 'address', 'isActive', 'updatedAt'],
-  products: [
-    'id',
-    'businessId',
-    'branchId',
-    'ownerUid',
-    'sku',
-    'barcode',
-    'name',
-    'category',
-    'costPrice',
-    'landedCost',
-    'retailPrice',
-    'wholesalePrice',
-    'stockQty',
-    'cartonSize',
-    'fifoLots',
-    'serials',
-    'updatedAt',
-  ],
-  stock_ledger: [
-    'id',
-    'businessId',
-    'branchId',
-    'ownerUid',
-    'productId',
-    'sku',
-    'deltaQty',
-    'beforeQty',
-    'afterQty',
-    'reason',
-    'actorName',
-    'createdAt',
-  ],
-  audit_logs: [
-    'id',
-    'businessId',
-    'branchId',
-    'ownerUid',
-    'category',
-    'actorName',
-    'actorRole',
-    'authorizedBy',
-    'details',
-    'amount',
-    'timestamp',
-  ],
-  sales: [
-    'id',
-    'businessId',
-    'branchId',
-    'ownerUid',
-    'receiptNumber',
-    'subtotal',
-    'vatAmount',
-    'totalAmount',
-    'paymentMethod',
-    'status',
-    'cashierName',
-    'terminalId',
-    'createdAt',
-    'updatedAt',
-    'paidAmount',
-    'auditFlag',
-  ],
-  shifts: [
-    'id',
-    'businessId',
-    'branchId',
-    'shiftCode',
-    'cashierId',
-    'cashierName',
-    'registerName',
-    'status',
-    'openingFloat',
-    'declaredCashCount',
-    'expectedCashTotal',
-    'cashVariance',
-    'totalsByPayment',
-    'grossSales',
-    'openedAt',
-    'closedAt',
-    'closingNotes',
-    'updatedAt',
-  ],
-  invoices: [
-    'id',
-    'businessId',
-    'branchId',
-    'invoiceNumber',
-    'customerId',
-    'customerName',
-    'currencyCode',
-    'subtotal',
-    'taxTotal',
-    'grandTotal',
-    'amountPaid',
-    'balanceDue',
-    'status',
-    'issueDate',
-    'dueDate',
-    'payments',
-    'activityLog',
-    'updatedAt',
-  ],
-  escrow_deals: [
-    'dealId',
-    'orderRef',
-    'vendorSlug',
-    'buyer_user_id',
-    'buyerEmail',
-    'currency',
-    'collectionRail',
-    'itemSubtotal',
-    'grossAmount',
-    'escrowFeeTotal',
-    'buyerTotalPayable',
-    'netMerchantPayout',
-    'status',
-    'escrowStage',
-    'createdAt',
-    'updatedAt',
-  ],
-  ledger_entries: [
-    'id',
-    'businessId',
-    'dealId',
-    'orderRef',
-    'accountCode',
-    'direction',
-    'amount',
-    'currency',
-    'description',
-    'createdAt',
-  ],
-};
-
-function buildFirestoreMutationPayload(mutation: OfflineSyncMutation): Record<string, unknown> {
-  const allowed = FIRESTORE_ALLOWED_KEYS[mutation.collection];
-  const cleanBizId = sanitizeCloudId(mutation.businessId, 120);
-  const cleanBranchId = sanitizeCloudId(mutation.branchId || 'main', 120);
-  const cleanDocId = sanitizeCloudId(mutation.docId, 120);
-  const resolvedOwnerUid = sanitizeCloudId(
-    auth.currentUser?.uid || String(mutation.payload.ownerUid || cleanBizId || 'owner'),
-    120
-  );
+export function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Record<string, unknown> {
+  const payload = { ...mutation.payload };
   const nowIso = new Date().toISOString();
 
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(mutation.payload)) {
-    if (k === 'rawProduct' || v === undefined) continue;
-    if (!allowed || allowed.includes(k)) {
-      out[k] = v;
-    }
-  }
-
   if (mutation.collection === 'businesses') {
-    out.id = cleanDocId;
-    out.ownerUid = resolvedOwnerUid;
-    out.name = String(out.name || 'My Store').slice(0, 160);
-    out.updatedAt = String(out.updatedAt || nowIso).slice(0, 64);
-  } else if (mutation.collection === 'branches') {
-    out.id = cleanDocId;
-    out.businessId = cleanBizId;
-    out.ownerUid = resolvedOwnerUid;
-    out.name = String(out.name || 'Main Branch').slice(0, 140);
-    out.updatedAt = String(out.updatedAt || nowIso).slice(0, 64);
-  } else if (mutation.collection === 'products') {
-    out.id = cleanDocId;
-    out.businessId = cleanBizId;
-    out.branchId = sanitizeCloudId(String(out.branchId || cleanBranchId), 120);
-    out.ownerUid = resolvedOwnerUid;
-    out.sku = String(out.sku || cleanDocId).slice(0, 64);
-    out.name = String(out.name || 'Product').slice(0, 200);
-    out.stockQty = Number(out.stockQty) || 0;
-    out.updatedAt = String(out.updatedAt || nowIso).slice(0, 64);
-    if (Array.isArray(out.serials)) {
-      out.serials = out.serials.slice(0, 250).map((s) => String(s));
-    }
-  } else if (mutation.collection === 'stock_ledger') {
-    out.id = cleanDocId;
-    out.businessId = cleanBizId;
-    out.branchId = sanitizeCloudId(String(out.branchId || cleanBranchId), 120);
-    out.ownerUid = resolvedOwnerUid;
-    out.productId = sanitizeCloudId(String(out.productId || 'prod'), 120);
-    out.deltaQty = Number(out.deltaQty) || 0;
-    out.reason = String(out.reason || 'Adjustment').slice(0, 140);
-    out.createdAt = String(out.createdAt || nowIso).slice(0, 64);
-  } else if (mutation.collection === 'audit_logs') {
-    out.id = cleanDocId;
-    out.businessId = cleanBizId;
-    out.ownerUid = resolvedOwnerUid;
-    out.category = String(out.category || 'audit').slice(0, 64);
-    out.actorName = String(out.actorName || 'Staff').slice(0, 120);
-    out.details = String(out.details || 'Action recorded').slice(0, 500);
-    out.timestamp = Number(out.timestamp) || Date.now();
-  } else if (mutation.collection === 'sales') {
-    out.id = cleanDocId;
-    out.businessId = cleanBizId;
-    out.branchId = sanitizeCloudId(String(out.branchId || cleanBranchId), 120);
-    out.ownerUid = resolvedOwnerUid;
-    out.receiptNumber = String(out.receiptNumber || cleanDocId).slice(0, 64);
-    out.totalAmount = Number(out.totalAmount) || 0;
-    out.paymentMethod = String(out.paymentMethod || 'cash').slice(0, 32);
-    out.status = String(out.status || 'completed').slice(0, 32);
-    out.updatedAt = String(out.updatedAt || nowIso).slice(0, 64);
-  } else if (mutation.collection === 'escrow_deals') {
-    out.dealId = sanitizeCloudId(String(out.dealId || cleanDocId), 120);
-    out.orderRef = String(out.orderRef || out.dealId).slice(0, 64);
-    out.vendorSlug = String(out.vendorSlug || 'store').slice(0, 140);
-    out.grossAmount = Number(out.grossAmount) || 0;
-    out.status = String(out.status || 'escrow_funded').slice(0, 32);
-    out.updatedAt = String(out.updatedAt || nowIso).slice(0, 64);
+    return {
+      id: payload.id || mutation.docId,
+      name: payload.name || 'My Store',
+      store_code: payload.storeCode || '',
+      domain: payload.domain || '',
+      business_type: payload.businessType || 'retail',
+      country_code: payload.countryCode || 'NG',
+      currency_code: payload.currencyCode || 'NGN',
+      default_branch_id: payload.defaultBranchId || 'main',
+      storefront_connected: Boolean(payload.storefrontConnected),
+      storefront_standalone_url: payload.storefrontStandaloneUrl || '',
+      updated_at: payload.updatedAt || nowIso,
+    };
   }
-
-  return out;
-}
-
-function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Record<string, unknown> {
-  const payload = { ...mutation.payload };
+  if (mutation.collection === 'branches') {
+    return {
+      id: payload.id || mutation.docId,
+      business_id: payload.businessId || mutation.businessId,
+      name: payload.name || 'Main Branch',
+      code: payload.code || 'MAIN',
+      address: payload.address || '',
+      is_active: payload.isActive !== false,
+      updated_at: payload.updatedAt || nowIso,
+    };
+  }
   if (mutation.collection === 'products') {
     const p = payload as Partial<PersistedProductDoc>;
     return {
@@ -787,7 +537,7 @@ function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Record<str
       carton_size: Number(p.cartonSize) || 1,
       serials: Array.isArray(p.serials) ? p.serials : [],
       raw_product: p.rawProduct || null,
-      updated_at: p.updatedAt || new Date().toISOString(),
+      updated_at: p.updatedAt || nowIso,
     };
   }
   if (mutation.collection === 'stock_ledger') {
@@ -803,7 +553,7 @@ function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Record<str
       after_qty: Number(l.afterQty) || 0,
       reason: l.reason || 'Adjustment',
       actor_name: l.actorName || 'Staff',
-      created_at: l.createdAt || new Date().toISOString(),
+      created_at: l.createdAt || nowIso,
     };
   }
   if (mutation.collection === 'sales') {
@@ -819,8 +569,58 @@ function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Record<str
       status: payload.status || 'completed',
       cashier_name: payload.cashierName || 'Cashier',
       terminal_id: payload.terminalId || '',
-      created_at: payload.createdAt || new Date().toISOString(),
-      updated_at: payload.updatedAt || new Date().toISOString(),
+      created_at: payload.createdAt || nowIso,
+      updated_at: payload.updatedAt || nowIso,
+    };
+  }
+  if (mutation.collection === 'shifts') {
+    return {
+      id: payload.id || mutation.docId,
+      business_id: payload.businessId || mutation.businessId,
+      branch_id: payload.branchId || mutation.branchId || 'main',
+      shift_code: payload.shiftCode || mutation.docId,
+      cashier_name: payload.cashierName || 'Cashier',
+      status: payload.status || 'open',
+      opening_float: Number(payload.openingFloat) || 0,
+      gross_sales: Number(payload.grossSales) || 0,
+      opened_at: payload.openedAt || nowIso,
+      updated_at: payload.updatedAt || nowIso,
+    };
+  }
+  if (mutation.collection === 'invoices') {
+    return {
+      id: payload.id || mutation.docId,
+      business_id: payload.businessId || mutation.businessId,
+      branch_id: payload.branchId || mutation.branchId || 'main',
+      invoice_number: payload.invoiceNumber || mutation.docId,
+      customer_name: payload.customerName || 'Customer',
+      grand_total: Number(payload.grandTotal) || 0,
+      balance_due: Number(payload.balanceDue) || 0,
+      status: payload.status || 'draft',
+      issue_date: payload.issueDate || nowIso,
+      updated_at: payload.updatedAt || nowIso,
+    };
+  }
+  if (mutation.collection === 'expenses') {
+    return {
+      id: payload.id || mutation.docId,
+      business_id: payload.businessId || mutation.businessId,
+      branch_id: payload.branchId || mutation.branchId || 'main',
+      title: payload.title || 'Expense',
+      amount: Number(payload.amount) || 0,
+      category: payload.category || 'General',
+      created_at: payload.createdAt || nowIso,
+    };
+  }
+  if (mutation.collection === 'audit_logs') {
+    return {
+      id: payload.id || mutation.docId,
+      business_id: payload.businessId || mutation.businessId,
+      branch_id: payload.branchId || mutation.branchId || 'main',
+      category: payload.category || 'audit',
+      actor_name: payload.actorName || 'Staff',
+      details: payload.details || '',
+      timestamp: Number(payload.timestamp) || Date.now(),
     };
   }
   if (mutation.collection === 'escrow_deals') {
@@ -835,7 +635,7 @@ function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Record<str
       net_merchant_payout: Number(payload.netMerchantPayout) || 0,
       status: payload.status || 'escrow_funded',
       escrow_stage: payload.escrowStage || 'in_vault',
-      updated_at: payload.updatedAt || new Date().toISOString(),
+      updated_at: payload.updatedAt || nowIso,
     };
   }
   return payload;
@@ -843,99 +643,30 @@ function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Record<str
 
 async function pushMutationToCloud(mutation: OfflineSyncMutation): Promise<boolean> {
   const detected = detectCloudBackendProvider();
-  if (!detected.hasSupabase && !detected.hasFirebase) {
+  if (!detected.hasSupabase || !detected.supabaseUrl || !detected.supabaseAnonKey) {
     return false;
   }
 
-  let supabaseOk = false;
-  let supabaseError: string | null = null;
-  let firebaseOk = false;
-  let firebaseError: unknown = null;
+  const supaPayload = buildSupabaseMutationPayload(mutation);
 
-  if (detected.hasSupabase && detected.supabaseUrl && detected.supabaseAnonKey) {
-    try {
-      const supaPayload = buildSupabaseMutationPayload(mutation);
-      if (supabase) {
-        const { error } = await supabase
-          .from(mutation.collection)
-          .upsert(supaPayload);
-        if (!error) {
-          supabaseOk = true;
-        } else {
-          supabaseError = `Supabase sync failed (${error.message})`;
-        }
-      } else {
-        const res = await fetch(`${detected.supabaseUrl}/rest/v1/${mutation.collection}`, {
-          method: 'POST',
-          headers: {
-            apikey: detected.supabaseAnonKey,
-            Authorization: `Bearer ${detected.supabaseAnonKey}`,
-            'Content-Type': 'application/json',
-            Prefer: 'resolution=merge-duplicates',
-          },
-          body: JSON.stringify(supaPayload),
-        });
-        if (res.ok) {
-          supabaseOk = true;
-        } else {
-          supabaseError = `Supabase sync failed (${res.status})`;
-        }
-      }
-    } catch (err) {
-      supabaseError = err instanceof Error ? err.message : 'Supabase sync failed';
-    }
+  if (supabase) {
+    const { error } = await supabase.from(mutation.collection).upsert(supaPayload);
+    if (!error) return true;
+    throw new Error(`Supabase sync failed (${error.message})`);
   }
 
-  if (detected.hasFirebase) {
-    const cleanDocId = sanitizeCloudId(mutation.docId, 120);
-    const cleanBizId = sanitizeCloudId(mutation.businessId, 120);
-    const path = `${mutation.collection}/${cleanDocId}`;
-    try {
-      if (
-        cleanBizId &&
-        (mutation.collection === 'products' ||
-          mutation.collection === 'stock_ledger' ||
-          mutation.collection === 'branches' ||
-          mutation.collection === 'sales' ||
-          mutation.collection === 'shifts' ||
-          mutation.collection === 'invoices' ||
-          mutation.collection === 'audit_logs')
-      ) {
-        await ensureFirestoreBusinessDocExists(cleanBizId);
-      }
-
-      const firestorePayload = buildFirestoreMutationPayload(mutation);
-      await setDoc(doc(db, mutation.collection, cleanDocId), firestorePayload, {
-        merge: mutation.operation === 'upsert',
-      });
-      if (mutation.collection === 'businesses') {
-        verifiedFirestoreBusinessIds.add(cleanDocId);
-      }
-      firebaseOk = true;
-    } catch (err) {
-      firebaseError = err;
-      if (!detected.hasSupabase) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      }
-    }
-  }
-
-  if (supabaseOk || firebaseOk) {
-    return true;
-  }
-
-  if (firebaseError && !detected.hasSupabase) {
-    handleFirestoreError(
-      firebaseError,
-      OperationType.WRITE,
-      `${mutation.collection}/${sanitizeCloudId(mutation.docId, 120)}`
-    );
-  }
-
-  throw new Error(
-    supabaseError ||
-      (firebaseError instanceof Error ? firebaseError.message : 'Cloud database write failed')
-  );
+  const res = await fetch(`${detected.supabaseUrl}/rest/v1/${mutation.collection}`, {
+    method: 'POST',
+    headers: {
+      apikey: detected.supabaseAnonKey,
+      Authorization: `Bearer ${detected.supabaseAnonKey}`,
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates',
+    },
+    body: JSON.stringify(supaPayload),
+  });
+  if (res.ok) return true;
+  throw new Error(`Supabase sync failed (HTTP ${res.status})`);
 }
 
 export async function refreshPendingQueueCount(): Promise<number> {
@@ -991,6 +722,73 @@ export async function recordEntityMutation(params: {
   };
   notifySyncListeners();
   return { syncedImmediately: false, pendingCount: queue.length };
+}
+
+export async function upsertProductsBatchToCloud(
+  products: Product[],
+  businessId: string,
+  defaultBranchId?: string
+): Promise<{ successCount: number; error?: string }> {
+  const cleanBiz = sanitizeCloudId(businessId, 120);
+  const branch = sanitizeCloudId(defaultBranchId || 'main', 120);
+  for (const prod of products) {
+    await idbPutEntity(
+      'products',
+      prod.id,
+      cleanBiz,
+      toPersistedProductDoc(prod, cleanBiz, branch) as unknown as Record<string, unknown>
+    );
+  }
+
+  const detected = detectCloudBackendProvider();
+  if (!detected.hasSupabase || !detected.supabaseUrl || !detected.supabaseAnonKey) {
+    return { successCount: products.length };
+  }
+
+  const rows = products.map((p) =>
+    buildSupabaseMutationPayload({
+      id: `mut-products-${p.id}-${Date.now()}`,
+      collection: 'products',
+      docId: p.id,
+      businessId: cleanBiz,
+      branchId: branch,
+      operation: 'upsert',
+      payload: toPersistedProductDoc(p, cleanBiz, branch) as unknown as Record<string, unknown>,
+      createdAt: Date.now(),
+      attempts: 0,
+    })
+  );
+
+  try {
+    if (supabase) {
+      const { error } = await supabase.from('products').upsert(rows);
+      if (error) throw new Error(error.message);
+    } else {
+      const res = await fetch(`${detected.supabaseUrl}/rest/v1/products`, {
+        method: 'POST',
+        headers: {
+          apikey: detected.supabaseAnonKey,
+          Authorization: `Bearer ${detected.supabaseAnonKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify(rows),
+      });
+      if (!res.ok) throw new Error(`Supabase batch upsert HTTP ${res.status}`);
+    }
+    return { successCount: products.length };
+  } catch (err) {
+    for (const p of products) {
+      await recordEntityMutation({
+        collection: 'products',
+        docId: p.id,
+        businessId: cleanBiz,
+        branchId: branch,
+        payload: toPersistedProductDoc(p, cleanBiz, branch) as unknown as Record<string, unknown>,
+      });
+    }
+    return { successCount: 0, error: err instanceof Error ? err.message : 'Batch upsert failed' };
+  }
 }
 
 export async function flushSyncQueue(): Promise<{
@@ -1157,10 +955,7 @@ export async function syncWorkspaceFromCloud(businessId?: string): Promise<{
   await flushSyncQueue();
 
   const mergedMap = new Map<string, Product>();
-  const cleanBizId = businessId ? sanitizeCloudId(businessId, 120) : undefined;
-  let pulledAnyCloud = false;
 
-  // 1. Pull from Supabase PostgreSQL if configured
   if (detected.hasSupabase && supabase && businessId) {
     try {
       const { data, error } = await supabase
@@ -1169,7 +964,6 @@ export async function syncWorkspaceFromCloud(businessId?: string): Promise<{
         .eq('business_id', businessId)
         .limit(250);
       if (!error && Array.isArray(data)) {
-        pulledAnyCloud = true;
         for (const row of data) {
           const prod = reconstructProductFromCloudRow(row as Record<string, unknown>, businessId);
           if (prod) {
@@ -1178,35 +972,7 @@ export async function syncWorkspaceFromCloud(businessId?: string): Promise<{
         }
       }
     } catch {
-      // Fall through to Firebase Firestore / IndexedDB cleanly
-    }
-  }
-
-  // 2. Pull from Cloud Firestore (dual-cloud or primary) scoped strictly by canonical businessId
-  if (detected.hasFirebase) {
-    try {
-      const q = cleanBizId
-        ? query(
-            collection(db, 'products'),
-            where('businessId', '==', cleanBizId),
-            limit(250)
-          )
-        : query(collection(db, 'products'), limit(250));
-      const snap = await getDocs(q);
-      pulledAnyCloud = true;
-      for (const docSnap of snap.docs) {
-        const prod = reconstructProductFromCloudRow(
-          docSnap.data() as Record<string, unknown>,
-          businessId
-        );
-        if (prod && !mergedMap.has(prod.id)) {
-          mergedMap.set(prod.id, prod);
-        }
-      }
-    } catch (err) {
-      if (!detected.hasSupabase) {
-        handleFirestoreError(err, OperationType.LIST, 'products');
-      }
+      // ignore
     }
   }
 
@@ -1236,18 +1002,6 @@ export async function syncWorkspaceFromCloud(businessId?: string): Promise<{
     return { products: pulled, pulledCount: pulled.length };
   }
 
-  if (pulledAnyCloud) {
-    currentSyncState = {
-      ...currentSyncState,
-      provider: detected.provider,
-      providerLabel: detected.providerLabel,
-      lastSyncedAt: Date.now(),
-      lastError: null,
-      connectionStatus: 'connected',
-    };
-    notifySyncListeners();
-  }
-
   const cached = await hydrateWorkspaceCache(businessId);
   return { products: cached.products, pulledCount: pulled.length };
 }
@@ -1262,194 +1016,37 @@ export function subscribeToBusinessProductsRealtime(
   }
 
   const detected = detectCloudBackendProvider();
-  const cleanups: Array<() => void> = [];
+  if (!detected.hasSupabase || !supabase) {
+    return () => {};
+  }
 
-  if (detected.hasFirebase) {
-    try {
-      const liveQuery = query(
-        collection(db, 'products'),
-        where('businessId', '==', cleanBizId),
-        limit(250)
-      );
-      const unsubFirestore = onSnapshot(
-        liveQuery,
-        (snapshot) => {
-          const updatedProducts: Product[] = [];
-          snapshot.forEach((docSnap) => {
-            const reconstructed = reconstructProductFromCloudRow(
-              docSnap.data() as Record<string, unknown>,
-              businessId
-            );
-            if (reconstructed) {
-              updatedProducts.push(reconstructed);
-              void idbPutEntity(
-                'products',
-                reconstructed.id,
-                reconstructed.businessId || businessId,
-                toPersistedProductDoc(
-                  reconstructed,
-                  reconstructed.businessId || businessId,
-                  reconstructed.branchId || 'main'
-                ) as unknown as Record<string, unknown>
-              );
+  try {
+    const channel = supabase
+      .channel('mbite-sync')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'products',
+          filter: `business_id=eq.${businessId}`,
+        },
+        () => {
+          void syncWorkspaceFromCloud(businessId).then((res) => {
+            if (res.products.length > 0) {
+              onProductsChanged(res.products);
             }
           });
-          currentSyncState = {
-            ...currentSyncState,
-            lastSyncedAt: Date.now(),
-            lastError: null,
-            connectionStatus: 'connected',
-          };
-          notifySyncListeners();
-          if (updatedProducts.length > 0) {
-            onProductsChanged(updatedProducts);
-          }
-        },
-        (error) => {
-          if (!detected.hasSupabase) {
-            try {
-              handleFirestoreError(error, OperationType.LIST, 'products');
-            } catch {
-              // Keep listener failure non-fatal in background UI
-            }
-          }
         }
-      );
-      cleanups.push(unsubFirestore);
-    } catch {
-      // Ignore if Firestore cannot attach
-    }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  } catch {
+    return () => {};
   }
-
-  if (detected.hasSupabase && supabase) {
-    try {
-      const channel = supabase
-        .channel('mbite-sync')
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'products',
-            filter: `business_id=eq.${businessId}`,
-          },
-          () => {
-            void syncWorkspaceFromCloud(businessId).then((res) => {
-              if (res.products.length > 0) {
-                onProductsChanged(res.products);
-              }
-            });
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'stock_ledger',
-            filter: `business_id=eq.${businessId}`,
-          },
-          () => {
-            void syncWorkspaceFromCloud(businessId).then((res) => {
-              if (res.products.length > 0) {
-                onProductsChanged(res.products);
-              }
-            });
-          }
-        )
-        .subscribe();
-
-      cleanups.push(() => {
-        void supabase?.removeChannel(channel);
-      });
-    } catch {
-      // Ignore Supabase realtime channel error
-    }
-  }
-
-  return () => {
-    for (const fn of cleanups) {
-      try {
-        fn();
-      } catch {
-        // ignore cleanup error
-      }
-    }
-  };
-}
-
-export async function syncEscrowDealsFromCloud(
-  vendorSlug?: string
-): Promise<Array<Record<string, unknown>>> {
-  const detected = detectCloudBackendProvider();
-  const isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
-  if (!isOnline) {
-    return idbReadCollection<Record<string, unknown>>('escrow_deals');
-  }
-
-  const byId = new Map<string, Record<string, unknown>>();
-
-  if (detected.hasSupabase && supabase) {
-    try {
-      const baseQuery = supabase.from('escrow_deals').select('*');
-      const { data, error } = vendorSlug
-        ? await baseQuery.eq('vendor_slug', vendorSlug).limit(200)
-        : await baseQuery.limit(200);
-      if (!error && Array.isArray(data)) {
-        for (const row of data) {
-          const rec = row as Record<string, unknown>;
-          const rawDeal = (rec.raw_deal || rec) as Record<string, unknown>;
-          const dealId = String(rawDeal.dealId || rec.deal_id || '');
-          if (dealId) {
-            byId.set(dealId, {
-              ...rawDeal,
-              dealId,
-              orderRef: rawDeal.orderRef || rec.order_ref || dealId,
-              vendorSlug: rawDeal.vendorSlug || rec.vendor_slug || vendorSlug || 'store',
-              status: rawDeal.status || rec.status || 'escrow_funded',
-              escrowStage: rawDeal.escrowStage || rec.escrow_stage || 'in_vault',
-            });
-          }
-        }
-      }
-    } catch {
-      // Fall through to Firebase / IndexedDB
-    }
-  }
-
-  if (detected.hasFirebase) {
-    try {
-      const q = vendorSlug
-        ? query(
-            collection(db, 'escrow_deals'),
-            where('vendorSlug', '==', vendorSlug),
-            limit(200)
-          )
-        : query(collection(db, 'escrow_deals'), limit(200));
-      const snap = await getDocs(q);
-      for (const docSnap of snap.docs) {
-        const data = docSnap.data() as Record<string, unknown>;
-        const dealId = String(data.dealId || docSnap.id);
-        if (dealId && !byId.has(dealId)) {
-          byId.set(dealId, data);
-        }
-      }
-    } catch {
-      // Keep non-fatal fallback
-    }
-  }
-
-  const results = Array.from(byId.values());
-  for (const deal of results) {
-    const dealId = String(deal.dealId || '');
-    const slug = String(deal.vendorSlug || vendorSlug || 'storefront');
-    if (dealId) {
-      await idbPutEntity('escrow_deals', dealId, slug, deal);
-    }
-  }
-
-  if (results.length > 0) return results;
-  return idbReadCollection<Record<string, unknown>>('escrow_deals');
 }
 
 export async function testCloudDatabaseConnection(): Promise<{
@@ -1488,9 +1085,7 @@ export async function testCloudDatabaseConnection(): Promise<{
       const res = await fetch(`${detected.supabaseUrl}/rest/v1/`, {
         headers: { apikey: detected.supabaseAnonKey },
       });
-      const supaOk = res.ok || res.status === 401;
-      const fsRes = detected.hasFirebase ? await testFirestoreConnection() : null;
-      const ok = supaOk || Boolean(fsRes?.ok);
+      const ok = res.ok || res.status === 401;
       currentSyncState = {
         ...currentSyncState,
         provider: detected.provider,
@@ -1506,60 +1101,27 @@ export async function testCloudDatabaseConnection(): Promise<{
         provider: detected.provider,
         providerLabel: detected.providerLabel,
         latencyMs: Date.now() - startedAt,
-        message:
-          supaOk && fsRes?.ok
-            ? `Dual Cloud Verified: Supabase PostgreSQL + Firebase Firestore (${detected.firebaseProjectId}).`
-            : supaOk
-            ? 'Supabase PostgreSQL REST endpoint responded.'
-            : fsRes?.ok
-            ? `Firestore active (${detected.firebaseProjectId}); Supabase returned HTTP ${res.status}.`
-            : `Supabase responded with status ${res.status}.`,
+        message: ok ? 'Supabase PostgreSQL REST endpoint responded successfully.' : `Supabase HTTP ${res.status}`,
         envDiagnostics,
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Connection failed';
-      const fsRes = detected.hasFirebase ? await testFirestoreConnection() : null;
-      const ok = Boolean(fsRes?.ok);
       currentSyncState = {
         ...currentSyncState,
-        lastError: ok ? null : msg,
-        connectionStatus: ok ? 'connected' : 'error',
+        lastError: msg,
+        connectionStatus: 'error',
         lastConnectionCheckAt: Date.now(),
       };
       notifySyncListeners();
       return {
-        ok,
+        ok: false,
         provider: detected.provider,
         providerLabel: detected.providerLabel,
         latencyMs: Date.now() - startedAt,
-        message: ok
-          ? `Firestore connected (${detected.firebaseProjectId}); Supabase unreachable (${msg}).`
-          : msg,
+        message: msg,
         envDiagnostics,
       };
     }
-  }
-
-  if (detected.hasFirebase) {
-    const res = await testFirestoreConnection();
-    currentSyncState = {
-      ...currentSyncState,
-      provider: detected.provider,
-      providerLabel: detected.providerLabel,
-      isOnline: !res.offline,
-      lastConnectionCheckAt: Date.now(),
-      connectionStatus: res.ok ? 'connected' : res.offline ? 'offline' : 'error',
-      lastError: res.ok ? null : res.message,
-    };
-    notifySyncListeners();
-    return {
-      ok: res.ok,
-      provider: detected.provider,
-      providerLabel: detected.providerLabel,
-      latencyMs: res.latencyMs,
-      message: res.message,
-      envDiagnostics,
-    };
   }
 
   currentSyncState = {
@@ -1606,6 +1168,58 @@ export function registerBrowserOnlineSyncListener(): () => void {
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
   };
+}
+
+export async function syncEscrowDealsFromCloud(
+  vendorSlug?: string
+): Promise<Array<Record<string, unknown>>> {
+  const detected = detectCloudBackendProvider();
+  const isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  if (!isOnline) {
+    return idbReadCollection<Record<string, unknown>>('escrow_deals');
+  }
+
+  const byId = new Map<string, Record<string, unknown>>();
+
+  if (detected.hasSupabase && supabase) {
+    try {
+      const baseQuery = supabase.from('escrow_deals').select('*');
+      const { data, error } = vendorSlug
+        ? await baseQuery.eq('vendor_slug', vendorSlug).limit(200)
+        : await baseQuery.limit(200);
+      if (!error && Array.isArray(data)) {
+        for (const row of data) {
+          const rec = row as Record<string, unknown>;
+          const rawDeal = (rec.raw_deal || rec) as Record<string, unknown>;
+          const dealId = String(rawDeal.dealId || rec.deal_id || '');
+          if (dealId) {
+            byId.set(dealId, {
+              ...rawDeal,
+              dealId,
+              orderRef: rawDeal.orderRef || rec.order_ref || dealId,
+              vendorSlug: rawDeal.vendorSlug || rec.vendor_slug || vendorSlug || 'store',
+              status: rawDeal.status || rec.status || 'escrow_funded',
+              escrowStage: rawDeal.escrowStage || rec.escrow_stage || 'in_vault',
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const results = Array.from(byId.values());
+  for (const deal of results) {
+    const dealId = String(deal.dealId || '');
+    const slug = String(deal.vendorSlug || vendorSlug || 'storefront');
+    if (dealId) {
+      await idbPutEntity('escrow_deals', dealId, slug, deal);
+    }
+  }
+
+  if (results.length > 0) return results;
+  return idbReadCollection<Record<string, unknown>>('escrow_deals');
 }
 
 export async function clearOfflineVaultAndQueue(): Promise<void> {

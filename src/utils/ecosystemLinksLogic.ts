@@ -215,7 +215,8 @@ export function getEnvMbiteStorefrontUrl(
 ): string | null {
   const candidate =
     readEnvValue('VITE_MBITE_STOREFRONT_URL', envOverride) ||
-    readEnvValue('NEXT_PUBLIC_MBITE_STOREFRONT_URL', envOverride);
+    readEnvValue('NEXT_PUBLIC_MBITE_STOREFRONT_URL', envOverride) ||
+    readEnvValue('VITE_STANDALONE_STOREFRONT_URL', envOverride);
   return sanitizeExternalAppUrl(candidate);
 }
 

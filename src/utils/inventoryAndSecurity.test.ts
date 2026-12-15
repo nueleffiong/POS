@@ -7,7 +7,6 @@ import {
 } from './deviceScannerLogic';
 import {
   BRUTE_FORCE_LOCKOUT_DURATION_MS,
-  FIRESTORE_SECURITY_RULES_TEMPLATE,
   MAX_FAILED_AUTH_ATTEMPTS,
   SUPABASE_RLS_SQL_TEMPLATE,
   buildLockoutKey,
@@ -165,12 +164,11 @@ describe('Security Hardening: Salted PINs, Brute-Force Lockout, Idle Lock & Rule
     assert.equal(expiredCheck.failedAttempts, 0);
   });
 
-  it('resolves idle lock timeouts and provides Firestore & Supabase security templates', () => {
+  it('resolves idle lock timeouts and provides Supabase RLS security templates', () => {
     assert.equal(idleLockSettingToMs('off'), null);
     assert.equal(idleLockSettingToMs('5m'), 300_000);
     assert.equal(idleLockSettingToMs('15m'), 900_000);
     assert.equal(idleLockSettingToMs('30m'), 1_800_000);
-    assert.ok(FIRESTORE_SECURITY_RULES_TEMPLATE.includes('allow update, delete: if false;'));
     assert.ok(SUPABASE_RLS_SQL_TEMPLATE.includes('ENABLE ROW LEVEL SECURITY'));
   });
 });
@@ -260,7 +258,6 @@ describe('Offline-First Product Cache & Sync Queue Repository', () => {
     const detected = detectCloudBackendProvider();
     assert.ok(
       detected.provider === 'supabase_postgres' ||
-        detected.provider === 'firebase_firestore' ||
         detected.provider === 'indexeddb_local'
     );
     assert.ok(detected.providerLabel.length > 0);

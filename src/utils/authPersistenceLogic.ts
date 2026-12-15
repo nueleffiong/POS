@@ -5,6 +5,7 @@ import { verifySaltedSecret } from './securityHardeningLogic';
 
 export const REGISTERED_USERS_STORAGE_KEY = 'mbite_registered_users';
 export const CURRENT_SESSION_STORAGE_KEY = 'mbite_current_session';
+export const ACTIVE_SESSION_STORAGE_KEY = 'mbite_active_session';
 export const PASSWORD_RESET_CODES_STORAGE_KEY = 'mbite_password_reset_codes_v1';
 export const AUTH_FIXED_SALT = 'mbite_auth_v1';
 
@@ -27,7 +28,7 @@ export interface RegisteredAccountRecord {
   portalKind: RegisteredPortalKind;
   passwordHash: string; // salted sha256$<salt>$<hex>
   emailVerified: boolean;
-  authProvider: 'local' | 'firebase' | 'supabase';
+  authProvider: 'local' | 'supabase';
   referralCode?: string;
   agentId?: string;
   businessId?: string;
@@ -69,6 +70,12 @@ export interface PendingResetCodeRecord {
 
 export function normalizeAuthEmail(rawEmail: string): string {
   return String(rawEmail || '').trim().toLowerCase();
+}
+
+export function deriveCanonicalBusinessIdFromEmail(rawEmail?: string | null): string {
+  const normalized = normalizeAuthEmail(rawEmail || '');
+  const slug = normalized.replace(/[^a-z0-9]/g, '_');
+  return slug ? `biz_${slug}` : 'biz_default';
 }
 
 export function normalizeAuthPhone(rawPhone: string): string {
@@ -270,7 +277,8 @@ export function loadCurrentAuthSession(
   const storage = storageOverride !== undefined ? storageOverride : getStorage(false);
   if (!storage) return null;
   try {
-    const raw = storage.getItem(CURRENT_SESSION_STORAGE_KEY);
+    const raw =
+      storage.getItem(CURRENT_SESSION_STORAGE_KEY) || storage.getItem(ACTIVE_SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed.email === 'string' && parsed.role) {
@@ -292,13 +300,12 @@ export function saveCurrentAuthSession(
   const storage = storageOverride !== undefined ? storageOverride : getStorage(false);
   if (!storage) return;
   try {
-    storage.setItem(
-      CURRENT_SESSION_STORAGE_KEY,
-      JSON.stringify({
-        ...session,
-        email: normalizeAuthEmail(session.email),
-      })
-    );
+    const serialized = JSON.stringify({
+      ...session,
+      email: normalizeAuthEmail(session.email),
+    });
+    storage.setItem(CURRENT_SESSION_STORAGE_KEY, serialized);
+    storage.setItem(ACTIVE_SESSION_STORAGE_KEY, serialized);
   } catch {
     // ignore quota errors
   }
@@ -306,13 +313,14 @@ export function saveCurrentAuthSession(
 
 /**
  * Clears ONLY the active session keys without ever calling `localStorage.clear()`
- * or wiping `mbite_registered_users` / merchant / agent / vendor records.
+ * or wiping `IndexedDB` / `mbite_registered_users` / merchant / agent / vendor records.
  */
 export function clearCurrentAuthSession(storageOverride?: Storage | null): void {
   const storage = storageOverride !== undefined ? storageOverride : getStorage(false);
   if (!storage) return;
   try {
     storage.removeItem(CURRENT_SESSION_STORAGE_KEY);
+    storage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
     storage.setItem('mbite_standalone_auth_v2', JSON.stringify(false));
   } catch {
     // ignore storage errors

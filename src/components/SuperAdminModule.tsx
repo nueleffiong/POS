@@ -51,7 +51,6 @@ import {
 } from '../utils/superAdminCommandLogic';
 import { normalizeAuthEmail } from '../utils/authPersistenceLogic';
 import {
-  FIRESTORE_SECURITY_RULES_TEMPLATE,
   SUPABASE_RLS_SQL_TEMPLATE,
 } from '../utils/securityHardeningLogic';
 import {
@@ -2971,7 +2970,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
               )}
             </div>
 
-            {/* Security & Production Readiness (Firestore Rules & Supabase RLS) */}
+            {/* Security & Production Readiness (Supabase RLS Policies) */}
             <div
               data-testid="superadmin-security-readiness-card"
               className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-4"
@@ -2982,69 +2981,39 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   SECURITY &amp; PRODUCTION READINESS
                 </span>
                 <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA] mt-1.5">
-                  Tenant Isolation Rules (Firestore &amp; Supabase RLS)
+                  Supabase Row-Level Security (RLS) Policies
                 </h3>
                 <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
-                  Copy and verify hardened multi-tenant security rules enforcing ownerUid / JWT business_id isolation and append-only audit and stock ledgers.
+                  Copy and verify hardened multi-tenant security policies enforcing JWT business_id isolation across all tables.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] overflow-hidden">
-                  <div className="px-3.5 py-2 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
-                    <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                      firestore.rules
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => copyText('firestore-rules', FIRESTORE_SECURITY_RULES_TEMPLATE)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] cursor-pointer"
-                    >
-                      {copiedId === 'firestore-rules' ? (
-                        <>
-                          <Check className="w-3 h-3 text-[#10B981]" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy Rules</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <pre className="p-3 font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-56 leading-relaxed">
-                    {FIRESTORE_SECURITY_RULES_TEMPLATE}
-                  </pre>
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] overflow-hidden">
+                <div className="px-3.5 py-2 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+                  <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                    supabase_rls.sql
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyText('supabase-rls', SUPABASE_RLS_SQL_TEMPLATE)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] cursor-pointer"
+                  >
+                    {copiedId === 'supabase-rls' ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#10B981]" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy SQL</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-
-                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] overflow-hidden">
-                  <div className="px-3.5 py-2 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
-                    <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-[#FAFAFA]">
-                      supabase_rls.sql
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => copyText('supabase-rls', SUPABASE_RLS_SQL_TEMPLATE)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] cursor-pointer"
-                    >
-                      {copiedId === 'supabase-rls' ? (
-                        <>
-                          <Check className="w-3 h-3 text-[#10B981]" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy SQL</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <pre className="p-3 font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-56 leading-relaxed">
-                    {SUPABASE_RLS_SQL_TEMPLATE}
-                  </pre>
-                </div>
+                <pre className="p-3 font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-64 leading-relaxed">
+                  {SUPABASE_RLS_SQL_TEMPLATE}
+                </pre>
               </div>
             </div>
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useMbiteCore } from '../context/MbiteCoreContext';
 import { Product, StockAdjustment } from '../types/paysync';
 import { getCurrencySymbol } from '../utils/formatMoney';
+import { formatCloudSyncBadgeState } from '../services/inventoryRepository';
 import {
   Package,
   Plus,
@@ -836,17 +837,15 @@ export const InventoryModule: React.FC = () => {
           </div>
 
           {(() => {
+            const badge = formatCloudSyncBadgeState(cloudSyncState);
             const isCloudConfigured =
-              (cloudSyncState.provider === 'firebase_firestore' ||
-                cloudSyncState.provider === 'supabase_postgres') &&
+              cloudSyncState.provider === 'supabase_postgres' &&
               cloudSyncState.connectionStatus !== 'local_cache_only';
             const isOffline =
               !cloudSyncState.isOnline || cloudSyncState.connectionStatus === 'offline';
             const statusText = !isCloudConfigured
               ? 'Local Mode — Cloud DB Not Configured'
-              : isOffline
-              ? `${cloudSyncState.providerLabel} (Offline Cached)`
-              : cloudSyncState.providerLabel;
+              : badge.label;
 
             return (
               <div
@@ -1491,34 +1490,43 @@ export const InventoryModule: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
-                    <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Cost Price</div>
-                      <div className="font-mono font-bold text-slate-700 tabular-nums">
-                        {formatAmount(prod.costPrice)}
+                  {isStoreOwner ? (
+                    <div className="grid grid-cols-3 gap-2 p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                      <div>
+                        <div className="text-[10px] text-slate-500 uppercase">Cost Price</div>
+                        <div className="font-mono font-bold text-slate-700 tabular-nums">
+                          {formatAmount(prod.costPrice)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500 uppercase">Selling Price</div>
+                        <div className="font-mono font-extrabold text-slate-900 tabular-nums">
+                          {formatAmount(prod.price)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500 uppercase">Margin</div>
+                        <div
+                          className={`font-mono font-bold tabular-nums ${
+                            marginHealth.status === 'critical'
+                              ? 'text-rose-700'
+                              : marginHealth.status === 'compressed'
+                              ? 'text-[#2563EB]'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {marginHealth.marginPercent}%
+                        </div>
                       </div>
                     </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Selling Price</div>
-                      <div className="font-mono font-extrabold text-slate-900 tabular-nums">
+                  ) : (
+                    <div className="p-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs flex items-center justify-between">
+                      <span className="text-[10px] text-slate-500 uppercase font-semibold">Selling Price</span>
+                      <span className="font-mono font-extrabold text-slate-900 tabular-nums text-sm">
                         {formatAmount(prod.price)}
-                      </div>
+                      </span>
                     </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Margin</div>
-                      <div
-                        className={`font-mono font-bold tabular-nums ${
-                          marginHealth.status === 'critical'
-                            ? 'text-rose-700'
-                            : marginHealth.status === 'compressed'
-                            ? 'text-[#2563EB]'
-                            : 'text-emerald-700'
-                        }`}
-                      >
-                        {marginHealth.marginPercent}%
-                      </div>
-                    </div>
-                  </div>
+                  )}
 
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <span className="text-[10px] font-mono text-slate-500">

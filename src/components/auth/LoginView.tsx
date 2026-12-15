@@ -25,6 +25,7 @@ import {
   getAuthLockoutStatus,
   recordFailedAuthAttempt,
 } from '../../utils/securityHardeningLogic';
+import { formatCloudSyncBadgeState } from '../../services/inventoryRepository';
 
 interface LoginViewProps {
   mode?: 'merchant' | 'admin';
@@ -676,42 +677,35 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
             </div>
 
             {(() => {
-              const isCloudBackendConfigured =
-                (cloudSyncState.provider === 'firebase_firestore' ||
-                  cloudSyncState.provider === 'supabase_postgres') &&
+              const badge = formatCloudSyncBadgeState(cloudSyncState);
+              const isConfigured =
+                cloudSyncState.provider === 'supabase_postgres' &&
                 cloudSyncState.connectionStatus !== 'local_cache_only';
-              if (isCloudBackendConfigured) {
-                const isOffline =
-                  !cloudSyncState.isOnline || cloudSyncState.connectionStatus === 'offline';
-                return (
-                  <div
-                    data-testid="login-cloud-status-pill"
-                    className={`inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-semibold ${
-                      isOffline
-                        ? 'bg-amber-50 border-amber-200 text-amber-800'
-                        : 'bg-[#10B981]/10 border-[#10B981]/30 text-emerald-800'
-                    }`}
-                  >
-                    {isOffline ? (
-                      <CloudOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    ) : (
-                      <Cloud className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                    )}
-                    <span>
-                      {isOffline
-                        ? `${cloudSyncState.providerLabel} — Offline (Cached)`
-                        : cloudSyncState.providerLabel}
-                    </span>
-                  </div>
-                );
-              }
+              const isOffline =
+                !cloudSyncState.isOnline || cloudSyncState.connectionStatus === 'offline';
               return (
                 <div
                   data-testid="login-cloud-status-pill"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border border-[#E4E4E7] bg-[#F7F7F5] text-[11px] font-medium text-zinc-600"
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-semibold ${
+                    !isConfigured
+                      ? 'border-[#E4E4E7] bg-[#F7F7F5] text-zinc-600'
+                      : isOffline
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
+                      : 'bg-[#10B981]/10 border-[#10B981]/30 text-emerald-800'
+                  }`}
                 >
-                  <CloudOff className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                  <span>Local Device Mode — Connect Cloud DB in Settings to sync across devices</span>
+                  {!isConfigured ? (
+                    <CloudOff className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  ) : isOffline ? (
+                    <CloudOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  ) : (
+                    <Cloud className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                  )}
+                  <span>
+                    {!isConfigured
+                      ? 'Local Device Mode — Connect Cloud DB in Settings to sync across devices'
+                      : badge.label}
+                  </span>
                 </div>
               );
             })()}

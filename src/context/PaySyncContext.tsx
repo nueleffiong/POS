@@ -422,17 +422,11 @@ import {
   generateClientTxId,
   formatShortSyncToken,
 } from '../services/offlineSyncEngine';
-import {
-  signInWithPopup,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  sendPasswordResetEmail,
-  verifyPasswordResetCode,
-  confirmPasswordReset,
-} from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase';
+
+import { supabase } from '../lib/supabase';
 import {
   normalizeAuthEmail,
+  deriveCanonicalBusinessIdFromEmail,
   hashPasswordSalted,
   hashDeterministicAuthSecret,
   deriveBusinessStoreCode,
@@ -451,6 +445,7 @@ import {
   authenticateStaffPinCredentials,
   updateRegisteredUserPassword,
   type AuthFailureCode,
+  type RegisteredAccountRecord,
 } from '../utils/authPersistenceLogic';
 import { io, Socket } from 'socket.io-client';
 import {
@@ -483,6 +478,7 @@ import {
   syncWorkspaceFromCloud,
   testCloudDatabaseConnection,
   toPersistedProductDoc,
+  upsertProductsBatchToCloud,
 } from '../services/inventoryRepository';
 import {
   type CloudFieldAgentDoc,
@@ -605,11 +601,7 @@ interface PaySyncContextType {
     newPassword: string,
     verificationCode?: string
   ) => Promise<{ ok: boolean; error?: string }>;
-  verifyFirebaseRecoveryCode: (oobCode: string) => Promise<{
-    ok: boolean;
-    email?: string;
-    error?: string;
-  }>;
+
   completeLiveRecoveryReset: (params: {
     oobCode?: string;
     accessToken?: string;
@@ -618,7 +610,7 @@ interface PaySyncContextType {
   loginWithDemoAccount: (
     role: 'owner' | 'supervisor' | 'cashier' | 'hr_payroll' | 'sales_agent' | 'paysyncos_internal_admin'
   ) => void;
-  firebaseIdToken: string | null;
+
   loginWithGooglePopup: () => Promise<boolean>;
   activeOrderType: 'retail' | 'dine_in' | 'takeaway';
   setActiveOrderType: (type: 'retail' | 'dine_in' | 'takeaway') => void;
@@ -3372,7 +3364,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [isVatApplied, setIsVatApplied] = useState<boolean>(true);
   const [activeOrderType, setActiveOrderType] = useState<'retail' | 'dine_in' | 'takeaway'>('retail');
-  const [firebaseIdToken, setFirebaseIdToken] = useState<string | null>(null);
+
 
   // Sales Orders & Transfers (persisted to localStorage, scoped per business)
   const [allOrders, setOrders] = useState<Order[]>(() => {
@@ -4287,19 +4279,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }));
 
     setProducts((prev) => [...newProducts, ...prev]);
-    newProducts.forEach((prod) => {
-      const targetBr = prod.branchId || activeBranch.id || 'main';
-      void recordEntityMutation({
-        collection: 'products',
-        docId: prod.id,
-        businessId: activeBusinessId,
-        branchId: targetBr,
-        payload: toPersistedProductDoc(prod, activeBusinessId, targetBr) as unknown as Record<
-          string,
-          unknown
-        >,
-      });
-    });
+    void upsertProductsBatchToCloud(newProducts, activeBusinessId, activeBranch.id);
     setBusinesses((prev) =>
       prev.map((biz) =>
         biz.id === activeBusinessId
@@ -4755,6 +4735,23 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return justCreated ? prev : [syncedCashierShift, ...prev];
     });
+    void recordEntityMutation({
+      collection: 'shifts',
+      docId: syncedCashierShift.id,
+      businessId: activeBusinessId,
+      branchId: newSession.branchId,
+      payload: {
+        id: syncedCashierShift.id,
+        businessId: activeBusinessId,
+        branchId: newSession.branchId,
+        shiftCode: syncedCashierShift.id,
+        cashierName: newSession.cashierName,
+        status: 'open',
+        openingFloat: params.startingFloat,
+        grossSales: 0,
+        openedAt: new Date(newSession.clockInTime).toISOString(),
+      },
+    });
     setSyncToast(
       `Shift Active: ${newSession.cashierName} bound to ${terminalLabel} & ${newSession.assignedBankName} (${newSession.assignedBankAccountNumber}) • Float ₦${params.startingFloat.toLocaleString()}`
     );
@@ -4763,10 +4760,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
     fetch('/api/shifts/start', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
-      },
+
       body: JSON.stringify({
         cashierId: newSession.cashierId,
         branchId: newSession.branchId,
@@ -4822,12 +4816,33 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setActiveShiftSession(null);
     setShiftSessions((prev) => [closedSession, ...prev.filter((s) => s.id !== closedSession.id)]);
+    void recordEntityMutation({
+      collection: 'shifts',
+      docId: closedSession.id,
+      businessId: activeBusinessId,
+      branchId: closedSession.branchId,
+      payload: {
+        id: closedSession.id,
+        businessId: activeBusinessId,
+        branchId: closedSession.branchId,
+        shiftCode: closedSession.id,
+        cashierName: closedSession.cashierName,
+        status: 'closed',
+        openingFloat: closedSession.startingFloat,
+        grossSales: closedSession.totalCashSales + closedSession.totalTransferSales + closedSession.totalPosSales,
+        openedAt: new Date(closedSession.clockInTime).toISOString(),
+        updatedAt: new Date(closedSession.clockOutTime || Date.now()).toISOString(),
+      },
+    });
+    recordPosAuditEvent({
+      category: 'shift_closed',
+      details: `Shift closed for ${closedSession.cashierName} (Expected: ${expected}, Counted: ${actualCashCounted}, Variance: ${discrepancy})`,
+      amount: discrepancy,
+      branchId: closedSession.branchId,
+    });
     fetch('/api/shifts/close', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
-      },
+
       body: JSON.stringify({
         closingCashCounted: actualCashCounted,
       }),
@@ -4959,6 +4974,23 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       expectedCash: cleanFloat,
       status: 'active',
     });
+    void recordEntityMutation({
+      collection: 'shifts',
+      docId: newShift.id,
+      businessId: activeBusinessId,
+      branchId: activeBranchId,
+      payload: {
+        id: newShift.id,
+        businessId: activeBusinessId,
+        branchId: activeBranchId,
+        shiftCode,
+        cashierName,
+        status: 'open',
+        openingFloat: cleanFloat,
+        grossSales: 0,
+        openedAt: new Date(newShift.openedAt).toISOString(),
+      },
+    });
     setSyncToast(`Shift ${shiftCode} opened for ${cashierName} · Opening Float ${formatAmount(cleanFloat)}`);
     return newShift;
   };
@@ -5024,6 +5056,30 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       prev.map((s) => (s.id === openTarget.id ? result.closedShift : s))
     );
     setActiveShiftSession(null);
+    void recordEntityMutation({
+      collection: 'shifts',
+      docId: result.closedShift.id,
+      businessId: activeBusinessId,
+      branchId: result.closedShift.branchId || activeBranchId || 'main',
+      payload: {
+        id: result.closedShift.id,
+        businessId: activeBusinessId,
+        branchId: result.closedShift.branchId || activeBranchId || 'main',
+        shiftCode: result.closedShift.shiftCode,
+        cashierName: result.closedShift.cashierName,
+        status: 'closed',
+        openingFloat: result.closedShift.openingFloat,
+        grossSales: result.closedShift.grossSales,
+        openedAt: new Date(result.closedShift.openedAt).toISOString(),
+        updatedAt: new Date(result.closedShift.closedAt || Date.now()).toISOString(),
+      },
+    });
+    recordPosAuditEvent({
+      category: 'shift_closed',
+      details: `Blind close on shift ${result.closedShift.shiftCode} by ${result.closedShift.cashierName} (Counted: ${declaredCashCount}, Variance: ${result.cashVariance})`,
+      amount: result.cashVariance,
+      branchId: result.closedShift.branchId,
+    });
     setSyncToast(
       `Z-Report #${result.closedShift.zReportNumber} locked (${result.varianceStatus}${
         result.cashVariance !== 0
@@ -6387,7 +6443,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
-          ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
         },
         body: JSON.stringify({
           invoiceNumber: finalizedOrder.receiptNumber,
@@ -6596,7 +6651,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       prev.map((t) => (t.id === currentTenant.id ? { ...t, monthlyGmv: t.monthlyGmv + finalizedOrder.totalAmount } : t))
     );
 
-    // 5. QUEUE OR POST + PERSIST SALE TO CLOUD DB (SUPABASE / FIRESTORE)
+    // 5. QUEUE OR POST + PERSIST SALE TO CLOUD DB (SUPABASE POSTGRESQL / INDEXEDDB)
     void recordEntityMutation({
       collection: 'sales',
       docId: finalizedOrder.id,
@@ -6792,7 +6847,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
         },
         body: JSON.stringify({
           transferId,
@@ -6891,7 +6945,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(firebaseIdToken ? { Authorization: `Bearer ${firebaseIdToken}` } : {}),
         },
         body: JSON.stringify({ transferId, status, reason }),
       });
@@ -8017,6 +8070,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     setExpenses((prev) => [newExpense, ...prev]);
+    void recordEntityMutation({
+      collection: 'expenses',
+      docId: newExpense.id,
+      businessId: activeBusinessId,
+      branchId: activeBranch?.id || activeBranchId || 'main',
+      payload: {
+        id: newExpense.id,
+        businessId: activeBusinessId,
+        branchId: activeBranch?.id || activeBranchId || 'main',
+        title: newExpense.description || 'Expense',
+        amount: newExpense.amount,
+        category: newExpense.category,
+        createdAt: new Date(newExpense.date).toISOString(),
+      },
+    });
 
     // Ledger double entry (classify Bank/PSP fees as pos_fee so General Ledger filter matches Card & Bank Fees)
     const isFeeEntry = isCardAndBankFeeExpense(newExpense);
@@ -8737,6 +8805,23 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     setAllB2BInvoices((prev) => [newInvoice, ...prev]);
+    void recordEntityMutation({
+      collection: 'invoices',
+      docId: newInvoice.id,
+      businessId: newInvoice.businessId || activeBusinessId,
+      branchId: newInvoice.branchId || activeBranchId,
+      payload: {
+        id: newInvoice.id,
+        businessId: newInvoice.businessId || activeBusinessId,
+        branchId: newInvoice.branchId || activeBranchId,
+        invoiceNumber: newInvoice.invoiceNumber,
+        customerName: newInvoice.customerName,
+        grandTotal: newInvoice.grandTotal,
+        balanceDue: newInvoice.balanceDue,
+        status: newInvoice.status,
+        issueDate: newInvoice.issueDate,
+      },
+    });
     setSyncToast(`Invoice ${invoiceNumber} created for ${params.customerName}.`);
     setTimeout(() => setSyncToast(null), 3200);
     return newInvoice;
@@ -9009,6 +9094,23 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     setAllB2BInvoices((prev) => prev.map((inv) => (inv.id === target.id ? updated : inv)));
+    void recordEntityMutation({
+      collection: 'invoices',
+      docId: updated.id,
+      businessId: updated.businessId || activeBusinessId,
+      branchId: updated.branchId || activeBranchId,
+      payload: {
+        id: updated.id,
+        businessId: updated.businessId || activeBusinessId,
+        branchId: updated.branchId || activeBranchId,
+        invoiceNumber: updated.invoiceNumber,
+        customerName: updated.customerName,
+        grandTotal: updated.grandTotal,
+        balanceDue: updated.balanceDue,
+        status: updated.status,
+        issueDate: updated.issueDate,
+      },
+    });
 
     // Feed directly into Bookkeeping & Bank Reconciliation Ledger
     if (payAmount > 0) {
@@ -9107,6 +9209,26 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           : inv
       )
     );
+    const target = allB2BInvoices.find((i) => i.id === invoiceId);
+    if (target) {
+      void recordEntityMutation({
+        collection: 'invoices',
+        docId: target.id,
+        businessId: target.businessId || activeBusinessId,
+        branchId: target.branchId || activeBranchId,
+        payload: {
+          id: target.id,
+          businessId: target.businessId || activeBusinessId,
+          branchId: target.branchId || activeBranchId,
+          invoiceNumber: target.invoiceNumber,
+          customerName: target.customerName,
+          grandTotal: target.grandTotal,
+          balanceDue: 0,
+          status: 'void',
+          issueDate: target.issueDate,
+        },
+      });
+    }
     setSyncToast('Invoice marked as void.');
     setTimeout(() => setSyncToast(null), 2800);
   };
@@ -11659,6 +11781,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             business: matchedBiz,
           });
         }
+        recordPosAuditEvent({
+          category: 'auth_login',
+          details: `User ${authResult.account.email} signed in (${authResult.account.role})`,
+          actorName: authResult.account.fullName,
+          actorRole: authResult.account.role,
+        });
         void migrateLocalAccountsToCloud({
           registeredUsers: loadRegisteredUsers(),
           businesses,
@@ -11670,58 +11798,71 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: true };
       }
 
-      // 3. Firebase Auth fallback with fast timeout
+      // 3. Supabase Auth fallback
       if (
         (authResult.errorCode === 'INCORRECT_PASSWORD' ||
           authResult.errorCode === 'USER_NOT_FOUND') &&
-        normalizedEmail.includes('@')
+        normalizedEmail.includes('@') &&
+        supabase
       ) {
         try {
-          const fbCred = await Promise.race([
-            signInWithEmailAndPassword(auth, normalizedEmail, password),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('auth_timeout')), 3500)
-            ),
-          ]);
-          const token = await fbCred.user.getIdToken();
-          setFirebaseIdToken(token);
-          const newHash = await hashDeterministicAuthSecret(password);
-          const nowIso = new Date().toISOString();
-          const existingLocal = registeredUsers.find(
-            (u) => normalizeAuthEmail(u.email) === normalizedEmail
-          );
-          const syncedAccount = {
-            id: existingLocal?.id || fbCred.user.uid,
-            fullName:
-              existingLocal?.fullName || fbCred.user.displayName || normalizedEmail.split('@')[0],
+          const { data: supaAuthData, error: supaAuthErr } = await supabase.auth.signInWithPassword({
             email: normalizedEmail,
-            phone: existingLocal?.phone || fbCred.user.phoneNumber || '',
-            role: existingLocal?.role || ('owner' as const),
-            portalKind: existingLocal?.portalKind || ('merchant' as const),
-            passwordHash: newHash,
-            emailVerified: fbCred.user.emailVerified !== false,
-            authProvider: 'firebase' as const,
-            businessId: existingLocal?.businessId,
-            storeName: existingLocal?.storeName,
-            storeSlug: existingLocal?.storeSlug,
-            branchId: existingLocal?.branchId,
-            branchName: existingLocal?.branchName,
-            agentId: existingLocal?.agentId,
-            referralCode: existingLocal?.referralCode,
-            createdAt: existingLocal?.createdAt || nowIso,
-            updatedAt: nowIso,
-          };
-          upsertRegisteredUser(syncedAccount);
-          void upsertCloudUserAccount({ account: syncedAccount, business: activeBusiness });
-          completeMatchedAccountSignIn({
-            account: syncedAccount,
-            destination: credentials.destination,
+            password,
           });
-          return { ok: true };
+          if (!supaAuthErr && supaAuthData?.user) {
+            const newHash = await hashDeterministicAuthSecret(password);
+            const nowIso = new Date().toISOString();
+            const existingLocal = registeredUsers.find(
+              (u) => normalizeAuthEmail(u.email) === normalizedEmail
+            );
+            const syncedAccount: RegisteredAccountRecord = {
+              id: existingLocal?.id || supaAuthData.user.id,
+              fullName:
+                existingLocal?.fullName ||
+                (supaAuthData.user.user_metadata?.full_name as string) ||
+                normalizedEmail.split('@')[0],
+              email: normalizedEmail,
+              phone: existingLocal?.phone || (supaAuthData.user.phone as string) || '',
+              role: existingLocal?.role || ('owner' as const),
+              portalKind: existingLocal?.portalKind || ('merchant' as const),
+              passwordHash: newHash,
+              emailVerified: Boolean(supaAuthData.user.email_confirmed_at),
+              authProvider: 'supabase' as const,
+              businessId: existingLocal?.businessId,
+              storeName: existingLocal?.storeName,
+              storeSlug: existingLocal?.storeSlug,
+              branchId: existingLocal?.branchId,
+              branchName: existingLocal?.branchName,
+              agentId: existingLocal?.agentId,
+              referralCode: existingLocal?.referralCode,
+              createdAt: existingLocal?.createdAt || nowIso,
+              updatedAt: nowIso,
+            };
+            upsertRegisteredUser(syncedAccount);
+            void upsertCloudUserAccount({ account: syncedAccount, business: activeBusiness });
+            recordPosAuditEvent({
+              category: 'auth_login',
+              details: `User ${syncedAccount.email} signed in via Supabase Auth (${syncedAccount.role})`,
+              actorName: syncedAccount.fullName,
+              actorRole: syncedAccount.role,
+            });
+            completeMatchedAccountSignIn({
+              account: syncedAccount,
+              destination: credentials.destination,
+            });
+            return { ok: true };
+          }
         } catch {
           // Fall through cleanly
         }
       }
+
+      recordPosAuditEvent({
+        category: 'auth_failed',
+        details: `Failed sign-in attempt for ${cleanInput} (${authResult.errorCode || 'UNKNOWN'})`,
+        actorName: cleanInput,
+      });
 
       return {
         ok: false,
@@ -12519,22 +12660,27 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const passwordHash = await hashDeterministicAuthSecret(merchantData.password);
     const nowTs = Date.now();
-    let authProvider: 'local' | 'firebase' = 'local';
+    let authProvider: 'local' | 'supabase' = 'local';
     let ownerUid = `stf-owner-${nowTs}`;
 
-    try {
-      const fbCred = await createUserWithEmailAndPassword(
-        auth,
-        normalizedEmail,
-        merchantData.password
-      );
-      authProvider = 'firebase';
-      ownerUid = fbCred.user.uid;
-      const token = await fbCred.user.getIdToken();
-      setFirebaseIdToken(token);
-    } catch {
-      // Standalone/local mode or email/password disabled in Firebase project
-      authProvider = 'local';
+    if (supabase) {
+      try {
+        const { data: supaData, error: supaErr } = await supabase.auth.signUp({
+          email: normalizedEmail,
+          password: merchantData.password,
+          options: {
+            data: {
+              full_name: merchantData.fullName.trim(),
+            },
+          },
+        });
+        if (!supaErr && supaData?.user) {
+          authProvider = 'supabase';
+          ownerUid = supaData.user.id;
+        }
+      } catch {
+        authProvider = 'local';
+      }
     }
 
     const businessLabel =
@@ -12548,7 +12694,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 18) || 'store';
-    const initialBusinessId = `biz-${bizSlug}-${String(nowTs).slice(-5)}`;
+    const initialBusinessId = deriveCanonicalBusinessIdFromEmail(normalizedEmail);
     const initialBranchId = `br-main-${String(nowTs).slice(-5)}`;
     const initialStoreCode = deriveBusinessStoreCode({
       id: initialBusinessId,
@@ -12847,23 +12993,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
-    // 2. Live Firebase Auth recovery email if the user was created in Firebase Auth
-    if (primaryCandidate.authProvider === 'firebase' && targetEmail.includes('@')) {
-      try {
-        await sendPasswordResetEmail(auth, targetEmail, {
-          url: redirectUrl,
-          handleCodeInApp: true,
-        });
-        return {
-          ok: true,
-          mode: 'email_link',
-          email: targetEmail,
-          redirectUrl,
-        };
-      } catch {
-        // Fall back to standalone 6-digit verification code when Firebase Auth/SMTP is unavailable
-      }
-    }
+
 
     // 3. Standalone / Sandbox mode: verify account exists & issue 6-digit verification code
     const code = generateSixDigitResetCode();
@@ -12940,19 +13070,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return { ok: true };
   };
 
-  const verifyFirebaseRecoveryCode = async (
-    oobCode: string
-  ): Promise<{ ok: boolean; email?: string; error?: string }> => {
-    try {
-      const email = await verifyPasswordResetCode(auth, oobCode);
-      return { ok: true, email: normalizeAuthEmail(email) };
-    } catch {
-      return {
-        ok: false,
-        error: 'This password reset link has expired or already been used. Request a new reset link.',
-      };
-    }
-  };
+
 
   const completeLiveRecoveryReset = async (params: {
     oobCode?: string;
@@ -12963,30 +13081,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { ok: false, error: 'New password must be at least 8 characters.' };
     }
 
-    if (params.oobCode) {
-      try {
-        const recoveredEmail = normalizeAuthEmail(
-          await verifyPasswordResetCode(auth, params.oobCode)
-        );
-        await confirmPasswordReset(auth, params.oobCode, params.newPassword);
-        const upd = await updateRegisteredUserPassword({
-          emailOrIdentifier: recoveredEmail,
-          newPassword: params.newPassword,
-        });
-        if (upd.newPasswordHash) {
-          await updateCloudPasswordAcrossAuthStores({
-            email: recoveredEmail,
-            newPasswordHash: upd.newPasswordHash,
-          });
-        }
-        return { ok: true, email: recoveredEmail };
-      } catch {
-        return {
-          ok: false,
-          error: 'Could not complete password reset with this recovery link. Request a new one.',
-        };
-      }
-    }
+
 
     const supabaseUrl =
       (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || '';
@@ -13124,31 +13219,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const loginWithGooglePopup = async (): Promise<boolean> => {
     try {
-      const result = await signInWithPopup(auth, googleAuthProvider);
-      const token = await result.user.getIdToken();
-      setFirebaseIdToken(token);
-      await fetch('/api/auth/sync', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-      }).catch(() => {});
-
-      setCurrentUser({
-        id: result.user.uid,
-        name: result.user.displayName || 'Store Owner',
-        role: 'owner',
-        email: result.user.email || `owner@${activeBusiness.domain}`,
-        phone: '08028889900',
-        storeName: activeBusiness.name,
-        branchId: activeBranch?.id || 'ikeja',
-        branchName: activeBranch?.name || 'Ikeja Supermarket (Main)',
-      });
-      setIsAuthenticated(true);
-      navigateTo('/app/dashboard', 'owner');
-      speakAlert(`Authenticated via Google Sign-In. Welcome, ${result.user.displayName || 'Merchant Owner'}`);
-      return true;
+      if (supabase) {
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+          },
+        });
+        if (error) {
+          console.error('Google Sign-In error:', error);
+          return false;
+        }
+        return true;
+      }
+      return false;
     } catch (error) {
       console.error('Google Sign-In error:', error);
       return false;
@@ -16044,10 +16128,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         logout,
         requestPasswordReset,
         resetPassword,
-        verifyFirebaseRecoveryCode,
         completeLiveRecoveryReset,
         loginWithDemoAccount,
-        firebaseIdToken,
         loginWithGooglePopup,
         activeOrderType,
         setActiveOrderType,

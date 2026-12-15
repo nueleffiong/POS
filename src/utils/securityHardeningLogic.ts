@@ -15,6 +15,9 @@ export type SecurityAuditCategory =
   | 'discount_override'
   | 'stock_adjustment'
   | 'failed_pin_attempt'
+  | 'auth_login'
+  | 'auth_failed'
+  | 'shift_closed'
   | 'terminal_locked'
   | 'terminal_unlocked'
   | 'staff_pin_reset'
@@ -138,14 +141,35 @@ export async function hashSaltedPin(
   return `sha256$${cleanBiz}:${salt}$${digest}`;
 }
 
+function resolvePinPepper(): string {
+  try {
+    if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_PIN_PEPPER) {
+      const v = String(import.meta.env.VITE_PIN_PEPPER).trim();
+      if (v) return v;
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof process !== 'undefined' && process.env?.PIN_PEPPER) {
+      const p = String(process.env.PIN_PEPPER).trim();
+      if (p) return p;
+    }
+  } catch {
+    // ignore
+  }
+  return 'mbite_auth_v1';
+}
+
 /**
- * Deterministic cross-device 4-digit PIN hash using fixed salt `mbite_auth_v1`:
- * `sha256$mbite_auth_v1$<SHA-256('mbite_auth_v1:' + pin)>`
+ * Deterministic cross-device 4-digit PIN hash using configured pepper (`PIN_PEPPER` / `mbite_auth_v1`):
+ * `sha256$<pepper>$<SHA-256('<pepper>:' + pin)>`
  */
 export async function hashDeterministicPin(pin: string): Promise<string> {
   const cleanPin = String(pin || '').trim();
-  const digest = await computeSha256Hex(`mbite_auth_v1:${cleanPin}`);
-  return `sha256$mbite_auth_v1$${digest}`;
+  const pepper = resolvePinPepper();
+  const digest = await computeSha256Hex(`${pepper}:${cleanPin}`);
+  return `sha256$${pepper}$${digest}`;
 }
 
 export async function verifySaltedSecret(
@@ -487,46 +511,36 @@ export function appendPersistedAuditEvent(
   return next;
 }
 
-export const FIRESTORE_SECURITY_RULES_TEMPLATE = `rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /{document=**} { allow read, write: if false; }
-    function isSignedIn() { return request.auth != null && request.auth.token.email_verified == true; }
-    function isOwner(ownerUid) { return isSignedIn() && ownerUid == request.auth.uid; }
-    match /businesses/{businessId} {
-      allow get, list: if isOwner(resource.data.ownerUid);
-      allow create, update: if isOwner(request.resource.data.ownerUid);
-    }
-    match /branches/{branchId} {
-      allow get, list: if isOwner(resource.data.ownerUid);
-      allow create, update: if isOwner(request.resource.data.ownerUid);
-    }
-    match /products/{productId} {
-      allow get, list: if isOwner(resource.data.ownerUid);
-      allow create, update, delete: if isOwner(request.resource.data.ownerUid);
-    }
-    match /stock_ledger/{entryId} {
-      allow get, list: if isOwner(resource.data.ownerUid);
-      allow create: if isOwner(request.resource.data.ownerUid);
-      allow update, delete: if false;
-    }
-    match /audit_logs/{logId} {
-      allow get, list: if isOwner(resource.data.ownerUid);
-      allow create: if isOwner(request.resource.data.ownerUid);
-      allow update, delete: if false;
-    }
-  }
-}`;
-
-export const SUPABASE_RLS_SQL_TEMPLATE = `-- Enable Row-Level Security on tenant tables
+export const SUPABASE_RLS_SQL_TEMPLATE = `-- Enable Row-Level Security on all MbiteOS multi-tenant tables
 ALTER TABLE businesses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE branches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE stock_ledger ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sales ENABLE ROW LEVEL SECURITY;
+ALTER TABLE shifts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE expenses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 
 -- Tenant Isolation Policy: users only access rows scoped to their JWT business_id claim
 CREATE POLICY tenant_products_isolation ON products
+  USING (business_id = (auth.jwt() ->> 'business_id'))
+  WITH CHECK (business_id = (auth.jwt() ->> 'business_id'));
+
+CREATE POLICY tenant_sales_isolation ON sales
+  USING (business_id = (auth.jwt() ->> 'business_id'))
+  WITH CHECK (business_id = (auth.jwt() ->> 'business_id'));
+
+CREATE POLICY tenant_shifts_isolation ON shifts
+  USING (business_id = (auth.jwt() ->> 'business_id'))
+  WITH CHECK (business_id = (auth.jwt() ->> 'business_id'));
+
+CREATE POLICY tenant_invoices_isolation ON invoices
+  USING (business_id = (auth.jwt() ->> 'business_id'))
+  WITH CHECK (business_id = (auth.jwt() ->> 'business_id'));
+
+CREATE POLICY tenant_expenses_isolation ON expenses
   USING (business_id = (auth.jwt() ->> 'business_id'))
   WITH CHECK (business_id = (auth.jwt() ->> 'business_id'));
 

@@ -1,3 +1,9 @@
+import type { Request as ExpressRequest, Response as ExpressResponse } from 'express';
+import {
+  createServerClient,
+  parseCookieHeader,
+  serializeCookieHeader,
+} from '@supabase/ssr';
 import {
   createSupabaseContext,
   withSupabase,
@@ -53,6 +59,26 @@ export function getServerSupabaseEnvStatus(): ServerSupabaseEnvStatus {
     secretKeyConfigured: Boolean(env.secretKey),
     jwksUrlConfigured: Boolean(env.jwksUrl),
   };
+}
+
+export function createClient(req: ExpressRequest, res: ExpressResponse) {
+  const env = resolveServerSupabaseEnv();
+  if (!env.supabaseUrl || !env.publishableKey) {
+    return null;
+  }
+
+  return createServerClient(env.supabaseUrl, env.publishableKey, {
+    cookies: {
+      getAll() {
+        return parseCookieHeader(req.headers.cookie ?? '');
+      },
+      setAll(cookiesToSet) {
+        cookiesToSet.forEach(({ name, value, options }) => {
+          res.appendHeader('Set-Cookie', serializeCookieHeader(name, value, options));
+        });
+      },
+    },
+  });
 }
 
 export async function createRequestSupabaseContext(

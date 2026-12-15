@@ -1,5 +1,3 @@
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db } from '../lib/firebase';
 import type {
   Branch,
   BusinessEntity,
@@ -287,15 +285,6 @@ async function cloudGetDoc<T>(collectionName: string, docId: string): Promise<T 
         if (Array.isArray(rows) && rows.length > 0) return rows[0];
       }
     } catch {
-      // Fall through to Firebase Firestore if Dual Cloud is active
-    }
-  }
-
-  if (detected.hasFirebase) {
-    try {
-      const snap = await withCloudTimeout(getDoc(doc(db, collectionName, docId)));
-      return snap.exists() ? (snap.data() as T) : null;
-    } catch {
       return null;
     }
   }
@@ -333,7 +322,7 @@ async function cloudQuerySupabaseByField<T>(
 
 async function cloudUpsertDoc(
   collectionName: string,
-  docId: string,
+  _docId: string,
   payload: Record<string, unknown>
 ): Promise<{ ok: boolean; error?: string }> {
   if (!isOnlineBrowser()) {
@@ -342,53 +331,30 @@ async function cloudUpsertDoc(
   const detected = detectCloudBackendProvider();
   const cleanPayload = stripUndefined(payload);
 
-  let supaOk = false;
-  let supaError: string | undefined;
-  let fbOk = false;
-  let fbError: string | undefined;
-
-  if (detected.hasSupabase && detected.supabaseUrl && detected.supabaseAnonKey) {
-    try {
-      const res = await withCloudTimeout(
-        fetch(`${detected.supabaseUrl}/rest/v1/${collectionName}`, {
-          method: 'POST',
-          headers: {
-            apikey: detected.supabaseAnonKey,
-            Authorization: `Bearer ${detected.supabaseAnonKey}`,
-            'Content-Type': 'application/json',
-            Prefer: 'resolution=merge-duplicates',
-          },
-          body: JSON.stringify(cleanPayload),
-        })
-      );
-      if (res.ok) {
-        supaOk = true;
-      } else {
-        supaError = `Supabase HTTP ${res.status}`;
-      }
-    } catch (err) {
-      supaError = err instanceof Error ? err.message : 'Supabase write failed';
-    }
-  }
-
-  if (detected.hasFirebase && collectionName !== 'app_users') {
-    try {
-      await withCloudTimeout(setDoc(doc(db, collectionName, docId), cleanPayload, { merge: true }));
-      fbOk = true;
-    } catch (err) {
-      fbError = err instanceof Error ? err.message : 'Firestore write failed';
-    }
-  }
-
-  if (supaOk || fbOk) {
-    return { ok: true };
-  }
-
-  if (!detected.hasSupabase && !detected.hasFirebase) {
+  if (!detected.hasSupabase || !detected.supabaseUrl || !detected.supabaseAnonKey) {
     return { ok: false, error: 'local_cache_only' };
   }
 
-  return { ok: false, error: fbError || supaError || 'Cloud write failed' };
+  try {
+    const res = await withCloudTimeout(
+      fetch(`${detected.supabaseUrl}/rest/v1/${collectionName}`, {
+        method: 'POST',
+        headers: {
+          apikey: detected.supabaseAnonKey,
+          Authorization: `Bearer ${detected.supabaseAnonKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify(cleanPayload),
+      })
+    );
+    if (res.ok) {
+      return { ok: true };
+    }
+    return { ok: false, error: `Supabase HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Supabase write failed' };
+  }
 }
 
 function mapToSupabaseAppUserRole(role: string, isMaster?: boolean): string {
@@ -662,26 +628,7 @@ export async function syncAllInternalAdminsFromCloud(): Promise<InternalTeamMemb
           }
         }
       } catch {
-        // Fall through to Firestore / IndexedDB cleanly
-      }
-    }
-    if (detected.hasFirebase) {
-      const rosterDoc = await cloudGetDoc<{ id: string; adminKeys: string[] }>(
-        'internal_admin_roster',
-        HQ_ROSTER_DOC_ID
-      );
-      const keys = Array.isArray(rosterDoc?.adminKeys) ? rosterDoc.adminKeys : [];
-      if (keys.length > 0) {
-        const docs = await Promise.all(
-          keys.map((k) => cloudGetDoc<CloudInternalAdminDoc>('internal_admins', k))
-        );
-        for (let i = 0; i < docs.length; i++) {
-          const d = docs[i];
-          if (d && d.email) {
-            await idbPutEntity('internal_admins', keys[i], 'hq', d as unknown as Record<string, unknown>);
-            pulled.push(toInternalTeamMember(d));
-          }
-        }
+        // Fall through to IndexedDB cleanly
       }
     }
   }
@@ -762,7 +709,7 @@ export async function syncBusinessAndBranchesToCloud(params: {
 }): Promise<{ ok: boolean; syncedToCloud: boolean; storeCode: string }> {
   const businessId = sanitizeDocId(params.business.id, 120);
   const storeCode = deriveBusinessStoreCode(params.business);
-  const ownerUid = sanitizeDocId(auth.currentUser?.uid || params.ownerId || businessId, 120);
+  const ownerUid = sanitizeDocId(params.ownerId || businessId, 120);
   const nowIso = new Date().toISOString();
 
   const businessPayload = {
@@ -782,7 +729,6 @@ export async function syncBusinessAndBranchesToCloud(params: {
   };
 
   await idbPutEntity('businesses', businessId, businessId, params.business as unknown as Record<string, unknown>);
-  // Persist parent business document before child branches so Firestore exists() Master Gate passes
   const bizRes = await cloudUpsertDoc('businesses', businessId, businessPayload);
 
   const scopedBranches = params.branches.filter(

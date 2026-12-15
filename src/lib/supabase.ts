@@ -11,16 +11,7 @@ export interface SupabaseEnvDiagnostics {
   configured: boolean;
 }
 
-function readEnvString(key: string): string {
-  try {
-    const envMeta = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
-    const fromImportMeta = envMeta?.[key];
-    if (fromImportMeta && String(fromImportMeta).trim()) {
-      return String(fromImportMeta).trim();
-    }
-  } catch {
-    // ignore
-  }
+function readProcessEnv(key: string): string {
   try {
     if (typeof process !== 'undefined' && process.env?.[key]) {
       return String(process.env[key]).trim();
@@ -31,34 +22,49 @@ function readEnvString(key: string): string {
   return '';
 }
 
+function resolveStaticViteEnv() {
+  let viteUrl = '';
+  let nextUrl = '';
+  let viteAnonKey = '';
+  let vitePublishableKey = '';
+  let viteAnonAlias = '';
+  let nextPublishableKey = '';
+
+  try {
+    viteUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
+    nextUrl = String(import.meta.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+    viteAnonKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+    vitePublishableKey = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim();
+    viteAnonAlias = String(import.meta.env.VITE_SUPABASE_ANON || '').trim();
+    nextPublishableKey = String(import.meta.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || '').trim();
+  } catch {
+    // Non-Vite runtime (Node/tsx tests) falls back to process.env below
+  }
+
+  return {
+    url:
+      viteUrl ||
+      nextUrl ||
+      readProcessEnv('VITE_SUPABASE_URL') ||
+      readProcessEnv('NEXT_PUBLIC_SUPABASE_URL') ||
+      readProcessEnv('SUPABASE_URL'),
+    anonKey:
+      viteAnonKey ||
+      vitePublishableKey ||
+      viteAnonAlias ||
+      nextPublishableKey ||
+      readProcessEnv('VITE_SUPABASE_ANON_KEY') ||
+      readProcessEnv('VITE_SUPABASE_PUBLISHABLE_KEY') ||
+      readProcessEnv('VITE_SUPABASE_ANON') ||
+      readProcessEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
+      readProcessEnv('SUPABASE_PUBLISHABLE_KEY') ||
+      readProcessEnv('SUPABASE_ANON_KEY'),
+  };
+}
+
 function resolveSupabaseConfig(): ActiveSupabaseConfig | null {
   try {
-    // Explicitly reference import.meta.env.VITE_SUPABASE_URL and import.meta.env.VITE_SUPABASE_ANON_KEY
-    // so Vite & AI Studio surface them in the Environment Variables panel.
-    const directViteUrl = String(
-      (import.meta as unknown as { env?: Record<string, string | undefined> })?.env
-        ?.VITE_SUPABASE_URL || ''
-    ).trim();
-    const directViteAnonKey = String(
-      (import.meta as unknown as { env?: Record<string, string | undefined> })?.env
-        ?.VITE_SUPABASE_ANON_KEY || ''
-    ).trim();
-
-    const url =
-      directViteUrl ||
-      readEnvString('VITE_SUPABASE_URL') ||
-      readEnvString('NEXT_PUBLIC_SUPABASE_URL') ||
-      readEnvString('SUPABASE_URL');
-
-    const anonKey =
-      directViteAnonKey ||
-      readEnvString('VITE_SUPABASE_ANON_KEY') ||
-      readEnvString('VITE_SUPABASE_PUBLISHABLE_KEY') ||
-      readEnvString('VITE_SUPABASE_ANON') ||
-      readEnvString('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
-      readEnvString('SUPABASE_PUBLISHABLE_KEY') ||
-      readEnvString('SUPABASE_ANON_KEY');
-
+    const { url, anonKey } = resolveStaticViteEnv();
     if (url && anonKey) {
       return {
         supabaseUrl: url.replace(/\/$/, ''),
@@ -98,22 +104,10 @@ export function getActiveSupabaseConfig(): ActiveSupabaseConfig | null {
 }
 
 export function getSupabaseEnvDiagnostics(): SupabaseEnvDiagnostics {
-  const urlLoaded = Boolean(
-    readEnvString('VITE_SUPABASE_URL') ||
-      readEnvString('NEXT_PUBLIC_SUPABASE_URL') ||
-      readEnvString('SUPABASE_URL')
-  );
-  const anonKeyLoaded = Boolean(
-    readEnvString('VITE_SUPABASE_ANON_KEY') ||
-      readEnvString('VITE_SUPABASE_PUBLISHABLE_KEY') ||
-      readEnvString('VITE_SUPABASE_ANON') ||
-      readEnvString('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
-      readEnvString('SUPABASE_PUBLISHABLE_KEY') ||
-      readEnvString('SUPABASE_ANON_KEY')
-  );
+  const { url, anonKey } = resolveStaticViteEnv();
   return {
-    urlLoaded,
-    anonKeyLoaded,
+    urlLoaded: Boolean(url),
+    anonKeyLoaded: Boolean(anonKey),
     configured: Boolean(config?.supabaseUrl && config?.supabaseAnonKey),
   };
 }

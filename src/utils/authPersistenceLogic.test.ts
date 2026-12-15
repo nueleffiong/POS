@@ -177,7 +177,7 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
         portalKind: 'merchant',
         passwordHash: unverifiedHash,
         emailVerified: false,
-        authProvider: 'firebase',
+        authProvider: 'supabase',
         createdAt: now,
         updatedAt: now,
       },
