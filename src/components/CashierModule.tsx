@@ -244,6 +244,7 @@ export const CashierModule: React.FC = () => {
     updateActiveShiftSettlement,
     verifyStaffPinForTerminalAsync,
     recordPosAuditEvent,
+    cloudSyncState,
   } = usePaySync();
 
   const { t, isRtl, uiLanguage, receiptLanguage } = useI18n();
@@ -1924,8 +1925,36 @@ export const CashierModule: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Compact Hardware ▾ Popover + Check Shift + End Shift */}
+        {/* Right: Live Cloud Pill + Compact Hardware ▾ Popover + Check Shift + End Shift */}
         <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
+          {/* POS Terminal Live Cloud / Offline Checkout Pill */}
+          <div
+            data-testid="pos-cloud-status-pill"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-mono text-[10px] font-bold uppercase whitespace-nowrap shrink-0 ${
+              isOffline || cloudSyncState?.isOnline === false
+                ? 'bg-amber-50 border-amber-300 text-amber-800'
+                : 'bg-[#10B981]/10 border-[#10B981]/30 text-emerald-800'
+            }`}
+          >
+            <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+              <span
+                className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
+                  isOffline || cloudSyncState?.isOnline === false ? 'bg-amber-500' : 'bg-[#10B981]'
+                }`}
+              />
+              <span
+                className={`relative inline-flex h-1.5 w-1.5 rounded-full motion-safe:animate-pulse [animation-duration:2.8s] ${
+                  isOffline || cloudSyncState?.isOnline === false ? 'bg-amber-500' : 'bg-[#10B981]'
+                }`}
+              />
+            </span>
+            <span>
+              {isOffline || cloudSyncState?.isOnline === false
+                ? 'OFFLINE CHECKOUT MODE · Catalog Cached'
+                : 'ONLINE · LIVE CLOUD'}
+            </span>
+          </div>
+
           {/* Compact Hardware Popover with Live Diagnostics */}
           <div className="relative shrink-0">
             <button
@@ -2245,12 +2274,14 @@ export const CashierModule: React.FC = () => {
                   {isMobilePhone ? (
                     <button
                       type="button"
+                      data-testid="pos-mobile-camera-scan-btn"
                       onClick={() => setIsCameraScannerOpen(true)}
-                      aria-label="Scan barcode using camera"
-                      className="w-7 h-7 rounded-full bg-[#F7F7F5] hover:bg-zinc-200/70 border border-[#E4E4E7] text-[#09090B] flex items-center justify-center cursor-pointer shrink-0"
-                      title="Camera Barcode Scanner"
+                      aria-label="Scan with Phone Camera"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#2563EB]/10 hover:bg-[#2563EB]/15 border border-[#2563EB]/30 text-[#2563EB] text-[11px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+                      title="Scan with Phone Camera"
                     >
-                      <Camera className="w-3.5 h-3.5" />
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                      <span>Scan with Phone Camera</span>
                     </button>
                   ) : (
                     <span
@@ -5000,8 +5031,7 @@ export const CashierModule: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        if (isOffline) toggleOffline();
-                        else await syncOfflineQueueWithNibss();
+                        await syncOfflineQueueWithNibss();
                       }}
                       className="w-full px-3 py-2 rounded-lg bg-[#10B981] text-white font-semibold flex items-center justify-center gap-2 cursor-pointer"
                     >

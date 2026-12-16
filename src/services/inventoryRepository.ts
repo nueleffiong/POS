@@ -3,11 +3,28 @@ import {
   getSupabaseEnvDiagnostics,
   supabase,
 } from '../lib/supabase';
+import { getFirebaseEnvDiagnostics } from '../lib/firebase';
+import {
+  detectPreferredCloudBackend,
+  getCloudSqlHttpsBridgeConfig,
+  getDatabaseAdapter,
+  runMultiBackendDiagnostics,
+} from './databaseAdapter';
+import {
+  flushOfflineReceiptsQueue,
+  loadOfflineCatalogSnapshot,
+  purgeLegacyGenericSyncQueue,
+  saveOfflineCatalogSnapshot,
+} from './offlineReceiptVault';
 import { deriveDeterministicUuid, normalizeAuthEmail } from '../utils/authPersistenceLogic';
 import type { Branch, BusinessEntity, Product, StockAdjustment } from '../types/paysync';
 import type { SecurityAuditEventRecord } from '../utils/securityHardeningLogic';
 
-export type CloudBackendProvider = 'supabase_postgres' | 'indexeddb_local';
+export type CloudBackendProvider =
+  | 'supabase_postgres'
+  | 'cloud_firestore'
+  | 'cloud_sql_bridge'
+  | 'indexeddb_local';
 
 export type SyncEntityCollection =
   | 'businesses'
@@ -93,7 +110,8 @@ const DB_VERSION = 1;
 const STORE_ENTITIES = 'entities';
 const STORE_QUEUE = 'sync_queue';
 const FALLBACK_CACHE_KEY = 'mbite_idb_cache_fallback_v1';
-const FALLBACK_QUEUE_KEY = 'mbite_sync_queue';
+
+purgeLegacyGenericSyncQueue();
 
 export function sanitizeCloudId(raw: string, maxLen = 120): string {
   const cleaned = String(raw || '')
@@ -106,25 +124,75 @@ export function detectCloudBackendProvider(): {
   provider: CloudBackendProvider;
   providerLabel: string;
   hasSupabase: boolean;
+  hasFirestore: boolean;
+  hasCloudSql: boolean;
   supabaseUrl?: string;
   supabaseAnonKey?: string;
 } {
   const supabaseCfg = getActiveSupabaseConfig();
   const hasSupabase = Boolean(supabaseCfg?.supabaseUrl && supabaseCfg?.supabaseAnonKey);
+  const hasFirestore = getFirebaseEnvDiagnostics().configured;
+  const hasCloudSql = Boolean(getCloudSqlHttpsBridgeConfig());
+  const active = detectPreferredCloudBackend();
+
+  if (active === 'firestore' && hasFirestore) {
+    return {
+      provider: 'cloud_firestore',
+      providerLabel: 'ONLINE · LIVE CLOUD',
+      hasSupabase,
+      hasFirestore: true,
+      hasCloudSql,
+    };
+  }
+
+  if (active === 'cloud_sql' && hasCloudSql) {
+    return {
+      provider: 'cloud_sql_bridge',
+      providerLabel: 'ONLINE · LIVE CLOUD',
+      hasSupabase,
+      hasFirestore,
+      hasCloudSql: true,
+    };
+  }
 
   if (hasSupabase && supabaseCfg) {
     return {
       provider: 'supabase_postgres',
-      providerLabel: 'ONLINE & SYNCED (Supabase)',
+      providerLabel: 'ONLINE · LIVE CLOUD',
       hasSupabase: true,
+      hasFirestore,
+      hasCloudSql,
       supabaseUrl: supabaseCfg.supabaseUrl,
       supabaseAnonKey: supabaseCfg.supabaseAnonKey,
     };
   }
+
+  if (hasFirestore) {
+    return {
+      provider: 'cloud_firestore',
+      providerLabel: 'ONLINE · LIVE CLOUD',
+      hasSupabase: false,
+      hasFirestore: true,
+      hasCloudSql,
+    };
+  }
+
+  if (hasCloudSql) {
+    return {
+      provider: 'cloud_sql_bridge',
+      providerLabel: 'ONLINE · LIVE CLOUD',
+      hasSupabase: false,
+      hasFirestore: false,
+      hasCloudSql: true,
+    };
+  }
+
   return {
     provider: 'indexeddb_local',
     providerLabel: 'CONFIG REQUIRED',
     hasSupabase: false,
+    hasFirestore: false,
+    hasCloudSql: false,
   };
 }
 
@@ -133,9 +201,9 @@ export function formatCloudSyncBadgeState(snap: CloudSyncStateSnapshot): {
   color: string;
   status: 'connected' | 'offline' | 'config_required';
 } {
-  if (!snap.isOnline || snap.pendingCount > 0) {
+  if (!snap.isOnline || snap.connectionStatus === 'offline') {
     return {
-      label: snap.pendingCount > 0 ? `OFFLINE · ${snap.pendingCount} QUEUED` : 'OFFLINE',
+      label: 'OFFLINE CHECKOUT MODE · Catalog Cached',
       color: '#F59E0B',
       status: 'offline',
     };
@@ -148,7 +216,7 @@ export function formatCloudSyncBadgeState(snap: CloudSyncStateSnapshot): {
     };
   }
   return {
-    label: 'ONLINE & SYNCED (Supabase)',
+    label: 'ONLINE · LIVE CLOUD',
     color: '#10B981',
     status: 'connected',
   };
@@ -272,30 +340,11 @@ function writeFallbackEntities(map: Record<string, Record<string, unknown>>): vo
 }
 
 function readFallbackQueue(): OfflineSyncMutation[] {
-  const storage = getSafeStorage();
-  if (!storage) {
-    return [...memoryQueueFallback];
-  }
-  try {
-    const raw = storage.getItem(FALLBACK_QUEUE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as OfflineSyncMutation[]) : [];
-  } catch {
-    return [];
-  }
+  return [...memoryQueueFallback];
 }
 
 function writeFallbackQueue(queue: OfflineSyncMutation[]): void {
-  const storage = getSafeStorage();
-  if (!storage) {
-    memoryQueueFallback = [...queue];
-    return;
-  }
-  try {
-    storage.setItem(FALLBACK_QUEUE_KEY, JSON.stringify(queue));
-  } catch {
-    // ignore
-  }
+  memoryQueueFallback = [...queue];
 }
 
 export async function idbPutEntity(
@@ -750,7 +799,8 @@ export async function recordEntityMutation(params: {
 export async function upsertProductsBatchToCloud(
   products: Product[],
   businessId: string,
-  defaultBranchId?: string
+  defaultBranchId?: string,
+  ownerEmail?: string
 ): Promise<{ successCount: number; error?: string }> {
   const cleanBiz = sanitizeCloudId(businessId, 120);
   const branch = sanitizeCloudId(defaultBranchId || 'main', 120);
@@ -762,59 +812,47 @@ export async function upsertProductsBatchToCloud(
       toPersistedProductDoc(prod, cleanBiz, branch) as unknown as Record<string, unknown>
     );
   }
+  await saveOfflineCatalogSnapshot({
+    businessId: cleanBiz,
+    products,
+    ownerEmail,
+  });
+
+  const isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  if (!isOnline) {
+    return { successCount: 0, error: 'Requires internet connection' };
+  }
 
   const detected = detectCloudBackendProvider();
-  if (!detected.hasSupabase || !detected.supabaseUrl || !detected.supabaseAnonKey) {
+  if (detected.provider === 'indexeddb_local') {
     return { successCount: products.length };
   }
 
-  const rows = products.map((p) =>
-    buildSupabaseMutationPayload({
-      id: `mut-products-${p.id}-${Date.now()}`,
-      collection: 'products',
-      docId: p.id,
-      businessId: cleanBiz,
-      branchId: branch,
-      operation: 'upsert',
-      payload: toPersistedProductDoc(p, cleanBiz, branch) as unknown as Record<string, unknown>,
-      createdAt: Date.now(),
-      attempts: 0,
-    })
-  );
+  const adapter = getDatabaseAdapter();
+  const res = await adapter.upsertProductsBatch({
+    products,
+    businessId: cleanBiz,
+    branchId: branch,
+    ownerEmail,
+  });
 
-  try {
-    const serverRes = await tryServerCloudSyncUpsert('products', rows);
-    if (serverRes.handled) {
-      if (!serverRes.ok) throw new Error(serverRes.error || 'Batch upsert failed');
-    } else if (supabase) {
-      const { error } = await supabase.from('products').upsert(rows);
-      if (error) throw new Error(error.message);
-    } else {
-      const res = await fetch(`${detected.supabaseUrl}/rest/v1/products`, {
-        method: 'POST',
-        headers: {
-          apikey: detected.supabaseAnonKey,
-          Authorization: `Bearer ${detected.supabaseAnonKey}`,
-          'Content-Type': 'application/json',
-          Prefer: 'resolution=merge-duplicates',
-        },
-        body: JSON.stringify(rows),
-      });
-      if (!res.ok) throw new Error(`Supabase batch upsert HTTP ${res.status}`);
-    }
-    return { successCount: products.length };
-  } catch (err) {
-    for (const p of products) {
-      await recordEntityMutation({
-        collection: 'products',
-        docId: p.id,
-        businessId: cleanBiz,
-        branchId: branch,
-        payload: toPersistedProductDoc(p, cleanBiz, branch) as unknown as Record<string, unknown>,
-      });
-    }
-    return { successCount: 0, error: err instanceof Error ? err.message : 'Batch upsert failed' };
+  if (!res.ok) {
+    currentSyncState = {
+      ...currentSyncState,
+      lastError: res.error || 'Batch upsert failed',
+    };
+    notifySyncListeners();
+    return { successCount: 0, error: res.error || 'Batch upsert failed' };
   }
+
+  currentSyncState = {
+    ...currentSyncState,
+    lastSyncedAt: Date.now(),
+    lastError: null,
+    connectionStatus: 'connected',
+  };
+  notifySyncListeners();
+  return { successCount: products.length };
 }
 
 export async function flushSyncQueue(): Promise<{
@@ -974,34 +1012,48 @@ export async function syncWorkspaceFromCloud(businessId?: string): Promise<{
   const detected = detectCloudBackendProvider();
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
   if (!isOnline) {
+    const offlineProducts = businessId ? await loadOfflineCatalogSnapshot(businessId) : [];
+    if (offlineProducts.length > 0) {
+      return { products: offlineProducts, pulledCount: 0 };
+    }
     const cached = await hydrateWorkspaceCache(businessId);
     return { products: cached.products, pulledCount: 0 };
   }
 
+  if (businessId) {
+    await flushOfflineReceiptsQueue(businessId);
+  }
   await flushSyncQueue();
 
   const mergedMap = new Map<string, Product>();
 
-  if (detected.hasSupabase && businessId) {
+  if (detected.provider !== 'indexeddb_local' && businessId) {
     try {
-      const pulledServerRows = await tryServerCloudSyncPull('products', businessId);
-      const rows =
-        pulledServerRows && pulledServerRows.length > 0
-          ? pulledServerRows
-          : supabase
-          ? (
-              await supabase
-                .from('products')
-                .select('*')
-                .eq('business_id', businessId)
-                .limit(250)
-            ).data || []
-          : [];
-      if (Array.isArray(rows)) {
-        for (const row of rows) {
-          const prod = reconstructProductFromCloudRow(row as Record<string, unknown>, businessId);
-          if (prod) {
-            mergedMap.set(prod.id, prod);
+      const adapter = getDatabaseAdapter();
+      const adapterRows = await adapter.pullBusinessProducts(businessId);
+      for (const prod of adapterRows) {
+        mergedMap.set(prod.id, prod);
+      }
+      if (mergedMap.size === 0 && detected.hasSupabase) {
+        const pulledServerRows = await tryServerCloudSyncPull('products', businessId);
+        const rows =
+          pulledServerRows && pulledServerRows.length > 0
+            ? pulledServerRows
+            : supabase
+            ? (
+                await supabase
+                  .from('products')
+                  .select('*')
+                  .eq('business_id', businessId)
+                  .limit(250)
+              ).data || []
+            : [];
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            const prod = reconstructProductFromCloudRow(row as Record<string, unknown>, businessId);
+            if (prod) {
+              mergedMap.set(prod.id, prod);
+            }
           }
         }
       }
@@ -1023,6 +1075,12 @@ export async function syncWorkspaceFromCloud(businessId?: string): Promise<{
           prod.branchId || 'main'
         ) as unknown as Record<string, unknown>
       );
+    }
+    if (businessId) {
+      await saveOfflineCatalogSnapshot({
+        businessId,
+        products: pulled,
+      });
     }
     currentSyncState = {
       ...currentSyncState,
@@ -1050,37 +1108,16 @@ export function subscribeToBusinessProductsRealtime(
   }
 
   const detected = detectCloudBackendProvider();
-  if (!detected.hasSupabase || !supabase) {
+  if (detected.provider === 'indexeddb_local') {
     return () => {};
   }
 
-  try {
-    const channel = supabase
-      .channel('mbite-sync')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'products',
-          filter: `business_id=eq.${businessId}`,
-        },
-        () => {
-          void syncWorkspaceFromCloud(businessId).then((res) => {
-            if (res.products.length > 0) {
-              onProductsChanged(res.products);
-            }
-          });
-        }
-      )
-      .subscribe();
-
-    return () => {
-      void supabase?.removeChannel(channel);
-    };
-  } catch {
-    return () => {};
-  }
+  return getDatabaseAdapter().subscribeBusinessProducts(businessId, (items) => {
+    if (items.length > 0) {
+      void saveOfflineCatalogSnapshot({ businessId, products: items });
+      onProductsChanged(items);
+    }
+  });
 }
 
 export async function testCloudDatabaseConnection(): Promise<{
@@ -1109,78 +1146,34 @@ export async function testCloudDatabaseConnection(): Promise<{
       provider: detected.provider,
       providerLabel: detected.providerLabel,
       latencyMs: Date.now() - startedAt,
-      message: 'Browser is currently offline. Offline IndexedDB Vault is active.',
+      message: 'Browser is offline. Read-only Catalog Cache & Offline Receipt Vault active.',
       envDiagnostics,
     };
   }
 
-  if (detected.hasSupabase && detected.supabaseUrl && detected.supabaseAnonKey) {
-    try {
-      let ok = false;
-      let statusCode = 0;
+  const report = await runMultiBackendDiagnostics();
+  const activeDiag =
+    report.backends.find((b) => b.backend === report.activeBackend) || report.backends[0];
 
-      if (typeof window !== 'undefined') {
-        try {
-          const healthRes = await fetch('/api/health', { cache: 'no-store' });
-          statusCode = healthRes.status;
-          if (healthRes.ok) {
-            const payload = (await healthRes.json().catch(() => null)) as {
-              ok?: boolean;
-              supabase?: { supabaseUrlConfigured?: boolean };
-            } | null;
-            ok = Boolean(payload?.ok && payload?.supabase?.supabaseUrlConfigured !== false);
-          }
-        } catch {
-          ok = false;
-        }
-      }
-
-      if (!ok) {
-        const res = await fetch(`${detected.supabaseUrl}/auth/v1/settings`, {
-          headers: { apikey: detected.supabaseAnonKey },
-        });
-        statusCode = res.status;
-        ok = res.ok;
-      }
-
-      currentSyncState = {
-        ...currentSyncState,
-        provider: detected.provider,
-        providerLabel: detected.providerLabel,
-        isOnline: true,
-        lastConnectionCheckAt: Date.now(),
-        connectionStatus: ok ? 'connected' : 'error',
-        lastError: ok ? null : `HTTP ${statusCode}`,
-      };
-      notifySyncListeners();
-      return {
-        ok,
-        provider: detected.provider,
-        providerLabel: detected.providerLabel,
-        latencyMs: Date.now() - startedAt,
-        message: ok
-          ? 'Supabase PostgreSQL REST endpoint responded successfully.'
-          : `Supabase HTTP ${statusCode}`,
-        envDiagnostics,
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Connection failed';
-      currentSyncState = {
-        ...currentSyncState,
-        lastError: msg,
-        connectionStatus: 'error',
-        lastConnectionCheckAt: Date.now(),
-      };
-      notifySyncListeners();
-      return {
-        ok: false,
-        provider: detected.provider,
-        providerLabel: detected.providerLabel,
-        latencyMs: Date.now() - startedAt,
-        message: msg,
-        envDiagnostics,
-      };
-    }
+  if (detected.provider !== 'indexeddb_local') {
+    currentSyncState = {
+      ...currentSyncState,
+      provider: detected.provider,
+      providerLabel: detected.providerLabel,
+      isOnline: true,
+      lastConnectionCheckAt: Date.now(),
+      connectionStatus: activeDiag?.connected ? 'connected' : 'error',
+      lastError: activeDiag?.connected ? null : activeDiag?.message || 'Connection check failed',
+    };
+    notifySyncListeners();
+    return {
+      ok: Boolean(activeDiag?.connected),
+      provider: detected.provider,
+      providerLabel: detected.providerLabel,
+      latencyMs: activeDiag?.latencyMs ?? Date.now() - startedAt,
+      message: activeDiag?.message || 'Cloud database endpoint responded.',
+      envDiagnostics,
+    };
   }
 
   currentSyncState = {
@@ -1194,7 +1187,7 @@ export async function testCloudDatabaseConnection(): Promise<{
     provider: 'indexeddb_local',
     providerLabel: detected.providerLabel,
     latencyMs: Date.now() - startedAt,
-    message: 'Using Offline IndexedDB Vault (no remote cloud credentials configured).',
+    message: 'Using local IndexedDB cache (no remote cloud credentials configured).',
     envDiagnostics,
   };
 }
@@ -1303,7 +1296,7 @@ export async function clearOfflineVaultAndQueue(): Promise<void> {
   if (storage) {
     try {
       storage.removeItem(FALLBACK_CACHE_KEY);
-      storage.removeItem(FALLBACK_QUEUE_KEY);
+      storage.removeItem('mbite_sync_queue');
     } catch {
       // ignore
     }

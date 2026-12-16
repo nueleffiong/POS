@@ -6,13 +6,13 @@ import {
   normalizeAuthEmail,
   normalizeAuthPhone,
   verifyPasswordSalted,
-} from '../utils/authPersistenceLogic';
-import { verifySaltedSecret } from '../utils/securityHardeningLogic';
+} from '../utils/authPersistenceLogic.ts';
+import { verifySaltedSecret } from '../utils/securityHardeningLogic.ts';
 import {
   MASTER_SUPER_ADMIN_EMAIL,
   MASTER_SUPER_ADMIN_INITIAL_PASSWORD_HASH,
-} from '../utils/superAdminCommandLogic';
-import { resolveServerSupabaseEnv } from '../utils/supabase/server';
+} from '../utils/superAdminCommandLogic.ts';
+import { resolveServerSupabaseEnv } from '../utils/supabase/server.ts';
 
 export const ALLOWED_SYNC_TABLES = [
   'businesses',
@@ -619,3 +619,164 @@ export async function seedMasterSuperAdminInSupabase(): Promise<SanitizedAppUser
   });
   return res.user || null;
 }
+
+export async function getAuthorizedBusinessesFromSupabase(params: {
+  userEmail?: string;
+  assignedBusinessId?: string;
+  isStaffLocked?: boolean;
+}): Promise<{ ok: boolean; businesses: SupabaseBusinessRow[]; error?: string }> {
+  const cleanEmail = normalizeAuthEmail(params.userEmail || '');
+  const assignedBiz = String(params.assignedBusinessId || '').trim();
+
+  if (params.isStaffLocked && assignedBiz) {
+    const res = await supaServiceRest(
+      `/rest/v1/businesses?id=eq.${encodeURIComponent(assignedBiz)}&limit=1`
+    );
+    if (!res.ok) {
+      return { ok: false, businesses: [], error: res.errorText };
+    }
+    return {
+      ok: true,
+      businesses: Array.isArray(res.data) ? (res.data as SupabaseBusinessRow[]) : [],
+    };
+  }
+
+  if (!cleanEmail) {
+    if (assignedBiz) {
+      const res = await supaServiceRest(
+        `/rest/v1/businesses?id=eq.${encodeURIComponent(assignedBiz)}&limit=1`
+      );
+      return {
+        ok: res.ok,
+        businesses: res.ok && Array.isArray(res.data) ? (res.data as SupabaseBusinessRow[]) : [],
+        error: res.errorText,
+      };
+    }
+    return { ok: true, businesses: [] };
+  }
+
+  // Primary: strict PostgreSQL RPC get_authorized_businesses(p_user_email)
+  const rpcRes = await supaServiceRest('/rest/v1/rpc/get_authorized_businesses', {
+    method: 'POST',
+    body: JSON.stringify({ p_user_email: cleanEmail }),
+  });
+  if (rpcRes.ok && Array.isArray(rpcRes.data)) {
+    return { ok: true, businesses: rpcRes.data as SupabaseBusinessRow[] };
+  }
+
+  // Fallback: strictly scoped owner_email query (NEVER queries all businesses)
+  const ownerRes = await supaServiceRest(
+    `/rest/v1/businesses?owner_email=ilike.${encodeURIComponent(cleanEmail)}&limit=25`
+  );
+  if (ownerRes.ok && Array.isArray(ownerRes.data)) {
+    const list = [...(ownerRes.data as SupabaseBusinessRow[])];
+    if (assignedBiz && !list.some((b) => b.id === assignedBiz)) {
+      const assignedRes = await supaServiceRest(
+        `/rest/v1/businesses?id=eq.${encodeURIComponent(assignedBiz)}&limit=1`
+      );
+      if (assignedRes.ok && Array.isArray(assignedRes.data)) {
+        list.push(...(assignedRes.data as SupabaseBusinessRow[]));
+      }
+    }
+    return { ok: true, businesses: list };
+  }
+
+  return { ok: false, businesses: [], error: ownerRes.errorText || rpcRes.errorText };
+}
+
+export interface ServerPosSalePayload {
+  p_sale_id: string;
+  p_business_id: string;
+  p_branch_id: string;
+  p_cashier_email: string;
+  p_total_amount: number;
+  p_payment_method: string;
+  p_items: Array<{ product_id: string; qty: number; unit_price: number }>;
+}
+
+export async function recordPosSaleInSupabase(payload: ServerPosSalePayload): Promise<{
+  ok: boolean;
+  idempotentDuplicate?: boolean;
+  error?: string;
+}> {
+  if (!payload?.p_sale_id || !payload?.p_business_id) {
+    return { ok: false, error: 'p_sale_id and p_business_id are required.' };
+  }
+
+  // Primary: atomic PostgreSQL RPC record_pos_sale
+  const rpcRes = await supaServiceRest('/rest/v1/rpc/record_pos_sale', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (rpcRes.ok) {
+    const data = rpcRes.data as { idempotent_duplicate?: boolean } | null;
+    return { ok: true, idempotentDuplicate: Boolean(data?.idempotent_duplicate) };
+  }
+
+  // Fallback for databases without the RPC deployed yet: idempotent check + sale insert + stock deduction
+  const existingCheck = await supaServiceRest(
+    `/rest/v1/sales?id=eq.${encodeURIComponent(payload.p_sale_id)}&select=id&limit=1`
+  );
+  if (existingCheck.ok && Array.isArray(existingCheck.data) && existingCheck.data.length > 0) {
+    return { ok: true, idempotentDuplicate: true };
+  }
+
+  const sanitizedSale = await sanitizeRowForSupabaseTable('sales', {
+    id: payload.p_sale_id,
+    business_id: payload.p_business_id,
+    branch_id: payload.p_branch_id,
+    cashier_email: payload.p_cashier_email,
+    total_amount: payload.p_total_amount,
+    payment_method: payload.p_payment_method,
+    items: payload.p_items,
+  });
+
+  const saleInsert = await supaServiceRest('/rest/v1/sales', {
+    method: 'POST',
+    prefer: 'resolution=ignore-duplicates',
+    body: JSON.stringify(sanitizedSale),
+  });
+  if (!saleInsert.ok) {
+    return { ok: false, error: saleInsert.errorText || rpcRes.errorText || 'Failed to record sale' };
+  }
+
+  const items = Array.isArray(payload.p_items) ? payload.p_items : [];
+  for (const item of items) {
+    const qty = Math.max(0, Math.round(Number(item.qty) || 0));
+    if (!item.product_id || qty <= 0) continue;
+    const prodRes = await supaServiceRest(
+      `/rest/v1/products?id=eq.${encodeURIComponent(item.product_id)}&business_id=eq.${encodeURIComponent(payload.p_business_id)}&limit=1`
+    );
+    if (prodRes.ok && Array.isArray(prodRes.data) && prodRes.data[0]) {
+      const prod = prodRes.data[0] as { stock_qty?: number };
+      const beforeQty = Number(prod.stock_qty) || 0;
+      const afterQty = Math.max(0, beforeQty - qty);
+      await supaServiceRest(
+        `/rest/v1/products?id=eq.${encodeURIComponent(item.product_id)}&business_id=eq.${encodeURIComponent(payload.p_business_id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ stock_qty: afterQty, updated_at: new Date().toISOString() }),
+        }
+      );
+      const ledgerRow = await sanitizeRowForSupabaseTable('stock_ledger', {
+        id: `sale-led-${payload.p_sale_id}-${item.product_id}`,
+        business_id: payload.p_business_id,
+        branch_id: payload.p_branch_id,
+        product_id: item.product_id,
+        delta_qty: -qty,
+        before_qty: beforeQty,
+        after_qty: afterQty,
+        reason: 'POS Sale',
+        reference_id: payload.p_sale_id,
+      });
+      await supaServiceRest('/rest/v1/stock_ledger', {
+        method: 'POST',
+        prefer: 'resolution=ignore-duplicates',
+        body: JSON.stringify(ledgerRow),
+      });
+    }
+  }
+
+  return { ok: true, idempotentDuplicate: false };
+}
+

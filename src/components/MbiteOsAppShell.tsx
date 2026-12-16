@@ -114,9 +114,10 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
     currentRoute,
     currentTenant,
     isOffline,
-    toggleOffline,
+    isStaffAccountLocked,
     offlineQueue,
     offlineSyncQueue,
+    offlineReceiptsList,
     businesses,
     activeBusinessId,
     activeBusiness,
@@ -197,7 +198,9 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
   const tierEntitlements = getTierFeatureEntitlements(subscription.tier);
   const isLiteTier = subscription.tier === 'Starter';
 
-  const pendingSyncCount = offlineQueue.length + (cloudSyncState?.pendingCount || 0);
+  const pendingReceiptCount = offlineReceiptsList.filter((r) => r.status === 'pending' || r.status === 'failed').length;
+  const pendingSyncCount =
+    pendingReceiptCount + offlineQueue.length + (cloudSyncState?.pendingCount || 0);
   const effectiveOffline = isOffline || cloudSyncState?.isOnline === false;
 
   const unresolvedAlertsCount = useMemo(
@@ -434,32 +437,41 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               <div>
                 <div className="px-3 py-1.5 flex items-center justify-between">
                   <span className="font-mono text-[10px] font-bold uppercase text-zinc-500">
-                    {t('shell.switchBusiness')}
+                    {isStaffAccountLocked ? 'Assigned Business' : t('shell.switchBusiness')}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBranchMenuOpen(false);
-                      navigateTo('/workspace/branches', 'branches_hub');
-                    }}
-                    className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
-                  >
-                    {t('shell.manage')}
-                  </button>
+                  {!isStaffAccountLocked && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBranchMenuOpen(false);
+                        navigateTo('/workspace/branches', 'branches_hub');
+                      }}
+                      className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                    >
+                      {t('shell.manage')}
+                    </button>
+                  )}
                 </div>
                 <div className="py-1 max-h-40 overflow-y-auto">
-                  {businesses.map((biz) => {
+                  {(isStaffAccountLocked
+                    ? businesses.filter((b) => b.id === activeBusinessId)
+                    : businesses
+                  ).map((biz) => {
                     const isCurrentBiz = biz.id === activeBusinessId;
                     return (
                       <button
                         key={biz.id}
                         type="button"
+                        disabled={isStaffAccountLocked}
                         data-testid={`switch-business-${biz.id}`}
                         onClick={() => {
+                          if (isStaffAccountLocked) return;
                           setActiveBusinessId(biz.id);
                           setBranchMenuOpen(false);
                         }}
-                        className={`w-full text-start px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#F7F7F5] cursor-pointer ${
+                        className={`w-full text-start px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#F7F7F5] ${
+                          isStaffAccountLocked ? 'cursor-default' : 'cursor-pointer'
+                        } ${
                           isCurrentBiz
                             ? 'bg-[#2563EB]/[0.06] text-[#2563EB] font-semibold'
                             : 'text-[#09090B]'
@@ -468,7 +480,9 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                         <div className="min-w-0">
                           <div className="truncate text-xs">{biz.name}</div>
                           <div className="text-[10px] text-zinc-500 truncate">
-                            {getBusinessTypeLabel(biz.businessType)}
+                            {isStaffAccountLocked
+                              ? 'Staff Terminal Locked'
+                              : getBusinessTypeLabel(biz.businessType)}
                           </div>
                         </div>
                         {isCurrentBiz && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
@@ -476,20 +490,22 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                     );
                   })}
                 </div>
-                <div className="px-2 pb-1.5 pt-1 border-t border-[#E4E4E7]/70">
-                  <button
-                    type="button"
-                    data-testid="create-new-business-btn"
-                    onClick={() => {
-                      setBranchMenuOpen(false);
-                      startBusinessOnboarding({ isFirstTimeSignup: false });
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold text-[#09090B] hover:bg-[#F7F7F5] flex items-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                    <span>Create New Business</span>
-                  </button>
-                </div>
+                {!isStaffAccountLocked && (
+                  <div className="px-2 pb-1.5 pt-1 border-t border-[#E4E4E7]/70">
+                    <button
+                      type="button"
+                      data-testid="create-new-business-btn"
+                      onClick={() => {
+                        setBranchMenuOpen(false);
+                        startBusinessOnboarding({ isFirstTimeSignup: false });
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold text-[#09090B] hover:bg-[#F7F7F5] flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      <span>Create New Business</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Switch Branch Section (Scoped to Active Business) */}
@@ -547,28 +563,6 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                     {activeBranchId === 'all' && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
                   </button>
                 </div>
-              </div>
-              <div className="px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    toggleOffline();
-                    setBranchMenuOpen(false);
-                  }}
-                  className="w-full py-1.5 px-2.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[11px] font-mono font-bold text-[#09090B] flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  {isOffline ? (
-                    <>
-                      <Wifi className="w-3.5 h-3.5 text-[#10B981]" />
-                      <span>{t('shell.goOnline')}</span>
-                    </>
-                  ) : (
-                    <>
-                      <WifiOff className="w-3.5 h-3.5 text-[#E11D48]" />
-                      <span>{t('shell.simulateOffline')}</span>
-                    </>
-                  )}
-                </button>
               </div>
             </div>
           )}
@@ -970,46 +964,46 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               </button>
             )}
 
-            {/* Offline & Cloud Sync Status Indicator */}
+            {/* Live Cloud & Offline Receipt Outbox Status Indicator */}
             <button
               type="button"
               data-testid="topbar-sync-indicator"
               onClick={() => setOfflineSyncModalOpen(true)}
-              title="View offline sales & cloud database sync queue"
+              title="View live cloud status & offline receipt outbox"
               className={`relative hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-[10px] font-bold uppercase cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 effectiveOffline || pendingSyncCount > 0
-                  ? 'bg-[#E11D48]/[0.06] border-[#E11D48]/30 text-[#E11D48]'
-                  : 'bg-[#10B981]/[0.06] border-[#10B981]/30 text-[#10B981]'
+                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                  : 'bg-[#10B981]/[0.08] border-[#10B981]/30 text-emerald-800'
               }`}
             >
               <span
                 aria-hidden="true"
                 className={`pointer-events-none absolute inset-0 rounded-full ring-1 motion-safe:animate-pulse [animation-duration:3s] ${
                   effectiveOffline || pendingSyncCount > 0
-                    ? 'ring-[#E11D48]/25'
+                    ? 'ring-amber-400/35'
                     : 'ring-[#10B981]/25'
                 }`}
               />
               <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
                 <span
                   className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
-                    effectiveOffline || pendingSyncCount > 0 ? 'bg-[#E11D48]' : 'bg-[#10B981]'
+                    effectiveOffline || pendingSyncCount > 0 ? 'bg-amber-500' : 'bg-[#10B981]'
                   }`}
                 />
                 <span
                   className={`relative inline-flex h-1.5 w-1.5 rounded-full motion-safe:animate-pulse [animation-duration:2.8s] ${
-                    effectiveOffline || pendingSyncCount > 0 ? 'bg-[#E11D48]' : 'bg-[#10B981]'
+                    effectiveOffline || pendingSyncCount > 0 ? 'bg-amber-500' : 'bg-[#10B981]'
                   }`}
                 />
               </span>
               <span className="relative">
                 {effectiveOffline
                   ? pendingSyncCount > 0
-                    ? `OFFLINE · ${pendingSyncCount} PENDING SYNC`
-                    : t('shell.offlineMode')
+                    ? `OFFLINE CHECKOUT MODE · ${pendingSyncCount} QUEUED`
+                    : 'OFFLINE CHECKOUT MODE · Catalog Cached'
                   : pendingSyncCount > 0
-                  ? `OFFLINE · ${pendingSyncCount} PENDING SYNC`
-                  : t('shell.onlineSynced')}
+                  ? `ONLINE · ${pendingSyncCount} QUEUED`
+                  : 'ONLINE · LIVE CLOUD'}
               </span>
             </button>
 

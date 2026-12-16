@@ -515,7 +515,6 @@ export class OfflineSyncEngineService {
   private isSyncing = false;
   private syncingProgress: { current: number; total: number } | null = null;
   private isOnlineHeartbeat = true;
-  private manualOfflineOverride = false;
   private listeners = new Set<() => void>();
 
   constructor() {
@@ -908,11 +907,6 @@ export class OfflineSyncEngineService {
    * Lightweight 15-second heartbeat ping (`/api/ping`) with 3000ms timeout
    */
   public async checkConnectivityHeartbeat(): Promise<boolean> {
-    if (this.manualOfflineOverride) {
-      this.isOnlineHeartbeat = false;
-      this.notify();
-      return false;
-    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       this.isOnlineHeartbeat = false;
       this.notify();
@@ -937,12 +931,6 @@ export class OfflineSyncEngineService {
       this.notify();
       return false;
     }
-  }
-
-  public setManualOfflineMode(offline: boolean): void {
-    this.manualOfflineOverride = offline;
-    this.isOnlineHeartbeat = !offline;
-    this.notify();
   }
 
   public getOutboxRecords(): OfflineOutboxRecord[] {

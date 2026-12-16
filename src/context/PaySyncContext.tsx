@@ -469,17 +469,32 @@ import {
   flushSyncQueue,
   getCloudSyncSnapshot,
   hydrateWorkspaceCache,
-  idbReadCollection,
   recordEntityMutation,
   registerBrowserOnlineSyncListener,
-  stockAdjustmentToLedgerRecord,
   subscribeCloudSyncState,
   subscribeToBusinessProductsRealtime,
   syncWorkspaceFromCloud,
   testCloudDatabaseConnection,
-  toPersistedProductDoc,
   upsertProductsBatchToCloud,
+  idbReadCollection,
 } from '../services/inventoryRepository';
+import {
+  detectPreferredCloudBackend,
+  getDatabaseAdapter,
+} from '../services/databaseAdapter';
+import {
+  buildMinimalReceiptPayload,
+  clearFailedOfflineReceipts,
+  enqueueOfflineReceipt,
+  exportFailedOfflineReceipts,
+  flushOfflineReceiptsQueue,
+  getTenantNamespacedKey,
+  listOfflineReceipts,
+  loadOfflineCatalogSnapshot,
+  type OfflineReceiptRecord,
+  purgeLegacyGenericSyncQueue,
+  saveOfflineCatalogSnapshot,
+} from '../services/offlineReceiptVault';
 import {
   type CloudFieldAgentDoc,
   type CloudStoreDirectoryDoc,
@@ -1255,11 +1270,15 @@ interface PaySyncContextType {
   webhookLogs: WebhookTechnicalLog[];
   simulateIncomingWebhook: (customAmount?: number) => void;
 
-  // Offline Mode & Local-First NIBSS Queue
+  // Offline Mode & Minimal Receipt-Only Offline Outbox
   isOffline: boolean;
+  isStaffAccountLocked: boolean;
   toggleOffline: () => void;
   offlineQueue: Order[];
   offlineSyncQueue: OfflineSyncTransactionItem[];
+  offlineReceiptsList: OfflineReceiptRecord[];
+  clearFailedOfflineReceipt: (saleId?: string) => Promise<void>;
+  exportFailedOfflineReceiptsNow: (format?: 'json' | 'csv') => Promise<void>;
   syncOfflineQueueWithNibss: () => Promise<number>;
   syncSingleOfflineItem: (id: string) => Promise<void>;
   simulateOfflineQueuedTransaction: (paymentMethod?: PaymentMethod) => void;
@@ -2858,11 +2877,22 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .catch(() => {});
   }, []);
 
-  // Multi-Business Isolation State (clean empty startup; persisted to localStorage)
+  // Multi-Business Isolation State (clean empty startup; tenant-namespaced storage)
   const [businesses, setBusinesses] = useState<BusinessEntity[]>(() => {
     if (typeof window === 'undefined') return [];
     try {
-      const storedBusinesses = localStorage.getItem('mbiteos_businesses_v1');
+      purgeLegacyGenericSyncQueue();
+      const savedSession = loadCurrentAuthSession();
+      if (!savedSession?.email) return [];
+      const backend = detectPreferredCloudBackend();
+      const scopedBizKey = getTenantNamespacedKey({
+        backend,
+        userEmail: savedSession.email,
+        businessId: savedSession.businessId || 'workspace',
+        key: 'businesses_v1',
+      });
+      const storedBusinesses =
+        localStorage.getItem(scopedBizKey) || localStorage.getItem('mbiteos_businesses_v1');
       if (!storedBusinesses) return [];
       const parsedBusinesses = JSON.parse(storedBusinesses);
       if (!Array.isArray(parsedBusinesses)) return [];
@@ -2870,87 +2900,66 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const savedRaw = localStorage.getItem('mbiteos_business_receipt_prefs_v1');
       const savedFeeRaw = localStorage.getItem('mbiteos_business_payment_fee_rules_v1');
       const savedProfileRaw = localStorage.getItem('mbiteos_business_profiles_v1');
-      const savedMap = savedRaw
-        ? (JSON.parse(savedRaw) as Record<
-            string,
-            {
-              logoDataUrl?: string | null;
-              receiptFooterNote?: string;
-              promptCustomerDetailsOnPos?: boolean;
-              showLogoOnReceipt?: boolean;
-            }
-          >)
-        : null;
-      const savedFeeMap = savedFeeRaw
-        ? (JSON.parse(savedFeeRaw) as Record<
-            string,
-            Partial<Record<PaymentRailFeeKey, ProcessingFeeRule>>
-          >)
-        : null;
-      const savedProfileMap = savedProfileRaw
-        ? (JSON.parse(savedProfileRaw) as Record<string, Partial<BusinessEntity>>)
-        : null;
-      return parsedBusinesses.map((b: BusinessEntity) => {
-        const prefs = savedMap && typeof savedMap === 'object' ? savedMap[b.id] : undefined;
-        const feeRules =
-          savedFeeMap && typeof savedFeeMap === 'object' ? savedFeeMap[b.id] : undefined;
-        const profile =
-          savedProfileMap && typeof savedProfileMap === 'object'
-            ? savedProfileMap[b.id]
-            : undefined;
-        return {
-          ...b,
-          ...(profile || {}),
-          ...(prefs?.logoDataUrl !== undefined
-            ? { logoDataUrl: prefs.logoDataUrl || undefined }
-            : {}),
-          ...(prefs?.receiptFooterNote !== undefined
-            ? { receiptFooterNote: prefs.receiptFooterNote }
-            : {}),
-          ...(prefs?.promptCustomerDetailsOnPos !== undefined
-            ? { promptCustomerDetailsOnPos: prefs.promptCustomerDetailsOnPos }
-            : {}),
-          ...(prefs?.showLogoOnReceipt !== undefined
-            ? { showLogoOnReceipt: prefs.showLogoOnReceipt }
-            : {}),
-          ...(feeRules ? { paymentRailFeeRules: feeRules } : {}),
-        };
-      });
+      const savedMap = savedRaw ? (JSON.parse(savedRaw) as Record<string, any>) : null;
+      const savedFeeMap = savedFeeRaw ? (JSON.parse(savedFeeRaw) as Record<string, any>) : null;
+      const savedProfileMap = savedProfileRaw ? (JSON.parse(savedProfileRaw) as Record<string, any>) : null;
+      return parsedBusinesses
+        .filter((b: BusinessEntity) => {
+          if (savedSession.role !== 'owner' && savedSession.businessId) {
+            return b.id === savedSession.businessId;
+          }
+          if (b.primaryEmail && savedSession.email) {
+            return normalizeAuthEmail(b.primaryEmail) === normalizeAuthEmail(savedSession.email);
+          }
+          return true;
+        })
+        .map((b: BusinessEntity) => {
+          const prefs = savedMap && typeof savedMap === 'object' ? savedMap[b.id] : undefined;
+          const feeRules = savedFeeMap && typeof savedFeeMap === 'object' ? savedFeeMap[b.id] : undefined;
+          const profile = savedProfileMap && typeof savedProfileMap === 'object' ? savedProfileMap[b.id] : undefined;
+          return {
+            ...b,
+            ...(profile || {}),
+            ...(prefs?.logoDataUrl !== undefined ? { logoDataUrl: prefs.logoDataUrl || undefined } : {}),
+            ...(prefs?.receiptFooterNote !== undefined ? { receiptFooterNote: prefs.receiptFooterNote } : {}),
+            ...(prefs?.promptCustomerDetailsOnPos !== undefined ? { promptCustomerDetailsOnPos: prefs.promptCustomerDetailsOnPos } : {}),
+            ...(prefs?.showLogoOnReceipt !== undefined ? { showLogoOnReceipt: prefs.showLogoOnReceipt } : {}),
+            ...(feeRules ? { paymentRailFeeRules: feeRules } : {}),
+          };
+        });
     } catch {
       return [];
     }
   });
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem('mbiteos_businesses_v1', JSON.stringify(businesses));
-      } catch {
-        // ignore quota errors
-      }
-    }
-  }, [businesses]);
 
   const [activeBusinessId, setActiveBusinessIdState] = useState<string>(() => {
     const savedSession = loadCurrentAuthSession();
     if (savedSession?.businessId) {
       return savedSession.businessId;
     }
-    if (typeof window !== 'undefined') {
-      try {
-        const persistedBiz = window.localStorage.getItem('mbiteos_active_business_id_v1');
-        if (persistedBiz) return persistedBiz;
-      } catch {}
-    }
     return businesses[0]?.id || 'biz-default';
   });
+
   useEffect(() => {
-    if (typeof window !== 'undefined' && activeBusinessId) {
+    if (typeof window !== 'undefined') {
       try {
-        window.localStorage.setItem('mbiteos_active_business_id_v1', activeBusinessId);
-      } catch {}
+        const savedSession = loadCurrentAuthSession();
+        const actorEmail = savedSession?.email || currentUser?.email || '';
+        if (actorEmail) {
+          const scopedBizKey = getTenantNamespacedKey({
+            backend: detectPreferredCloudBackend(),
+            userEmail: actorEmail,
+            businessId: activeBusinessId || 'workspace',
+            key: 'businesses_v1',
+          });
+          localStorage.setItem(scopedBizKey, JSON.stringify(businesses));
+        }
+      } catch {
+        // ignore quota errors
+      }
     }
-  }, [activeBusinessId]);
+  }, [businesses, activeBusinessId]);
+
   useEffect(() => {
     const savedBizId = loadCurrentAuthSession()?.businessId;
     if (savedBizId && activeBusinessId === savedBizId) {
@@ -2998,25 +3007,85 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const unsubSync = subscribeCloudSyncState(setCloudSyncState);
     const unsubOnline = registerBrowserOnlineSyncListener();
     void testCloudDatabaseConnection();
+
+    const syncBrowserConnectivity = () => {
+      const offlineNow = typeof navigator !== 'undefined' ? navigator.onLine === false : false;
+      setIsOffline(offlineNow);
+      if (!offlineNow && activeBusinessId) {
+        void flushOfflineReceiptsQueue(activeBusinessId).then(async () => {
+          const remaining = await listOfflineReceipts(activeBusinessId);
+          setOfflineReceiptsList(remaining);
+        });
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', syncBrowserConnectivity);
+      window.addEventListener('offline', syncBrowserConnectivity);
+    }
+
     return () => {
       unsubSync();
       unsubOnline();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', syncBrowserConnectivity);
+        window.removeEventListener('offline', syncBrowserConnectivity);
+      }
     };
-  }, []);
+  }, [activeBusinessId]);
 
   useEffect(() => {
     let cancelled = false;
     const hydrate = async () => {
       try {
-        const cached = await hydrateWorkspaceCache(activeBusinessId);
-        if (cancelled) return;
-        if (cached.businesses.length > 0) {
-          setBusinesses((prev) => {
-            const ids = new Set(prev.map((b) => b.id));
-            const missing = cached.businesses.filter((b) => !ids.has(b.id));
-            return missing.length > 0 ? [...prev, ...missing] : prev;
+        const offlineCatalog = await loadOfflineCatalogSnapshot(activeBusinessId);
+        const queuedReceipts = await listOfflineReceipts(activeBusinessId);
+        if (!cancelled) {
+          setOfflineReceiptsList(queuedReceipts);
+        }
+        if (!cancelled && offlineCatalog.length > 0) {
+          setProducts((prev) => {
+            const existingMap = new Map(prev.map((p) => [p.id, p]));
+            for (const p of offlineCatalog) {
+              if (!existingMap.has(p.id)) existingMap.set(p.id, p);
+            }
+            return Array.from(existingMap.values());
           });
         }
+
+        const cached = await hydrateWorkspaceCache(activeBusinessId);
+        if (cancelled) return;
+
+        // Strictly authorized businesses lookup (never fetches all owners' businesses)
+        const sessionInfo = loadCurrentAuthSession();
+        const actorEmail = sessionInfo?.email || currentUser?.email || '';
+        const isLockedStaff = Boolean(
+          sessionInfo &&
+            sessionInfo.role !== 'owner' &&
+            !['SUPER_ADMIN', 'MASTER_SUPER_ADMIN'].includes(String(sessionInfo.role).toUpperCase())
+        );
+        if (actorEmail) {
+          const authorizedBiz = await getDatabaseAdapter().getAuthorizedBusinesses({
+            userEmail: actorEmail,
+            assignedBusinessId: sessionInfo?.businessId || activeBusinessId,
+            isStaffLocked: isLockedStaff,
+          });
+          if (!cancelled && authorizedBiz.length > 0) {
+            setBusinesses((prev) => {
+              const map = new Map(
+                (isLockedStaff
+                  ? prev.filter((b) => b.id === (sessionInfo?.businessId || activeBusinessId))
+                  : prev
+                ).map((b) => [b.id, b])
+              );
+              for (const ab of authorizedBiz) {
+                map.set(ab.id, { ...(map.get(ab.id) || {}), ...ab });
+              }
+              return Array.from(map.values());
+            });
+          }
+        }
+
         if (cached.branches.length > 0) {
           setBranches((prev) => {
             const ids = new Set(prev.map((b) => b.id));
@@ -3726,10 +3795,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [bankRails, setBankRails] = useState<BankRailHealth[]>(INITIAL_BANK_HEALTH);
   const [webhookLogs, setWebhookLogs] = useState<WebhookTechnicalLog[]>([]);
 
-  // Offline Mode & Local Storage Resiliency
-  const [isOffline, setIsOffline] = useState(false);
+  // Offline Mode & Receipt-Only Offline Outbox Resiliency
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
   const [offlineQueue, setOfflineQueue] = useState<Order[]>([]);
   const [offlineSyncQueue, setOfflineSyncQueue] = useState<OfflineSyncTransactionItem[]>([]);
+  const [offlineReceiptsList, setOfflineReceiptsList] = useState<OfflineReceiptRecord[]>([]);
   const [syncToast, setSyncToast] = useState<string | null>(null);
 
   // Module 10: Asynchronous Webhook Queue & Real-Time Scoping
@@ -3954,13 +4026,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: activeBusinessId,
       ...resolvedProfileUpdates,
     };
-    void recordEntityMutation({
-      collection: 'businesses',
-      docId: activeBusinessId,
-      businessId: activeBusinessId,
-      branchId: activeBusiness.defaultBranchId || 'main',
-      payload: targetBizRecord as unknown as Record<string, unknown>,
-    });
+    void getDatabaseAdapter().upsertBusiness(targetBizRecord);
 
     setSyncToast(`Company profile & compliance details saved for ${resolvedTradingName}.`);
     setTimeout(() => setSyncToast(null), 3500);
@@ -4239,16 +4305,26 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     csvText: string,
     targetBranchId?: string
   ): Promise<{ importedCount: number; categoriesAdded: string[]; brandsAdded: string[] }> => {
+    const offlineNow = isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    if (offlineNow) {
+      setSyncToast('Requires internet connection — Bulk upload is disabled while offline.');
+      setTimeout(() => setSyncToast(null), 4000);
+      return { importedCount: 0, categoriesAdded: [], brandsAdded: [] };
+    }
+
     const parsed = parseInventoryCsvContent(csvText, businessVertical);
     if (parsed.items.length === 0) {
       return { importedCount: 0, categoriesAdded: [], brandsAdded: [] };
     }
 
+    const targetBranch = targetBranchId && targetBranchId !== 'all' ? targetBranchId : activeBranch.id;
+    const ownerEmail = normalizeAuthEmail(currentUser?.email || activeBusiness.primaryEmail || '');
+
     const newProducts: Product[] = parsed.items.map((row, idx) => ({
       id: `csv-${Date.now()}-${idx}`,
       businessId: activeBusinessId,
       sku: row.skuCode,
-      barcode: `615${Math.floor(1000000000 + Math.random() * 8999999999)}`,
+      barcode: row.skuCode || `615${Math.floor(1000000000 + Math.random() * 8999999999)}`,
       name: row.itemName,
       category: row.category as any,
       brand: row.brand,
@@ -4262,7 +4338,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unit: 'Unit',
       expiryDate: '2027-12-31',
       supplier: row.brand,
-      branchId: targetBranchId && targetBranchId !== 'all' ? targetBranchId : activeBranch.id,
+      branchId: targetBranch,
       branchStock: {
         ikeja:
           !targetBranchId || targetBranchId === 'all' || targetBranchId === 'ikeja'
@@ -4280,7 +4356,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }));
 
     setProducts((prev) => [...newProducts, ...prev]);
-    void upsertProductsBatchToCloud(newProducts, activeBusinessId, activeBranch.id);
+    const cloudUploadRes = await upsertProductsBatchToCloud(
+      newProducts,
+      activeBusinessId,
+      targetBranch,
+      ownerEmail
+    );
     setBusinesses((prev) =>
       prev.map((biz) =>
         biz.id === activeBusinessId
@@ -4298,7 +4379,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          branchId: targetBranchId && targetBranchId !== 'all' ? targetBranchId : activeBranch.id,
+          branchId: targetBranch,
           businessType: businessVertical,
           items: parsed.items,
         }),
@@ -4307,9 +4388,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // Local fallback
     }
 
-    setSyncToast(
-      `✓ Bulk imported ${parsed.items.length} SKUs (${parsed.categories.length} categories, ${parsed.brands.length} brands)`
-    );
+    if (cloudUploadRes.error) {
+      setSyncToast(`Cloud upload error: ${cloudUploadRes.error}`);
+    } else {
+      setSyncToast(
+        `✓ Bulk imported & synced ${parsed.items.length} SKUs (${parsed.categories.length} categories, ${parsed.brands.length} brands)`
+      );
+    }
     setTimeout(() => setSyncToast(null), 4000);
 
     return {
@@ -6436,7 +6521,55 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : {}),
     };
 
+    const minimalReceiptRecord = buildMinimalReceiptPayload({
+      saleId: finalizedOrder.id,
+      businessId: finalizedOrder.businessId || activeBusinessId,
+      branchId: finalizedOrder.branchId || activeBranch?.id || activeBranchId || 'main',
+      cashierEmail: currentUser?.email || finalizedOrder.cashierName || 'cashier@mbiteos.local',
+      totalAmount: Number(finalizedOrder.totalAmount) || 0,
+      paymentMethod: finalizedOrder.paymentMethod,
+      items: finalizedOrder.items
+        .filter((item) => !isGiftCardCartItem(item))
+        .map((item) => ({
+          product_id: item.product.id,
+          qty: Math.max(0, Number(item.quantity) || 0),
+          unit_price: Number(item.product.sellingPrice ?? item.product.price) || 0,
+        })),
+      receiptNumber: finalizedOrder.receiptNumber,
+      branchName: activeBranch.name,
+      cashierName: finalizedOrder.cashierName,
+    });
+
     if (!isOffline) {
+      // Online-First atomic POS sale RPC (record_pos_sale) + invoice persistence
+      void getDatabaseAdapter()
+        .recordPosSaleAtomic({
+          p_sale_id: minimalReceiptRecord.p_sale_id,
+          p_business_id: minimalReceiptRecord.p_business_id,
+          p_branch_id: minimalReceiptRecord.p_branch_id,
+          p_cashier_email: minimalReceiptRecord.p_cashier_email,
+          p_total_amount: minimalReceiptRecord.p_total_amount,
+          p_payment_method: minimalReceiptRecord.p_payment_method,
+          p_items: minimalReceiptRecord.p_items,
+        })
+        .then(async (saleRes) => {
+          if (!saleRes.ok) {
+            const nextReceipts = await enqueueOfflineReceipt({
+              ...minimalReceiptRecord,
+              status: 'failed',
+              attempts: 1,
+              lastError: saleRes.error || 'Cloud POS RPC failed',
+            });
+            setOfflineReceiptsList(nextReceipts);
+            setSyncToast(`Receipt queued for retry: ${saleRes.error || 'Network interruption'}`);
+            setTimeout(() => setSyncToast(null), 4000);
+          }
+        })
+        .catch(async () => {
+          const nextReceipts = await enqueueOfflineReceipt(minimalReceiptRecord);
+          setOfflineReceiptsList(nextReceipts);
+        });
+
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 3000);
       fetch('/api/invoices', {
@@ -6468,28 +6601,12 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         .then(() => clearTimeout(timeoutId))
         .catch(() => {
           clearTimeout(timeoutId);
-          // Network request failed or timed out (>3000ms) -> route to IndexedDB offline_outbox_queue
-          offlineSyncEngine.enqueueOfflineTransaction(
-            {
-              ...finalizedOrder,
-              isOffline: true,
-              clientTxId: generatedClientTxId,
-              syncTokenShort: generatedSyncToken,
-              offlineReference: generatedSyncToken,
-            },
-            {
-              branchId: activeBranchId,
-              branchName: activeBranch.name,
-              shiftId: shiftIdForTx,
-              cashierId: currentUser?.id || 'stf-1',
-            }
-          );
         });
     }
 
-    // 1. DEDUCT STOCK FROM INVENTORY (IN BASE UNITS, SKIPPING NON-INVENTORY GIFT CARD SALES) & MARK SOLD DEVICE IMEIs / SERIALS
-    setProducts((prev) =>
-      prev.map((prod) => {
+    // 1. DEDUCT STOCK IN MEMORY & UPDATE READ-ONLY CATALOG CACHE
+    setProducts((prev) => {
+      const nextProducts = prev.map((prod) => {
         const matchingItems = finalizedOrder.items.filter(
           (item) => !isGiftCardCartItem(item) && item.product.id === prod.id
         );
@@ -6518,47 +6635,22 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ? markProductDeviceUnitsSold(prod.deviceUnits, soldSelections, finalizedOrder.receiptNumber)
               : prod.deviceUnits;
 
-          const updatedProduct = {
+          return {
             ...prod,
             stock: nextStock,
             deviceUnits: nextDeviceUnits,
           };
-          const targetBranch = updatedProduct.branchId || activeBranch?.id || activeBranchId || 'main';
-          void recordEntityMutation({
-            collection: 'products',
-            docId: updatedProduct.id,
-            businessId: activeBusinessId,
-            branchId: targetBranch,
-            payload: toPersistedProductDoc(updatedProduct, activeBusinessId, targetBranch) as unknown as Record<
-              string,
-              unknown
-            >,
-          });
-          void recordEntityMutation({
-            collection: 'stock_ledger',
-            docId: `sale-led-${finalizedOrder.id}-${updatedProduct.id}`,
-            businessId: activeBusinessId,
-            branchId: targetBranch,
-            operation: 'append',
-            payload: {
-              id: `sale-led-${finalizedOrder.id}-${updatedProduct.id}`,
-              businessId: activeBusinessId,
-              branchId: targetBranch,
-              productId: updatedProduct.id,
-              sku: updatedProduct.sku,
-              deltaQty: -totalQtySold,
-              beforeQty: prod.stock,
-              afterQty: nextStock,
-              reason: `POS Sale (${finalizedOrder.receiptNumber})`,
-              actorName: finalizedOrder.cashierName || 'Cashier',
-              createdAt: new Date().toISOString(),
-            },
-          });
-          return updatedProduct;
         }
         return prod;
-      })
-    );
+      });
+      void saveOfflineCatalogSnapshot({
+        businessId: activeBusinessId,
+        products: nextProducts.filter((p) => (p.businessId || activeBusinessId) === activeBusinessId),
+        backend: detectPreferredCloudBackend(),
+        ownerEmail: currentUser?.email,
+      });
+      return nextProducts;
+    });
 
     // 2. DOUBLE-ENTRY BOOKKEEPING & GENERAL LEDGER RECORDING
     const targetAccount: LedgerEntry['account'] =
@@ -6652,41 +6744,22 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       prev.map((t) => (t.id === currentTenant.id ? { ...t, monthlyGmv: t.monthlyGmv + finalizedOrder.totalAmount } : t))
     );
 
-    // 5. QUEUE OR POST + PERSIST SALE TO CLOUD DB (SUPABASE POSTGRESQL / INDEXEDDB)
-    void recordEntityMutation({
-      collection: 'sales',
-      docId: finalizedOrder.id,
-      businessId: finalizedOrder.businessId || activeBusinessId,
-      branchId: finalizedOrder.branchId || activeBranch?.id || activeBranchId || 'main',
-      operation: 'append',
-      payload: {
-        id: finalizedOrder.id,
-        businessId: finalizedOrder.businessId || activeBusinessId,
-        branchId: finalizedOrder.branchId || activeBranch?.id || activeBranchId || 'main',
-        receiptNumber: finalizedOrder.receiptNumber,
-        subtotal: Number(finalizedOrder.subtotal ?? finalizedOrder.totalAmount) || 0,
-        vatAmount: Number(finalizedOrder.vatAmount ?? 0) || 0,
-        totalAmount: Number(finalizedOrder.totalAmount) || 0,
-        paymentMethod: finalizedOrder.paymentMethod,
-        status: finalizedOrder.refundStatus || 'completed',
-        cashierName: finalizedOrder.cashierName || 'Cashier',
-        terminalId: finalizedOrder.terminalId || '',
-        createdAt: new Date(finalizedOrder.createdAt || Date.now()).toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-    });
+    // 5. OFFLINE RECEIPT-ONLY OUTBOX QUEUE (MINIMAL PAYLOAD)
     if (isOffline) {
       setOfflineQueue((prev) => [finalizedOrder, ...prev]);
       const syncItem = orderToOfflineSyncItem(finalizedOrder, activeBranchId, activeBranch.name, 'pending_sync');
       setOfflineSyncQueue((prev) => [syncItem, ...prev]);
       enqueueOfflineOrder(finalizedOrder, activeBranchId);
+      void enqueueOfflineReceipt(minimalReceiptRecord).then((nextReceipts) => {
+        setOfflineReceiptsList(nextReceipts);
+      });
       offlineSyncEngine.enqueueOfflineTransaction(finalizedOrder, {
         branchId: activeBranchId,
         branchName: activeBranch.name,
         shiftId: shiftIdForTx,
         cashierId: currentUser?.id || 'stf-1',
       });
-      speakAlert(`Offline sale stored in Local Vault. Sync Token ${finalizedOrder.syncTokenShort}`);
+      speakAlert(`Offline receipt queued in IndexedDB. Sync Token ${finalizedOrder.syncTokenShort}`);
     } else {
       setOrders((prev) => [finalizedOrder, ...prev]);
     }
@@ -7520,28 +7593,53 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  // INVENTORY OPERATIONS
+  // INVENTORY OPERATIONS (Online-First Direct Cloud Writes)
   const addProduct = (productData: Omit<Product, 'id'>) => {
+    const offlineNow = isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    if (offlineNow) {
+      setSyncToast('Requires internet connection — Adding products is disabled while offline.');
+      setTimeout(() => setSyncToast(null), 4000);
+      return;
+    }
+
+    const cleanBarcode =
+      productData.barcode && String(productData.barcode).trim()
+        ? String(productData.barcode).trim()
+        : String(productData.sku || '').trim();
+
     const newProduct: Product = {
       ...productData,
+      barcode: cleanBarcode,
       businessId: productData.businessId || activeBusinessId,
       id: `prod-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
     };
     setProducts((prev) => [newProduct, ...prev]);
     const targetBranch = newProduct.branchId || activeBranch?.id || activeBranchId || 'main';
-    void recordEntityMutation({
-      collection: 'products',
-      docId: newProduct.id,
-      businessId: activeBusinessId,
-      branchId: targetBranch,
-      payload: toPersistedProductDoc(newProduct, activeBusinessId, targetBranch) as unknown as Record<
-        string,
-        unknown
-      >,
-    });
+    const ownerEmail = normalizeAuthEmail(currentUser?.email || activeBusiness.primaryEmail || '');
+    void getDatabaseAdapter()
+      .upsertProductsBatch({
+        products: [newProduct],
+        businessId: activeBusinessId,
+        branchId: targetBranch,
+        ownerEmail,
+      })
+      .then((res) => {
+        if (!res.ok) {
+          setSyncToast(`Product save failed: ${res.error || 'Cloud error'}`);
+          setTimeout(() => setSyncToast(null), 4500);
+        }
+      });
   };
 
   const updateProduct = (id: string, updates: Partial<Product>) => {
+    const offlineNow = isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    if (offlineNow) {
+      setSyncToast('Requires internet connection — Editing products is disabled while offline.');
+      setTimeout(() => setSyncToast(null), 4000);
+      return;
+    }
+
+    const ownerEmail = normalizeAuthEmail(currentUser?.email || activeBusiness.primaryEmail || '');
     setProducts((prev) =>
       prev.map((p) => {
         if (p.id === id) {
@@ -7549,20 +7647,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const updated: Product = {
             ...p,
             ...updates,
+            barcode:
+              (updates.barcode ?? p.barcode ?? '').trim() || (updates.sku ?? p.sku ?? '').trim(),
             sellingPrice: nextPrice,
             price: nextPrice,
           };
           const targetBranch = updated.branchId || activeBranch?.id || activeBranchId || 'main';
-          void recordEntityMutation({
-            collection: 'products',
-            docId: updated.id,
-            businessId: activeBusinessId,
-            branchId: targetBranch,
-            payload: toPersistedProductDoc(updated, activeBusinessId, targetBranch) as unknown as Record<
-              string,
-              unknown
-            >,
-          });
+          void getDatabaseAdapter()
+            .upsertProductsBatch({
+              products: [updated],
+              businessId: activeBusinessId,
+              branchId: targetBranch,
+              ownerEmail,
+            })
+            .then((res) => {
+              if (!res.ok) {
+                setSyncToast(`Product update failed: ${res.error || 'Cloud error'}`);
+                setTimeout(() => setSyncToast(null), 4500);
+              }
+            });
           return updated;
         }
         return p;
@@ -7852,18 +7955,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
 
       const nextList = [...brandNewProducts, ...updated];
-      brandNewProducts.forEach((createdProd) => {
-        void recordEntityMutation({
-          collection: 'products',
-          docId: createdProd.id,
-          businessId: activeBusinessId,
-          branchId: resolvedBranchId,
-          payload: toPersistedProductDoc(createdProd, activeBusinessId, resolvedBranchId) as unknown as Record<
-            string,
-            unknown
-          >,
-        });
-      });
+      const changedProducts: Product[] = [...brandNewProducts];
       updated.forEach((p) => {
         const wasRestocked = grnData.items.some(
           (i) =>
@@ -7871,18 +7963,25 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             (i.sku && i.sku.trim().toUpperCase() === p.sku.trim().toUpperCase())
         );
         if (wasRestocked && (p.businessId || DEFAULT_BUSINESS_ID) === activeBusinessId) {
-          void recordEntityMutation({
-            collection: 'products',
-            docId: p.id,
-            businessId: activeBusinessId,
-            branchId: resolvedBranchId,
-            payload: toPersistedProductDoc(p, activeBusinessId, resolvedBranchId) as unknown as Record<
-              string,
-              unknown
-            >,
-          });
+          changedProducts.push(p);
         }
       });
+      if (changedProducts.length > 0) {
+        const ownerEmail = normalizeAuthEmail(currentUser?.email || activeBusiness.primaryEmail || '');
+        void getDatabaseAdapter()
+          .upsertProductsBatch({
+            products: changedProducts,
+            businessId: activeBusinessId,
+            branchId: resolvedBranchId,
+            ownerEmail,
+          })
+          .then((res) => {
+            if (!res.ok) {
+              setSyncToast(`Restock cloud sync failed: ${res.error || 'Network error'}`);
+              setTimeout(() => setSyncToast(null), 4500);
+            }
+          });
+      }
       return nextList;
     });
 
@@ -8022,37 +8121,35 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     // Deduct/adjust product stock
+    const ownerEmail = normalizeAuthEmail(currentUser?.email || activeBusiness.primaryEmail || '');
     setProducts((prev) =>
       prev.map((p) => {
         if (p.id !== adjData.productId) return p;
         const updated: Product = { ...p, stock: Math.max(0, p.stock + adjData.quantityAdjusted) };
         const branchKey = updated.branchId || activeBranch?.id || activeBranchId || 'main';
-        void recordEntityMutation({
-          collection: 'products',
-          docId: updated.id,
+        void getDatabaseAdapter().upsertProductsBatch({
+          products: [updated],
           businessId: activeBusinessId,
           branchId: branchKey,
-          payload: toPersistedProductDoc(updated, activeBusinessId, branchKey) as unknown as Record<
-            string,
-            unknown
-          >,
+          ownerEmail,
         });
         return updated;
       })
     );
 
     const ledgerBranch = targetProd?.branchId || activeBranch?.id || activeBranchId || 'main';
-    void recordEntityMutation({
-      collection: 'stock_ledger',
-      docId: newAdj.id,
+    void getDatabaseAdapter().appendStockLedger({
+      id: newAdj.id,
       businessId: activeBusinessId,
       branchId: ledgerBranch,
-      operation: 'append',
-      payload: stockAdjustmentToLedgerRecord(newAdj, {
-        businessId: activeBusinessId,
-        branchId: ledgerBranch,
-        sku: targetProd?.sku || '',
-      }) as unknown as Record<string, unknown>,
+      productId: newAdj.productId,
+      sku: targetProd?.sku || '',
+      deltaQty: newAdj.quantityAdjusted,
+      beforeQty: Number(newAdj.previousStock ?? 0),
+      afterQty: Number(newAdj.newStock ?? 0),
+      reason: newAdj.reason,
+      actorName: newAdj.loggedBy || newAdj.adjustedBy || 'Staff',
+      createdAt: new Date(newAdj.timestamp || Date.now()).toISOString(),
     });
 
     setStockAdjustments((prev) => [newAdj, ...prev]);
@@ -11170,9 +11267,50 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  // OFFLINE TOGGLE & FLUSH SYNC (MODULE 10 + PaySyncOS_LocalVault_v1 IndexedDB Outbox)
+  // RECEIPT-ONLY OFFLINE OUTBOX FLUSH & SAFETY VALVES
+  const clearFailedOfflineReceipt = async (saleId?: string): Promise<void> => {
+    const remaining = await clearFailedOfflineReceipts(activeBusinessId, saleId);
+    setOfflineReceiptsList(remaining);
+    if (saleId) {
+      setOfflineSyncQueue((prev) => prev.filter((item) => item.id !== saleId));
+      setOfflineQueue((prev) => prev.filter((o) => o.id !== saleId));
+    } else {
+      const failedIds = new Set(offlineReceiptsList.filter((r) => r.status === 'failed').map((r) => r.p_sale_id));
+      setOfflineSyncQueue((prev) => prev.filter((item) => !failedIds.has(item.id)));
+      setOfflineQueue((prev) => prev.filter((o) => !failedIds.has(o.id)));
+    }
+    setSyncToast(
+      saleId
+        ? 'Removed offline receipt from retry outbox.'
+        : 'Cleared failed offline receipts from outbox.'
+    );
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
+  const exportFailedOfflineReceiptsNow = async (format: 'json' | 'csv' = 'json'): Promise<void> => {
+    const result = await exportFailedOfflineReceipts(activeBusinessId, format);
+    if (result.count > 0) {
+      setSyncToast(`Exported ${result.count} offline receipt(s) as ${result.filename}.`);
+    } else {
+      setSyncToast('No queued or failed offline receipts to export.');
+    }
+    setTimeout(() => setSyncToast(null), 3500);
+  };
+
   const syncOfflineQueueWithNibss = async (): Promise<number> => {
     const syncTime = Date.now();
+    const browserOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+    if (!browserOnline) {
+      setSyncToast('Requires internet connection to sync offline receipts.');
+      setTimeout(() => setSyncToast(null), 3500);
+      return 0;
+    }
+
+    // Flush the minimal receipt-only IndexedDB outbox (`mbite_offline_receipts_${businessId}`) sequentially
+    const receiptFlush = await flushOfflineReceiptsQueue(activeBusinessId);
+    const updatedReceipts = await listOfflineReceipts(activeBusinessId);
+    setOfflineReceiptsList(updatedReceipts);
+
     const { updatedQueue, newlySyncedItems, syncedValue, syncedCount } =
       reconcileOfflineBatchWithNibss(offlineSyncQueue, syncTime);
 
@@ -11183,34 +11321,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await markOfflineOrderSynced(item.id);
     }
 
-    // Replay IndexedDB `offline_outbox_queue` in strict chronological FIFO order with idempotency
-    const vaultReplay = await offlineSyncEngine.replayOutboxQueueFifo({
-      onSentinelAlert: (insight) => {
-        const newInsight: AIAutopilotInsight = {
-          ...insight,
-          id: `ai-var-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-          createdAt: Date.now(),
-        };
-        setAiAutopilotInsights((prev) => [newInsight, ...prev]);
-      },
-      onOrderSynced: (rec) => {
-        setOrders((prev) => {
-          if (prev.some((o) => o.id === rec.full_order_snapshot.id)) return prev;
-          return [rec.full_order_snapshot, ...prev];
-        });
-      },
-    });
+    const totalReconciledCount = receiptFlush.syncedCount + syncedCount;
 
-    const totalReconciledCount = Math.max(syncedCount, vaultReplay.syncedCount);
-    const totalReconciledValue = Math.max(syncedValue, vaultReplay.syncedAmountNaira);
+    if (receiptFlush.failedCount > 0 && receiptFlush.lastError) {
+      setSyncToast(
+        `${receiptFlush.syncedCount} synced · ${receiptFlush.failedCount} failed: ${receiptFlush.lastError}`
+      );
+      setTimeout(() => setSyncToast(null), 5000);
+    }
 
-    if (newlySyncedItems.length > 0 || vaultReplay.syncedCount > 0) {
+    if (newlySyncedItems.length > 0 || receiptFlush.syncedCount > 0) {
       const syncedOrders = newlySyncedItems.map((i) => i.orderData);
-      setOrders((prev) => {
-        const existingIds = new Set(prev.map((o) => o.id));
-        const uniqueNew = syncedOrders.filter((o) => !existingIds.has(o.id));
-        return [...uniqueNew, ...prev];
-      });
+      if (syncedOrders.length > 0) {
+        setOrders((prev) => {
+          const existingIds = new Set(prev.map((o) => o.id));
+          const uniqueNew = syncedOrders.filter((o) => !existingIds.has(o.id));
+          return [...uniqueNew, ...prev];
+        });
+      }
 
       const newLedgerEntries: LedgerEntry[] = [];
       newlySyncedItems.forEach((item) => {
@@ -11240,16 +11368,31 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       });
 
-      setLedgerEntries((prev) => [...newLedgerEntries, ...prev]);
+      if (newLedgerEntries.length > 0) {
+        setLedgerEntries((prev) => [...newLedgerEntries, ...prev]);
+      }
       setOfflineQueue([]);
-      const msg = `Synced ${totalReconciledCount} offline sales (${formatMoney(totalReconciledValue, activeCurrencyCode)}) to your ledger.`;
-      setSyncToast(msg);
-      speakAlert(`All ${totalReconciledCount} offline sales synced.`);
-      setTimeout(() => setSyncToast(null), 4500);
-    } else {
-      setSyncToast('All offline sales are already synced.');
+      if (receiptFlush.failedCount === 0) {
+        const msg =
+          syncedValue > 0
+            ? `Synced ${totalReconciledCount} offline sales (${formatMoney(syncedValue, activeCurrencyCode)}) to cloud.`
+            : `Synced ${totalReconciledCount} offline receipt(s) to Live Cloud.`;
+        setSyncToast(msg);
+        speakAlert(`Synced ${totalReconciledCount} offline sales.`);
+        setTimeout(() => setSyncToast(null), 4500);
+      }
+    } else if (receiptFlush.failedCount === 0) {
+      setSyncToast('All offline receipts are already synced.');
       setTimeout(() => setSyncToast(null), 3500);
     }
+
+    // Refresh read-only catalog cache snapshot after sync
+    saveOfflineCatalogSnapshot({
+      businessId: activeBusinessId,
+      products,
+      backend: detectPreferredCloudBackend(),
+      ownerEmail: currentUser?.email,
+    }).catch(() => {});
 
     return totalReconciledCount;
   };
@@ -11335,23 +11478,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setTimeout(() => setSyncToast(null), 4000);
   };
 
+  // Real connectivity check & cloud sync refresh (no artificial offline simulation)
   const toggleOffline = async () => {
-    if (!isOffline) {
+    const browserOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+    if (!browserOnline) {
       setIsOffline(true);
-      offlineSyncEngine.setManualOfflineMode(true);
-      offlineSyncEngine.snapshotBranchVaultState({
-        branchId: activeBranchId,
+      await saveOfflineCatalogSnapshot({
+        businessId: activeBusinessId,
         products,
-        shiftSession: activeShiftSession,
-        registeredBankAccounts,
-        customers,
+        backend: detectPreferredCloudBackend(),
+        ownerEmail: currentUser?.email,
       });
-      speakAlert('Offline Mode enabled. Local IndexedDB Vault active.');
-    } else {
-      setIsOffline(false);
-      offlineSyncEngine.setManualOfflineMode(false);
-      await syncOfflineQueueWithNibss();
+      setSyncToast('Offline Checkout Mode · Catalog Cached. Waiting for internet reconnection.');
+      setTimeout(() => setSyncToast(null), 3500);
+      return;
     }
+    setIsOffline(false);
+    await syncOfflineQueueWithNibss();
+    await triggerCloudSyncNow();
   };
 
   // NATIONWIDE BANK WEATHER OVERRIDE CONTROLS (SUPER ADMIN & ALL MERCHANTS)
@@ -12928,8 +13072,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const logout = () => {
-    // Only remove active session token (`mbite_current_session`) — preserve `mbite_registered_users` & stored accounts
+    // Only remove active session token (`mbite_current_session`) — preserve `mbite_registered_users` & stored credentials
+    // Reset in-memory tenant workspace state so zero records leak into the next signed-in account
     clearCurrentAuthSession();
+    resetLocalTradeOsState();
+    setOfflineReceiptsList([]);
     setCurrentUser(null);
     setAuthenticatedAgentId(null);
     setIsAuthenticated(false);
@@ -13415,6 +13562,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const triggerCloudSyncNow = async () => {
+    const receiptFlush = await flushOfflineReceiptsQueue(activeBusinessId);
+    const remainingReceipts = await listOfflineReceipts(activeBusinessId);
+    setOfflineReceiptsList(remainingReceipts);
     const flushed = await flushSyncQueue();
     const pulled = await syncWorkspaceFromCloud(activeBusinessId);
     if (pulled.products.length > 0) {
@@ -13426,19 +13576,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return Array.from(map.values());
       });
     }
-    if (!flushed.error) {
+    const combinedError = receiptFlush.lastError || flushed.error;
+    const totalFlushed = receiptFlush.syncedCount + flushed.flushedCount;
+    if (!combinedError) {
       setSyncToast(
-        flushed.flushedCount > 0
-          ? `Synced ${flushed.flushedCount} pending record(s) to cloud database.`
-          : 'All branch inventory & audit records are synced.'
+        totalFlushed > 0
+          ? `Synced ${totalFlushed} pending record(s) to cloud database.`
+          : 'All branch inventory & receipt records are synced.'
       );
       setTimeout(() => setSyncToast(null), 3500);
+    } else {
+      setSyncToast(`Cloud sync error: ${combinedError}`);
+      setTimeout(() => setSyncToast(null), 4500);
     }
     return {
-      flushedCount: flushed.flushedCount,
-      remainingCount: flushed.remainingCount,
+      flushedCount: totalFlushed,
+      remainingCount: remainingReceipts.length + flushed.remainingCount,
       pulledCount: pulled.pulledCount,
-      error: flushed.error,
+      error: combinedError,
     };
   };
 
@@ -14680,13 +14835,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       branches: [newBranch],
       ownerId: currentUser?.id,
     });
-    void recordEntityMutation({
-      collection: 'businesses',
-      docId: newBusinessId,
-      businessId: newBusinessId,
-      branchId: newBranchId,
-      payload: newBusiness as unknown as Record<string, unknown>,
-    });
+    void getDatabaseAdapter().upsertBusiness(newBusiness);
     void recordEntityMutation({
       collection: 'branches',
       docId: newBranchId,
@@ -14694,18 +14843,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       branchId: newBranchId,
       payload: newBranch as unknown as Record<string, unknown>,
     });
-    seededProducts.forEach((prod) => {
-      void recordEntityMutation({
-        collection: 'products',
-        docId: prod.id,
+    if (seededProducts.length > 0) {
+      void getDatabaseAdapter().upsertProductsBatch({
+        products: seededProducts,
         businessId: newBusinessId,
         branchId: newBranchId,
-        payload: toPersistedProductDoc(prod, newBusinessId, newBranchId) as unknown as Record<
-          string,
-          unknown
-        >,
+        ownerEmail: normalizeAuthEmail(currentUser?.email || newBusiness.primaryEmail || ''),
       });
-    });
+    }
 
     setCart([]);
     setIsVatApplied(Boolean(draft.taxEnabled));
@@ -16370,9 +16515,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         webhookLogs,
         simulateIncomingWebhook,
         isOffline,
+        isStaffAccountLocked: Boolean(
+          currentUser &&
+            currentUser.role !== 'owner' &&
+            !['SUPER_ADMIN', 'MASTER_SUPER_ADMIN'].includes(String(currentUser.role).toUpperCase())
+        ),
         toggleOffline,
         offlineQueue,
         offlineSyncQueue,
+        offlineReceiptsList,
+        clearFailedOfflineReceipt,
+        exportFailedOfflineReceiptsNow,
         syncOfflineQueueWithNibss,
         syncSingleOfflineItem,
         simulateOfflineQueuedTransaction,

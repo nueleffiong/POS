@@ -1,15 +1,15 @@
-import { TenantMerchant } from '../types/paysync';
-import {
+import type { TenantMerchant } from '../types/paysync.ts';
+import type {
   SalesAgentRecord,
   AgentCommissionRecord,
   AgentLeadLogRecord,
-} from './salesAgentLogic';
+} from './salesAgentLogic.ts';
 
 import {
   hashDeterministicAuthSecret,
   normalizeAuthEmail,
   verifyPasswordSalted,
-} from './authPersistenceLogic';
+} from './authPersistenceLogic.ts';
 
 export const MASTER_SUPER_ADMIN_EMAIL = 'superadmin@mbiteos.com';
 export const PRIMARY_MASTER_OWNER_EMAIL = 'd.investmenthub@gmail.com';

@@ -1,7 +1,7 @@
-import type { BusinessEntity, StaffMember, StaffRole } from '../types/paysync';
-import type { SalesAgentRecord } from './salesAgentLogic';
-import type { StandaloneMbiteVendor } from './standaloneMbiteLogic';
-import { verifySaltedSecret } from './securityHardeningLogic';
+import type { BusinessEntity, StaffMember, StaffRole } from '../types/paysync.ts';
+import type { SalesAgentRecord } from './salesAgentLogic.ts';
+import type { StandaloneMbiteVendor } from './standaloneMbiteLogic.ts';
+import { verifySaltedSecret } from './securityHardeningLogic.ts';
 
 export const REGISTERED_USERS_STORAGE_KEY = 'mbite_registered_users';
 export const CURRENT_SESSION_STORAGE_KEY = 'mbite_current_session';

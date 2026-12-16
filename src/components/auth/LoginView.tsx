@@ -679,14 +679,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
             {(() => {
               const badge = formatCloudSyncBadgeState(cloudSyncState);
               const isConfigured =
-                cloudSyncState.provider === 'supabase_postgres' &&
+                cloudSyncState.provider !== 'indexeddb_local' &&
                 cloudSyncState.connectionStatus !== 'local_cache_only';
               const isOffline =
                 !cloudSyncState.isOnline || cloudSyncState.connectionStatus === 'offline';
               return (
                 <div
                   data-testid="login-cloud-status-pill"
-                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-semibold ${
+                  className={`inline-flex items-center justify-center gap-2 px-3 py-1 rounded-full border text-[11px] font-semibold ${
                     !isConfigured
                       ? 'border-[#E4E4E7] bg-[#F7F7F5] text-zinc-600'
                       : isOffline
@@ -694,6 +694,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
                       : 'bg-[#10B981]/10 border-[#10B981]/30 text-emerald-800'
                   }`}
                 >
+                  {isConfigured && (
+                    <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+                      <span
+                        className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
+                          isOffline ? 'bg-amber-500' : 'bg-[#10B981]'
+                        }`}
+                      />
+                      <span
+                        className={`relative inline-flex h-1.5 w-1.5 rounded-full motion-safe:animate-pulse [animation-duration:2.8s] ${
+                          isOffline ? 'bg-amber-500' : 'bg-[#10B981]'
+                        }`}
+                      />
+                    </span>
+                  )}
                   {!isConfigured ? (
                     <CloudOff className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                   ) : isOffline ? (

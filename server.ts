@@ -110,7 +110,7 @@ dotenv.config();
       }
     }
   }
-  if (!isValidSupabaseApiUrl(process.env.VITE_SUPABASE_URL)) {
+  if (!isValidSupabaseApiUrl(process.env.VITE_SUPABASE_URL || '')) {
     const validFallback =
       [
         process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -118,7 +118,7 @@ dotenv.config();
         parsedMerged.VITE_SUPABASE_URL,
         parsedMerged.NEXT_PUBLIC_SUPABASE_URL,
         parsedMerged.SUPABASE_URL,
-      ].find((u) => isValidSupabaseApiUrl(u)) || '';
+      ].filter((u): u is string => Boolean(u)).find((u) => isValidSupabaseApiUrl(u)) || '';
     if (validFallback) {
       process.env.VITE_SUPABASE_URL = validFallback;
     }
@@ -445,6 +445,32 @@ async function startServer() {
       return res.status(200).json({ ok: true, rows: readRes.data });
     } catch {
       return res.status(200).json({ ok: false, rows: [] });
+    }
+  });
+
+  app.post('/api/cloud/businesses/authorized', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const { getAuthorizedBusinessesFromSupabase } = await import('./src/services/serverCloudProxy.ts');
+      const result = await getAuthorizedBusinessesFromSupabase({
+        userEmail: req.body?.userEmail,
+        assignedBusinessId: req.body?.assignedBusinessId,
+        isStaffLocked: Boolean(req.body?.isStaffLocked),
+      });
+      return res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, businesses: [], error: err?.message || 'Authorized business lookup failed' });
+    }
+  });
+
+  app.post('/api/cloud/sales/record', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const { recordPosSaleInSupabase } = await import('./src/services/serverCloudProxy.ts');
+      const result = await recordPosSaleInSupabase(req.body || {});
+      return res.status(result.ok ? 200 : 400).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || 'Atomic sale record failed' });
     }
   });
 

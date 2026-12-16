@@ -1,4 +1,4 @@
-import { BusinessVerticalType } from '../types/paysync';
+import type { BusinessVerticalType } from '../types/paysync.ts';
 
 export type SalesAgentTier = 'scout' | 'closer' | 'channel_partner';
 

@@ -54,6 +54,17 @@ import {
   SUPABASE_RLS_SQL_TEMPLATE,
 } from '../utils/securityHardeningLogic';
 import {
+  FIRESTORE_RULES_TEMPLATE,
+  POSTGRES_MASTER_SCHEMA_AND_RPC_SQL,
+} from '../utils/cloudSchemaTemplates';
+import {
+  type CloudBackendType,
+  type MultiBackendDiagnosticsReport,
+  detectPreferredCloudBackend,
+  runMultiBackendDiagnostics,
+  setPreferredCloudBackend,
+} from '../services/databaseAdapter';
+import {
   SupportChannelsConfig,
   SupportTicketPriority,
   SupportTicketStatus,
@@ -269,6 +280,11 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
     message: string;
     latencyMs: number;
   } | null>(null);
+  const [selectedBackend, setSelectedBackend] = useState<CloudBackendType>(() =>
+    detectPreferredCloudBackend()
+  );
+  const [multiBackendReport, setMultiBackendReport] =
+    useState<MultiBackendDiagnosticsReport | null>(null);
 
   // Sync draft when external updates happen (e.g., rails/announcement edited on other tabs)
   useEffect(() => {
@@ -2822,11 +2838,26 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                     Cloud Database Connection Settings
                   </h3>
                   <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
-                    Auto-detects Google Cloud Firestore or Supabase PostgreSQL via environment config with resilient IndexedDB offline queueing.
+                    Unified multi-backend DatabaseAdapter supporting Supabase PostgreSQL, Firebase Cloud Firestore, and Google Cloud SQL (HTTPS Bridge) with IndexedDB read-only catalog cache &amp; receipt-only offline outbox.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <select
+                    aria-label="Select active cloud backend"
+                    data-testid="superadmin-backend-selector"
+                    value={selectedBackend}
+                    onChange={(e) => {
+                      const next = e.target.value as CloudBackendType;
+                      setSelectedBackend(next);
+                      setPreferredCloudBackend(next);
+                    }}
+                    className="rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] px-2.5 py-2 text-xs font-semibold text-[#09090B] dark:text-[#FAFAFA]"
+                  >
+                    <option value="supabase">Supabase PostgreSQL</option>
+                    <option value="firestore">Firebase / Cloud Firestore</option>
+                    <option value="cloud_sql">Google Cloud SQL (HTTPS)</option>
+                  </select>
                   <button
                     type="button"
                     data-testid="superadmin-test-cloud-btn"
@@ -2834,7 +2865,11 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                     onClick={async () => {
                       setCloudSyncBusy(true);
                       try {
-                        const res = await runCloudConnectionDiagnostic();
+                        const [res, report] = await Promise.all([
+                          runCloudConnectionDiagnostic(),
+                          runMultiBackendDiagnostics(),
+                        ]);
+                        setMultiBackendReport(report);
                         setCloudDiagnosticResult({
                           ok: res.ok,
                           message: res.message,
@@ -2847,7 +2882,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] hover:bg-zinc-200/70 px-3.5 py-2 text-xs font-bold text-[#09090B] dark:text-[#FAFAFA] cursor-pointer disabled:opacity-50"
                   >
                     <Database className="w-3.5 h-3.5 text-[#2563EB]" />
-                    <span>Test Connection</span>
+                    <span>Test All Backends</span>
                   </button>
                   <button
                     type="button"
@@ -2968,9 +3003,51 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                   )}
                 </div>
               )}
+              {multiBackendReport && (
+                <div
+                  data-testid="superadmin-multi-backend-report"
+                  className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1"
+                >
+                  {multiBackendReport.backends.map((b) => (
+                    <div
+                      key={b.backend}
+                      className={`rounded-xl border p-3.5 space-y-1.5 ${
+                        b.connected
+                          ? 'bg-[#10B981]/[0.06] border-[#10B981]/30'
+                          : b.configured
+                          ? 'bg-amber-50 border-amber-200'
+                          : 'bg-[#F7F7F5] dark:bg-[#18181B] border-[#E4E4E7] dark:border-[#27272A]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                          {b.label}
+                        </span>
+                        <span
+                          className={`font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            b.connected
+                              ? 'bg-[#10B981]/15 text-[#059669]'
+                              : b.configured
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-zinc-200/80 text-zinc-600'
+                          }`}
+                        >
+                          {b.connected ? 'LIVE' : b.configured ? 'CONFIGURED' : 'NOT CONFIGURED'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-snug">
+                        {b.message}
+                      </div>
+                      {b.latencyMs > 0 && (
+                        <div className="font-mono text-[10px] text-zinc-500">{b.latencyMs}ms</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Security & Production Readiness (Supabase RLS Policies) */}
+            {/* Security & Production Readiness (PostgreSQL Schema/RPC, Firestore Rules & RLS) */}
             <div
               data-testid="superadmin-security-readiness-card"
               className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-5 space-y-4"
@@ -2978,14 +3055,74 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#059669]">
                   <ShieldCheck className="w-3 h-3" />
-                  SECURITY &amp; PRODUCTION READINESS
+                  CLOUD SCHEMA, ATOMIC RPC &amp; TENANT SECURITY TEMPLATES
                 </span>
                 <h3 className="text-base font-bold text-[#09090B] dark:text-[#FAFAFA] mt-1.5">
-                  Supabase Row-Level Security (RLS) Policies
+                  Database Schemas, Atomic Checkout RPC &amp; Security Rules
                 </h3>
                 <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
-                  Copy and verify hardened multi-tenant security policies enforcing JWT business_id isolation across all tables.
+                  Copy embedded SQL (Supabase PostgreSQL &amp; Cloud SQL) or Firebase Firestore Rules enforcing strict tenant isolation and idempotent record_pos_sale checkout.
                 </p>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] overflow-hidden">
+                  <div className="px-3.5 py-2 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+                    <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      postgresql_schema_and_rpc.sql
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="copy-postgres-schema-btn"
+                      onClick={() => copyText('postgres-master-sql', POSTGRES_MASTER_SCHEMA_AND_RPC_SQL)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] cursor-pointer"
+                    >
+                      {copiedId === 'postgres-master-sql' ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#10B981]" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy SQL</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="p-3 font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-56 leading-relaxed">
+                    {POSTGRES_MASTER_SCHEMA_AND_RPC_SQL}
+                  </pre>
+                </div>
+
+                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] overflow-hidden">
+                  <div className="px-3.5 py-2 border-b border-[#E4E4E7] dark:border-[#27272A] flex items-center justify-between">
+                    <span className="font-mono text-[11px] font-bold text-[#09090B] dark:text-[#FAFAFA]">
+                      firestore.rules
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="copy-firestore-rules-btn"
+                      onClick={() => copyText('firestore-rules', FIRESTORE_RULES_TEMPLATE)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] cursor-pointer"
+                    >
+                      {copiedId === 'firestore-rules' ? (
+                        <>
+                          <Check className="w-3 h-3 text-[#10B981]" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy Rules</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="p-3 font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-56 leading-relaxed">
+                    {FIRESTORE_RULES_TEMPLATE}
+                  </pre>
+                </div>
               </div>
 
               <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#F7F7F5] dark:bg-[#18181B] overflow-hidden">
@@ -3011,7 +3148,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
                     )}
                   </button>
                 </div>
-                <pre className="p-3 font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-64 leading-relaxed">
+                <pre className="p-3 font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-48 leading-relaxed">
                   {SUPABASE_RLS_SQL_TEMPLATE}
                 </pre>
               </div>

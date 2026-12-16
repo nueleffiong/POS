@@ -230,6 +230,8 @@ export interface BusinessEntity {
   primaryPhone?: string;
   headOfficeAddress?: string;
   logoDataUrl?: string;
+  createdAt?: number;
+  ownerUid?: string;
   taxEnabled?: boolean;
   hasSampleData?: boolean;
   sampleDataBannerDismissed?: boolean;

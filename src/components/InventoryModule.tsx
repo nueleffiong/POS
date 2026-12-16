@@ -132,6 +132,7 @@ export const InventoryModule: React.FC = () => {
     cloudSyncState,
     triggerCloudSyncNow,
     activeBusinessId,
+    isOffline,
   } = useMbiteCore();
 
   const [cloudRefreshing, setCloudRefreshing] = useState(false);
@@ -839,10 +840,10 @@ export const InventoryModule: React.FC = () => {
           {(() => {
             const badge = formatCloudSyncBadgeState(cloudSyncState);
             const isCloudConfigured =
-              cloudSyncState.provider === 'supabase_postgres' &&
+              cloudSyncState.provider !== 'indexeddb_local' &&
               cloudSyncState.connectionStatus !== 'local_cache_only';
-            const isOffline =
-              !cloudSyncState.isOnline || cloudSyncState.connectionStatus === 'offline';
+            const isNetworkOffline =
+              isOffline || !cloudSyncState.isOnline || cloudSyncState.connectionStatus === 'offline';
             const statusText = !isCloudConfigured
               ? 'Local Mode — Cloud DB Not Configured'
               : badge.label;
@@ -856,7 +857,7 @@ export const InventoryModule: React.FC = () => {
                   className={`relative inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium ${
                     !isCloudConfigured
                       ? 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-700'
-                      : isOffline
+                      : isNetworkOffline
                       ? 'bg-amber-50 border-amber-200 text-amber-800'
                       : 'bg-[#10B981]/10 border-[#10B981]/30 text-emerald-900'
                   }`}
@@ -865,7 +866,7 @@ export const InventoryModule: React.FC = () => {
                     <span
                       aria-hidden="true"
                       className={`pointer-events-none absolute inset-0 rounded-lg ring-1 motion-safe:animate-pulse [animation-duration:3s] ${
-                        isOffline ? 'ring-amber-400/35' : 'ring-[#10B981]/30'
+                        isNetworkOffline ? 'ring-amber-400/35' : 'ring-[#10B981]/30'
                       }`}
                     />
                   )}
@@ -873,7 +874,7 @@ export const InventoryModule: React.FC = () => {
                     {isCloudConfigured && (
                       <span
                         className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
-                          isOffline ? 'bg-amber-500' : 'bg-[#10B981]'
+                          isNetworkOffline ? 'bg-amber-500' : 'bg-[#10B981]'
                         }`}
                       />
                     )}
@@ -881,16 +882,16 @@ export const InventoryModule: React.FC = () => {
                       className={`relative inline-flex h-1.5 w-1.5 rounded-full ${
                         !isCloudConfigured
                           ? 'bg-zinc-400'
-                          : isOffline
+                          : isNetworkOffline
                           ? 'bg-amber-500 motion-safe:animate-pulse [animation-duration:2.8s]'
                           : 'bg-[#10B981] motion-safe:animate-pulse [animation-duration:2.8s]'
                       }`}
                     />
                   </span>
-                  {isCloudConfigured && !isOffline ? (
+                  {isCloudConfigured && !isNetworkOffline ? (
                     <Cloud className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                   ) : (
-                    <CloudOff className={`w-3.5 h-3.5 shrink-0 ${isOffline ? 'text-amber-600' : 'text-zinc-500'}`} />
+                    <CloudOff className={`w-3.5 h-3.5 shrink-0 ${isNetworkOffline ? 'text-amber-600' : 'text-zinc-500'}`} />
                   )}
                   <span className="font-semibold">{statusText}</span>
                   <span className="text-zinc-400">·</span>
@@ -1008,12 +1009,15 @@ export const InventoryModule: React.FC = () => {
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={isOffline}
+                    title={isOffline ? 'Requires internet connection' : 'Bulk import Excel or CSV catalog'}
                     data-testid="inventory-import-excel-btn"
                     onClick={() => {
+                      if (isOffline) return;
                       setImportExportMenuOpen(false);
                       setBulkImportModalOpen(true);
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[#09090B] hover:bg-[#F7F7F5] flex items-center gap-2.5 cursor-pointer"
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[#09090B] hover:bg-[#F7F7F5] disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2.5 cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
                     <span>Import Excel / CSV</span>
@@ -1140,10 +1144,11 @@ export const InventoryModule: React.FC = () => {
             {/* Sole Solid Obsidian Primary Button */}
             <button
               type="button"
+              disabled={isOffline}
               data-testid="inventory-add-product-btn"
               onClick={handleOpenAddProduct}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#09090B] hover:bg-zinc-800 text-white rounded-lg text-xs font-semibold transition tactile-btn-shadow cursor-pointer whitespace-nowrap shrink-0"
-              title="Add a new product (Alt+N)"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-semibold transition tactile-btn-shadow cursor-pointer whitespace-nowrap shrink-0"
+              title={isOffline ? 'Requires internet connection' : 'Add a new product (Alt+N)'}
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Product</span>
@@ -1569,17 +1574,20 @@ export const InventoryModule: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        disabled={isOffline}
+                        title={isOffline ? 'Requires internet connection' : 'Edit SKU'}
                         onClick={() => handleOpenEditProduct(prod)}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold flex items-center gap-1 cursor-pointer"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                         <span>Edit</span>
                       </button>
                       <button
                         type="button"
+                        disabled={isOffline}
                         onClick={() => deleteProduct(prod.id)}
-                        className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 cursor-pointer"
-                        title="Delete SKU"
+                        className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        title={isOffline ? 'Requires internet connection' : 'Delete SKU'}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1913,19 +1921,21 @@ export const InventoryModule: React.FC = () => {
                             </button>
                             <button
                               type="button"
+                              disabled={isOffline}
                               aria-label={`Edit ${prod.name}`}
                               onClick={() => handleOpenEditProduct(prod)}
-                              className="p-1.5 text-zinc-500 hover:text-[#09090B] hover:bg-[#F7F7F5] rounded-lg border border-transparent hover:border-[#E4E4E7] transition cursor-pointer"
-                              title="Edit Product"
+                              className="p-1.5 text-zinc-500 hover:text-[#09090B] hover:bg-[#F7F7F5] disabled:opacity-40 disabled:cursor-not-allowed rounded-lg border border-transparent hover:border-[#E4E4E7] transition cursor-pointer"
+                              title={isOffline ? 'Requires internet connection' : 'Edit Product'}
                             >
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"
+                              disabled={isOffline}
                               aria-label={`Delete ${prod.name}`}
                               onClick={() => deleteProduct(prod.id)}
-                              className="p-1.5 text-zinc-400 hover:text-[#E11D48] hover:bg-[#E11D48]/[0.06] rounded-lg border border-transparent hover:border-[#E11D48]/20 transition cursor-pointer"
-                              title="Delete Product"
+                              className="p-1.5 text-zinc-400 hover:text-[#E11D48] hover:bg-[#E11D48]/[0.06] disabled:opacity-40 disabled:cursor-not-allowed rounded-lg border border-transparent hover:border-[#E11D48]/20 transition cursor-pointer"
+                              title={isOffline ? 'Requires internet connection' : 'Delete Product'}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -2149,8 +2159,10 @@ export const InventoryModule: React.FC = () => {
               </div>
               <button
                 type="button"
+                disabled={isOffline}
+                title={isOffline ? 'Requires internet connection' : 'Receive Restock (GRN)'}
                 onClick={() => setGrnModalOpen(true)}
-                className="px-3 py-1.5 bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-1.5 bg-white hover:bg-[#F7F7F5] disabled:opacity-50 disabled:cursor-not-allowed text-[#09090B] border border-[#E4E4E7] rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Truck className="w-3.5 h-3.5 text-[#10B981]" />
                 <span>Receive Restock (GRN)</span>
@@ -2193,8 +2205,10 @@ export const InventoryModule: React.FC = () => {
                         </span>
                         <button
                           type="button"
+                          disabled={isOffline}
+                          title={isOffline ? 'Requires internet connection' : 'Restock product'}
                           onClick={() => setGrnModalOpen(true)}
-                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#F7F7F5] border border-[#E4E4E7] text-xs font-semibold text-[#09090B] cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#F7F7F5] disabled:opacity-50 disabled:cursor-not-allowed border border-[#E4E4E7] text-xs font-semibold text-[#09090B] cursor-pointer"
                         >
                           Restock
                         </button>
@@ -2381,7 +2395,7 @@ export const InventoryModule: React.FC = () => {
                         title="Scan manufacturer packaging barcode with phone rear camera"
                       >
                         <Camera className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Scan</span>
+                        <span>Scan with Phone Camera</span>
                       </button>
                     ) : (
                       <span className="px-2.5 py-1.5 bg-[#10B981]/10 text-[#059669] border border-[#10B981]/30 rounded-lg text-[10px] font-mono font-bold flex items-center gap-1 shrink-0">

@@ -9,7 +9,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Download,
   RefreshCw,
+  Trash2,
   Wifi,
   WifiOff,
   X,
@@ -37,12 +39,16 @@ const formatPaymentMethodPlain = (method: OfflineSyncTransactionItem['paymentMet
 export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onClose }) => {
   const {
     offlineSyncQueue,
+    offlineReceiptsList,
+    clearFailedOfflineReceipt,
+    exportFailedOfflineReceiptsNow,
     isOffline,
     syncOfflineQueueWithNibss,
     syncSingleOfflineItem,
     formatAmount,
     cloudSyncState,
     triggerCloudSyncNow,
+    activeBusinessId,
   } = usePaySync();
 
   const [isSyncingAll, setIsSyncingAll] = useState(false);
@@ -55,7 +61,30 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
     [offlineSyncQueue, isOffline]
   );
 
-  const actionableCount = metrics.pendingCount + metrics.conflictCount;
+  const queuedReceiptsCount = useMemo(
+    () => offlineReceiptsList.filter((r) => r.status === 'pending' || r.status === 'failed').length,
+    [offlineReceiptsList]
+  );
+  const failedReceiptsCount = useMemo(
+    () => offlineReceiptsList.filter((r) => r.status === 'failed').length,
+    [offlineReceiptsList]
+  );
+  const queuedReceiptsValue = useMemo(
+    () =>
+      offlineReceiptsList
+        .filter((r) => r.status === 'pending')
+        .reduce((sum, r) => sum + (Number(r.p_total_amount) || 0), 0),
+    [offlineReceiptsList]
+  );
+  const failedReceiptsValue = useMemo(
+    () =>
+      offlineReceiptsList
+        .filter((r) => r.status === 'failed')
+        .reduce((sum, r) => sum + (Number(r.p_total_amount) || 0), 0),
+    [offlineReceiptsList]
+  );
+
+  const actionableCount = Math.max(metrics.pendingCount + metrics.conflictCount, queuedReceiptsCount);
 
   if (!isOpen) return null;
 
@@ -67,7 +96,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
     const syncedCount = await syncOfflineQueueWithNibss();
     setIsSyncingAll(false);
     if (syncedCount > 0) {
-      setStatusNotice(`Synced ${syncedCount} offline sale${syncedCount === 1 ? '' : 's'} to your books.`);
+      setStatusNotice(`Synced ${syncedCount} offline sale${syncedCount === 1 ? '' : 's'} to Live Cloud.`);
       setTimeout(() => setStatusNotice(null), 4000);
     }
   };
@@ -100,7 +129,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
             <div
               className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
                 isOffline
-                  ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/25 text-[#E11D48]'
+                  ? 'bg-amber-50 border-amber-300 text-amber-700'
                   : actionableCount > 0
                   ? 'bg-[#2563EB]/[0.08] border-[#2563EB]/25 text-[#2563EB]'
                   : 'bg-[#10B981]/[0.08] border-[#10B981]/25 text-[#10B981]'
@@ -111,27 +140,29 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-bold tracking-tight text-[#09090B]">
-                  Offline Sales Sync
+                  Offline Receipt Outbox &amp; Cloud Sync
                 </h2>
                 <span
                   data-testid="offline-sync-modal-badge"
                   className={`font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
                     isOffline
-                      ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/25 text-[#E11D48]'
+                      ? 'bg-amber-50 border-amber-300 text-amber-800'
                       : actionableCount > 0
                       ? 'bg-[#2563EB]/[0.08] border-[#2563EB]/25 text-[#2563EB]'
                       : 'bg-[#10B981]/[0.08] border-[#10B981]/25 text-[#10B981]'
                   }`}
                 >
                   {isOffline
-                    ? 'Offline Mode'
+                    ? 'OFFLINE CHECKOUT MODE · Catalog Cached'
                     : actionableCount > 0
-                    ? `${actionableCount} Pending Sync`
-                    : 'All Synced'}
+                    ? `${actionableCount} Queued Receipt(s)`
+                    : 'ONLINE · LIVE CLOUD'}
                 </span>
               </div>
               <p className="text-xs text-zinc-500 mt-0.5">
-                Sales saved while offline sync automatically to your ledger once connected.
+                Minimal POS receipts queued offline under{' '}
+                <span className="font-mono text-[11px]">mbite_offline_receipts_{activeBusinessId}</span>{' '}
+                replay idempotently on reconnect.
               </p>
             </div>
           </div>
@@ -141,7 +172,8 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
               <button
                 type="button"
                 data-testid="offline-sync-all-btn"
-                disabled={isSyncingAll}
+                disabled={isSyncingAll || isOffline}
+                title={isOffline ? 'Requires internet connection' : 'Replay queued offline receipts now'}
                 onClick={handleSyncAll}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold transition cursor-pointer tactile-btn-shadow"
               >
@@ -165,17 +197,18 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
         <div className="px-6 py-3.5 bg-[#F7F7F5] border-b border-[#E4E4E7] grid grid-cols-3 gap-3 shrink-0">
           <div className="bg-white rounded-xl border border-[#E4E4E7] px-3.5 py-2.5">
             <div className="text-[10px] font-mono font-bold uppercase text-zinc-500">
-              Waiting to Sync
+              Queued Receipts
             </div>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-lg font-mono font-black text-[#2563EB] tabular-nums">
-                {metrics.pendingCount}
+                {Math.max(metrics.pendingCount, queuedReceiptsCount - failedReceiptsCount)}
               </span>
               <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
                 {formatAmount(
-                  offlineSyncQueue
-                    .filter((i) => i.status === 'pending_sync')
-                    .reduce((sum, i) => sum + i.totalAmount, 0)
+                  queuedReceiptsValue ||
+                    offlineSyncQueue
+                      .filter((i) => i.status === 'pending_sync')
+                      .reduce((sum, i) => sum + i.totalAmount, 0)
                 )}
               </span>
             </div>
@@ -183,17 +216,18 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
 
           <div className="bg-white rounded-xl border border-[#E4E4E7] px-3.5 py-2.5">
             <div className="text-[10px] font-mono font-bold uppercase text-zinc-500">
-              Sync Failed — Retry
+              Failed Receipts
             </div>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-lg font-mono font-black text-[#E11D48] tabular-nums">
-                {metrics.conflictCount}
+                {Math.max(metrics.conflictCount, failedReceiptsCount)}
               </span>
               <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
                 {formatAmount(
-                  offlineSyncQueue
-                    .filter((i) => i.status === 'conflict_flagged')
-                    .reduce((sum, i) => sum + i.totalAmount, 0)
+                  failedReceiptsValue ||
+                    offlineSyncQueue
+                      .filter((i) => i.status === 'conflict_flagged')
+                      .reduce((sum, i) => sum + i.totalAmount, 0)
                 )}
               </span>
             </div>
@@ -214,7 +248,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
           </div>
         </div>
 
-        {/* Cloud Database & IndexedDB Cache Strip */}
+        {/* Cloud Database & Safety Valve Controls Strip */}
         <div
           data-testid="cloud-sync-modal-strip"
           className="px-6 py-3 bg-white border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-3 shrink-0"
@@ -223,7 +257,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
                 !cloudSyncState.isOnline || isOffline
-                  ? 'bg-[#E11D48]'
+                  ? 'bg-amber-500'
                   : cloudSyncState.pendingCount > 0
                   ? 'bg-[#2563EB]'
                   : 'bg-[#10B981]'
@@ -233,36 +267,65 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
               Cloud Sync ({cloudSyncState.providerLabel})
             </span>
             <span className="font-mono text-[11px] text-zinc-500">
-              · {cloudSyncState.pendingCount} queued mutation(s)
+              · {queuedReceiptsCount} receipt(s) queued
               {cloudSyncState.lastSyncedAt
                 ? ` · Last synced ${new Date(cloudSyncState.lastSyncedAt).toLocaleTimeString()}`
                 : ''}
             </span>
           </div>
-          <button
-            type="button"
-            data-testid="cloud-sync-now-btn"
-            disabled={isCloudSyncing || !cloudSyncState.isOnline || isOffline}
-            onClick={async () => {
-              setIsCloudSyncing(true);
-              try {
-                const res = await triggerCloudSyncNow();
-                if (res.error) {
-                  setStatusNotice(`Cloud sync warning: ${res.error}`);
-                } else {
-                  setStatusNotice(
-                    `Cloud sync complete (${res.flushedCount} flushed, ${res.pulledCount} pulled).`
-                  );
+          <div className="flex flex-wrap items-center gap-2">
+            {(offlineReceiptsList.length > 0 || failedReceiptsCount > 0) && (
+              <>
+                <button
+                  type="button"
+                  data-testid="offline-export-failed-btn"
+                  onClick={() => void exportFailedOfflineReceiptsNow('json')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E4E4E7] bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] text-xs font-semibold cursor-pointer"
+                  title="Download queued or failed offline receipts as JSON"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Export Failed Receipts</span>
+                </button>
+                {failedReceiptsCount > 0 && (
+                  <button
+                    type="button"
+                    data-testid="offline-clear-failed-btn"
+                    onClick={() => void clearFailedOfflineReceipt()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[#E11D48] text-xs font-semibold cursor-pointer"
+                    title="Clear permanently failed receipts from the retry outbox"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear Failed ({failedReceiptsCount})</span>
+                  </button>
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              data-testid="cloud-sync-now-btn"
+              disabled={isCloudSyncing || !cloudSyncState.isOnline || isOffline}
+              onClick={async () => {
+                setIsCloudSyncing(true);
+                try {
+                  await syncOfflineQueueWithNibss();
+                  const res = await triggerCloudSyncNow();
+                  if (res.error) {
+                    setStatusNotice(`Cloud sync warning: ${res.error}`);
+                  } else {
+                    setStatusNotice(
+                      `Cloud sync complete (${res.flushedCount} flushed, ${res.pulledCount} pulled).`
+                    );
+                  }
+                } finally {
+                  setIsCloudSyncing(false);
                 }
-              } finally {
-                setIsCloudSyncing(false);
-              }
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-          >
-            <RefreshCw className={`w-3 h-3 ${isCloudSyncing ? 'animate-spin' : ''}`} />
-            <span>{isCloudSyncing ? 'Syncing...' : 'Sync Now'}</span>
-          </button>
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            >
+              <RefreshCw className={`w-3 h-3 ${isCloudSyncing ? 'animate-spin' : ''}`} />
+              <span>{isCloudSyncing ? 'Syncing...' : 'Sync Now'}</span>
+            </button>
+          </div>
         </div>
 
         {statusNotice && (
@@ -272,13 +335,67 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
           </div>
         )}
 
-        {/* Queue Table */}
+        {/* Receipt-Only Outbox Table */}
         <div className="overflow-auto flex-1">
-          {offlineSyncQueue.length === 0 ? (
+          {offlineReceiptsList.length > 0 && (
+            <div className="border-b border-[#E4E4E7]">
+              <div className="px-4 py-2 bg-[#F7F7F5] border-b border-[#E4E4E7] flex items-center justify-between text-[10px] font-mono font-bold uppercase text-zinc-500">
+                <span>Minimal Idempotent Receipt Outbox ({offlineReceiptsList.length})</span>
+                <span>Scope: {activeBusinessId}</span>
+              </div>
+              <table className="w-full text-left text-xs border-collapse">
+                <tbody className="divide-y divide-[#E4E4E7]">
+                  {offlineReceiptsList.map((rec) => (
+                    <tr key={rec.p_sale_id} className="hover:bg-[#F7F7F5]/60">
+                      <td className="py-3 px-4 font-mono font-bold text-[#09090B]">
+                        <div>{rec.receiptNumber || rec.p_sale_id}</div>
+                        <div className="text-[10px] text-zinc-500 font-normal">
+                          {rec.p_items.length} item(s) · {rec.p_cashier_email}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 text-zinc-600">{rec.p_payment_method}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold tabular-nums">
+                        {formatAmount(rec.p_total_amount)}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
+                            rec.status === 'failed'
+                              ? 'bg-[#E11D48]/[0.08] border-[#E11D48]/25 text-[#E11D48]'
+                              : 'bg-[#2563EB]/[0.08] border-[#2563EB]/25 text-[#2563EB]'
+                          }`}
+                        >
+                          {rec.status === 'failed' ? 'Failed' : 'Queued'}
+                        </span>
+                        {rec.lastError && (
+                          <div className="text-[10px] text-[#E11D48] mt-0.5 max-w-[180px] mx-auto">
+                            {rec.lastError}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => void clearFailedOfflineReceipt(rec.p_sale_id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[#E11D48] text-[11px] font-semibold cursor-pointer"
+                          title="Discard this failed receipt from outbox"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Clear</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {offlineSyncQueue.length === 0 && offlineReceiptsList.length === 0 ? (
             <div className="p-10 text-center text-xs text-zinc-500">
               No offline sales queued. All POS receipts are synced.
             </div>
-          ) : (
+          ) : offlineSyncQueue.length === 0 ? null : (
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-[#F7F7F5] text-zinc-500 uppercase font-mono font-bold text-[10px] tracking-wider border-b border-[#E4E4E7]">

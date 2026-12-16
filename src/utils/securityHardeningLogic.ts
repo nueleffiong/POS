@@ -1,4 +1,4 @@
-import type { StaffMember, StaffRole } from '../types/paysync';
+import type { StaffMember, StaffRole } from '../types/paysync.ts';
 
 export type AuthLockoutScope =
   | 'login_form'

@@ -64,6 +64,7 @@ export const TeamRolesManagementScreen: React.FC = () => {
     overrideLogs,
     bankAccounts,
     posTerminals,
+    isOffline,
   } = usePaySync();
 
   const activeStoreCode = deriveBusinessStoreCode(activeBusiness);
@@ -342,8 +343,10 @@ export const TeamRolesManagementScreen: React.FC = () => {
           <button
             type="button"
             data-testid="team-enroll-staff-btn"
+            disabled={isOffline}
+            title={isOffline ? 'Requires internet connection' : 'Enroll a new staff member'}
             onClick={handleOpenAddModal}
-            className="flex items-center gap-2 px-4 py-2.5 bg-[#09090B] hover:bg-zinc-800 text-white text-xs font-semibold rounded-xl transition cursor-pointer tactile-btn-shadow"
+            className="flex items-center gap-2 px-4 py-2.5 bg-[#09090B] hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-xl transition cursor-pointer tactile-btn-shadow"
           >
             <UserPlus className="w-4 h-4 text-[#10B981]" />
             <span>Enroll Staff Member</span>
@@ -881,8 +884,10 @@ export const TeamRolesManagementScreen: React.FC = () => {
                         </span>
                         <button
                           type="button"
+                          disabled={isOffline}
+                          title={isOffline ? 'Requires internet connection' : 'Reset 4-digit supervisor PIN'}
                           onClick={() => handleOpenPinReset(staff)}
-                          className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 transition cursor-pointer"
+                          className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
                         >
                           Reset
                         </button>
@@ -894,9 +899,10 @@ export const TeamRolesManagementScreen: React.FC = () => {
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
+                          disabled={isOffline}
                           onClick={() => handleOpenEditModal(staff)}
-                          className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition cursor-pointer"
-                          title="Edit Staff Member & Role"
+                          className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
+                          title={isOffline ? 'Requires internet connection' : 'Edit Staff Member & Role'}
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
@@ -905,11 +911,12 @@ export const TeamRolesManagementScreen: React.FC = () => {
                           staff.email?.toLowerCase() !== currentUser?.email?.toLowerCase() && (
                             <button
                               type="button"
+                              disabled={isOffline}
                               data-testid={`delete-staff-btn-${staff.id}`}
                               aria-label={`Remove ${staff.name}`}
                               onClick={() => setStaffToDelete(staff)}
-                              className="p-1.5 text-[#E11D48] hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                              title="Remove Staff"
+                              className="p-1.5 text-[#E11D48] hover:text-rose-700 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition cursor-pointer"
+                              title={isOffline ? 'Requires internet connection' : 'Remove Staff'}
                             >
                               <XCircle className="w-4 h-4" />
                             </button>

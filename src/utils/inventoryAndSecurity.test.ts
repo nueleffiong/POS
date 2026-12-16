@@ -258,6 +258,8 @@ describe('Offline-First Product Cache & Sync Queue Repository', () => {
     const detected = detectCloudBackendProvider();
     assert.ok(
       detected.provider === 'supabase_postgres' ||
+        detected.provider === 'cloud_firestore' ||
+        detected.provider === 'cloud_sql_bridge' ||
         detected.provider === 'indexeddb_local'
     );
     assert.ok(detected.providerLabel.length > 0);

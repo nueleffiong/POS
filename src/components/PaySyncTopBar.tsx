@@ -530,16 +530,21 @@ export const PaySyncTopBar: React.FC = () => {
               <PWAInstallButton />
             </div>
 
-            {/* Offline Mode Switch */}
+            {/* Live Connectivity & Receipt Outbox Pill (Real navigator.onLine state — no artificial offline toggle) */}
             <button
               type="button"
               onClick={toggleOffline}
-              className={`relative flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+              data-testid="paysync-topbar-connectivity-pill"
+              className={`relative flex items-center gap-1.5 text-[11px] font-mono font-bold px-2.5 py-1 rounded-full border transition-all cursor-pointer ${
                 isOffline
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30 ring-1 ring-amber-400/40'
-                  : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/50 hover:bg-amber-500/25'
+                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
               }`}
-              title="Toggle offline resilience mode (IndexedDB local sync)"
+              title={
+                isOffline
+                  ? 'Offline Checkout Mode · Catalog Cached — click to retry sync when internet returns'
+                  : 'Connected to Live Cloud — click to refresh cloud sync'
+              }
             >
               <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
                 <span
@@ -556,9 +561,10 @@ export const PaySyncTopBar: React.FC = () => {
               {isOffline ? (
                 <>
                   <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span className="hidden md:inline">Offline Sync</span>
+                  <span className="hidden md:inline">OFFLINE CHECKOUT MODE · Catalog Cached</span>
+                  <span className="md:hidden">OFFLINE</span>
                   {offlineQueue.length > 0 && (
-                    <span className="bg-amber-500 text-black text-[10px] px-1.5 py-0.2 rounded font-bold shrink-0">
+                    <span className="bg-amber-500 text-black text-[10px] px-1.5 py-0.2 rounded-full font-bold shrink-0">
                       {offlineQueue.length}
                     </span>
                   )}
@@ -566,7 +572,7 @@ export const PaySyncTopBar: React.FC = () => {
               ) : (
                 <>
                   <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span className="hidden sm:inline">Online</span>
+                  <span className="hidden sm:inline">ONLINE · LIVE CLOUD</span>
                 </>
               )}
             </button>
