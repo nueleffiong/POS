@@ -521,23 +521,25 @@ export function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Rec
     };
   }
   if (mutation.collection === 'products') {
-    const p = payload as Partial<PersistedProductDoc>;
+    const p = payload as Partial<PersistedProductDoc> & { rawProduct?: Product; barcode?: string; sku?: string };
+    const rawP = p.rawProduct;
+    const barcodeVal = String(p.barcode || rawP?.barcode || p.sku || rawP?.sku || '').trim();
     return {
       id: p.id || mutation.docId,
       business_id: p.businessId || mutation.businessId,
       branch_id: p.branchId || mutation.branchId || 'main',
-      sku: p.sku || mutation.docId,
-      barcode: p.barcode || '',
-      name: p.name || 'Product',
-      category: p.category || 'General',
-      cost_price: Number(p.costPrice) || 0,
-      retail_price: Number(p.retailPrice) || 0,
-      wholesale_price: Number(p.wholesalePrice) || 0,
-      stock_qty: Number(p.stockQty) || 0,
-      carton_size: Number(p.cartonSize) || 1,
+      sku: p.sku || rawP?.sku || mutation.docId,
+      barcode: barcodeVal || null,
+      name: p.name || rawP?.name || 'Product',
+      category: p.category || rawP?.category || 'General',
+      cost_price: Number(p.costPrice ?? rawP?.costPrice) || 0,
+      retail_price: Number(p.retailPrice ?? rawP?.sellingPrice ?? rawP?.price) || 0,
+      wholesale_price: Number(p.wholesalePrice ?? rawP?.wholesalePrice ?? rawP?.sellingPrice) || 0,
+      stock_qty: Number(p.stockQty ?? rawP?.stock) || 0,
+      carton_size: Number(p.cartonSize ?? rawP?.unitsPerBulk) || 1,
       serials: Array.isArray(p.serials) ? p.serials : [],
-      raw_product: p.rawProduct || null,
-      updated_at: p.updatedAt || nowIso,
+      raw_product: rawP || null,
+      updated_at: p.updatedAt || new Date().toISOString(),
     };
   }
   if (mutation.collection === 'stock_ledger') {
