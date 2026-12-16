@@ -101,7 +101,10 @@ export const TopNav: React.FC<TopNavProps> = ({
         {/* Zone 3: 1 Primary Action */}
         <div className="flex items-center gap-3 shrink-0">
           <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-500 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+              <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-55 motion-safe:animate-ping [animation-duration:2.8s]" />
+              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse [animation-duration:2.8s]" />
+            </span>
             <span>POS Sync Active</span>
           </div>
           {activeTab !== 'cashier' ? (

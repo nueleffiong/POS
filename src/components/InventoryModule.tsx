@@ -853,7 +853,7 @@ export const InventoryModule: React.FC = () => {
                 className="flex flex-wrap items-center gap-2"
               >
                 <div
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                  className={`relative inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium ${
                     !isCloudConfigured
                       ? 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-700'
                       : isOffline
@@ -861,10 +861,36 @@ export const InventoryModule: React.FC = () => {
                       : 'bg-[#10B981]/10 border-[#10B981]/30 text-emerald-900'
                   }`}
                 >
+                  {isCloudConfigured && (
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-0 rounded-lg ring-1 motion-safe:animate-pulse [animation-duration:3s] ${
+                        isOffline ? 'ring-amber-400/35' : 'ring-[#10B981]/30'
+                      }`}
+                    />
+                  )}
+                  <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+                    {isCloudConfigured && (
+                      <span
+                        className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
+                          isOffline ? 'bg-amber-500' : 'bg-[#10B981]'
+                        }`}
+                      />
+                    )}
+                    <span
+                      className={`relative inline-flex h-1.5 w-1.5 rounded-full ${
+                        !isCloudConfigured
+                          ? 'bg-zinc-400'
+                          : isOffline
+                          ? 'bg-amber-500 motion-safe:animate-pulse [animation-duration:2.8s]'
+                          : 'bg-[#10B981] motion-safe:animate-pulse [animation-duration:2.8s]'
+                      }`}
+                    />
+                  </span>
                   {isCloudConfigured && !isOffline ? (
                     <Cloud className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                   ) : (
-                    <CloudOff className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                    <CloudOff className={`w-3.5 h-3.5 shrink-0 ${isOffline ? 'text-amber-600' : 'text-zinc-500'}`} />
                   )}
                   <span className="font-semibold">{statusText}</span>
                   <span className="text-zinc-400">·</span>

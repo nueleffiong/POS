@@ -398,13 +398,22 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                     : 'text-[#10B981]'
                 }`}
               >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    effectiveOffline || pendingSyncCount > 0
-                      ? 'bg-[#E11D48]'
-                      : 'bg-[#10B981]'
-                  }`}
-                />
+                <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+                  <span
+                    className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
+                      effectiveOffline || pendingSyncCount > 0
+                        ? 'bg-[#E11D48]'
+                        : 'bg-[#10B981]'
+                    }`}
+                  />
+                  <span
+                    className={`relative inline-flex h-1.5 w-1.5 rounded-full motion-safe:animate-pulse [animation-duration:2.8s] ${
+                      effectiveOffline || pendingSyncCount > 0
+                        ? 'bg-[#E11D48]'
+                        : 'bg-[#10B981]'
+                    }`}
+                  />
+                </span>
                 {effectiveOffline
                   ? pendingSyncCount > 0
                     ? `OFFLINE · ${pendingSyncCount} PENDING SYNC`
@@ -967,18 +976,33 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               data-testid="topbar-sync-indicator"
               onClick={() => setOfflineSyncModalOpen(true)}
               title="View offline sales & cloud database sync queue"
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-[10px] font-bold uppercase cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+              className={`relative hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-[10px] font-bold uppercase cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 effectiveOffline || pendingSyncCount > 0
                   ? 'bg-[#E11D48]/[0.06] border-[#E11D48]/30 text-[#E11D48]'
                   : 'bg-[#10B981]/[0.06] border-[#10B981]/30 text-[#10B981]'
               }`}
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  effectiveOffline || pendingSyncCount > 0 ? 'bg-[#E11D48]' : 'bg-[#10B981]'
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 rounded-full ring-1 motion-safe:animate-pulse [animation-duration:3s] ${
+                  effectiveOffline || pendingSyncCount > 0
+                    ? 'ring-[#E11D48]/25'
+                    : 'ring-[#10B981]/25'
                 }`}
               />
-              <span>
+              <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+                <span
+                  className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
+                    effectiveOffline || pendingSyncCount > 0 ? 'bg-[#E11D48]' : 'bg-[#10B981]'
+                  }`}
+                />
+                <span
+                  className={`relative inline-flex h-1.5 w-1.5 rounded-full motion-safe:animate-pulse [animation-duration:2.8s] ${
+                    effectiveOffline || pendingSyncCount > 0 ? 'bg-[#E11D48]' : 'bg-[#10B981]'
+                  }`}
+                />
+              </span>
+              <span className="relative">
                 {effectiveOffline
                   ? pendingSyncCount > 0
                     ? `OFFLINE · ${pendingSyncCount} PENDING SYNC`

@@ -534,16 +534,28 @@ export const PaySyncTopBar: React.FC = () => {
             <button
               type="button"
               onClick={toggleOffline}
-              className={`flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+              className={`relative flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
                 isOffline
                   ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30 ring-1 ring-amber-400/40'
                   : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
               }`}
               title="Toggle offline resilience mode (IndexedDB local sync)"
             >
+              <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+                <span
+                  className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
+                    isOffline ? 'bg-amber-400' : 'bg-emerald-400'
+                  }`}
+                />
+                <span
+                  className={`relative inline-flex h-1.5 w-1.5 rounded-full motion-safe:animate-pulse [animation-duration:2.8s] ${
+                    isOffline ? 'bg-amber-400' : 'bg-emerald-400'
+                  }`}
+                />
+              </span>
               {isOffline ? (
                 <>
-                  <WifiOff className="w-3.5 h-3.5 text-amber-400 animate-pulse shrink-0" />
+                  <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   <span className="hidden md:inline">Offline Sync</span>
                   {offlineQueue.length > 0 && (
                     <span className="bg-amber-500 text-black text-[10px] px-1.5 py-0.2 rounded font-bold shrink-0">

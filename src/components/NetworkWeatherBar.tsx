@@ -97,11 +97,18 @@ export const NetworkWeatherBar: React.FC<NetworkWeatherBarProps> = ({
             }`}
             title="Simulate store internet outage and local offline POS queue"
           >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                isOffline ? 'bg-slate-950 animate-ping' : 'bg-emerald-400'
-              }`}
-            />
+            <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+              <span
+                className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
+                  isOffline ? 'bg-slate-950' : 'bg-emerald-400'
+                }`}
+              />
+              <span
+                className={`relative inline-flex h-1.5 w-1.5 rounded-full motion-safe:animate-pulse [animation-duration:2.8s] ${
+                  isOffline ? 'bg-slate-950' : 'bg-emerald-400'
+                }`}
+              />
+            </span>
             <span>{isOffline ? 'Offline Mode (Active)' : 'Internet: Online'}</span>
             {offlineQueueCount > 0 && (
               <span className="bg-slate-900 text-amber-300 px-1.5 py-0.2 rounded-full text-[10px] font-mono">
