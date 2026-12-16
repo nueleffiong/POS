@@ -423,7 +423,7 @@ import {
   formatShortSyncToken,
 } from '../services/offlineSyncEngine';
 
-import { supabase } from '../lib/supabase';
+import { getActiveSupabaseConfig, supabase } from '../lib/supabase';
 import {
   normalizeAuthEmail,
   deriveCanonicalBusinessIdFromEmail,
@@ -500,6 +500,7 @@ import {
   upsertFieldAgentToCloud,
   upsertInternalAdminToCloud,
   upsertStaffMemberToCloud,
+  verifyInternalAdminCloudLogin,
 } from '../services/cloudAuthRepository';
 import {
   type SecurityAuditCategory,
@@ -12011,39 +12012,66 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     password: string
   ): Promise<{ success: boolean; error?: string; requiresPasswordUpdate?: boolean }> => {
     try {
-      let cloudMembersOverride: InternalTeamMember[] = [];
-      try {
-        const [cloudAdmin, cloudRoster] = await Promise.all([
-          fetchInternalAdminFromCloud(email),
-          syncAllInternalAdminsFromCloud(),
-        ]);
-        const mergedMap = new Map<string, InternalTeamMember>();
-        for (const m of cloudRoster) {
-          mergedMap.set(normalizeAuthEmail(m.email), m);
+      let member: InternalTeamMember | null = null;
+      let requiresPwdUpdate = false;
+
+      const cloudAdminAuth = await verifyInternalAdminCloudLogin({ email, password });
+      if (cloudAdminAuth.handled) {
+        if (!cloudAdminAuth.ok || !cloudAdminAuth.member) {
+          return {
+            success: false,
+            error: cloudAdminAuth.error || 'Incorrect Team HQ credentials.',
+          };
         }
-        if (cloudAdmin) {
-          mergedMap.set(normalizeAuthEmail(cloudAdmin.email), cloudAdmin);
+        member = cloudAdminAuth.member;
+        requiresPwdUpdate = Boolean(member.mustChangePassword);
+        const existingLocal = loadInternalTeamMembers();
+        const nextList = existingLocal.some(
+          (m) => normalizeAuthEmail(m.email) === normalizeAuthEmail(member!.email)
+        )
+          ? existingLocal.map((m) =>
+              normalizeAuthEmail(m.email) === normalizeAuthEmail(member!.email)
+                ? { ...m, ...member!, lastLoginAt: new Date().toISOString() }
+                : m
+            )
+          : [member, ...existingLocal];
+        saveInternalTeamMembers(nextList);
+      } else {
+        let cloudMembersOverride: InternalTeamMember[] = [];
+        try {
+          const [cloudAdmin, cloudRoster] = await Promise.all([
+            fetchInternalAdminFromCloud(email),
+            syncAllInternalAdminsFromCloud(),
+          ]);
+          const mergedMap = new Map<string, InternalTeamMember>();
+          for (const m of cloudRoster) {
+            mergedMap.set(normalizeAuthEmail(m.email), m);
+          }
+          if (cloudAdmin) {
+            mergedMap.set(normalizeAuthEmail(cloudAdmin.email), cloudAdmin);
+          }
+          cloudMembersOverride = Array.from(mergedMap.values());
+        } catch {
+          // Offline / local roster fallback
         }
-        cloudMembersOverride = Array.from(mergedMap.values());
-      } catch {
-        // Offline / local roster fallback
+
+        const authRes = await authenticateInternalTeamLogin({
+          email,
+          password,
+          cloudMembersOverride,
+        });
+        if (!authRes.ok) {
+          return {
+            success: false,
+            error: authRes.error,
+          };
+        }
+        member = authRes.member;
+        requiresPwdUpdate = authRes.requiresPasswordUpdate;
       }
 
-      const authRes = await authenticateInternalTeamLogin({
-        email,
-        password,
-        cloudMembersOverride,
-      });
-      if (!authRes.ok) {
-        return {
-          success: false,
-          error: authRes.error,
-        };
-      }
-
-      const member = authRes.member;
       setInternalTeamMembers(loadInternalTeamMembers());
-      setRequiresMasterPasswordUpdate(authRes.requiresPasswordUpdate);
+      setRequiresMasterPasswordUpdate(requiresPwdUpdate);
       void upsertInternalAdminToCloud(member);
 
       const adminUser: AuthUser = {
@@ -12079,7 +12107,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         window.history.pushState(null, '', '/app/admin');
       }
       speakAlert(`Authenticated as ${member.fullName}.`);
-      return { success: true, requiresPasswordUpdate: authRes.requiresPasswordUpdate };
+      return { success: true, requiresPasswordUpdate: requiresPwdUpdate };
     } catch {
       return {
         success: false,
@@ -12934,26 +12962,32 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       vendors,
     });
 
+    let targetEmail = normalizedEmail;
     if (candidates.length === 0) {
-      return {
-        ok: false,
-        error: 'No account found with this email. Double-check your email or register a new account.',
-      };
-    }
+      const existsInCloud = normalizedEmail.includes('@')
+        ? await checkCloudAccountExists(cleanInput)
+        : false;
+      if (!existsInCloud) {
+        return {
+          ok: false,
+          error: 'No account found with this email. Double-check your email or register a new account.',
+        };
+      }
+    } else {
+      const primaryCandidate = candidates[0].record;
+      targetEmail = normalizeAuthEmail(primaryCandidate.email || normalizedEmail);
 
-    const primaryCandidate = candidates[0].record;
-    const targetEmail = normalizeAuthEmail(primaryCandidate.email || normalizedEmail);
-
-    // Ensure candidate exists in mbite_registered_users so subsequent reset & login match cleanly
-    if (candidates[0].source !== 'registered_users') {
-      const legacyHash = candidates[0].legacySecret
-        ? await hashPasswordSalted(candidates[0].legacySecret)
-        : '';
-      upsertRegisteredUser({
-        ...primaryCandidate,
-        email: targetEmail,
-        passwordHash: legacyHash,
-      });
+      // Ensure candidate exists in mbite_registered_users so subsequent reset & login match cleanly
+      if (candidates[0].source !== 'registered_users') {
+        const legacyHash = candidates[0].legacySecret
+          ? await hashPasswordSalted(candidates[0].legacySecret)
+          : '';
+        upsertRegisteredUser({
+          ...primaryCandidate,
+          email: targetEmail,
+          passwordHash: legacyHash,
+        });
+      }
     }
 
     const redirectUrl =
@@ -12961,10 +12995,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? `${window.location.origin}/app/forgot-password`
         : 'http://localhost:3000/app/forgot-password';
 
-    const supabaseUrl =
-      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || '';
-    const supabaseAnonKey =
-      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || '';
+    const supaCfg = getActiveSupabaseConfig();
+    const supabaseUrl = supaCfg?.supabaseUrl || '';
+    const supabaseAnonKey = supaCfg?.supabaseAnonKey || '';
 
     // 1. Live Supabase Auth recovery API if configured
     if (supabaseUrl && supabaseAnonKey && targetEmail.includes('@')) {
@@ -12989,11 +13022,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         }
       } catch {
-        // Fall through to Firebase / standalone fallback
+        // Fall through to standalone fallback
       }
     }
-
-
 
     // 3. Standalone / Sandbox mode: verify account exists & issue 6-digit verification code
     const code = generateSixDigitResetCode();
@@ -13031,11 +13062,21 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       emailOrIdentifier: cleanInput,
       newPassword,
     });
+    let resolvedHash = updated.newPasswordHash;
+    let resolvedNormalizedEmail = updated.normalizedEmail || normalizedEmail;
+
     if (!updated.ok) {
-      return {
-        ok: false,
-        error: 'No account found with this email.',
-      };
+      const existsInCloud = normalizedEmail.includes('@')
+        ? await checkCloudAccountExists(cleanInput)
+        : false;
+      if (!existsInCloud) {
+        return {
+          ok: false,
+          error: 'No account found with this email.',
+        };
+      }
+      resolvedHash = await hashDeterministicAuthSecret(newPassword);
+      resolvedNormalizedEmail = normalizedEmail;
     }
 
     // Keep standalone vendor record in sync if this email belongs to a storefront vendor
@@ -13046,7 +13087,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const parsed = JSON.parse(rawVendors);
           if (Array.isArray(parsed)) {
             const nextVendors = parsed.map((v: any) =>
-              normalizeAuthEmail(v?.email) === updated.normalizedEmail
+              normalizeAuthEmail(v?.email) === resolvedNormalizedEmail
                 ? { ...v, password: '' }
                 : v
             );
@@ -13059,11 +13100,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } catch {}
     }
 
-    consumePendingResetCode(updated.normalizedEmail);
-    if (updated.newPasswordHash) {
+    consumePendingResetCode(resolvedNormalizedEmail);
+    if (resolvedHash) {
       await updateCloudPasswordAcrossAuthStores({
-        email: updated.normalizedEmail,
-        newPasswordHash: updated.newPasswordHash,
+        email: resolvedNormalizedEmail,
+        newPasswordHash: resolvedHash,
       });
     }
     speakAlert('Password reset successfully. You can now sign in with your new credentials.');
@@ -13083,10 +13124,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
 
 
-    const supabaseUrl =
-      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || '';
-    const supabaseAnonKey =
-      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || '';
+    const supaCfg = getActiveSupabaseConfig();
+    const supabaseUrl = supaCfg?.supabaseUrl || '';
+    const supabaseAnonKey = supaCfg?.supabaseAnonKey || '';
     if (params.accessToken && supabaseUrl && supabaseAnonKey) {
       try {
         const res = await fetch(`${supabaseUrl}/auth/v1/user`, {

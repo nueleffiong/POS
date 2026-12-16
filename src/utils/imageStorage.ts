@@ -8,6 +8,8 @@
  * - Branded category placeholders and curated product thumbnails
  */
 
+import { getActiveSupabaseConfig } from '../lib/supabase';
+
 export interface CompressionResult {
   dataUrl: string;
   blob: Blob;
@@ -144,8 +146,9 @@ export async function uploadProductImageToStorage(
   const storageKey = `${cleanSku}-${timestamp}.jpg`;
   const storageBucket = 'product-images';
 
-  const supabaseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || '';
-  const supabaseAnonKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || '';
+  const supaCfg = getActiveSupabaseConfig();
+  const supabaseUrl = supaCfg?.supabaseUrl || '';
+  const supabaseAnonKey = supaCfg?.supabaseAnonKey || '';
 
   if (supabaseUrl && supabaseAnonKey && typeof fetch !== 'undefined') {
     try {

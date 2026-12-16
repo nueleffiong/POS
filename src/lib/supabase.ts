@@ -11,6 +11,53 @@ export interface SupabaseEnvDiagnostics {
   configured: boolean;
 }
 
+export function isValidSupabaseApiUrl(rawUrl?: string | null): boolean {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      (host === 'localhost' || host === '127.0.0.1')
+    ) {
+      return true;
+    }
+    if (parsed.protocol !== 'https:') return false;
+    return (
+      host.endsWith('.supabase.co') ||
+      host.endsWith('.supabase.in') ||
+      host.endsWith('.supabase.net')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function deriveSupabaseUrlFromJwtAnonKey(anonKey: string): string {
+  const parts = String(anonKey || '').trim().split('.');
+  if (parts.length !== 3 || !parts[0].startsWith('eyJ')) return '';
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const jsonStr =
+      typeof atob === 'function'
+        ? atob(padded)
+        : typeof Buffer !== 'undefined'
+        ? Buffer.from(padded, 'base64').toString('utf8')
+        : '';
+    if (!jsonStr) return '';
+    const payload = JSON.parse(jsonStr) as { ref?: unknown; iss?: unknown };
+    const ref = typeof payload.ref === 'string' ? payload.ref.trim() : '';
+    if (ref && /^[a-z0-9-]+$/i.test(ref)) {
+      return `https://${ref}.supabase.co`;
+    }
+  } catch {
+    // ignore malformed JWT
+  }
+  return '';
+}
+
 function readProcessEnv(key: string): string {
   try {
     if (typeof process !== 'undefined' && process.env?.[key]) {
@@ -41,24 +88,31 @@ function resolveStaticViteEnv() {
     // Non-Vite runtime (Node/tsx tests) falls back to process.env below
   }
 
+  const anonKey =
+    viteAnonKey ||
+    vitePublishableKey ||
+    viteAnonAlias ||
+    nextPublishableKey ||
+    readProcessEnv('VITE_SUPABASE_ANON_KEY') ||
+    readProcessEnv('VITE_SUPABASE_PUBLISHABLE_KEY') ||
+    readProcessEnv('VITE_SUPABASE_ANON') ||
+    readProcessEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
+    readProcessEnv('SUPABASE_PUBLISHABLE_KEY') ||
+    readProcessEnv('SUPABASE_ANON_KEY');
+
+  const urlCandidates = [
+    viteUrl,
+    nextUrl,
+    readProcessEnv('VITE_SUPABASE_URL'),
+    readProcessEnv('NEXT_PUBLIC_SUPABASE_URL'),
+    readProcessEnv('SUPABASE_URL'),
+    deriveSupabaseUrlFromJwtAnonKey(anonKey),
+  ];
+  const url = urlCandidates.find((candidate) => isValidSupabaseApiUrl(candidate)) || '';
+
   return {
-    url:
-      viteUrl ||
-      nextUrl ||
-      readProcessEnv('VITE_SUPABASE_URL') ||
-      readProcessEnv('NEXT_PUBLIC_SUPABASE_URL') ||
-      readProcessEnv('SUPABASE_URL'),
-    anonKey:
-      viteAnonKey ||
-      vitePublishableKey ||
-      viteAnonAlias ||
-      nextPublishableKey ||
-      readProcessEnv('VITE_SUPABASE_ANON_KEY') ||
-      readProcessEnv('VITE_SUPABASE_PUBLISHABLE_KEY') ||
-      readProcessEnv('VITE_SUPABASE_ANON') ||
-      readProcessEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
-      readProcessEnv('SUPABASE_PUBLISHABLE_KEY') ||
-      readProcessEnv('SUPABASE_ANON_KEY'),
+    url,
+    anonKey,
   };
 }
 

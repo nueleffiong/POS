@@ -18,30 +18,57 @@ export interface ServerSupabaseEnvStatus {
   jwksUrlConfigured: boolean;
 }
 
-export function resolveServerSupabaseEnv() {
-  const supabaseUrl = String(
-    process.env.SUPABASE_URL ||
-      process.env.VITE_SUPABASE_URL ||
-      process.env.NEXT_PUBLIC_SUPABASE_URL ||
-      ''
-  )
-    .trim()
-    .replace(/\/$/, '');
+function isValidSupabaseApiUrl(rawUrl?: string | null): boolean {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      (host === 'localhost' || host === '127.0.0.1')
+    ) {
+      return true;
+    }
+    if (parsed.protocol !== 'https:') return false;
+    return (
+      host.endsWith('.supabase.co') ||
+      host.endsWith('.supabase.in') ||
+      host.endsWith('.supabase.net')
+    );
+  } catch {
+    return false;
+  }
+}
 
-  const publishableKey = String(
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
-      process.env.VITE_SUPABASE_ANON_KEY ||
-      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-      process.env.SUPABASE_ANON_KEY ||
-      ''
-  ).trim();
+export function resolveServerSupabaseEnv() {
+  const supabaseUrl =
+    [
+      process.env.SUPABASE_URL,
+      process.env.NEXT_PUBLIC_SUPABASE_URL,
+      process.env.VITE_SUPABASE_URL,
+    ]
+      .map((v) => String(v || '').trim().replace(/\/$/, ''))
+      .find((candidate) => isValidSupabaseApiUrl(candidate)) || '';
+
+  const publishableKey =
+    [
+      process.env.SUPABASE_PUBLISHABLE_KEY,
+      process.env.VITE_SUPABASE_ANON_KEY,
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+      process.env.SUPABASE_ANON_KEY,
+    ]
+      .map((v) => String(v || '').trim())
+      .find(Boolean) || '';
 
   const secretKey = String(process.env.SUPABASE_SECRET_KEY || '').trim();
-  const jwksUrl = String(
-    process.env.SUPABASE_JWKS_URL ||
-      (supabaseUrl ? `${supabaseUrl}/auth/v1/.well-known/jwks.json` : '')
-  ).trim();
+  const jwksUrlCandidate = String(process.env.SUPABASE_JWKS_URL || '').trim();
+  const jwksUrl = isValidSupabaseApiUrl(jwksUrlCandidate)
+    ? jwksUrlCandidate
+    : supabaseUrl
+    ? `${supabaseUrl}/auth/v1/.well-known/jwks.json`
+    : '';
 
   return {
     supabaseUrl,

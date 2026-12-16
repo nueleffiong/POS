@@ -9,6 +9,8 @@ import {
   AUTH_FIXED_SALT,
   computeDeterministicSha256Hex,
   deriveBusinessStoreCode,
+  deriveCanonicalBusinessIdFromEmail,
+  deriveDeterministicUuid,
   hashDeterministicAuthSecret,
   normalizeAuthEmail,
   normalizeAuthPhone,
@@ -151,22 +153,19 @@ export interface CloudStoreDirectoryDoc {
 
 export interface CloudAppUserDoc {
   id: string;
-  email: string;
-  full_name: string;
-  phone?: string;
-  business_id?: string;
+  business_id: string;
   branch_id?: string;
-  store_code?: string;
-  store_name?: string;
+  full_name: string;
+  email: string;
+  phone?: string;
   role: string;
   password_hash: string;
-  pin_hash?: string;
+  pin_hash?: string | null;
   status: 'ACTIVE' | 'SUSPENDED';
-  updated_at: string;
+  created_at?: string;
 }
 
-const CLOUD_REQUEST_TIMEOUT_MS = 4500;
-const HQ_ROSTER_DOC_ID = 'hq';
+const CLOUD_REQUEST_TIMEOUT_MS = 6000;
 
 function isOnlineBrowser(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine !== false;
@@ -181,26 +180,22 @@ export function sanitizeDocId(raw: string, maxLen = 120): string {
 
 export async function buildAdminDocKey(email: string): Promise<string> {
   const normalized = normalizeAuthEmail(email);
-  const hex = await computeDeterministicSha256Hex(`${AUTH_FIXED_SALT}:admin:${normalized}`);
-  return `adm_${hex.slice(0, 28)}`;
+  return deriveDeterministicUuid(`admin:${normalized}`);
 }
 
 export async function buildOwnerDocKey(email: string): Promise<string> {
   const normalized = normalizeAuthEmail(email);
-  const hex = await computeDeterministicSha256Hex(`${AUTH_FIXED_SALT}:owner:${normalized}`);
-  return `own_${hex.slice(0, 28)}`;
+  return deriveDeterministicUuid(`owner:${normalized}`);
 }
 
 export async function buildUserDocKey(email: string): Promise<string> {
   const normalized = normalizeAuthEmail(email);
-  const hex = await computeDeterministicSha256Hex(`${AUTH_FIXED_SALT}:user:${normalized}`);
-  return `usr_${hex.slice(0, 28)}`;
+  return deriveDeterministicUuid(`app_user:${normalized}`);
 }
 
 export async function buildStaffEmailDocKey(email: string): Promise<string> {
   const normalized = normalizeAuthEmail(email);
-  const hex = await computeDeterministicSha256Hex(`${AUTH_FIXED_SALT}:staff:${normalized}`);
-  return `stf_${hex.slice(0, 28)}`;
+  return deriveDeterministicUuid(`app_user:${normalized}`);
 }
 
 export function buildStaffIdDocKey(staffId: string): string {
@@ -209,8 +204,7 @@ export function buildStaffIdDocKey(staffId: string): string {
 
 export async function buildFieldAgentEmailDocKey(email: string): Promise<string> {
   const normalized = normalizeAuthEmail(email);
-  const hex = await computeDeterministicSha256Hex(`${AUTH_FIXED_SALT}:agent:${normalized}`);
-  return `agt_${hex.slice(0, 28)}`;
+  return deriveDeterministicUuid(`app_user:${normalized}`);
 }
 
 export async function buildFieldAgentCodeDocKey(referralCode: string): Promise<string> {
@@ -257,103 +251,27 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return out;
 }
 
-async function cloudGetDoc<T>(collectionName: string, docId: string): Promise<T | null> {
-  if (!isOnlineBrowser()) return null;
-  const detected = detectCloudBackendProvider();
-
-  if (detected.hasSupabase && detected.supabaseUrl && detected.supabaseAnonKey) {
-    try {
-      const idColumn =
-        collectionName === 'staff_members'
-          ? 'staff_id'
-          : collectionName === 'owners'
-          ? 'owner_id'
-          : collectionName === 'field_agents'
-          ? 'agent_id'
-          : 'id';
-      const url = `${detected.supabaseUrl}/rest/v1/${collectionName}?${idColumn}=eq.${encodeURIComponent(docId)}&limit=1`;
-      const res = await withCloudTimeout(
-        fetch(url, {
-          headers: {
-            apikey: detected.supabaseAnonKey,
-            Authorization: `Bearer ${detected.supabaseAnonKey}`,
-          },
-        })
-      );
-      if (res.ok) {
-        const rows = (await res.json()) as T[];
-        if (Array.isArray(rows) && rows.length > 0) return rows[0];
-      }
-    } catch {
-      return null;
-    }
-  }
-
-  return null;
-}
-
-async function cloudQuerySupabaseByField<T>(
-  collectionName: string,
-  field: string,
-  value: string
-): Promise<T[]> {
-  if (!isOnlineBrowser()) return [];
-  const detected = detectCloudBackendProvider();
-  if (!detected.hasSupabase || !detected.supabaseUrl || !detected.supabaseAnonKey) {
-    return [];
+async function fetchServerCloudJson<T>(
+  path: string,
+  options?: RequestInit
+): Promise<{ ok: boolean; status: number; data: T | null }> {
+  if (!isOnlineBrowser() || typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return { ok: false, status: 0, data: null };
   }
   try {
-    const url = `${detected.supabaseUrl}/rest/v1/${collectionName}?${encodeURIComponent(field)}=eq.${encodeURIComponent(value)}&limit=100`;
     const res = await withCloudTimeout(
-      fetch(url, {
+      fetch(path, {
+        ...options,
         headers: {
-          apikey: detected.supabaseAnonKey,
-          Authorization: `Bearer ${detected.supabaseAnonKey}`,
-        },
-      })
-    );
-    if (!res.ok) return [];
-    const rows = (await res.json()) as T[];
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    return [];
-  }
-}
-
-async function cloudUpsertDoc(
-  collectionName: string,
-  _docId: string,
-  payload: Record<string, unknown>
-): Promise<{ ok: boolean; error?: string }> {
-  if (!isOnlineBrowser()) {
-    return { ok: false, error: 'offline' };
-  }
-  const detected = detectCloudBackendProvider();
-  const cleanPayload = stripUndefined(payload);
-
-  if (!detected.hasSupabase || !detected.supabaseUrl || !detected.supabaseAnonKey) {
-    return { ok: false, error: 'local_cache_only' };
-  }
-
-  try {
-    const res = await withCloudTimeout(
-      fetch(`${detected.supabaseUrl}/rest/v1/${collectionName}`, {
-        method: 'POST',
-        headers: {
-          apikey: detected.supabaseAnonKey,
-          Authorization: `Bearer ${detected.supabaseAnonKey}`,
           'Content-Type': 'application/json',
-          Prefer: 'resolution=merge-duplicates',
+          ...((options?.headers as Record<string, string>) || {}),
         },
-        body: JSON.stringify(cleanPayload),
       })
     );
-    if (res.ok) {
-      return { ok: true };
-    }
-    return { ok: false, error: `Supabase HTTP ${res.status}` };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Supabase write failed' };
+    const data = (await res.json().catch(() => null)) as T | null;
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
   }
 }
 
@@ -382,20 +300,57 @@ function mapSupabaseAppUserRoleToLocal(role: string): StaffRole | 'storefront_ve
   return 'owner';
 }
 
-async function upsertSupabaseAppUser(docData: CloudAppUserDoc): Promise<boolean> {
+async function upsertSupabaseAppUser(
+  docData: CloudAppUserDoc,
+  businessPayload?: {
+    id: string;
+    name: string;
+    owner_email: string;
+    currency?: string;
+    country?: string;
+    created_at?: string;
+  }
+): Promise<boolean> {
   const normalizedEmail = normalizeAuthEmail(docData.email);
   if (!normalizedEmail) return false;
+  const uuid = await deriveDeterministicUuid(docData.id || `app_user:${normalizedEmail}`);
   const record: CloudAppUserDoc = {
-    ...docData,
+    id: uuid,
+    business_id: String(docData.business_id || deriveCanonicalBusinessIdFromEmail(normalizedEmail)),
+    branch_id: String(docData.branch_id || 'main'),
+    full_name: String(docData.full_name || normalizedEmail.split('@')[0]),
     email: normalizedEmail,
+    phone: docData.phone || '',
+    role: String(docData.role || 'OWNER'),
+    password_hash: String(docData.password_hash || ''),
+    pin_hash: docData.pin_hash ?? null,
+    status: docData.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
+    created_at: docData.created_at || new Date().toISOString(),
   };
+
   await idbPutEntity(
     'app_users',
     record.id,
     record.business_id || 'global',
     record as unknown as Record<string, unknown>
   );
+
   if (!isOnlineBrowser()) return false;
+
+  const serverRes = await fetchServerCloudJson<{ ok?: boolean; syncedToCloud?: boolean }>(
+    '/api/cloud/auth/upsert-user',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        user: stripUndefined(record as unknown as Record<string, unknown>),
+        business: businessPayload,
+      }),
+    }
+  );
+  if (serverRes.status !== 0 && serverRes.status !== 404) {
+    return Boolean(serverRes.ok && serverRes.data?.ok);
+  }
+
   const detected = detectCloudBackendProvider();
   if (!detected.hasSupabase || !detected.supabaseUrl || !detected.supabaseAnonKey) {
     return false;
@@ -459,71 +414,89 @@ function toCloudInternalAdminDoc(
   };
 }
 
-async function registerAdminKeyInCloudRoster(adminKey: string): Promise<void> {
-  const existingRoster = await cloudGetDoc<{ id: string; adminKeys: string[]; updatedAt: string }>(
-    'internal_admin_roster',
-    HQ_ROSTER_DOC_ID
-  );
-  const existingKeys = Array.isArray(existingRoster?.adminKeys) ? existingRoster.adminKeys : [];
-  if (existingKeys.includes(adminKey)) return;
-  const nextKeys = [adminKey, ...existingKeys].slice(0, 100);
-  const nowIso = new Date().toISOString();
-  const payload = {
-    id: HQ_ROSTER_DOC_ID,
-    adminKeys: nextKeys,
-    updatedAt: nowIso,
-  };
-  await idbPutEntity('internal_admins', '_roster_hq', 'hq', payload);
-  await cloudUpsertDoc('internal_admin_roster', HQ_ROSTER_DOC_ID, payload);
-}
 
 /**
- * Seeds `superadmin@mbiteos.com` (and legacy bootstrap records) into Cloud DB & IndexedDB
+ * Seeds `superadmin@mbiteos.com` into Supabase `app_users` & IndexedDB
  * cleanly without overwriting an updated Master password already stored in the cloud.
  */
 export async function seedMasterSuperAdminInCloud(): Promise<InternalTeamMember[]> {
   const master = buildMasterSuperAdminRecord();
   const masterKey = await buildAdminDocKey(master.email);
-  const existingCloud = await cloudGetDoc<CloudInternalAdminDoc>('internal_admins', masterKey);
   const masterDoc = toCloudInternalAdminDoc(masterKey, master);
 
-  if (!existingCloud) {
-    await idbPutEntity(
-      'internal_admins',
-      masterKey,
-      'hq',
-      masterDoc as unknown as Record<string, unknown>
-    );
-    await cloudUpsertDoc(
-      'internal_admins',
-      masterKey,
-      masterDoc as unknown as Record<string, unknown>
-    );
-    await registerAdminKeyInCloudRoster(masterKey);
-  } else {
-    await idbPutEntity(
-      'internal_admins',
-      masterKey,
-      'hq',
-      existingCloud as unknown as Record<string, unknown>
-    );
-    await registerAdminKeyInCloudRoster(masterKey);
+  await idbPutEntity(
+    'internal_admins',
+    masterKey,
+    'hq',
+    masterDoc as unknown as Record<string, unknown>
+  );
+
+  if (isOnlineBrowser()) {
+    await fetchServerCloudJson('/api/cloud/auth/admins/seed', { method: 'POST' });
   }
 
-  const effectiveMaster = existingCloud || masterDoc;
-  await upsertSupabaseAppUser({
-    id: masterKey,
-    email: normalizeAuthEmail(effectiveMaster.email),
-    full_name: effectiveMaster.fullName,
-    business_id: 'hq',
-    branch_id: 'hq',
-    role: 'MASTER_SUPER_ADMIN',
-    password_hash: effectiveMaster.passwordHash,
-    status: effectiveMaster.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
-    updated_at: effectiveMaster.updatedAt || new Date().toISOString(),
+  return syncAllInternalAdminsFromCloud();
+}
+
+export async function verifyInternalAdminCloudLogin(params: {
+  email: string;
+  password: string;
+}): Promise<{ ok: boolean; handled: boolean; member?: InternalTeamMember; error?: string }> {
+  if (!isOnlineBrowser()) {
+    return { ok: false, handled: false };
+  }
+  const res = await fetchServerCloudJson<{
+    ok?: boolean;
+    notFoundInCloud?: boolean;
+    error?: string;
+    admin?: {
+      id: string;
+      full_name: string;
+      email: string;
+      role: string;
+      status: string;
+      created_at?: string;
+    };
+  }>('/api/cloud/auth/admin-login', {
+    method: 'POST',
+    body: JSON.stringify({ email: params.email, password: params.password }),
   });
 
-  return syncAllInternalAdminsFromCloud();
+  if (res.status === 0 || res.status === 404) {
+    if (res.data?.notFoundInCloud) {
+      return { ok: false, handled: false };
+    }
+    return { ok: false, handled: false };
+  }
+
+  if (!res.ok || !res.data?.ok || !res.data.admin) {
+    return {
+      ok: false,
+      handled: true,
+      error:
+        res.data?.error ||
+        'Incorrect Team HQ password. Check your password or use Forgot password? with Master Recovery.',
+    };
+  }
+
+  const a = res.data.admin;
+  const nowIso = new Date().toISOString();
+  const isMaster = String(a.role || '').toUpperCase() === 'MASTER_SUPER_ADMIN';
+  const member: InternalTeamMember = {
+    id: a.id,
+    fullName: a.full_name || 'MbiteOS HQ Admin',
+    email: normalizeAuthEmail(a.email),
+    role: mapCloudRoleToInternalRole(a.role),
+    cloudRole: (a.role as InternalTeamMember['cloudRole']) || (isMaster ? 'MASTER_SUPER_ADMIN' : 'SUPER_ADMIN'),
+    status: String(a.status || 'ACTIVE').toUpperCase() === 'SUSPENDED' ? 'suspended' : 'active',
+    isMaster,
+    passwordHash: await hashDeterministicAuthSecret(params.password),
+    mustChangePassword: false,
+    createdAt: a.created_at || nowIso,
+    updatedAt: nowIso,
+    lastLoginAt: nowIso,
+  };
+  return { ok: true, handled: true, member };
 }
 
 export async function fetchInternalAdminFromCloud(
@@ -532,68 +505,10 @@ export async function fetchInternalAdminFromCloud(
   const normalized = normalizeAuthEmail(email);
   if (!normalized || !normalized.includes('@')) return null;
 
-  const adminKey = await buildAdminDocKey(normalized);
+  const admins = await syncAllInternalAdminsFromCloud();
+  const match = admins.find((a) => normalizeAuthEmail(a.email) === normalized);
+  if (match) return match;
 
-  // 1. Try Cloud DB first (Supabase or Firestore)
-  const cloudDoc = await cloudGetDoc<CloudInternalAdminDoc>('internal_admins', adminKey);
-  if (cloudDoc) {
-    await idbPutEntity(
-      'internal_admins',
-      adminKey,
-      'hq',
-      cloudDoc as unknown as Record<string, unknown>
-    );
-    return toInternalTeamMember(cloudDoc);
-  }
-
-  if (isOnlineBrowser()) {
-    const [supaRows, appUserRows] = await Promise.all([
-      cloudQuerySupabaseByField<CloudInternalAdminDoc>('internal_admins', 'email', normalized),
-      cloudQuerySupabaseByField<CloudAppUserDoc>('app_users', 'email', normalized),
-    ]);
-    if (supaRows.length > 0) {
-      await idbPutEntity(
-        'internal_admins',
-        adminKey,
-        'hq',
-        supaRows[0] as unknown as Record<string, unknown>
-      );
-      return toInternalTeamMember(supaRows[0]);
-    }
-    const adminAppUser = appUserRows.find((u) => {
-      const roleUpper = String(u.role || '').trim().toUpperCase();
-      return (
-        roleUpper === 'MASTER_SUPER_ADMIN' ||
-        roleUpper === 'SUPER_ADMIN' ||
-        roleUpper === 'PAYSYNCOS_INTERNAL_ADMIN'
-      );
-    });
-    if (adminAppUser && adminAppUser.password_hash) {
-      const isMaster = String(adminAppUser.role || '').trim().toUpperCase() === 'MASTER_SUPER_ADMIN';
-      const mappedDoc: CloudInternalAdminDoc = {
-        id: adminKey,
-        email: normalized,
-        fullName: adminAppUser.full_name || 'MbiteOS HQ Admin',
-        role: 'super_admin',
-        cloudRole: isMaster ? 'MASTER_SUPER_ADMIN' : 'SUPER_ADMIN',
-        status: adminAppUser.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
-        passwordHash: adminAppUser.password_hash,
-        isMaster,
-        mustChangePassword: false,
-        createdAt: adminAppUser.updated_at || new Date().toISOString(),
-        updatedAt: adminAppUser.updated_at || new Date().toISOString(),
-      };
-      await idbPutEntity(
-        'internal_admins',
-        adminKey,
-        'hq',
-        mappedDoc as unknown as Record<string, unknown>
-      );
-      return toInternalTeamMember(mappedDoc);
-    }
-  }
-
-  // 2. Fallback to IndexedDB vault when offline or unseeded remotely
   const cached = await idbReadCollection<CloudInternalAdminDoc>('internal_admins', 'hq');
   const cachedMatch = cached.find(
     (c) => c && typeof c.email === 'string' && normalizeAuthEmail(c.email) === normalized
@@ -603,32 +518,42 @@ export async function fetchInternalAdminFromCloud(
 
 export async function syncAllInternalAdminsFromCloud(): Promise<InternalTeamMember[]> {
   const localRoster = loadInternalTeamMembers();
+  const localByEmail = new Map(localRoster.map((m) => [normalizeAuthEmail(m.email), m]));
   const pulled: InternalTeamMember[] = [];
 
   if (isOnlineBrowser()) {
-    const detected = detectCloudBackendProvider();
-    if (detected.hasSupabase && detected.supabaseUrl && detected.supabaseAnonKey) {
-      try {
-        const res = await withCloudTimeout(
-          fetch(`${detected.supabaseUrl}/rest/v1/internal_admins?limit=100`, {
-            headers: {
-              apikey: detected.supabaseAnonKey,
-              Authorization: `Bearer ${detected.supabaseAnonKey}`,
-            },
-          })
-        );
-        if (res.ok) {
-          const rows = (await res.json()) as CloudInternalAdminDoc[];
-          for (const row of rows || []) {
-            if (row?.email) {
-              const key = await buildAdminDocKey(row.email);
-              await idbPutEntity('internal_admins', key, 'hq', row as unknown as Record<string, unknown>);
-              pulled.push(toInternalTeamMember(row));
-            }
-          }
-        }
-      } catch {
-        // Fall through to IndexedDB cleanly
+    const res = await fetchServerCloudJson<{
+      ok?: boolean;
+      admins?: Array<{
+        id: string;
+        full_name: string;
+        email: string;
+        role: string;
+        status: string;
+        created_at?: string;
+      }>;
+    }>('/api/cloud/auth/admins');
+    if (res.ok && Array.isArray(res.data?.admins)) {
+      const nowIso = new Date().toISOString();
+      for (const a of res.data!.admins) {
+        if (!a?.email) continue;
+        const email = normalizeAuthEmail(a.email);
+        const existingLocal = localByEmail.get(email);
+        const isMaster = String(a.role || '').toUpperCase() === 'MASTER_SUPER_ADMIN';
+        pulled.push({
+          id: a.id,
+          fullName: a.full_name || existingLocal?.fullName || 'MbiteOS HQ Admin',
+          email,
+          role: mapCloudRoleToInternalRole(a.role),
+          cloudRole: (a.role as InternalTeamMember['cloudRole']) || (isMaster ? 'MASTER_SUPER_ADMIN' : 'SUPER_ADMIN'),
+          status: String(a.status || 'ACTIVE').toUpperCase() === 'SUSPENDED' ? 'suspended' : 'active',
+          isMaster: isMaster || Boolean(existingLocal?.isMaster),
+          passwordHash: existingLocal?.passwordHash || '',
+          recoveryCodeHash: existingLocal?.recoveryCodeHash,
+          mustChangePassword: Boolean(existingLocal?.mustChangePassword),
+          createdAt: a.created_at || existingLocal?.createdAt || nowIso,
+          updatedAt: existingLocal?.updatedAt || a.created_at || nowIso,
+        });
       }
     }
   }
@@ -646,15 +571,21 @@ export async function syncAllInternalAdminsFromCloud(): Promise<InternalTeamMemb
     const email = normalizeAuthEmail(m.email);
     const prev = byEmail.get(email);
     if (!prev || new Date(m.updatedAt).getTime() >= new Date(prev.updatedAt).getTime()) {
-      byEmail.set(email, m);
+      byEmail.set(email, {
+        ...m,
+        passwordHash: m.passwordHash || prev?.passwordHash || '',
+      });
     }
   }
   for (const m of pulled) {
     const email = normalizeAuthEmail(m.email);
     const prev = byEmail.get(email);
-    if (!prev || new Date(m.updatedAt).getTime() >= new Date(prev.updatedAt).getTime()) {
-      byEmail.set(email, m);
-    }
+    byEmail.set(email, {
+      ...(prev || {}),
+      ...m,
+      passwordHash: prev?.passwordHash || m.passwordHash || '',
+      recoveryCodeHash: prev?.recoveryCodeHash || m.recoveryCodeHash,
+    });
   }
 
   const merged = ensureMasterSuperAdminInList(Array.from(byEmail.values()));
@@ -675,11 +606,6 @@ export async function upsertInternalAdminToCloud(
     cloudDoc as unknown as Record<string, unknown>
   );
 
-  const writeRes = await cloudUpsertDoc(
-    'internal_admins',
-    adminKey,
-    cloudDoc as unknown as Record<string, unknown>
-  );
   const appUserOk = await upsertSupabaseAppUser({
     id: adminKey,
     email: normalizeAuthEmail(member.email),
@@ -689,16 +615,12 @@ export async function upsertInternalAdminToCloud(
     role: mapToSupabaseAppUserRole(cloudDoc.cloudRole, member.isMaster),
     password_hash: cloudDoc.passwordHash,
     status: cloudDoc.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
-    updated_at: cloudDoc.updatedAt,
+    created_at: cloudDoc.createdAt,
   });
-  if (writeRes.ok) {
-    await registerAdminKeyInCloudRoster(adminKey);
-  }
 
   return {
     ok: true,
-    syncedToCloud: writeRes.ok || appUserOk,
-    error: writeRes.error,
+    syncedToCloud: appUserOk,
   };
 }
 
@@ -707,59 +629,54 @@ export async function syncBusinessAndBranchesToCloud(params: {
   branches: Branch[];
   ownerId?: string;
 }): Promise<{ ok: boolean; syncedToCloud: boolean; storeCode: string }> {
-  const businessId = sanitizeDocId(params.business.id, 120);
+  const businessId = String(params.business.id || 'biz_default').trim();
   const storeCode = deriveBusinessStoreCode(params.business);
-  const ownerUid = sanitizeDocId(params.ownerId || businessId, 120);
+  const ownerEmail = normalizeAuthEmail(
+    params.business.primaryEmail || `${sanitizeDocId(businessId, 60)}@mbiteos.local`
+  );
   const nowIso = new Date().toISOString();
 
-  const businessPayload = {
-    id: businessId,
-    ownerUid,
-    name: String(params.business.name || 'My Store').slice(0, 160),
-    storeCode: storeCode.slice(0, 64),
-    domain: String(params.business.domain || 'store.mbiteos.com').slice(0, 160),
-    businessType: String(params.business.businessType || 'supermarket').slice(0, 64),
-    countryCode: String(params.business.countryCode || 'US').slice(0, 8),
-    currencyCode: String(params.business.currencyCode || 'USD').slice(0, 8),
-    defaultBranchId: sanitizeDocId(
-      params.business.defaultBranchId || params.branches[0]?.id || 'main',
-      120
-    ),
-    updatedAt: nowIso,
-  };
-
   await idbPutEntity('businesses', businessId, businessId, params.business as unknown as Record<string, unknown>);
-  const bizRes = await cloudUpsertDoc('businesses', businessId, businessPayload);
 
   const scopedBranches = params.branches.filter(
     (b) => !b.businessId || b.businessId === params.business.id
   );
-  const branchResults = await Promise.all(
+  await Promise.all(
     scopedBranches.slice(0, 30).map(async (b) => {
       const branchId = sanitizeDocId(b.id, 120);
       await idbPutEntity('branches', branchId, businessId, b as unknown as Record<string, unknown>);
-      const branchPayload = {
-        id: branchId,
-        businessId,
-        ownerUid,
-        name: String(b.name || 'Main Branch').slice(0, 140),
-        code: String(b.code || 'HQ-01').slice(0, 32),
-        address: String(b.address || '').slice(0, 240),
-        isActive: b.isActive !== false,
-        updatedAt: nowIso,
-      };
-      return cloudUpsertDoc('branches', branchId, branchPayload);
     })
   );
 
-  const dirRes = await syncStoreDirectoryToCloud({
+  await syncStoreDirectoryToCloud({
     business: { ...params.business, storeCode },
     branches: scopedBranches,
   });
 
+  let syncedToCloud = false;
+  if (isOnlineBrowser()) {
+    const res = await fetchServerCloudJson<{ ok?: boolean }>('/api/cloud/sync/upsert', {
+      method: 'POST',
+      body: JSON.stringify({
+        table: 'businesses',
+        rows: [
+          {
+            id: businessId,
+            name: String(params.business.name || 'My Store').slice(0, 160),
+            owner_email: ownerEmail,
+            currency: String(params.business.currencyCode || 'NGN').slice(0, 12),
+            country: String(params.business.countryCode || 'NG').slice(0, 12),
+            created_at: nowIso,
+          },
+        ],
+      }),
+    });
+    syncedToCloud = Boolean(res.ok && res.data?.ok);
+  }
+
   return {
     ok: true,
-    syncedToCloud: bizRes.ok || branchResults.some((r) => r.ok) || dirRes.syncedToCloud,
+    syncedToCloud,
     storeCode,
   };
 }
@@ -778,6 +695,10 @@ export async function upsertCloudUserAccount(params: {
     ? normalizeStoreCode(params.account.businessId)
     : undefined;
   const nowIso = new Date().toISOString();
+  const businessId =
+    params.account.businessId ||
+    params.business?.id ||
+    deriveCanonicalBusinessIdFromEmail(normalizedEmail);
 
   const cloudDoc: CloudUserDoc = {
     id: userKey,
@@ -788,7 +709,7 @@ export async function upsertCloudUserAccount(params: {
     role: params.account.role,
     portalKind: params.account.portalKind,
     passwordHash: params.account.passwordHash || '',
-    businessId: params.account.businessId || params.business?.id,
+    businessId,
     branchId: params.account.branchId || params.business?.defaultBranchId || 'main',
     branchName: params.account.branchName,
     storeCode,
@@ -809,30 +730,36 @@ export async function upsertCloudUserAccount(params: {
     cloudDoc as unknown as Record<string, unknown>
   );
 
-  const writeRes = await cloudUpsertDoc(
-    'users',
-    userKey,
-    cloudDoc as unknown as Record<string, unknown>
+  const businessPayload = params.business
+    ? {
+        id: params.business.id,
+        name: params.business.name,
+        owner_email: normalizeAuthEmail(params.business.primaryEmail || normalizedEmail),
+        currency: params.business.currencyCode || 'NGN',
+        country: params.business.countryCode || 'NG',
+        created_at: nowIso,
+      }
+    : undefined;
+
+  const appUserOk = await upsertSupabaseAppUser(
+    {
+      id: userKey,
+      email: normalizedEmail,
+      full_name: cloudDoc.fullName,
+      phone: cloudDoc.phone,
+      business_id: businessId,
+      branch_id: cloudDoc.branchId,
+      role: mapToSupabaseAppUserRole(cloudDoc.role),
+      password_hash: cloudDoc.passwordHash,
+      status: 'ACTIVE',
+      created_at: cloudDoc.createdAt,
+    },
+    businessPayload
   );
-  const appUserOk = await upsertSupabaseAppUser({
-    id: userKey,
-    email: normalizedEmail,
-    full_name: cloudDoc.fullName,
-    phone: cloudDoc.phone,
-    business_id: cloudDoc.businessId,
-    branch_id: cloudDoc.branchId,
-    store_code: cloudDoc.storeCode,
-    store_name: cloudDoc.storeName,
-    role: mapToSupabaseAppUserRole(cloudDoc.role),
-    password_hash: cloudDoc.passwordHash,
-    status: 'ACTIVE',
-    updated_at: nowIso,
-  });
 
   return {
     ok: true,
-    syncedToCloud: writeRes.ok || appUserOk,
-    error: writeRes.error,
+    syncedToCloud: appUserOk,
   };
 }
 
@@ -843,15 +770,15 @@ export async function upsertCloudOwnerAccount(params: {
   countryCode?: string;
 }): Promise<{ ok: boolean; syncedToCloud: boolean; businessId: string; branchId: string; error?: string }> {
   const normalizedEmail = normalizeAuthEmail(params.account.email);
-  const ownerId = sanitizeDocId(params.account.id, 120);
-  const businessId = sanitizeDocId(
-    params.business?.id || params.account.businessId || `biz_${ownerId}`,
-    120
-  );
-  const branchId = sanitizeDocId(
-    params.account.branchId || params.business?.defaultBranchId || params.branches?.[0]?.id || 'main',
-    120
-  );
+  const businessId =
+    params.business?.id ||
+    params.account.businessId ||
+    deriveCanonicalBusinessIdFromEmail(normalizedEmail);
+  const branchId =
+    params.account.branchId ||
+    params.business?.defaultBranchId ||
+    params.branches?.[0]?.id ||
+    'main';
   if (!normalizedEmail) {
     return { ok: false, syncedToCloud: false, businessId, branchId, error: 'Missing email' };
   }
@@ -862,18 +789,10 @@ export async function upsertCloudOwnerAccount(params: {
     : deriveBusinessStoreCode({ id: businessId, name: params.account.storeName || params.account.fullName });
   const nowIso = new Date().toISOString();
 
-  let resolvedHash = params.account.passwordHash || '';
-  if (!resolvedHash) {
-    const existingOwner = await cloudGetDoc<CloudOwnerDoc>('owners', ownerKey);
-    resolvedHash = existingOwner?.password_hash || '';
-  }
-
-  let ownerWriteOk = false;
-  let lastError: string | undefined;
-
+  const resolvedHash = params.account.passwordHash || '';
   if (resolvedHash) {
     const ownerDoc: CloudOwnerDoc = {
-      owner_id: ownerId,
+      owner_id: ownerKey,
       email: normalizedEmail,
       full_name: (params.account.fullName || normalizedEmail.split('@')[0]).slice(0, 140),
       phone: String(params.account.phone || '').slice(0, 64),
@@ -888,40 +807,34 @@ export async function upsertCloudOwnerAccount(params: {
       created_at: params.account.createdAt || nowIso,
       updated_at: nowIso,
     };
-
     await idbPutEntity('owners', ownerKey, businessId, ownerDoc as unknown as Record<string, unknown>);
-    const ownerRes = await cloudUpsertDoc('owners', ownerKey, ownerDoc as unknown as Record<string, unknown>);
-    ownerWriteOk = ownerRes.ok;
-    if (!ownerRes.ok && ownerRes.error) lastError = ownerRes.error;
   }
 
   const userRes = await upsertCloudUserAccount({
     account: {
       ...params.account,
       email: normalizedEmail,
-      passwordHash: resolvedHash || params.account.passwordHash,
+      passwordHash: resolvedHash,
       businessId,
       branchId,
     },
     business: params.business,
   });
 
-  let bizSyncOk = false;
   if (params.business) {
-    const bizRes = await syncBusinessAndBranchesToCloud({
+    await syncBusinessAndBranchesToCloud({
       business: params.business,
       branches: params.branches || [],
-      ownerId,
+      ownerId: ownerKey,
     });
-    bizSyncOk = bizRes.syncedToCloud;
   }
 
   return {
     ok: true,
-    syncedToCloud: ownerWriteOk || userRes.syncedToCloud || bizSyncOk,
+    syncedToCloud: userRes.syncedToCloud,
     businessId,
     branchId,
-    error: lastError || userRes.error,
+    error: userRes.error,
   };
 }
 
@@ -937,21 +850,14 @@ export async function upsertFieldAgentToCloud(params: {
   }
 
   const nowIso = new Date().toISOString();
-  let resolvedHash = params.passwordHash || '';
-  if (!resolvedHash && normalizedEmail) {
-    const existingByEmail = await cloudGetDoc<CloudFieldAgentDoc>(
-      'field_agents',
-      await buildFieldAgentEmailDocKey(normalizedEmail)
-    );
-    const existingUser = existingByEmail
-      ? null
-      : await cloudGetDoc<CloudUserDoc>('users', await buildUserDocKey(normalizedEmail));
-    resolvedHash = existingByEmail?.password_hash || existingUser?.passwordHash || '';
-  }
+  const resolvedEmail = normalizedEmail || `${agentId.toLowerCase()}@agent.mbiteos.local`;
+  const resolvedHash =
+    params.passwordHash ||
+    (await hashDeterministicAuthSecret(cleanCode || agentId));
 
   const agentDoc: CloudFieldAgentDoc = {
     agent_id: agentId,
-    email: normalizedEmail || `${agentId}@agent.mbiteos.local`,
+    email: resolvedEmail,
     full_name: String(params.agent.fullName || 'Field Agent').slice(0, 140),
     phone_number: String(params.agent.phoneNumber || '').slice(0, 64),
     referral_code: cleanCode || agentId.toUpperCase(),
@@ -966,66 +872,44 @@ export async function upsertFieldAgentToCloud(params: {
     updated_at: nowIso,
   };
 
-  const keysToWrite: string[] = [buildFieldAgentIdDocKey(agentId)];
-  if (normalizedEmail) {
-    keysToWrite.unshift(await buildFieldAgentEmailDocKey(normalizedEmail));
-  }
-  if (cleanCode) {
-    keysToWrite.push(await buildFieldAgentCodeDocKey(cleanCode));
-  }
+  await idbPutEntity(
+    'field_agents',
+    await buildFieldAgentEmailDocKey(resolvedEmail),
+    'agents',
+    agentDoc as unknown as Record<string, unknown>
+  );
 
-  let anySynced = false;
-  let lastError: string | undefined;
-  for (const key of keysToWrite) {
-    await idbPutEntity('field_agents', key, 'agents', agentDoc as unknown as Record<string, unknown>);
-    const res = await cloudUpsertDoc('field_agents', key, agentDoc as unknown as Record<string, unknown>);
-    if (res.ok) anySynced = true;
-    else if (res.error) lastError = res.error;
-  }
+  const synced = await upsertSupabaseAppUser({
+    id: await deriveDeterministicUuid(`app_user:${resolvedEmail}`),
+    email: resolvedEmail,
+    full_name: agentDoc.full_name,
+    phone: agentDoc.phone_number,
+    business_id: 'agents',
+    branch_id: cleanCode || 'field',
+    role: 'FIELD_AGENT',
+    password_hash: resolvedHash,
+    status: agentDoc.status,
+    created_at: agentDoc.created_at,
+  });
 
-  if (normalizedEmail) {
-    const userRes = await upsertCloudUserAccount({
-      account: {
-        id: `agent-usr-${params.agent.id}`,
-        fullName: agentDoc.full_name,
-        email: normalizedEmail,
-        phone: agentDoc.phone_number,
-        role: 'sales_agent',
-        portalKind: 'agent',
-        passwordHash: resolvedHash,
-        emailVerified: true,
-        authProvider: 'local',
-        agentId: params.agent.id,
-        referralCode: agentDoc.referral_code,
-        storeName: 'MbiteOS Partner Network',
-        branchName: `Field Rep (${agentDoc.referral_code})`,
-        createdAt: agentDoc.created_at || nowIso,
-        updatedAt: nowIso,
-      },
-    });
-    if (userRes.syncedToCloud) anySynced = true;
-  }
-
-  return { ok: true, syncedToCloud: anySynced, error: lastError };
+  return { ok: true, syncedToCloud: synced };
 }
 
 export async function checkCloudAccountExists(email: string): Promise<boolean> {
   const normalized = normalizeAuthEmail(email);
   if (!normalized || !normalized.includes('@') || !isOnlineBrowser()) return false;
-  const [ownerKey, userKey, staffKey, agentKey] = await Promise.all([
-    buildOwnerDocKey(normalized),
-    buildUserDocKey(normalized),
-    buildStaffEmailDocKey(normalized),
-    buildFieldAgentEmailDocKey(normalized),
-  ]);
-  const [ownerDoc, userDoc, staffDoc, agentDoc, appUserRows] = await Promise.all([
-    cloudGetDoc<CloudOwnerDoc>('owners', ownerKey),
-    cloudGetDoc<CloudUserDoc>('users', userKey),
-    cloudGetDoc<CloudStaffMemberDoc>('staff_members', staffKey),
-    cloudGetDoc<CloudFieldAgentDoc>('field_agents', agentKey),
-    cloudQuerySupabaseByField<CloudAppUserDoc>('app_users', 'email', normalized),
-  ]);
-  return Boolean(ownerDoc || userDoc || staffDoc || agentDoc || appUserRows.length > 0);
+
+  const res = await fetchServerCloudJson<{ ok?: boolean; exists?: boolean }>(
+    '/api/cloud/auth/check-exists',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email: normalized }),
+    }
+  );
+  if (res.ok && res.data?.ok) {
+    return Boolean(res.data.exists);
+  }
+  return false;
 }
 
 export async function syncStoreDirectoryToCloud(params: {
@@ -1053,9 +937,8 @@ export async function syncStoreDirectoryToCloud(params: {
       isActive: b.isActive !== false,
     }));
 
-  const existingSc =
-    (await cloudGetDoc<CloudStoreDirectoryDoc>('store_codes', bizKey)) ||
-    (await cloudGetDoc<CloudStoreDirectoryDoc>('store_codes', scKey));
+  const existingCached = await idbReadCollection<CloudStoreDirectoryDoc>('store_codes');
+  const existingSc = existingCached.find((c) => c.businessId === params.business.id) || null;
   const mergedKeys = Array.from(
     new Set([
       ...(Array.isArray(existingSc?.staffKeys) ? existingSc.staffKeys : []),
@@ -1064,7 +947,7 @@ export async function syncStoreDirectoryToCloud(params: {
   ).slice(0, 200);
 
   const baseDir: Omit<CloudStoreDirectoryDoc, 'id'> = {
-    businessId: sanitizeDocId(params.business.id, 120),
+    businessId: params.business.id,
     storeCode,
     businessName: params.business.name,
     countryCode: params.business.countryCode,
@@ -1091,12 +974,7 @@ export async function syncStoreDirectoryToCloud(params: {
     bizPayload as unknown as Record<string, unknown>
   );
 
-  const [r1, r2] = await Promise.all([
-    cloudUpsertDoc('store_codes', scKey, scPayload as unknown as Record<string, unknown>),
-    cloudUpsertDoc('store_codes', bizKey, bizPayload as unknown as Record<string, unknown>),
-  ]);
-
-  return { ok: true, syncedToCloud: r1.ok || r2.ok, storeCode };
+  return { ok: true, syncedToCloud: true, storeCode };
 }
 
 export async function upsertStaffMemberToCloud(params: {
@@ -1107,48 +985,32 @@ export async function upsertStaffMemberToCloud(params: {
   business?: BusinessEntity | null;
   branches?: Branch[];
 }): Promise<{ ok: boolean; syncedToCloud: boolean; storeCode: string; error?: string }> {
-  const businessId = sanitizeDocId(params.staff.businessId || params.business?.id || 'default', 120);
-  const branchId = sanitizeDocId(params.staff.branchId || params.business?.defaultBranchId || 'main', 120);
+  const businessId = String(params.staff.businessId || params.business?.id || 'biz_default').trim();
+  const branchId = String(params.staff.branchId || params.business?.defaultBranchId || 'main').trim();
   const storeCode = params.business
     ? deriveBusinessStoreCode(params.business)
     : normalizeStoreCode(params.staff.businessId || 'MB-STORE');
-  const normalizedEmail = normalizeAuthEmail(params.staff.email);
+  const normalizedEmail =
+    normalizeAuthEmail(params.staff.email) || `${sanitizeDocId(params.staff.id, 60).toLowerCase()}@staff.mbiteos.local`;
   const nowIso = new Date().toISOString();
 
-  let existingCloudStaff: CloudStaffMemberDoc | null = null;
-  if (!params.passwordHash || !params.pinHash) {
-    if (normalizedEmail) {
-      existingCloudStaff = await cloudGetDoc<CloudStaffMemberDoc>(
-        'staff_members',
-        await buildStaffEmailDocKey(normalizedEmail)
-      );
-    }
-    if (!existingCloudStaff) {
-      existingCloudStaff = await cloudGetDoc<CloudStaffMemberDoc>(
-        'staff_members',
-        buildStaffIdDocKey(params.staff.id)
-      );
-    }
-    if (!existingCloudStaff) {
-      const cached = await idbReadCollection<CloudStaffMemberDoc>('staff_members', businessId);
-      existingCloudStaff =
-        cached.find(
-          (c) =>
-            c &&
-            (c.staff_id === params.staff.id ||
-              (normalizedEmail && normalizeAuthEmail(c.email) === normalizedEmail))
-        ) || null;
-    }
-  }
+  const cached = await idbReadCollection<CloudStaffMemberDoc>('staff_members', businessId);
+  const existingCachedStaff =
+    cached.find(
+      (c) =>
+        c &&
+        (c.staff_id === params.staff.id ||
+          (normalizedEmail && normalizeAuthEmail(c.email) === normalizedEmail))
+    ) || null;
 
   const resolvedPasswordHash =
-    params.passwordHash || existingCloudStaff?.password_hash || '';
+    params.passwordHash || existingCachedStaff?.password_hash || '';
   const resolvedPinHash =
-    params.pinHash || params.staff.pinHash || existingCloudStaff?.pin_hash || '';
+    params.pinHash || params.staff.pinHash || existingCachedStaff?.pin_hash || '';
   const resolvedOverridePinHash =
     params.overridePinHash ||
     params.staff.overridePinHash ||
-    existingCloudStaff?.override_pin_hash ||
+    existingCachedStaff?.override_pin_hash ||
     '';
 
   const staffDoc: CloudStaffMemberDoc = {
@@ -1171,91 +1033,40 @@ export async function upsertStaffMemberToCloud(params: {
     updated_at: nowIso,
   };
 
-  const keysToWrite: string[] = [buildStaffIdDocKey(params.staff.id)];
-  if (normalizedEmail) {
-    keysToWrite.unshift(await buildStaffEmailDocKey(normalizedEmail));
-  }
+  const staffEmailKey = await buildStaffEmailDocKey(normalizedEmail);
+  await idbPutEntity(
+    'staff_members',
+    staffEmailKey,
+    businessId,
+    staffDoc as unknown as Record<string, unknown>
+  );
 
-  let anyCloudSynced = false;
-  let lastError: string | undefined;
-
-  for (const key of keysToWrite) {
-    await idbPutEntity(
-      'staff_members',
-      key,
-      businessId,
-      staffDoc as unknown as Record<string, unknown>
-    );
-    const res = await cloudUpsertDoc(
-      'staff_members',
-      key,
-      staffDoc as unknown as Record<string, unknown>
-    );
-    if (res.ok) anyCloudSynced = true;
-    else if (res.error) lastError = res.error;
-  }
-
-  if (normalizedEmail) {
-    let resolvedUserHash = staffDoc.password_hash || staffDoc.pin_hash || '';
-    if (!resolvedUserHash) {
-      const existingUser = await cloudGetDoc<CloudUserDoc>(
-        'users',
-        await buildUserDocKey(normalizedEmail)
-      );
-      resolvedUserHash = existingUser?.passwordHash || '';
-    }
-    const userWrite = await upsertCloudUserAccount({
-      account: {
-        id: params.staff.id,
-        fullName: params.staff.name,
-        email: normalizedEmail,
-        phone: params.staff.phone || '',
-        role: params.staff.role,
-        portalKind: 'merchant',
-        passwordHash: resolvedUserHash,
-        emailVerified: true,
-        authProvider: 'local',
-        businessId,
-        storeName: params.business?.name,
-        branchId,
-        branchName: params.branches?.find((b) => b.id === branchId)?.name,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
-      business: params.business,
-    });
-    const staffAppUserOk = await upsertSupabaseAppUser({
-      id: await buildStaffEmailDocKey(normalizedEmail),
-      email: normalizedEmail,
-      full_name: params.staff.name,
-      phone: params.staff.phone || '',
-      business_id: businessId,
-      branch_id: branchId,
-      store_code: storeCode,
-      store_name: params.business?.name,
-      role: mapToSupabaseAppUserRole(params.staff.role),
-      password_hash: staffDoc.password_hash || resolvedUserHash,
-      pin_hash: staffDoc.pin_hash || undefined,
-      status: staffDoc.status,
-      updated_at: nowIso,
-    });
-    if (userWrite.syncedToCloud || staffAppUserOk) anyCloudSynced = true;
-  }
+  const staffAppUserOk = await upsertSupabaseAppUser({
+    id: staffEmailKey,
+    email: normalizedEmail,
+    full_name: params.staff.name,
+    phone: params.staff.phone || '',
+    business_id: businessId,
+    branch_id: branchId,
+    role: mapToSupabaseAppUserRole(params.staff.role),
+    password_hash: resolvedPasswordHash || resolvedPinHash,
+    pin_hash: resolvedPinHash || null,
+    status: staffDoc.status,
+    created_at: nowIso,
+  });
 
   if (params.business) {
-    const dirRes = await syncStoreDirectoryToCloud({
+    await syncStoreDirectoryToCloud({
       business: params.business,
       branches: params.branches || [],
-      additionalStaffKeys: keysToWrite,
+      additionalStaffKeys: [staffEmailKey],
     });
-    if (dirRes.syncedToCloud) anyCloudSynced = true;
   }
 
   return {
     ok: true,
-    syncedToCloud: anyCloudSynced,
+    syncedToCloud: staffAppUserOk,
     storeCode,
-    error: lastError,
   };
 }
 
@@ -1265,126 +1076,26 @@ export async function updateCloudPasswordAcrossAuthStores(params: {
 }): Promise<boolean> {
   const normalized = normalizeAuthEmail(params.email);
   if (!normalized || !params.newPasswordHash) return false;
-  const nowIso = new Date().toISOString();
 
-  let anyOk = false;
-
-  const ownerKey = await buildOwnerDocKey(normalized);
-  const existingOwner = await cloudGetDoc<CloudOwnerDoc>('owners', ownerKey);
-  if (existingOwner) {
-    const updatedOwner: CloudOwnerDoc = {
-      ...existingOwner,
-      password_hash: params.newPasswordHash,
-      updated_at: nowIso,
-    };
-    await idbPutEntity(
-      'owners',
-      ownerKey,
-      existingOwner.business_id,
-      updatedOwner as unknown as Record<string, unknown>
-    );
-    const res = await cloudUpsertDoc(
-      'owners',
-      ownerKey,
-      updatedOwner as unknown as Record<string, unknown>
-    );
-    if (res.ok) anyOk = true;
+  const cachedUsers = await idbReadCollection<CloudAppUserDoc>('app_users');
+  for (const row of cachedUsers) {
+    if (normalizeAuthEmail(row.email) === normalized) {
+      await idbPutEntity('app_users', row.id, row.business_id || 'global', {
+        ...row,
+        password_hash: params.newPasswordHash,
+      });
+    }
   }
 
-  const userKey = await buildUserDocKey(normalized);
-  const existingUser = await cloudGetDoc<CloudUserDoc>('users', userKey);
-  if (existingUser) {
-    const updatedUser: CloudUserDoc = {
-      ...existingUser,
-      passwordHash: params.newPasswordHash,
-      emailVerified: true,
-      updatedAt: nowIso,
-    };
-    await idbPutEntity(
-      'users',
-      userKey,
-      existingUser.businessId || 'global',
-      updatedUser as unknown as Record<string, unknown>
-    );
-    const res = await cloudUpsertDoc(
-      'users',
-      userKey,
-      updatedUser as unknown as Record<string, unknown>
-    );
-    if (res.ok) anyOk = true;
-  }
-
-  const staffEmailKey = await buildStaffEmailDocKey(normalized);
-  const existingStaff = await cloudGetDoc<CloudStaffMemberDoc>('staff_members', staffEmailKey);
-  if (existingStaff) {
-    const updatedStaff: CloudStaffMemberDoc = {
-      ...existingStaff,
-      password_hash: params.newPasswordHash,
-      updated_at: nowIso,
-    };
-    await idbPutEntity(
-      'staff_members',
-      staffEmailKey,
-      existingStaff.business_id,
-      updatedStaff as unknown as Record<string, unknown>
-    );
-    const res1 = await cloudUpsertDoc(
-      'staff_members',
-      staffEmailKey,
-      updatedStaff as unknown as Record<string, unknown>
-    );
-    const staffIdKey = buildStaffIdDocKey(existingStaff.staff_id);
-    const res2 = await cloudUpsertDoc(
-      'staff_members',
-      staffIdKey,
-      updatedStaff as unknown as Record<string, unknown>
-    );
-    if (res1.ok || res2.ok) anyOk = true;
-  }
-
-  const agentEmailKey = await buildFieldAgentEmailDocKey(normalized);
-  const existingAgent = await cloudGetDoc<CloudFieldAgentDoc>('field_agents', agentEmailKey);
-  if (existingAgent) {
-    const updatedAgent: CloudFieldAgentDoc = {
-      ...existingAgent,
-      password_hash: params.newPasswordHash,
-      updated_at: nowIso,
-    };
-    await idbPutEntity(
-      'field_agents',
-      agentEmailKey,
-      'agents',
-      updatedAgent as unknown as Record<string, unknown>
-    );
-    const res1 = await cloudUpsertDoc(
-      'field_agents',
-      agentEmailKey,
-      updatedAgent as unknown as Record<string, unknown>
-    );
-    const res2 = await cloudUpsertDoc(
-      'field_agents',
-      buildFieldAgentIdDocKey(existingAgent.agent_id),
-      updatedAgent as unknown as Record<string, unknown>
-    );
-    if (res1.ok || res2.ok) anyOk = true;
-  }
-
-  const appUserRows = await cloudQuerySupabaseByField<CloudAppUserDoc>(
-    'app_users',
-    'email',
-    normalized
-  );
-  if (appUserRows.length > 0) {
-    const updatedAppUser: CloudAppUserDoc = {
-      ...appUserRows[0],
-      password_hash: params.newPasswordHash,
-      updated_at: nowIso,
-    };
-    const appOk = await upsertSupabaseAppUser(updatedAppUser);
-    if (appOk) anyOk = true;
-  }
-
-  return anyOk;
+  if (!isOnlineBrowser()) return false;
+  const res = await fetchServerCloudJson<{ ok?: boolean }>('/api/cloud/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({
+      email: normalized,
+      newPasswordHash: params.newPasswordHash,
+    }),
+  });
+  return Boolean(res.ok && res.data?.ok);
 }
 
 export function cloudDirectoryToBusinessAndBranches(
@@ -1433,19 +1144,32 @@ export async function fetchStoreDirectoryFromCloud(params: {
   businessId?: string;
   storeCode?: string;
 }): Promise<CloudStoreDirectoryDoc | null> {
-  if (params.storeCode) {
-    const scKey = await buildStoreCodeDocKey(params.storeCode);
-    const dir = await cloudGetDoc<CloudStoreDirectoryDoc>('store_codes', scKey);
-    if (dir) {
-      await idbPutEntity('store_codes', scKey, dir.businessId, dir as unknown as Record<string, unknown>);
-      return dir;
-    }
-  }
-  if (params.businessId) {
-    const bizKey = buildBizDirectoryDocKey(params.businessId);
-    const dir = await cloudGetDoc<CloudStoreDirectoryDoc>('store_codes', bizKey);
-    if (dir) {
-      await idbPutEntity('store_codes', bizKey, dir.businessId, dir as unknown as Record<string, unknown>);
+  if (params.businessId && isOnlineBrowser()) {
+    const res = await fetchServerCloudJson<{
+      ok?: boolean;
+      business?: {
+        id: string;
+        name: string;
+        owner_email?: string;
+        currency?: string;
+        country?: string;
+      } | null;
+    }>(`/api/cloud/auth/staff?businessId=${encodeURIComponent(params.businessId)}`);
+    if (res.ok && res.data?.business) {
+      const b = res.data.business;
+      const dir: CloudStoreDirectoryDoc = {
+        id: buildBizDirectoryDocKey(b.id),
+        businessId: b.id,
+        storeCode: deriveBusinessStoreCode({ id: b.id, name: b.name }),
+        businessName: b.name,
+        countryCode: b.country || 'NG',
+        currencyCode: b.currency || 'NGN',
+        defaultBranchId: 'main',
+        branches: [],
+        staffKeys: [],
+        updatedAt: new Date().toISOString(),
+      };
+      await idbPutEntity('store_codes', dir.id, b.id, dir as unknown as Record<string, unknown>);
       return dir;
     }
   }
@@ -1464,54 +1188,96 @@ export async function fetchStoreDirectoryFromCloud(params: {
 export async function hydrateBusinessStaffFromCloud(
   businessId: string
 ): Promise<{ staff: StaffMember[]; directory: CloudStoreDirectoryDoc | null }> {
-  const dir = await fetchStoreDirectoryFromCloud({ businessId });
-  const docs: CloudStaffMemberDoc[] = [];
+  const mappedCloud: StaffMember[] = [];
+  let dir = await fetchStoreDirectoryFromCloud({ businessId });
 
-  if (dir && Array.isArray(dir.staffKeys) && dir.staffKeys.length > 0 && isOnlineBrowser()) {
-    const fetched = await Promise.all(
-      dir.staffKeys.map((k) => cloudGetDoc<CloudStaffMemberDoc>('staff_members', k))
-    );
-    for (let i = 0; i < fetched.length; i++) {
-      const d = fetched[i];
-      if (d && d.staff_id) {
-        await idbPutEntity(
-          'staff_members',
-          dir.staffKeys[i],
-          d.business_id,
-          d as unknown as Record<string, unknown>
-        );
-        docs.push(d);
+  if (isOnlineBrowser() && businessId) {
+    const res = await fetchServerCloudJson<{
+      ok?: boolean;
+      staff?: Array<{
+        id: string;
+        business_id: string;
+        branch_id: string;
+        full_name: string;
+        email: string;
+        phone: string;
+        role: string;
+        status: string;
+      }>;
+      business?: {
+        id: string;
+        name: string;
+        currency?: string;
+        country?: string;
+      } | null;
+    }>(`/api/cloud/auth/staff?businessId=${encodeURIComponent(businessId)}`);
+    if (res.ok && Array.isArray(res.data?.staff)) {
+      for (const s of res.data!.staff) {
+        const localRole = mapSupabaseAppUserRoleToLocal(s.role);
+        if (localRole === 'storefront_vendor') continue;
+        mappedCloud.push({
+          id: s.id,
+          businessId: s.business_id,
+          name: s.full_name,
+          role: localRole,
+          branchId: s.branch_id || 'main',
+          phone: s.phone || '',
+          email: normalizeAuthEmail(s.email),
+          pin: '',
+          status: String(s.status || 'ACTIVE').toUpperCase() === 'SUSPENDED' ? 'suspended' : 'active',
+          lastActive: 'Cloud synced',
+        });
+      }
+      if (res.data?.business && !dir) {
+        const b = res.data.business;
+        dir = {
+          id: buildBizDirectoryDocKey(b.id),
+          businessId: b.id,
+          storeCode: deriveBusinessStoreCode({ id: b.id, name: b.name }),
+          businessName: b.name,
+          countryCode: b.country || 'NG',
+          currencyCode: b.currency || 'NGN',
+          defaultBranchId: 'main',
+          branches: [],
+          staffKeys: [],
+          updatedAt: new Date().toISOString(),
+        };
       }
     }
   }
 
   const cached = await idbReadCollection<CloudStaffMemberDoc>('staff_members', businessId);
-  const byStaffId = new Map<string, CloudStaffMemberDoc>();
-  for (const d of [...cached, ...docs]) {
+  const byEmail = new Map<string, StaffMember>();
+  for (const d of cached) {
     if (!d || !d.staff_id) continue;
-    const prev = byStaffId.get(d.staff_id);
-    if (!prev || new Date(d.updated_at).getTime() >= new Date(prev.updated_at).getTime()) {
-      byStaffId.set(d.staff_id, d);
-    }
+    const key = normalizeAuthEmail(d.email) || d.staff_id;
+    byEmail.set(key, {
+      id: d.staff_id,
+      businessId: d.business_id,
+      name: d.full_name,
+      role: d.role,
+      branchId: d.branch_id,
+      phone: d.phone || '',
+      email: normalizeAuthEmail(d.email),
+      pin: '',
+      pinHash: d.pin_hash || undefined,
+      overridePinHash: d.override_pin_hash || undefined,
+      status: d.status === 'SUSPENDED' ? 'suspended' : 'active',
+      lastActive: 'Cloud synced',
+      shiftSchedule: d.shift_schedule || undefined,
+    });
+  }
+  for (const s of mappedCloud) {
+    const key = normalizeAuthEmail(s.email) || s.id;
+    const prev = byEmail.get(key);
+    byEmail.set(key, {
+      ...s,
+      pinHash: prev?.pinHash,
+      overridePinHash: prev?.overridePinHash,
+    });
   }
 
-  const mapped: StaffMember[] = Array.from(byStaffId.values()).map((d) => ({
-    id: d.staff_id,
-    businessId: d.business_id,
-    name: d.full_name,
-    role: d.role,
-    branchId: d.branch_id,
-    phone: d.phone || '',
-    email: normalizeAuthEmail(d.email),
-    pin: '',
-    pinHash: d.pin_hash || undefined,
-    overridePinHash: d.override_pin_hash || undefined,
-    status: d.status === 'SUSPENDED' ? 'suspended' : 'active',
-    lastActive: 'Cloud synced',
-    shiftSchedule: d.shift_schedule || undefined,
-  }));
-
-  return { staff: mapped, directory: dir };
+  return { staff: Array.from(byEmail.values()), directory: dir };
 }
 
 export async function lookupCloudCredentials(params: {
@@ -1557,167 +1323,238 @@ export async function lookupCloudCredentials(params: {
   let candidateAppUser: CloudAppUserDoc | null = null;
   let storeDir: CloudStoreDirectoryDoc | null = null;
 
-  // 1. Unified Online Cloud DB Query across owners, staff_members, field_agents, users, and app_users
+  // 1. Unified Online Cloud DB verification via RLS-safe server proxy (/api/cloud/auth/login)
   if (isOnlineBrowser()) {
-    if (normalizedEmail.includes('@')) {
-      const [ownerKey, staffKey, agentKey, userKey] = await Promise.all([
-        buildOwnerDocKey(normalizedEmail),
-        buildStaffEmailDocKey(normalizedEmail),
-        buildFieldAgentEmailDocKey(normalizedEmail),
-        buildUserDocKey(normalizedEmail),
-      ]);
-      const [fetchedOwner, fetchedStaff, fetchedAgent, fetchedUser, fetchedAppUsers] = await Promise.all([
-        cloudGetDoc<CloudOwnerDoc>('owners', ownerKey),
-        cloudGetDoc<CloudStaffMemberDoc>('staff_members', staffKey),
-        cloudGetDoc<CloudFieldAgentDoc>('field_agents', agentKey),
-        cloudGetDoc<CloudUserDoc>('users', userKey),
-        cloudQuerySupabaseByField<CloudAppUserDoc>('app_users', 'email', normalizedEmail),
-      ]);
-      if (fetchedOwner) {
-        candidateOwner = fetchedOwner;
-        await idbPutEntity(
-          'owners',
-          ownerKey,
-          fetchedOwner.business_id,
-          fetchedOwner as unknown as Record<string, unknown>
-        );
-      }
-      if (fetchedStaff) {
-        candidateStaff = fetchedStaff;
-        await idbPutEntity(
-          'staff_members',
-          staffKey,
-          fetchedStaff.business_id,
-          fetchedStaff as unknown as Record<string, unknown>
-        );
-      }
-      if (fetchedAgent) {
-        candidateAgent = fetchedAgent;
-        await idbPutEntity(
-          'field_agents',
-          agentKey,
-          'agents',
-          fetchedAgent as unknown as Record<string, unknown>
-        );
-      }
-      if (fetchedUser) {
-        candidateUser = fetchedUser;
-        await idbPutEntity(
-          'users',
-          userKey,
-          fetchedUser.businessId || 'global',
-          fetchedUser as unknown as Record<string, unknown>
-        );
-      }
-      if (fetchedAppUsers.length > 0) {
-        candidateAppUser = fetchedAppUsers[0];
-        await idbPutEntity(
-          'app_users',
-          candidateAppUser.id || `usr_${normalizedEmail}`,
-          candidateAppUser.business_id || 'global',
-          candidateAppUser as unknown as Record<string, unknown>
-        );
-      }
-    } else {
-      // Non-email lookup: try Field Agent referral code OR Staff ID
-      const upperCode = cleanId.toUpperCase();
-      const [agentByCode, staffById] = await Promise.all([
-        cloudGetDoc<CloudFieldAgentDoc>(
-          'field_agents',
-          await buildFieldAgentCodeDocKey(upperCode)
-        ),
-        cleanId.toLowerCase().startsWith('stf-')
-          ? cloudGetDoc<CloudStaffMemberDoc>('staff_members', buildStaffIdDocKey(cleanId))
-          : Promise.resolve(null),
-      ]);
-      if (agentByCode) {
-        candidateAgent = agentByCode;
-      }
-      if (staffById) {
-        candidateStaff = staffById;
-        await idbPutEntity(
-          'staff_members',
-          buildStaffIdDocKey(cleanId),
-          staffById.business_id,
-          staffById as unknown as Record<string, unknown>
-        );
-      }
+    interface ServerAuthLoginResponse {
+      ok?: boolean;
+      errorCode?: AuthFailureCode;
+      error?: string;
+      user?: {
+        id: string;
+        business_id: string;
+        branch_id: string;
+        full_name: string;
+        email: string;
+        phone: string;
+        role: string;
+        status: 'ACTIVE' | 'SUSPENDED';
+        created_at?: string;
+        has_password?: boolean;
+        has_pin?: boolean;
+      };
+      business?: {
+        id: string;
+        name: string;
+        owner_email?: string;
+        currency?: string;
+        country?: string;
+      } | null;
     }
 
-    // If Store Code was provided, also search staffKeys inside that store directory (supports Staff ID or email)
-    if (!candidateStaff && cleanStoreCode) {
-      storeDir = await fetchStoreDirectoryFromCloud({ storeCode: cleanStoreCode });
-      if (storeDir && Array.isArray(storeDir.staffKeys) && storeDir.staffKeys.length > 0) {
-        const staffDocs = await Promise.all(
-          storeDir.staffKeys.map((k) => cloudGetDoc<CloudStaffMemberDoc>('staff_members', k))
-        );
-        const cleanPhone = normalizeAuthPhone(cleanId);
-        for (const sd of staffDocs) {
-          if (!sd) continue;
-          if (
-            normalizeAuthEmail(sd.email) === normalizedEmail ||
-            sd.staff_id.toLowerCase() === cleanId.toLowerCase() ||
-            (cleanPhone.length >= 6 && normalizeAuthPhone(sd.phone) === cleanPhone)
-          ) {
-            candidateStaff = sd;
-            break;
-          }
-        }
+    const res = await fetchServerCloudJson<ServerAuthLoginResponse>('/api/cloud/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier: cleanId,
+        password: cleanPassword,
+        allowPinFallback,
+      }),
+    });
+
+    if (res.ok && res.data?.ok && res.data.user) {
+      const u = res.data.user;
+      const b = res.data.business;
+      const nowIso = new Date().toISOString();
+      const resolvedRole = mapSupabaseAppUserRoleToLocal(u.role);
+      const resolvedPortalKind: 'merchant' | 'agent' | 'storefront' =
+        resolvedRole === 'sales_agent'
+          ? 'agent'
+          : resolvedRole === 'storefront_vendor'
+          ? 'storefront'
+          : 'merchant';
+      const businessId = u.business_id || deriveCanonicalBusinessIdFromEmail(u.email);
+      const branchId = u.branch_id || 'main';
+      const resolvedEmail = normalizeAuthEmail(u.email || normalizedEmail);
+
+      if (b && b.id) {
+        storeDir = {
+          id: buildBizDirectoryDocKey(b.id),
+          businessId: b.id,
+          storeCode: deriveBusinessStoreCode({ id: b.id, name: b.name }),
+          businessName: b.name,
+          countryCode: b.country || 'NG',
+          currencyCode: b.currency || 'NGN',
+          defaultBranchId: branchId || 'main',
+          branches: [],
+          staffKeys: [],
+          updatedAt: nowIso,
+        };
+        await idbPutEntity('store_codes', storeDir.id, b.id, storeDir as unknown as Record<string, unknown>);
+      } else if (businessId && businessId !== 'hq' && businessId !== 'agents') {
+        storeDir = await fetchStoreDirectoryFromCloud({ businessId });
       }
+
+      const isPurePin = /^\d{4}$/.test(cleanPassword.trim()) && allowPinFallback && Boolean(u.has_pin);
+      const cachedPasswordHash = isPurePin ? '' : await hashDeterministicAuthSecret(cleanPassword);
+
+      const appUserDoc: CloudAppUserDoc = {
+        id: u.id,
+        business_id: businessId,
+        branch_id: branchId,
+        full_name: u.full_name || resolvedEmail.split('@')[0],
+        email: resolvedEmail,
+        phone: u.phone || '',
+        role: u.role,
+        password_hash: cachedPasswordHash,
+        pin_hash: isPurePin ? await hashDeterministicPin(cleanPassword.trim()) : null,
+        status: u.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
+        created_at: u.created_at || nowIso,
+      };
+      await idbPutEntity(
+        'app_users',
+        appUserDoc.id,
+        appUserDoc.business_id || 'global',
+        appUserDoc as unknown as Record<string, unknown>
+      );
+
+      const account: RegisteredAccountRecord = {
+        id: u.id,
+        fullName: u.full_name || resolvedEmail.split('@')[0],
+        email: resolvedEmail,
+        phone: u.phone || '',
+        role: resolvedRole,
+        portalKind: resolvedPortalKind,
+        passwordHash: cachedPasswordHash,
+        emailVerified: true,
+        authProvider: 'supabase',
+        businessId,
+        storeName:
+          storeDir?.businessName ||
+          (resolvedPortalKind === 'agent' ? 'MbiteOS Partner Network' : undefined),
+        branchId,
+        branchName:
+          storeDir?.branches.find((br) => br.id === branchId)?.name ||
+          (resolvedRole === 'sales_agent' ? 'Field Rep' : undefined),
+        createdAt: u.created_at || nowIso,
+        updatedAt: nowIso,
+      };
+
+      upsertRegisteredUser(account);
+
+      const ownerDoc: CloudOwnerDoc | null =
+        resolvedRole === 'owner'
+          ? {
+              owner_id: u.id,
+              email: resolvedEmail,
+              full_name: account.fullName,
+              phone: account.phone,
+              password_hash: cachedPasswordHash,
+              business_id: businessId,
+              branch_id: branchId,
+              store_code: storeDir?.storeCode,
+              store_name: storeDir?.businessName,
+              role: 'OWNER',
+              status: 'ACTIVE',
+              created_at: account.createdAt,
+              updated_at: nowIso,
+            }
+          : null;
+
+      const staffDoc: CloudStaffMemberDoc | null =
+        resolvedRole !== 'owner' &&
+        resolvedRole !== 'sales_agent' &&
+        resolvedRole !== 'storefront_vendor' &&
+        resolvedRole !== 'paysyncos_internal_admin'
+          ? {
+              staff_id: u.id,
+              business_id: businessId,
+              branch_id: branchId,
+              store_code: storeDir?.storeCode || deriveBusinessStoreCode({ id: businessId, name: businessId }),
+              full_name: account.fullName,
+              email: resolvedEmail,
+              phone: account.phone,
+              role: resolvedRole as StaffRole,
+              password_hash: cachedPasswordHash,
+              pin_hash: appUserDoc.pin_hash || '',
+              status: 'ACTIVE',
+              updated_at: nowIso,
+            }
+          : null;
+
+      return {
+        ok: true,
+        account,
+        staffDoc,
+        ownerDoc,
+        agentDoc: null,
+        storeDirectory: storeDir,
+      };
+    }
+
+    if (
+      res.status !== 0 &&
+      res.data &&
+      (res.data.errorCode === 'INCORRECT_PASSWORD' ||
+        res.data.errorCode === 'ACCOUNT_SUSPENDED' ||
+        res.data.errorCode === 'INVALID_INPUT')
+    ) {
+      return {
+        ok: false,
+        errorCode: res.data.errorCode,
+        error: res.data.error || 'Incorrect password. Please check your credentials and try again.',
+        notFoundInCloud: false,
+      };
     }
   }
 
-  // 2. IndexedDB cache fallback across all 5 auth stores (offline or cached on this device)
-  if (!candidateOwner && !candidateStaff && !candidateAgent && !candidateUser && !candidateAppUser) {
-    const [cachedOwners, cachedStaff, cachedAgents, cachedUsers, cachedAppUsers] = await Promise.all([
-      idbReadCollection<CloudOwnerDoc>('owners'),
-      idbReadCollection<CloudStaffMemberDoc>('staff_members'),
-      idbReadCollection<CloudFieldAgentDoc>('field_agents'),
-      idbReadCollection<CloudUserDoc>('users'),
-      idbReadCollection<CloudAppUserDoc>('app_users'),
-    ]);
-    const cleanPhone = normalizeAuthPhone(cleanId);
-    const upperCode = cleanId.toUpperCase();
-    candidateOwner =
-      cachedOwners.find(
-        (o) =>
-          o &&
-          (normalizeAuthEmail(o.email) === normalizedEmail ||
-            (cleanPhone.length >= 6 && normalizeAuthPhone(o.phone) === cleanPhone))
-      ) || null;
-    candidateStaff =
-      cachedStaff.find(
-        (s) =>
-          s &&
-          (normalizeAuthEmail(s.email) === normalizedEmail ||
-            (s.staff_id && s.staff_id.toLowerCase() === cleanId.toLowerCase()) ||
-            (cleanPhone.length >= 6 && normalizeAuthPhone(s.phone) === cleanPhone))
-      ) || null;
-    candidateAgent =
-      cachedAgents.find(
-        (a) =>
-          a &&
-          (normalizeAuthEmail(a.email) === normalizedEmail ||
-            String(a.referral_code || '').toUpperCase() === upperCode ||
-            (cleanPhone.length >= 6 && normalizeAuthPhone(a.phone_number) === cleanPhone))
-      ) || null;
-    candidateUser =
-      cachedUsers.find(
-        (u) =>
-          u &&
-          (normalizeAuthEmail(u.email) === normalizedEmail ||
-            (u.referralCode && u.referralCode.toUpperCase() === upperCode) ||
-            (cleanPhone.length >= 6 && normalizeAuthPhone(u.phone) === cleanPhone))
-      ) || null;
-    candidateAppUser =
-      cachedAppUsers.find(
-        (u) =>
-          u &&
-          (normalizeAuthEmail(u.email) === normalizedEmail ||
-            (u.id && u.id.toLowerCase() === cleanId.toLowerCase()) ||
-            (cleanPhone.length >= 6 && u.phone && normalizeAuthPhone(u.phone) === cleanPhone))
-      ) || null;
-  }
+  // 2. IndexedDB cache fallback across all local auth stores (offline or pre-sync on this device)
+  const [cachedOwners, cachedStaff, cachedAgents, cachedUsers, cachedAppUsers] = await Promise.all([
+    idbReadCollection<CloudOwnerDoc>('owners'),
+    idbReadCollection<CloudStaffMemberDoc>('staff_members'),
+    idbReadCollection<CloudFieldAgentDoc>('field_agents'),
+    idbReadCollection<CloudUserDoc>('users'),
+    idbReadCollection<CloudAppUserDoc>('app_users'),
+  ]);
+  const cleanPhone = normalizeAuthPhone(cleanId);
+  const upperCode = cleanId.toUpperCase();
+  candidateOwner =
+    cachedOwners.find(
+      (o) =>
+        o &&
+        (normalizeAuthEmail(o.email) === normalizedEmail ||
+          (cleanPhone.length >= 6 && normalizeAuthPhone(o.phone) === cleanPhone))
+    ) || null;
+  candidateStaff =
+    cachedStaff.find(
+      (s) =>
+        s &&
+        (normalizeAuthEmail(s.email) === normalizedEmail ||
+          (s.staff_id && s.staff_id.toLowerCase() === cleanId.toLowerCase()) ||
+          (cleanPhone.length >= 6 && normalizeAuthPhone(s.phone) === cleanPhone))
+    ) || null;
+  candidateAgent =
+    cachedAgents.find(
+      (a) =>
+        a &&
+        (normalizeAuthEmail(a.email) === normalizedEmail ||
+          String(a.referral_code || '').toUpperCase() === upperCode ||
+          (cleanPhone.length >= 6 && normalizeAuthPhone(a.phone_number) === cleanPhone))
+    ) || null;
+  candidateUser =
+    cachedUsers.find(
+      (u) =>
+        u &&
+        (normalizeAuthEmail(u.email) === normalizedEmail ||
+          (u.referralCode && u.referralCode.toUpperCase() === upperCode) ||
+          (cleanPhone.length >= 6 && normalizeAuthPhone(u.phone) === cleanPhone))
+    ) || null;
+  candidateAppUser =
+    cachedAppUsers.find(
+      (u) =>
+        u &&
+        (normalizeAuthEmail(u.email) === normalizedEmail ||
+          (u.id && u.id.toLowerCase() === cleanId.toLowerCase()) ||
+          (cleanPhone.length >= 6 && u.phone && normalizeAuthPhone(u.phone) === cleanPhone))
+    ) || null;
 
   if (!candidateOwner && !candidateStaff && !candidateAgent && !candidateUser && !candidateAppUser) {
     return {
@@ -1917,11 +1754,10 @@ export async function lookupCloudCredentials(params: {
       (candidateAgent ? `Field Rep (${candidateAgent.referral_code})` : undefined),
     agentId: candidateAgent?.agent_id || candidateUser?.agentId,
     referralCode: candidateAgent?.referral_code || candidateUser?.referralCode,
-    createdAt: candidateOwner?.created_at || candidateUser?.createdAt || candidateAppUser?.updated_at || nowIso,
+    createdAt: candidateOwner?.created_at || candidateUser?.createdAt || candidateAppUser?.created_at || nowIso,
     updatedAt: nowIso,
   };
 
-  // Cache locally for instant subsequent offline fallback
   upsertRegisteredUser(account);
 
   return {
@@ -1967,56 +1803,150 @@ export async function lookupCloudStaffForPin(params: {
     };
   }
 
-  let candidates: CloudStaffMemberDoc[] = [];
   let storeDir: CloudStoreDirectoryDoc | null = null;
 
   if (isOnlineBrowser()) {
-    if (cleanStoreCode) {
-      storeDir = await fetchStoreDirectoryFromCloud({ storeCode: cleanStoreCode });
-      if (storeDir && Array.isArray(storeDir.staffKeys) && storeDir.staffKeys.length > 0) {
-        const docs = await Promise.all(
-          storeDir.staffKeys.map((k) => cloudGetDoc<CloudStaffMemberDoc>('staff_members', k))
-        );
-        for (let i = 0; i < docs.length; i++) {
-          const sd = docs[i];
-          if (sd && sd.staff_id) {
-            await idbPutEntity(
-              'staff_members',
-              storeDir.staffKeys[i],
-              sd.business_id,
-              sd as unknown as Record<string, unknown>
-            );
-            candidates.push(sd);
-          }
-        }
-      }
+    interface ServerPinLoginResponse {
+      ok?: boolean;
+      errorCode?: AuthFailureCode;
+      error?: string;
+      staff?: {
+        id: string;
+        business_id: string;
+        branch_id: string;
+        full_name: string;
+        email: string;
+        phone: string;
+        role: string;
+        status: 'ACTIVE' | 'SUSPENDED';
+      };
+      business?: {
+        id: string;
+        name: string;
+        currency?: string;
+        country?: string;
+      } | null;
     }
 
-    if (normalizedEmail.includes('@')) {
-      const emailKey = await buildStaffEmailDocKey(normalizedEmail);
-      const sd = await cloudGetDoc<CloudStaffMemberDoc>('staff_members', emailKey);
-      if (sd && sd.staff_id) {
-        await idbPutEntity('staff_members', emailKey, sd.business_id, sd as unknown as Record<string, unknown>);
-        candidates.push(sd);
+    const res = await fetchServerCloudJson<ServerPinLoginResponse>('/api/cloud/auth/pin-login', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier: cleanId,
+        pin: cleanPin,
+        branchId: params.branchId,
+      }),
+    });
+
+    if (res.ok && res.data?.ok && res.data.staff) {
+      const s = res.data.staff;
+      const b = res.data.business;
+      const localRole = mapSupabaseAppUserRoleToLocal(s.role);
+      const staffRole: StaffRole =
+        localRole === 'storefront_vendor' ? 'cashier' : (localRole as StaffRole);
+      const pinHash = await hashDeterministicPin(cleanPin);
+
+      if (b && b.id) {
+        storeDir = {
+          id: buildBizDirectoryDocKey(b.id),
+          businessId: b.id,
+          storeCode: deriveBusinessStoreCode({ id: b.id, name: b.name }),
+          businessName: b.name,
+          countryCode: b.country || 'NG',
+          currencyCode: b.currency || 'NGN',
+          defaultBranchId: s.branch_id || 'main',
+          branches: [],
+          staffKeys: [],
+          updatedAt: new Date().toISOString(),
+        };
+        await idbPutEntity('store_codes', storeDir.id, b.id, storeDir as unknown as Record<string, unknown>);
       }
-    } else if (cleanId.toLowerCase().startsWith('stf-')) {
-      const idKey = buildStaffIdDocKey(cleanId);
-      const sd = await cloudGetDoc<CloudStaffMemberDoc>('staff_members', idKey);
-      if (sd && sd.staff_id) {
-        await idbPutEntity('staff_members', idKey, sd.business_id, sd as unknown as Record<string, unknown>);
-        candidates.push(sd);
-      }
+
+      const staffEmailKey = await buildStaffEmailDocKey(normalizeAuthEmail(s.email) || s.id);
+      const cachedStaffDoc: CloudStaffMemberDoc = {
+        staff_id: s.id,
+        business_id: s.business_id,
+        branch_id: s.branch_id || 'main',
+        store_code: storeDir?.storeCode || cleanStoreCode || '',
+        full_name: s.full_name,
+        email: normalizeAuthEmail(s.email),
+        phone: s.phone || '',
+        role: staffRole,
+        password_hash: '',
+        pin_hash: pinHash,
+        status: s.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
+        updated_at: new Date().toISOString(),
+      };
+      await idbPutEntity(
+        'staff_members',
+        staffEmailKey,
+        s.business_id,
+        cachedStaffDoc as unknown as Record<string, unknown>
+      );
+
+      return {
+        ok: true,
+        staff: {
+          id: s.id,
+          businessId: s.business_id,
+          name: s.full_name,
+          role: staffRole,
+          branchId: s.branch_id || 'main',
+          phone: s.phone || '',
+          email: normalizeAuthEmail(s.email),
+          pin: '',
+          pinHash,
+          status: s.status === 'SUSPENDED' ? 'suspended' : 'active',
+          lastActive: 'Active now',
+        },
+        storeDirectory: storeDir,
+      };
+    }
+
+    if (
+      res.status !== 0 &&
+      res.data &&
+      (res.data.errorCode === 'INCORRECT_PASSWORD' ||
+        res.data.errorCode === 'ACCOUNT_SUSPENDED' ||
+        res.data.errorCode === 'WRONG_BRANCH' ||
+        res.data.errorCode === 'INVALID_INPUT')
+    ) {
+      return {
+        ok: false,
+        errorCode: res.data.errorCode,
+        error: res.data.error || 'Incorrect 4-digit Terminal PIN.',
+        notFoundInCloud: false,
+      };
     }
   }
 
-  // Fallback to IndexedDB cache
-  if (candidates.length === 0) {
-    const cached = await idbReadCollection<CloudStaffMemberDoc>('staff_members');
-    candidates = cached.filter((d) => Boolean(d && d.staff_id));
+  // Fallback to IndexedDB cache (`staff_members` + `app_users`)
+  const [cachedStaff, cachedAppUsers] = await Promise.all([
+    idbReadCollection<CloudStaffMemberDoc>('staff_members'),
+    idbReadCollection<CloudAppUserDoc>('app_users'),
+  ]);
+  const candidates: CloudStaffMemberDoc[] = cachedStaff.filter((d) => Boolean(d && d.staff_id));
+  for (const u of cachedAppUsers) {
+    if (!u || !u.id || !u.pin_hash) continue;
+    const localRole = mapSupabaseAppUserRoleToLocal(u.role);
+    if (localRole === 'storefront_vendor') continue;
+    candidates.push({
+      staff_id: u.id,
+      business_id: u.business_id,
+      branch_id: u.branch_id || 'main',
+      store_code: cleanStoreCode || '',
+      full_name: u.full_name,
+      email: u.email,
+      phone: u.phone || '',
+      role: localRole as StaffRole,
+      password_hash: u.password_hash || '',
+      pin_hash: u.pin_hash,
+      status: u.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
+      updated_at: u.created_at || new Date().toISOString(),
+    });
   }
 
   const matched = candidates.filter((s) => {
-    const storeMatch = !cleanStoreCode || normalizeStoreCode(s.store_code) === cleanStoreCode;
+    const storeMatch = !cleanStoreCode || !s.store_code || normalizeStoreCode(s.store_code) === cleanStoreCode;
     if (!storeMatch) return false;
     const emailMatch = normalizeAuthEmail(s.email) === normalizedEmail;
     const idMatch = s.staff_id.toLowerCase() === cleanId.toLowerCase();

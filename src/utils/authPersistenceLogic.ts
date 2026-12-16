@@ -154,6 +154,32 @@ export async function computeDeterministicSha256Hex(input: string): Promise<stri
   return computeSha256Hex(input);
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuidString(value?: string | null): boolean {
+  return UUID_REGEX.test(String(value || '').trim());
+}
+
+/**
+ * Generates a deterministic RFC-4122 UUID (version 4 / variant 1 format) from a seed string
+ * so `app_users.id`, `stock_ledger.id`, and `audit_logs.id` remain valid Postgres UUIDs and
+ * match identically across every browser/device.
+ */
+export async function deriveDeterministicUuid(seed: string): Promise<string> {
+  const cleanSeed = String(seed || '').trim();
+  if (isUuidString(cleanSeed)) {
+    return cleanSeed.toLowerCase();
+  }
+  const hex = (await computeSha256Hex(`mbite_uuid_v1:${cleanSeed || 'default'}`)).padEnd(32, '0');
+  const p1 = hex.slice(0, 8);
+  const p2 = hex.slice(8, 12);
+  const p3 = `4${hex.slice(13, 16)}`;
+  const variantNibble = ['8', '9', 'a', 'b'][parseInt(hex.slice(16, 17), 16) % 4] || '8';
+  const p4 = `${variantNibble}${hex.slice(17, 20)}`;
+  const p5 = hex.slice(20, 32);
+  return `${p1}-${p2}-${p3}-${p4}-${p5}`.toLowerCase();
+}
+
 /**
  * Computes a deterministic cross-device SHA-256 secret hash using fixed salt `mbite_auth_v1`:
  * `sha256$mbite_auth_v1$<hex>` where `<hex> = SHA-256("mbite_auth_v1:" + plainText)`.

@@ -3,6 +3,7 @@ import {
   getSupabaseEnvDiagnostics,
   supabase,
 } from '../lib/supabase';
+import { deriveDeterministicUuid, normalizeAuthEmail } from '../utils/authPersistenceLogic';
 import type { Branch, BusinessEntity, Product, StockAdjustment } from '../types/paysync';
 import type { SecurityAuditEventRecord } from '../utils/securityHardeningLogic';
 
@@ -490,57 +491,58 @@ export function stockAdjustmentToLedgerRecord(
   };
 }
 
+const SUPABASE_CLOUD_SYNC_TABLES = new Set<string>([
+  'businesses',
+  'products',
+  'stock_ledger',
+  'sales',
+  'audit_logs',
+  'escrow_deals',
+]);
+
 export function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Record<string, unknown> {
   const payload = { ...mutation.payload };
   const nowIso = new Date().toISOString();
 
   if (mutation.collection === 'businesses') {
+    const bizId = String(payload.id || mutation.docId || mutation.businessId || 'biz_default');
+    const ownerEmail = normalizeAuthEmail(
+      String(payload.owner_email || payload.ownerEmail || payload.primaryEmail || `${bizId}@mbiteos.local`)
+    );
     return {
-      id: payload.id || mutation.docId,
-      name: payload.name || 'My Store',
-      store_code: payload.storeCode || '',
-      domain: payload.domain || '',
-      business_type: payload.businessType || 'retail',
-      country_code: payload.countryCode || 'NG',
-      currency_code: payload.currencyCode || 'NGN',
-      default_branch_id: payload.defaultBranchId || 'main',
-      storefront_connected: Boolean(payload.storefrontConnected),
-      storefront_standalone_url: payload.storefrontStandaloneUrl || '',
-      updated_at: payload.updatedAt || nowIso,
-    };
-  }
-  if (mutation.collection === 'branches') {
-    return {
-      id: payload.id || mutation.docId,
-      business_id: payload.businessId || mutation.businessId,
-      name: payload.name || 'Main Branch',
-      code: payload.code || 'MAIN',
-      address: payload.address || '',
-      is_active: payload.isActive !== false,
-      updated_at: payload.updatedAt || nowIso,
+      id: bizId,
+      name: String(payload.name || 'My Store').slice(0, 160),
+      owner_email: ownerEmail || `${bizId}@mbiteos.local`,
+      currency: String(payload.currency || payload.currency_code || payload.currencyCode || 'NGN').slice(0, 12),
+      country: String(payload.country || payload.country_code || payload.countryCode || 'NG').slice(0, 12),
+      created_at: String(payload.created_at || payload.createdAt || nowIso),
     };
   }
   if (mutation.collection === 'products') {
     const p = payload as Partial<PersistedProductDoc> & { rawProduct?: Product; barcode?: string; sku?: string };
     const rawP = p.rawProduct;
-    const barcodeVal = String(p.barcode || rawP?.barcode || p.sku || rawP?.sku || '').trim();
-    return {
+    const skuVal = String(p.sku || rawP?.sku || mutation.docId).trim();
+    const barcodeVal = String(p.barcode || rawP?.barcode || skuVal || '').trim();
+    const out: Record<string, unknown> = {
       id: p.id || mutation.docId,
       business_id: p.businessId || mutation.businessId,
       branch_id: p.branchId || mutation.branchId || 'main',
-      sku: p.sku || rawP?.sku || mutation.docId,
+      sku: skuVal,
       barcode: barcodeVal || null,
       name: p.name || rawP?.name || 'Product',
       category: p.category || rawP?.category || 'General',
       cost_price: Number(p.costPrice ?? rawP?.costPrice) || 0,
       retail_price: Number(p.retailPrice ?? rawP?.sellingPrice ?? rawP?.price) || 0,
       wholesale_price: Number(p.wholesalePrice ?? rawP?.wholesalePrice ?? rawP?.sellingPrice) || 0,
-      stock_qty: Number(p.stockQty ?? rawP?.stock) || 0,
-      carton_size: Number(p.cartonSize ?? rawP?.unitsPerBulk) || 1,
+      stock_qty: Math.round(Number(p.stockQty ?? rawP?.stock) || 0),
+      carton_size: Math.max(1, Math.round(Number(p.cartonSize ?? rawP?.unitsPerBulk) || 1)),
       serials: Array.isArray(p.serials) ? p.serials : [],
-      raw_product: rawP || null,
-      updated_at: p.updatedAt || new Date().toISOString(),
+      updated_at: p.updatedAt || nowIso,
     };
+    if (p.ownerUid) {
+      out.owner_email = p.ownerUid;
+    }
+    return out;
   }
   if (mutation.collection === 'stock_ledger') {
     const l = payload as Partial<PersistedStockLedgerDoc>;
@@ -549,98 +551,103 @@ export function buildSupabaseMutationPayload(mutation: OfflineSyncMutation): Rec
       business_id: l.businessId || mutation.businessId,
       branch_id: l.branchId || mutation.branchId || 'main',
       product_id: l.productId || '',
-      sku: l.sku || '',
-      delta_qty: Number(l.deltaQty) || 0,
-      before_qty: Number(l.beforeQty) || 0,
-      after_qty: Number(l.afterQty) || 0,
-      reason: l.reason || 'Adjustment',
-      actor_name: l.actorName || 'Staff',
+      delta_qty: Math.round(Number(l.deltaQty) || 0),
+      before_qty: Math.round(Number(l.beforeQty) || 0),
+      after_qty: Math.round(Number(l.afterQty) || 0),
+      reason: String(l.reason || 'Adjustment').slice(0, 240),
+      reference_id: l.sku || mutation.docId || null,
       created_at: l.createdAt || nowIso,
     };
   }
   if (mutation.collection === 'sales') {
     return {
-      id: payload.id || mutation.docId,
-      business_id: payload.businessId || mutation.businessId,
-      branch_id: payload.branchId || mutation.branchId || 'main',
-      receipt_number: payload.receiptNumber || mutation.docId,
-      subtotal: Number(payload.subtotal) || 0,
-      vat_amount: Number(payload.vatAmount) || 0,
+      id: String(payload.id || mutation.docId),
+      business_id: String(payload.businessId || mutation.businessId),
+      branch_id: String(payload.branchId || mutation.branchId || 'main'),
+      cashier_email: payload.cashierEmail || payload.cashierName || null,
       total_amount: Number(payload.totalAmount) || 0,
-      payment_method: payload.paymentMethod || 'cash',
-      status: payload.status || 'completed',
-      cashier_name: payload.cashierName || 'Cashier',
-      terminal_id: payload.terminalId || '',
-      created_at: payload.createdAt || nowIso,
-      updated_at: payload.updatedAt || nowIso,
-    };
-  }
-  if (mutation.collection === 'shifts') {
-    return {
-      id: payload.id || mutation.docId,
-      business_id: payload.businessId || mutation.businessId,
-      branch_id: payload.branchId || mutation.branchId || 'main',
-      shift_code: payload.shiftCode || mutation.docId,
-      cashier_name: payload.cashierName || 'Cashier',
-      status: payload.status || 'open',
-      opening_float: Number(payload.openingFloat) || 0,
-      gross_sales: Number(payload.grossSales) || 0,
-      opened_at: payload.openedAt || nowIso,
-      updated_at: payload.updatedAt || nowIso,
-    };
-  }
-  if (mutation.collection === 'invoices') {
-    return {
-      id: payload.id || mutation.docId,
-      business_id: payload.businessId || mutation.businessId,
-      branch_id: payload.branchId || mutation.branchId || 'main',
-      invoice_number: payload.invoiceNumber || mutation.docId,
-      customer_name: payload.customerName || 'Customer',
-      grand_total: Number(payload.grandTotal) || 0,
-      balance_due: Number(payload.balanceDue) || 0,
-      status: payload.status || 'draft',
-      issue_date: payload.issueDate || nowIso,
-      updated_at: payload.updatedAt || nowIso,
-    };
-  }
-  if (mutation.collection === 'expenses') {
-    return {
-      id: payload.id || mutation.docId,
-      business_id: payload.businessId || mutation.businessId,
-      branch_id: payload.branchId || mutation.branchId || 'main',
-      title: payload.title || 'Expense',
-      amount: Number(payload.amount) || 0,
-      category: payload.category || 'General',
-      created_at: payload.createdAt || nowIso,
+      payment_method: String(payload.paymentMethod || 'cash'),
+      items: Array.isArray(payload.items) ? payload.items : [],
+      created_at: String(payload.createdAt || nowIso),
     };
   }
   if (mutation.collection === 'audit_logs') {
     return {
-      id: payload.id || mutation.docId,
-      business_id: payload.businessId || mutation.businessId,
-      branch_id: payload.branchId || mutation.branchId || 'main',
-      category: payload.category || 'audit',
-      actor_name: payload.actorName || 'Staff',
-      details: payload.details || '',
-      timestamp: Number(payload.timestamp) || Date.now(),
+      id: String(payload.id || mutation.docId),
+      business_id: String(payload.businessId || mutation.businessId),
+      branch_id: String(payload.branchId || mutation.branchId || 'main'),
+      actor_email: String(payload.actorEmail || payload.actorName || 'staff@mbiteos.local'),
+      actor_role: String(payload.actorRole || 'STAFF'),
+      action: String(payload.category || payload.action || 'audit'),
+      details: typeof payload.details === 'object' && payload.details ? payload.details : { summary: String(payload.details || '') },
+      created_at: String(payload.createdAt || nowIso),
     };
   }
   if (mutation.collection === 'escrow_deals') {
     return {
-      deal_id: payload.dealId || mutation.docId,
-      order_ref: payload.orderRef || mutation.docId,
-      vendor_slug: payload.vendorSlug || 'store',
-      buyer_email: payload.buyerEmail || '',
-      currency: payload.currency || 'NGN',
-      collection_rail: payload.collectionRail || 'virtual_account',
-      gross_amount: Number(payload.grossAmount) || 0,
-      net_merchant_payout: Number(payload.netMerchantPayout) || 0,
-      status: payload.status || 'escrow_funded',
-      escrow_stage: payload.escrowStage || 'in_vault',
-      updated_at: payload.updatedAt || nowIso,
+      id: String(payload.id || payload.dealId || mutation.docId),
+      business_id: String(payload.businessId || mutation.businessId || ''),
+      vertical: String(payload.vertical || 'retail'),
+      title: String(payload.title || payload.orderRef || mutation.docId),
+      amount: Number(payload.amount ?? payload.grossAmount) || 0,
+      currency: String(payload.currency || 'NGN'),
+      status: String(payload.status || 'escrow_funded'),
+      buyer_email: payload.buyerEmail ? String(payload.buyerEmail) : null,
+      seller_email: payload.sellerEmail ? String(payload.sellerEmail) : null,
+      delivery_pin_hash: payload.deliveryPinHash ? String(payload.deliveryPinHash) : null,
+      created_at: String(payload.createdAt || nowIso),
     };
   }
   return payload;
+}
+
+async function tryServerCloudSyncUpsert(
+  table: string,
+  rows: Record<string, unknown>[]
+): Promise<{ handled: boolean; ok: boolean; error?: string }> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return { handled: false, ok: false };
+  }
+  try {
+    const res = await fetch('/api/cloud/sync/upsert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ table, rows }),
+    });
+    if (res.status === 404) {
+      return { handled: false, ok: false };
+    }
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    return {
+      handled: true,
+      ok: res.ok && Boolean(data.ok),
+      error: data.error || (!res.ok ? `Sync HTTP ${res.status}` : undefined),
+    };
+  } catch {
+    return { handled: false, ok: false };
+  }
+}
+
+async function tryServerCloudSyncPull(
+  table: string,
+  businessId?: string
+): Promise<Record<string, unknown>[] | null> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return null;
+  }
+  try {
+    const qs = new URLSearchParams({ table });
+    if (businessId) qs.set('businessId', businessId);
+    const res = await fetch(`/api/cloud/sync/pull?${qs.toString()}`);
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; rows?: unknown[] };
+    if (data.ok && Array.isArray(data.rows)) {
+      return data.rows as Record<string, unknown>[];
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 async function pushMutationToCloud(mutation: OfflineSyncMutation): Promise<boolean> {
@@ -649,7 +656,21 @@ async function pushMutationToCloud(mutation: OfflineSyncMutation): Promise<boole
     return false;
   }
 
+  // Collections stored locally in IndexedDB only (no remote table in live Postgres schema)
+  if (!SUPABASE_CLOUD_SYNC_TABLES.has(mutation.collection)) {
+    return true;
+  }
+
   const supaPayload = buildSupabaseMutationPayload(mutation);
+  if (mutation.collection === 'stock_ledger' || mutation.collection === 'audit_logs') {
+    supaPayload.id = await deriveDeterministicUuid(String(supaPayload.id || mutation.docId));
+  }
+
+  const serverRes = await tryServerCloudSyncUpsert(mutation.collection, [supaPayload]);
+  if (serverRes.handled) {
+    if (serverRes.ok) return true;
+    throw new Error(`Supabase sync failed (${serverRes.error || 'server proxy error'})`);
+  }
 
   if (supabase) {
     const { error } = await supabase.from(mutation.collection).upsert(supaPayload);
@@ -762,7 +783,10 @@ export async function upsertProductsBatchToCloud(
   );
 
   try {
-    if (supabase) {
+    const serverRes = await tryServerCloudSyncUpsert('products', rows);
+    if (serverRes.handled) {
+      if (!serverRes.ok) throw new Error(serverRes.error || 'Batch upsert failed');
+    } else if (supabase) {
       const { error } = await supabase.from('products').upsert(rows);
       if (error) throw new Error(error.message);
     } else {
@@ -958,15 +982,23 @@ export async function syncWorkspaceFromCloud(businessId?: string): Promise<{
 
   const mergedMap = new Map<string, Product>();
 
-  if (detected.hasSupabase && supabase && businessId) {
+  if (detected.hasSupabase && businessId) {
     try {
-      const { data, error } = await supabase
-        .from('products')
-        .select('*')
-        .eq('business_id', businessId)
-        .limit(250);
-      if (!error && Array.isArray(data)) {
-        for (const row of data) {
+      const pulledServerRows = await tryServerCloudSyncPull('products', businessId);
+      const rows =
+        pulledServerRows && pulledServerRows.length > 0
+          ? pulledServerRows
+          : supabase
+          ? (
+              await supabase
+                .from('products')
+                .select('*')
+                .eq('business_id', businessId)
+                .limit(250)
+            ).data || []
+          : [];
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
           const prod = reconstructProductFromCloudRow(row as Record<string, unknown>, businessId);
           if (prod) {
             mergedMap.set(prod.id, prod);
@@ -1084,10 +1116,33 @@ export async function testCloudDatabaseConnection(): Promise<{
 
   if (detected.hasSupabase && detected.supabaseUrl && detected.supabaseAnonKey) {
     try {
-      const res = await fetch(`${detected.supabaseUrl}/rest/v1/`, {
-        headers: { apikey: detected.supabaseAnonKey },
-      });
-      const ok = res.ok || res.status === 401;
+      let ok = false;
+      let statusCode = 0;
+
+      if (typeof window !== 'undefined') {
+        try {
+          const healthRes = await fetch('/api/health', { cache: 'no-store' });
+          statusCode = healthRes.status;
+          if (healthRes.ok) {
+            const payload = (await healthRes.json().catch(() => null)) as {
+              ok?: boolean;
+              supabase?: { supabaseUrlConfigured?: boolean };
+            } | null;
+            ok = Boolean(payload?.ok && payload?.supabase?.supabaseUrlConfigured !== false);
+          }
+        } catch {
+          ok = false;
+        }
+      }
+
+      if (!ok) {
+        const res = await fetch(`${detected.supabaseUrl}/auth/v1/settings`, {
+          headers: { apikey: detected.supabaseAnonKey },
+        });
+        statusCode = res.status;
+        ok = res.ok;
+      }
+
       currentSyncState = {
         ...currentSyncState,
         provider: detected.provider,
@@ -1095,7 +1150,7 @@ export async function testCloudDatabaseConnection(): Promise<{
         isOnline: true,
         lastConnectionCheckAt: Date.now(),
         connectionStatus: ok ? 'connected' : 'error',
-        lastError: ok ? null : `HTTP ${res.status}`,
+        lastError: ok ? null : `HTTP ${statusCode}`,
       };
       notifySyncListeners();
       return {
@@ -1103,7 +1158,9 @@ export async function testCloudDatabaseConnection(): Promise<{
         provider: detected.provider,
         providerLabel: detected.providerLabel,
         latencyMs: Date.now() - startedAt,
-        message: ok ? 'Supabase PostgreSQL REST endpoint responded successfully.' : `Supabase HTTP ${res.status}`,
+        message: ok
+          ? 'Supabase PostgreSQL REST endpoint responded successfully.'
+          : `Supabase HTTP ${statusCode}`,
         envDiagnostics,
       };
     } catch (err) {
@@ -1183,22 +1240,25 @@ export async function syncEscrowDealsFromCloud(
 
   const byId = new Map<string, Record<string, unknown>>();
 
-  if (detected.hasSupabase && supabase) {
+  if (detected.hasSupabase) {
     try {
-      const baseQuery = supabase.from('escrow_deals').select('*');
-      const { data, error } = vendorSlug
-        ? await baseQuery.eq('vendor_slug', vendorSlug).limit(200)
-        : await baseQuery.limit(200);
-      if (!error && Array.isArray(data)) {
-        for (const row of data) {
+      const serverDeals = await tryServerCloudSyncPull('escrow_deals');
+      const rows =
+        serverDeals && serverDeals.length > 0
+          ? serverDeals
+          : supabase
+          ? (await supabase.from('escrow_deals').select('*').limit(200)).data || []
+          : [];
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
           const rec = row as Record<string, unknown>;
           const rawDeal = (rec.raw_deal || rec) as Record<string, unknown>;
-          const dealId = String(rawDeal.dealId || rec.deal_id || '');
+          const dealId = String(rawDeal.dealId || rec.deal_id || rec.id || '');
           if (dealId) {
             byId.set(dealId, {
               ...rawDeal,
               dealId,
-              orderRef: rawDeal.orderRef || rec.order_ref || dealId,
+              orderRef: rawDeal.orderRef || rec.order_ref || rec.title || dealId,
               vendorSlug: rawDeal.vendorSlug || rec.vendor_slug || vendorSlug || 'store',
               status: rawDeal.status || rec.status || 'escrow_funded',
               escrowStage: rawDeal.escrowStage || rec.escrow_stage || 'in_vault',
