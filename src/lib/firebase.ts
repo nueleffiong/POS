@@ -16,8 +16,9 @@ import {
 import {
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
-  persistentMultipleTabManager,
+  persistentSingleTabManager,
   doc,
   getDocFromServer,
   type Firestore,
@@ -98,21 +99,54 @@ const firestoreDbId =
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApps()[0];
 
+function purgeLegacyFirestoreWebStorageKeys(): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith('firestore_mutations_') ||
+          k.startsWith('firestore_targets_') ||
+          k.startsWith('firestore_clients_') ||
+          k.startsWith('firestore_online_state_') ||
+          k.startsWith('firestore_sequence_number_'))
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // ignore storage access errors
+  }
+}
+
 function createFirestoreClient(): Firestore {
+  purgeLegacyFirestoreWebStorageKeys();
   if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
     try {
       return initializeFirestore(
         app,
         {
           localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
+            tabManager: persistentSingleTabManager({ forceOwnership: true }),
           }),
         },
         firestoreDbId
       );
     } catch {
-      // Fallback if Firestore was already initialized on this app instance (e.g. HMR/test runner)
-      return getFirestore(app, firestoreDbId);
+      try {
+        return initializeFirestore(
+          app,
+          {
+            localCache: memoryLocalCache(),
+          },
+          firestoreDbId
+        );
+      } catch {
+        return getFirestore(app, firestoreDbId);
+      }
     }
   }
   return getFirestore(app, firestoreDbId);

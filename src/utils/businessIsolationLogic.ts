@@ -1,5 +1,6 @@
 import type {
   Branch,
+  BusinessEntity,
   BusinessVerticalType,
   Product,
   PurchaseOrderGRN,
@@ -7,6 +8,132 @@ import type {
 } from '../types/paysync';
 
 export const DEFAULT_BUSINESS_ID = 'biz-ekomega';
+
+export function normalizeTenantEmail(email?: string | null): string {
+  return String(email || '').trim().toLowerCase();
+}
+
+const SUPER_ADMIN_PLATFORM_ROLES = new Set([
+  'paysyncos_internal_admin',
+  'super_admin',
+  'master_super_admin',
+]);
+
+const STAFF_LOCKED_ROLE_SET = new Set([
+  'cashier',
+  'supervisor',
+  'branch_manager',
+  'manager',
+  'hr_payroll',
+  'stock_manager',
+  'sales_agent',
+  'field_agent',
+]);
+
+export function isSuperAdminPlatformRole(role?: string | null): boolean {
+  return SUPER_ADMIN_PLATFORM_ROLES.has(String(role || '').trim().toLowerCase());
+}
+
+export function isStaffLockedRole(role?: string | null): boolean {
+  const cleanRole = String(role || '').trim().toLowerCase();
+  if (!cleanRole) return false;
+  if (cleanRole === 'owner' || isSuperAdminPlatformRole(cleanRole)) return false;
+  return STAFF_LOCKED_ROLE_SET.has(cleanRole) || cleanRole !== 'owner';
+}
+
+export function getBusinessOwnerEmailCandidates(
+  business: Partial<
+    Pick<
+      BusinessEntity,
+      'owner_email' | 'ownerEmail' | 'created_by_email' | 'primaryEmail'
+    >
+  >
+): string[] {
+  const candidates = [
+    business.owner_email,
+    business.ownerEmail,
+    business.created_by_email,
+    business.primaryEmail,
+  ]
+    .map((v) => normalizeTenantEmail(v))
+    .filter(Boolean);
+  return Array.from(new Set(candidates));
+}
+
+export function doesOwnerOwnBusiness(
+  business: Partial<
+    Pick<
+      BusinessEntity,
+      'owner_email' | 'ownerEmail' | 'created_by_email' | 'primaryEmail'
+    >
+  > | null | undefined,
+  ownerEmail?: string | null
+): boolean {
+  if (!business) return false;
+  const cleanEmail = normalizeTenantEmail(ownerEmail);
+  if (!cleanEmail) return false;
+  const explicitOwnerEmails = [
+    normalizeTenantEmail(business.owner_email),
+    normalizeTenantEmail(business.ownerEmail),
+    normalizeTenantEmail(business.created_by_email),
+  ].filter(Boolean);
+
+  if (explicitOwnerEmails.length > 0) {
+    return explicitOwnerEmails.includes(cleanEmail);
+  }
+  const primary = normalizeTenantEmail(business.primaryEmail);
+  return Boolean(primary && primary === cleanEmail);
+}
+
+export function stampBusinessOwnership<T extends BusinessEntity>(
+  business: T,
+  ownerEmail?: string | null
+): T {
+  const resolvedEmail =
+    normalizeTenantEmail(ownerEmail) ||
+    getBusinessOwnerEmailCandidates(business)[0] ||
+    '';
+  if (!resolvedEmail) return business;
+  return {
+    ...business,
+    primaryEmail: normalizeTenantEmail(business.primaryEmail) || resolvedEmail,
+    ownerEmail: normalizeTenantEmail(business.ownerEmail) || resolvedEmail,
+    owner_email: normalizeTenantEmail(business.owner_email) || resolvedEmail,
+    created_by_email: normalizeTenantEmail(business.created_by_email) || resolvedEmail,
+  };
+}
+
+export function filterBusinessesForUser<
+  T extends Partial<
+    Pick<
+      BusinessEntity,
+      'id' | 'owner_email' | 'ownerEmail' | 'created_by_email' | 'primaryEmail'
+    >
+  >
+>(params: {
+  businesses: T[];
+  role?: string | null;
+  userEmail?: string | null;
+  assignedBusinessId?: string | null;
+  allowPlatformWide?: boolean;
+}): T[] {
+  const list = Array.isArray(params.businesses) ? params.businesses : [];
+  if (list.length === 0) return [];
+
+  if (params.allowPlatformWide && isSuperAdminPlatformRole(params.role)) {
+    return list;
+  }
+
+  if (isStaffLockedRole(params.role)) {
+    const cleanAssigned = String(params.assignedBusinessId || '').trim();
+    if (!cleanAssigned) return [];
+    return list.filter((b) => b.id === cleanAssigned);
+  }
+
+  const cleanEmail = normalizeTenantEmail(params.userEmail);
+  if (!cleanEmail) return [];
+  return list.filter((b) => doesOwnerOwnBusiness(b, cleanEmail));
+}
 
 export interface BusinessTypeOption {
   id: BusinessVerticalType;

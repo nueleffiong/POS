@@ -11,6 +11,7 @@
         "memberUids": { "type": "array" },
         "ownerEmail": { "type": "string", "maxLength": 160 },
         "owner_email": { "type": "string", "maxLength": 160 },
+        "created_by_email": { "type": "string", "maxLength": 160 },
         "name": { "type": "string", "minLength": 1, "maxLength": 160 },
         "storeCode": { "type": "string", "maxLength": 64 },
         "domain": { "type": "string", "maxLength": 160 },

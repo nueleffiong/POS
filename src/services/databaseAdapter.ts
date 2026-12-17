@@ -230,7 +230,10 @@ export function reconstructProductFromAdapterRow(
 
 export function mapRemoteBusinessRowToEntity(row: Record<string, unknown>): BusinessEntity {
   const ownerEmail = normalizeAuthEmail(
-    String(row.owner_email || row.ownerEmail || row.primaryEmail || '')
+    String(row.owner_email || row.ownerEmail || row.created_by_email || row.primaryEmail || '')
+  );
+  const createdByEmail = normalizeAuthEmail(
+    String(row.created_by_email || row.owner_email || row.ownerEmail || row.primaryEmail || '')
   );
   const id = String(
     row.id || row.business_id || (ownerEmail ? deriveCanonicalBusinessIdFromEmail(ownerEmail) : 'biz_default')
@@ -254,6 +257,9 @@ export function mapRemoteBusinessRowToEntity(row: Record<string, unknown>): Busi
     categories: ['General'],
     brands: [],
     primaryEmail: ownerEmail || undefined,
+    ownerEmail: ownerEmail || undefined,
+    owner_email: ownerEmail || undefined,
+    created_by_email: createdByEmail || undefined,
     ownerUid: String(row.ownerUid || ownerEmail || '') || undefined,
     createdAt: row.created_at
       ? new Date(String(row.created_at)).getTime()
@@ -286,14 +292,40 @@ function createFirestoreAdapter(): DatabaseAdapter {
       const cleanUid = String(userUid || '').trim();
 
       try {
-        if (isStaffLocked && assignedBusinessId) {
+        if (isStaffLocked) {
+          if (!assignedBusinessId) return [];
           const cleanBizId = sanitizeFirestoreDocId(assignedBusinessId);
           const snap = await getDoc(doc(db, 'businesses', cleanBizId));
           if (!snap.exists()) return [];
           return [mapRemoteBusinessRowToEntity(snap.data() as Record<string, unknown>)];
         }
 
+        if (!cleanEmail && !cleanUid) return [];
+
         const results = new Map<string, BusinessEntity>();
+        const matchesOwner = (rawData: Record<string, unknown>, entity: BusinessEntity): boolean => {
+          if (cleanEmail) {
+            const candidates = [
+              normalizeAuthEmail(String(rawData.owner_email || '')),
+              normalizeAuthEmail(String(rawData.ownerEmail || '')),
+              normalizeAuthEmail(String(rawData.created_by_email || '')),
+              normalizeAuthEmail(entity.primaryEmail || ''),
+            ].filter(Boolean);
+            if (candidates.length > 0) {
+              return candidates.includes(cleanEmail);
+            }
+          }
+          if (cleanUid) {
+            const members = Array.isArray(rawData.memberUids) ? (rawData.memberUids as string[]) : [];
+            return (
+              rawData.ownerId === cleanUid ||
+              rawData.ownerUid === cleanUid ||
+              members.includes(cleanUid)
+            );
+          }
+          return false;
+        };
+
         const queryTasks: Array<Promise<{ docs: Array<{ data: () => unknown }> }>> = [];
 
         if (cleanUid) {
@@ -307,7 +339,8 @@ function createFirestoreAdapter(): DatabaseAdapter {
         if (cleanEmail) {
           queryTasks.push(
             getDocs(query(collection(db, 'businesses'), where('ownerEmail', '==', cleanEmail), limit(25))) as any,
-            getDocs(query(collection(db, 'businesses'), where('owner_email', '==', cleanEmail), limit(25))) as any
+            getDocs(query(collection(db, 'businesses'), where('owner_email', '==', cleanEmail), limit(25))) as any,
+            getDocs(query(collection(db, 'businesses'), where('created_by_email', '==', cleanEmail), limit(25))) as any
           );
         }
 
@@ -316,8 +349,11 @@ function createFirestoreAdapter(): DatabaseAdapter {
           for (const res of settled) {
             if (res.status === 'fulfilled') {
               for (const d of res.value.docs) {
-                const entity = mapRemoteBusinessRowToEntity(d.data() as Record<string, unknown>);
-                results.set(entity.id, entity);
+                const rawData = d.data() as Record<string, unknown>;
+                const entity = mapRemoteBusinessRowToEntity(rawData);
+                if (matchesOwner(rawData, entity)) {
+                  results.set(entity.id, entity);
+                }
               }
             }
           }
@@ -327,8 +363,11 @@ function createFirestoreAdapter(): DatabaseAdapter {
           const cleanBizId = sanitizeFirestoreDocId(assignedBusinessId);
           const snap = await getDoc(doc(db, 'businesses', cleanBizId));
           if (snap.exists()) {
-            const entity = mapRemoteBusinessRowToEntity(snap.data() as Record<string, unknown>);
-            results.set(entity.id, entity);
+            const rawData = snap.data() as Record<string, unknown>;
+            const entity = mapRemoteBusinessRowToEntity(rawData);
+            if (matchesOwner(rawData, entity)) {
+              results.set(entity.id, entity);
+            }
           }
         }
 
@@ -344,7 +383,12 @@ function createFirestoreAdapter(): DatabaseAdapter {
       if (!db) return { ok: false, error: 'Firestore not initialized' };
       const cleanBizId = sanitizeFirestoreDocId(biz.id);
       try {
-        const ownerEmail = normalizeAuthEmail(biz.primaryEmail || biz.ownerUid || '') || `${cleanBizId}@mbiteos.local`;
+        const ownerEmail =
+          normalizeAuthEmail(
+            biz.owner_email || biz.ownerEmail || biz.created_by_email || biz.primaryEmail || ''
+          ) || `${cleanBizId}@mbiteos.local`;
+        const createdByEmail =
+          normalizeAuthEmail(biz.created_by_email || ownerEmail) || ownerEmail;
         const resolvedOwnerUid = String(biz.ownerUid || ownerEmail).slice(0, 160);
         const rawMembers = Array.isArray((biz as unknown as Record<string, unknown>).memberUids)
           ? ((biz as unknown as Record<string, unknown>).memberUids as string[])
@@ -361,6 +405,7 @@ function createFirestoreAdapter(): DatabaseAdapter {
             name: String(biz.name || 'My Store').slice(0, 160),
             ownerEmail,
             owner_email: ownerEmail,
+            created_by_email: createdByEmail,
             ownerId: resolvedOwnerUid,
             ownerUid: resolvedOwnerUid,
             memberUids,

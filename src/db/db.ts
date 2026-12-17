@@ -22,6 +22,8 @@ export interface LocalBusinessRecord {
   ownerId: string;
   ownerUid?: string;
   ownerEmail?: string;
+  owner_email?: string;
+  created_by_email?: string;
   memberUids?: string[];
   currencyCode?: string;
   countryCode?: string;

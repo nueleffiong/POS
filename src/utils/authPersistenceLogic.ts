@@ -24,7 +24,8 @@ export interface RegisteredAccountRecord {
   fullName: string;
   email: string; // normalized: trim().toLowerCase()
   phone: string;
-  role: StaffRole | 'storefront_vendor';
+  role: StaffRole | 'storefront_vendor' | 'paysyncos_internal_admin';
+  internalTeamRole?: string;
   portalKind: RegisteredPortalKind;
   passwordHash: string; // salted sha256$<salt>$<hex>
   emailVerified: boolean;
@@ -199,34 +200,88 @@ export async function hashPasswordSalted(
   return `sha256$${salt}$${digest}`;
 }
 
+const FALLBACK_AUTH_PEPPERS = [
+  AUTH_FIXED_SALT,
+  'mbite_auth_v1',
+  'paysync_auth_v1',
+  'mbiteos_auth_v1',
+  ...(typeof import.meta !== 'undefined' && import.meta.env?.VITE_PIN_PEPPER
+    ? [String(import.meta.env.VITE_PIN_PEPPER).trim()]
+    : []),
+  ...(typeof process !== 'undefined' && process.env?.PIN_PEPPER
+    ? [String(process.env.PIN_PEPPER).trim()]
+    : []),
+].filter(Boolean);
+
+function constantTimeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 export async function verifyPasswordSalted(
   password: string,
   storedHashOrLegacy?: string | null
 ): Promise<boolean> {
   const stored = String(storedHashOrLegacy || '').trim();
-  if (!stored || !password) return false;
+  const rawPassword = String(password || '');
+  if (!stored || !rawPassword) return false;
+
+  const passwordVariants =
+    rawPassword.trim() && rawPassword.trim() !== rawPassword
+      ? [rawPassword, rawPassword.trim()]
+      : [rawPassword];
+
   if (stored.startsWith('sha256$')) {
     const parts = stored.split('$');
     if (parts.length !== 3) return false;
     const [, salt, expectedHex] = parts;
-    const candidateHex = await computeSha256Hex(`${salt}:${password}`);
-    if (candidateHex.length !== expectedHex.length) return false;
-    let diff = 0;
-    for (let i = 0; i < candidateHex.length; i++) {
-      diff |= candidateHex.charCodeAt(i) ^ expectedHex.charCodeAt(i);
+    const lowerExpected = expectedHex.toLowerCase();
+
+    for (const candidate of passwordVariants) {
+      const candidateHex = await computeSha256Hex(`${salt}:${candidate}`);
+      if (constantTimeHexEqual(candidateHex.toLowerCase(), lowerExpected)) {
+        return true;
+      }
+      if (salt.includes(':')) {
+        const idx = salt.indexOf(':');
+        const subSalt = salt.slice(idx + 1);
+        const subHex = await computeSha256Hex(`${subSalt}:${candidate}`);
+        if (constantTimeHexEqual(subHex.toLowerCase(), lowerExpected)) {
+          return true;
+        }
+      }
+      for (const pepper of Array.from(new Set(FALLBACK_AUTH_PEPPERS))) {
+        const pepperHex = await computeSha256Hex(`${pepper}:${candidate}`);
+        if (constantTimeHexEqual(pepperHex.toLowerCase(), lowerExpected)) {
+          return true;
+        }
+      }
     }
-    return diff === 0;
+    return false;
   }
+
   if (/^[0-9a-f]{64}$/i.test(stored)) {
-    const candidateFixedHex = await computeSha256Hex(`${AUTH_FIXED_SALT}:${password}`);
     const lowerStored = stored.toLowerCase();
-    let diff = 0;
-    for (let i = 0; i < candidateFixedHex.length; i++) {
-      diff |= candidateFixedHex.charCodeAt(i) ^ lowerStored.charCodeAt(i);
+    for (const candidate of passwordVariants) {
+      for (const pepper of Array.from(new Set(FALLBACK_AUTH_PEPPERS))) {
+        const candidateFixedHex = await computeSha256Hex(`${pepper}:${candidate}`);
+        if (constantTimeHexEqual(candidateFixedHex.toLowerCase(), lowerStored)) {
+          return true;
+        }
+      }
+      const unsaltedHex = await computeSha256Hex(candidate);
+      if (constantTimeHexEqual(unsaltedHex.toLowerCase(), lowerStored)) {
+        return true;
+      }
     }
-    return diff === 0;
+    return false;
   }
-  return password === stored;
+
+  return passwordVariants.some((candidate) => candidate === stored);
 }
 
 export function loadRegisteredUsers(storageOverride?: Storage | null): RegisteredAccountRecord[] {

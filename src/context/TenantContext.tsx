@@ -52,7 +52,11 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
 
   useEffect(() => {
-    if (!bootstrapData) return;
+    if (!bootstrapData) {
+      setBusinesses([]);
+      setBranches([]);
+      return;
+    }
     setBusinesses(bootstrapData.businesses);
     setBranches(bootstrapData.branches);
     if (bootstrapData.activeBusinessId) {
@@ -80,7 +84,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Trigger background delta-sync whenever user switches businesses, branches, or inventory mode
   useEffect(() => {
-    if (!activeBusinessId || activeBusinessId === 'biz_default') return;
+    if (!activeBusinessId || activeBusinessId === 'biz_default' || activeBusinessId === 'biz-default') return;
     void syncService.pullCatalogDelta(activeBusinessId, activeBranchId || 'main', inventoryScopeId);
     if (firebaseUser?.uid) {
       void syncService.updateUserActiveWorkspace(firebaseUser.uid, activeBusinessId, activeBranchId || 'main');

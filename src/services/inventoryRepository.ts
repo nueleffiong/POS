@@ -510,7 +510,10 @@ export function buildFirestoreMutationPayload(mutation: OfflineSyncMutation): {
 
   if (mutation.collection === 'businesses') {
     const ownerEmail = normalizeAuthEmail(
-      String(payload.owner_email || payload.ownerEmail || payload.primaryEmail || `${cleanBizId}@mbiteos.local`)
+      String(payload.owner_email || payload.ownerEmail || payload.created_by_email || payload.primaryEmail || `${cleanBizId}@mbiteos.local`)
+    );
+    const createdByEmail = normalizeAuthEmail(
+      String(payload.created_by_email || ownerEmail)
     );
     return {
       docId: cleanBizId,
@@ -519,6 +522,7 @@ export function buildFirestoreMutationPayload(mutation: OfflineSyncMutation): {
         name: String(payload.name || 'My Store').slice(0, 160),
         ownerEmail,
         owner_email: ownerEmail,
+        created_by_email: createdByEmail,
         ownerUid: payload.ownerUid ? String(payload.ownerUid).slice(0, 160) : ownerEmail,
         currencyCode: String(payload.currency || payload.currencyCode || 'NGN').slice(0, 8),
         currency: String(payload.currency || payload.currencyCode || 'NGN').slice(0, 8),

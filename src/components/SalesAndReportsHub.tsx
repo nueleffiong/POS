@@ -735,7 +735,7 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
           {/* 4-Column Responsive KPI Cards (Zero Overflow) */}
           <div
             className={`grid grid-cols-1 sm:grid-cols-2 ${
-              isStoreOwner ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
+              isStoreOwner ? 'xl:grid-cols-4' : 'xl:grid-cols-3'
             } gap-4`}
           >
             {/* Card 1: Total Sales */}
@@ -782,25 +782,29 @@ export const SalesAndReportsHub: React.FC<SalesAndReportsHubProps> = ({
             </div>
 
             {/* Card 3: Money Split */}
-            <div className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 space-y-2.5 min-w-0">
+            <div
+              data-testid="sales-money-split-card"
+              className="bg-white dark:bg-[#111113] rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] p-5 space-y-3 min-w-0 flex flex-col justify-between"
+            >
               <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
                 Money Split
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 {paymentBreakdown.splitRows.map((row, idx) => (
                   <div
                     key={row.id}
-                    className="flex items-center justify-between gap-2 text-xs"
+                    className="flex items-center justify-between gap-3 text-xs leading-tight"
                   >
-                    <span className="inline-flex items-center gap-2 text-zinc-600 dark:text-zinc-300 font-medium shrink-0">
+                    <span className="inline-flex items-center gap-2 text-zinc-600 dark:text-zinc-300 font-medium min-w-0 flex-1">
                       <span
                         className="w-2 h-2 rounded-full shrink-0"
                         style={{ backgroundColor: row.color }}
                       />
-                      <span>{row.label}</span>
+                      <span className="truncate">{row.label}</span>
                     </span>
                     <span
-                      className={`font-mono tabular-nums whitespace-nowrap truncate ${
+                      dir="ltr"
+                      className={`shrink-0 text-right font-mono tabular-nums text-[12.5px] whitespace-nowrap tracking-tight [unicode-bidi:isolate] ${
                         idx === 0 && row.amount > 0
                           ? 'font-bold text-[#09090B] dark:text-white'
                           : 'font-semibold text-zinc-700 dark:text-zinc-300'

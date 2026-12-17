@@ -200,7 +200,7 @@ export const SuperAdminModule: React.FC<SuperAdminModuleProps> = ({
   }, [internalTeamMembers, currentUser?.email]);
 
   const currentInternalRole: InternalTeamRole =
-    currentTeamMember?.role || currentUser?.internalTeamRole || 'super_admin';
+    (currentTeamMember?.role || currentUser?.internalTeamRole || 'super_admin') as InternalTeamRole;
 
   const normalizeInitialTab = (tab: SuperAdminCommandTab): SuperAdminCommandTab =>
     tab === 'overview' ? 'pricing_publisher' : tab;

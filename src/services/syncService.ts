@@ -92,13 +92,22 @@ function normalizeRemoteBusiness(raw: Record<string, unknown>, docId?: string): 
       ? [ownerId]
       : [];
 
+  const ownerEmail = String(
+    raw.owner_email || raw.ownerEmail || raw.created_by_email || ''
+  )
+    .trim()
+    .toLowerCase();
+  const createdByEmail = String(raw.created_by_email || ownerEmail).trim().toLowerCase();
+
   return {
     ...raw,
     id,
     name: String(raw.name || raw.businessName || 'My Business').slice(0, 160),
-    ownerId: ownerId || String(raw.ownerEmail || raw.owner_email || ''),
+    ownerId: ownerId || ownerEmail,
     ownerUid: String(raw.ownerUid || ownerId || ''),
-    ownerEmail: raw.ownerEmail || raw.owner_email ? String(raw.ownerEmail || raw.owner_email).toLowerCase() : undefined,
+    ownerEmail: ownerEmail || undefined,
+    owner_email: ownerEmail || undefined,
+    created_by_email: createdByEmail || undefined,
     memberUids,
     currencyCode: String(raw.currencyCode || raw.currency || 'NGN'),
     countryCode: String(raw.countryCode || raw.country || 'NG'),
@@ -162,6 +171,7 @@ export class SyncService {
   private isSyncing = false;
   private isFlushingCatalog = false;
   private onlineListenerAttached = false;
+  private bootstrapInFlight = new Map<string, Promise<CrossDeviceBootstrapResult>>();
 
   private constructor() {}
 
@@ -195,6 +205,26 @@ export class SyncService {
     displayName?: string | null;
   }): Promise<CrossDeviceBootstrapResult> {
     const cleanUid = sanitizeFirestoreDocId(user.uid, 128);
+    const inFlight = this.bootstrapInFlight.get(cleanUid);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const task = this.runEnsureUserProfileAndBootstrap(cleanUid, user).finally(() => {
+      this.bootstrapInFlight.delete(cleanUid);
+    });
+    this.bootstrapInFlight.set(cleanUid, task);
+    return task;
+  }
+
+  private async runEnsureUserProfileAndBootstrap(
+    cleanUid: string,
+    user: {
+      uid: string;
+      email?: string | null;
+      displayName?: string | null;
+    }
+  ): Promise<CrossDeviceBootstrapResult> {
     const cleanEmail = String(user.email || '').trim().toLowerCase().slice(0, 160);
     const cleanDisplayName = String(
       user.displayName || (cleanEmail ? cleanEmail.split('@')[0] : 'Store Owner')
@@ -230,13 +260,19 @@ export class SyncService {
         dexieDb.businesses.toArray(),
         dexieDb.branches.toArray(),
       ]);
-      const ownedBiz = localBiz.filter(
-        (b) =>
-          !b.ownerId ||
-          b.ownerId === cleanUid ||
-          (Array.isArray(b.memberUids) && b.memberUids.includes(cleanUid)) ||
-          (cleanEmail && b.ownerEmail === cleanEmail)
-      );
+      const ownedBiz = localBiz.filter((b) => {
+        const bOwnerEmail = String(b.owner_email || b.ownerEmail || b.created_by_email || '')
+          .trim()
+          .toLowerCase();
+        if (cleanEmail && bOwnerEmail) {
+          return bOwnerEmail === cleanEmail;
+        }
+        return (
+          Boolean(cleanUid && b.ownerId === cleanUid) ||
+          Boolean(cleanUid && b.ownerUid === cleanUid) ||
+          Boolean(cleanUid && Array.isArray(b.memberUids) && b.memberUids.includes(cleanUid))
+        );
+      });
       const activeBusinessId = ownedBiz[0]?.id || '';
       const activeBranchId =
         localBranches.find((br) => br.businessId === activeBusinessId)?.id ||
@@ -288,9 +324,37 @@ export class SyncService {
         updatedAt: nowIso,
       };
 
-      await setDoc(userRef, mergedProfile, { merge: true }).catch((err) => {
-        handleFirestoreError(err, OperationType.WRITE, `users/${cleanUid}`);
-      });
+      const shouldCreateOrUpdateHeader =
+        !userSnap.exists() ||
+        mergedProfile.email !== String(existingProfile.email || '') ||
+        mergedProfile.displayName !== String(existingProfile.displayName || '');
+
+      if (shouldCreateOrUpdateHeader) {
+        await setDoc(userRef, mergedProfile, { merge: true }).catch((err) => {
+          handleFirestoreError(err, OperationType.WRITE, `users/${cleanUid}`);
+        });
+      }
+
+      const doesBusinessBelongToUser = (normalized: LocalBusinessRecord): boolean => {
+        const emails = [
+          normalized.owner_email,
+          normalized.ownerEmail,
+          normalized.created_by_email,
+        ]
+          .map((v) => String(v || '').trim().toLowerCase())
+          .filter(Boolean);
+        if (cleanEmail && emails.length > 0) {
+          return emails.includes(cleanEmail);
+        }
+        if (cleanUid) {
+          return (
+            normalized.ownerId === cleanUid ||
+            normalized.ownerUid === cleanUid ||
+            (Array.isArray(normalized.memberUids) && normalized.memberUids.includes(cleanUid))
+          );
+        }
+        return false;
+      };
 
       const bizQueries: Array<Promise<{ docs: Array<{ id: string; data: () => Record<string, unknown> }> }>> = [
         getDocs(query(collection(fsDb, 'businesses'), where('memberUids', 'array-contains', cleanUid), limit(25))) as any,
@@ -301,7 +365,8 @@ export class SyncService {
       if (cleanEmail) {
         bizQueries.push(
           getDocs(query(collection(fsDb, 'businesses'), where('ownerEmail', '==', cleanEmail), limit(25))) as any,
-          getDocs(query(collection(fsDb, 'businesses'), where('owner_email', '==', cleanEmail), limit(25))) as any
+          getDocs(query(collection(fsDb, 'businesses'), where('owner_email', '==', cleanEmail), limit(25))) as any,
+          getDocs(query(collection(fsDb, 'businesses'), where('created_by_email', '==', cleanEmail), limit(25))) as any
         );
       }
 
@@ -311,7 +376,9 @@ export class SyncService {
         if (res.status === 'fulfilled') {
           for (const d of res.value.docs) {
             const normalized = normalizeRemoteBusiness(d.data(), d.id);
-            bizMap.set(normalized.id, normalized);
+            if (doesBusinessBelongToUser(normalized)) {
+              bizMap.set(normalized.id, normalized);
+            }
           }
         }
       }
@@ -324,7 +391,9 @@ export class SyncService {
         for (const s of directSnaps) {
           if (s.status === 'fulfilled' && s.value.exists()) {
             const normalized = normalizeRemoteBusiness(s.value.data() as Record<string, unknown>, s.value.id);
-            bizMap.set(normalized.id, normalized);
+            if (doesBusinessBelongToUser(normalized)) {
+              bizMap.set(normalized.id, normalized);
+            }
           }
         }
       }
@@ -572,7 +641,18 @@ export class SyncService {
   ): Promise<{ ok: boolean; queuedOffline?: boolean; error?: string }> {
     const cleanBizId = sanitizeFirestoreDocId(business.id);
     const uid = sanitizeFirestoreDocId(opts?.userUid || firebaseAuth?.currentUser?.uid || String(business.ownerUid || ''), 128);
-    const cleanEmail = String(opts?.ownerEmail || business.ownerEmail || business.primaryEmail || firebaseAuth?.currentUser?.email || '')
+    const cleanEmail = String(
+      opts?.ownerEmail ||
+        business.owner_email ||
+        business.ownerEmail ||
+        business.created_by_email ||
+        business.primaryEmail ||
+        firebaseAuth?.currentUser?.email ||
+        ''
+    )
+      .trim()
+      .toLowerCase();
+    const createdByEmail = String(business.created_by_email || cleanEmail || '')
       .trim()
       .toLowerCase();
     const nowIso = new Date().toISOString();
@@ -588,6 +668,7 @@ export class SyncService {
       memberUids,
       ownerEmail: cleanEmail || undefined,
       owner_email: cleanEmail || undefined,
+      created_by_email: createdByEmail || cleanEmail || undefined,
       storeCode: business.storeCode ? String(business.storeCode).slice(0, 64) : undefined,
       store_code: business.storeCode ? String(business.storeCode).slice(0, 64) : undefined,
       businessType: business.businessType ? String(business.businessType).slice(0, 64) : undefined,

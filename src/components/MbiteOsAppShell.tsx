@@ -1127,7 +1127,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
             <div
               role="alert"
               data-testid="shell-trial-locked-banner"
-              className="bg-[#E11D48] text-white px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-[#BE123C]"
+              className="shrink-0 bg-[#E11D48] text-white px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-[#BE123C]"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <Lock className="w-4 h-4 shrink-0" />
@@ -1150,7 +1150,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               <div
                 role="status"
                 data-testid="shell-trial-countdown-banner"
-                className={`shrink-0 border-b px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                className={`shrink-0 border-b px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs ${
                   trialCountdown.isExpiringSoon
                     ? 'bg-[#E11D48]/[0.07] border-[#E11D48]/25 text-[#BE123C] dark:text-[#FDA4AF]'
                     : 'bg-[#EEF0FF]/70 border-[#E4E4E7] dark:border-[#27272A] dark:bg-[#2563EB]/10 text-[#0E1015] dark:text-zinc-100'
@@ -1158,13 +1158,13 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <Clock className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" />
-                  <span className="font-medium truncate sm:whitespace-normal">
+                  <span className="font-medium leading-snug">
                     <strong>30-Day Free Trial:</strong>{' '}
                     <span className="font-mono font-bold tabular-nums">
                       {trialCountdown.daysRemaining} day{trialCountdown.daysRemaining === 1 ? '' : 's'}
                     </span>{' '}
                     left (ends{' '}
-                    <span className="font-mono">
+                    <span className="font-mono tabular-nums">
                       {new Date(subscription.expiresAt).toISOString().slice(0, 10)}
                     </span>
                     ).
@@ -1202,7 +1202,7 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
           dismissedAnnouncementAt !== platformBillingConfig.announcement.updatedAt && (
             <div
               role="status"
-              className={`border-b px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs ${
+              className={`shrink-0 border-b px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs ${
                 platformBillingConfig.announcement.tone === 'alert'
                   ? 'bg-[#E11D48]/10 border-[#E11D48]/25 text-[#BE123C]'
                   : platformBillingConfig.announcement.tone === 'success'

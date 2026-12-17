@@ -366,11 +366,13 @@ async function upsertFirestoreAppUser(
 
   if (businessPayload && businessPayload.id) {
     const cleanBizId = sanitizeDocId(businessPayload.id, 120);
+    const cleanBizOwnerEmail = normalizeAuthEmail(businessPayload.owner_email);
     await firestoreSetDocSafe('businesses', cleanBizId, {
       id: cleanBizId,
       name: String(businessPayload.name || 'My Store').slice(0, 160),
-      ownerEmail: normalizeAuthEmail(businessPayload.owner_email),
-      owner_email: normalizeAuthEmail(businessPayload.owner_email),
+      ownerEmail: cleanBizOwnerEmail,
+      owner_email: cleanBizOwnerEmail,
+      created_by_email: cleanBizOwnerEmail,
       currencyCode: String(businessPayload.currency || 'NGN').slice(0, 8),
       currency: String(businessPayload.currency || 'NGN').slice(0, 8),
       countryCode: String(businessPayload.country || 'NG').slice(0, 8),
@@ -638,7 +640,14 @@ export async function syncBusinessAndBranchesToCloud(params: {
   const businessId = sanitizeDocId(params.business.id || 'biz_default', 120);
   const storeCode = deriveBusinessStoreCode(params.business);
   const ownerEmail = normalizeAuthEmail(
-    params.business.primaryEmail || `${sanitizeDocId(businessId, 60)}@mbiteos.local`
+    params.business.owner_email ||
+      params.business.ownerEmail ||
+      params.business.created_by_email ||
+      params.business.primaryEmail ||
+      `${sanitizeDocId(businessId, 60)}@mbiteos.local`
+  );
+  const createdByEmail = normalizeAuthEmail(
+    params.business.created_by_email || ownerEmail
   );
   const nowIso = new Date().toISOString();
 
@@ -677,6 +686,7 @@ export async function syncBusinessAndBranchesToCloud(params: {
     name: String(params.business.name || 'My Store').slice(0, 160),
     ownerEmail,
     owner_email: ownerEmail,
+    created_by_email: createdByEmail,
     ownerUid: String(params.ownerId || params.business.ownerUid || ownerEmail).slice(0, 160),
     storeCode: storeCode.slice(0, 64),
     store_code: storeCode.slice(0, 64),
@@ -892,6 +902,7 @@ export async function upsertFieldAgentToCloud(params: {
   };
 
   const agentEmailKey = await buildFieldAgentEmailDocKey(resolvedEmail);
+  const agentCodeKey = cleanCode ? await buildFieldAgentCodeDocKey(cleanCode) : '';
   await idbPutEntity(
     'field_agents',
     agentEmailKey,
@@ -899,6 +910,15 @@ export async function upsertFieldAgentToCloud(params: {
     agentDoc as unknown as Record<string, unknown>
   );
   await firestoreSetDocSafe('field_agents', agentEmailKey, agentDoc as unknown as Record<string, unknown>);
+  if (agentCodeKey) {
+    await idbPutEntity(
+      'field_agents',
+      agentCodeKey,
+      'agents',
+      agentDoc as unknown as Record<string, unknown>
+    );
+    await firestoreSetDocSafe('field_agents', agentCodeKey, agentDoc as unknown as Record<string, unknown>);
+  }
 
   const synced = await upsertFirestoreAppUser({
     id: await deriveDeterministicUuid(`app_user:${resolvedEmail}`),
@@ -1369,95 +1389,164 @@ export async function lookupCloudCredentials(params: {
     };
   }
 
-  let candidateOwner: CloudOwnerDoc | null = null;
-  let candidateStaff: CloudStaffMemberDoc | null = null;
-  let candidateAgent: CloudFieldAgentDoc | null = null;
-  let candidateUser: CloudUserDoc | null = null;
-  let candidateAppUser: CloudAppUserDoc | null = null;
   let storeDir: CloudStoreDirectoryDoc | null = null;
+  const cleanPhone = normalizeAuthPhone(cleanId);
+  const upperCode = cleanId.toUpperCase();
 
-  // 1. Direct Cloud Firestore keyed lookups (no proxy required)
-  if (isOnlineBrowser() && normalizedEmail.includes('@')) {
-    const [ownerKey, userKey] = await Promise.all([
-      buildOwnerDocKey(normalizedEmail),
-      buildUserDocKey(normalizedEmail),
-    ]);
-    const [remoteOwner, remoteStaff, remoteUser, remoteAppUser, remoteAgent] = await Promise.all([
-      firestoreGetDocSafe<CloudOwnerDoc>('owners', ownerKey),
-      firestoreGetDocSafe<CloudStaffMemberDoc>('staff_members', userKey),
-      firestoreGetDocSafe<CloudUserDoc>('users', userKey),
-      firestoreGetDocSafe<CloudAppUserDoc>('app_users', userKey),
-      firestoreGetDocSafe<CloudFieldAgentDoc>('field_agents', userKey),
-    ]);
+  // 1. Direct Cloud Firestore keyed & cross-role queries (no role-tab restriction)
+  if (isOnlineBrowser()) {
+    if (cleanStoreCode) {
+      storeDir = await fetchStoreDirectoryFromCloud({ storeCode: cleanStoreCode });
+      if (storeDir?.businessId) {
+        await hydrateBusinessStaffFromCloud(storeDir.businessId);
+      }
+    }
 
-    if (remoteOwner) {
-      await idbPutEntity('owners', ownerKey, remoteOwner.business_id, remoteOwner as unknown as Record<string, unknown>);
-    }
-    if (remoteStaff) {
-      await idbPutEntity('staff_members', userKey, remoteStaff.business_id, remoteStaff as unknown as Record<string, unknown>);
-    }
-    if (remoteUser) {
-      await idbPutEntity('users', userKey, remoteUser.businessId || 'global', remoteUser as unknown as Record<string, unknown>);
-    }
-    if (remoteAppUser) {
-      await idbPutEntity('app_users', remoteAppUser.id, remoteAppUser.business_id || 'global', remoteAppUser as unknown as Record<string, unknown>);
-    }
-    if (remoteAgent) {
-      await idbPutEntity('field_agents', userKey, 'agents', remoteAgent as unknown as Record<string, unknown>);
+    const db = getFirebaseDb();
+    if (normalizedEmail.includes('@')) {
+      const [ownerKey, userKey, adminKey] = await Promise.all([
+        buildOwnerDocKey(normalizedEmail),
+        buildUserDocKey(normalizedEmail),
+        buildAdminDocKey(normalizedEmail),
+      ]);
+      const [
+        remoteOwner,
+        remoteStaff,
+        remoteUser,
+        remoteAppUser,
+        remoteAgent,
+        remoteInternalAdmin,
+        appUsersEmailSnap,
+      ] = await Promise.all([
+        firestoreGetDocSafe<CloudOwnerDoc>('owners', ownerKey),
+        firestoreGetDocSafe<CloudStaffMemberDoc>('staff_members', userKey),
+        firestoreGetDocSafe<CloudUserDoc>('users', userKey),
+        firestoreGetDocSafe<CloudAppUserDoc>('app_users', userKey),
+        firestoreGetDocSafe<CloudFieldAgentDoc>('field_agents', userKey),
+        firestoreGetDocSafe<CloudInternalAdminDoc>('internal_admins', adminKey),
+        db
+          ? withCloudTimeout(
+              getDocs(
+                query(collection(db, 'app_users'), where('email', '==', normalizedEmail), limit(15))
+              )
+            ).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      if (remoteOwner) {
+        await idbPutEntity('owners', ownerKey, remoteOwner.business_id, remoteOwner as unknown as Record<string, unknown>);
+      }
+      if (remoteStaff) {
+        await idbPutEntity('staff_members', userKey, remoteStaff.business_id, remoteStaff as unknown as Record<string, unknown>);
+      }
+      if (remoteUser) {
+        await idbPutEntity('users', userKey, remoteUser.businessId || 'global', remoteUser as unknown as Record<string, unknown>);
+      }
+      if (remoteAppUser) {
+        await idbPutEntity('app_users', remoteAppUser.id, remoteAppUser.business_id || 'global', remoteAppUser as unknown as Record<string, unknown>);
+      }
+      if (remoteAgent) {
+        await idbPutEntity('field_agents', userKey, 'agents', remoteAgent as unknown as Record<string, unknown>);
+      }
+      if (remoteInternalAdmin) {
+        await idbPutEntity('internal_admins', adminKey, 'hq', remoteInternalAdmin as unknown as Record<string, unknown>);
+      }
+      if (appUsersEmailSnap && !appUsersEmailSnap.empty) {
+        await Promise.all(
+          appUsersEmailSnap.docs.map(async (d) => {
+            const row = d.data() as CloudAppUserDoc;
+            if (row && row.id) {
+              await idbPutEntity(
+                'app_users',
+                row.id,
+                row.business_id || 'global',
+                row as unknown as Record<string, unknown>
+              );
+            }
+          })
+        );
+      }
+    } else {
+      const [agentCodeKey, staffDirectDoc, agentCodeDoc, agentIdDoc] = await Promise.all([
+        buildFieldAgentCodeDocKey(upperCode),
+        firestoreGetDocSafe<CloudStaffMemberDoc>('staff_members', buildStaffIdDocKey(cleanId)),
+        firestoreGetDocSafe<CloudFieldAgentDoc>('field_agents', await buildFieldAgentCodeDocKey(upperCode)),
+        firestoreGetDocSafe<CloudFieldAgentDoc>('field_agents', buildFieldAgentIdDocKey(cleanId)),
+      ]);
+      if (staffDirectDoc) {
+        await idbPutEntity('staff_members', sanitizeDocId(staffDirectDoc.staff_id, 120), staffDirectDoc.business_id, staffDirectDoc as unknown as Record<string, unknown>);
+      }
+      if (agentCodeDoc) {
+        await idbPutEntity('field_agents', agentCodeKey, 'agents', agentCodeDoc as unknown as Record<string, unknown>);
+      }
+      if (agentIdDoc) {
+        await idbPutEntity('field_agents', buildFieldAgentIdDocKey(cleanId), 'agents', agentIdDoc as unknown as Record<string, unknown>);
+      }
     }
   }
 
-  // 2. IndexedDB cache fallback across all local auth stores (offline or pre-sync on this device)
-  const [cachedOwners, cachedStaff, cachedAgents, cachedUsers, cachedAppUsers] = await Promise.all([
-    idbReadCollection<CloudOwnerDoc>('owners'),
-    idbReadCollection<CloudStaffMemberDoc>('staff_members'),
-    idbReadCollection<CloudFieldAgentDoc>('field_agents'),
-    idbReadCollection<CloudUserDoc>('users'),
-    idbReadCollection<CloudAppUserDoc>('app_users'),
-  ]);
-  const cleanPhone = normalizeAuthPhone(cleanId);
-  const upperCode = cleanId.toUpperCase();
-  candidateOwner =
-    cachedOwners.find(
-      (o) =>
-        o &&
-        (normalizeAuthEmail(o.email) === normalizedEmail ||
-          (cleanPhone.length >= 6 && normalizeAuthPhone(o.phone) === cleanPhone))
-    ) || null;
-  candidateStaff =
-    cachedStaff.find(
-      (s) =>
-        s &&
-        (normalizeAuthEmail(s.email) === normalizedEmail ||
-          (s.staff_id && s.staff_id.toLowerCase() === cleanId.toLowerCase()) ||
-          (cleanPhone.length >= 6 && normalizeAuthPhone(s.phone) === cleanPhone))
-    ) || null;
-  candidateAgent =
-    cachedAgents.find(
-      (a) =>
-        a &&
-        (normalizeAuthEmail(a.email) === normalizedEmail ||
-          String(a.referral_code || '').toUpperCase() === upperCode ||
-          (cleanPhone.length >= 6 && normalizeAuthPhone(a.phone_number) === cleanPhone))
-    ) || null;
-  candidateUser =
-    cachedUsers.find(
-      (u) =>
-        u &&
-        (normalizeAuthEmail(u.email) === normalizedEmail ||
-          (u.referralCode && u.referralCode.toUpperCase() === upperCode) ||
-          (cleanPhone.length >= 6 && normalizeAuthPhone(u.phone) === cleanPhone))
-    ) || null;
-  candidateAppUser =
-    cachedAppUsers.find(
-      (u) =>
-        u &&
-        (normalizeAuthEmail(u.email) === normalizedEmail ||
-          (u.id && u.id.toLowerCase() === cleanId.toLowerCase()) ||
-          (cleanPhone.length >= 6 && u.phone && normalizeAuthPhone(u.phone) === cleanPhone))
-    ) || null;
+  // 2. IndexedDB & Team HQ cache fallback across ALL local auth stores
+  const [cachedOwners, cachedStaff, cachedAgents, cachedUsers, cachedAppUsers, cachedInternalAdmins] =
+    await Promise.all([
+      idbReadCollection<CloudOwnerDoc>('owners'),
+      idbReadCollection<CloudStaffMemberDoc>('staff_members'),
+      idbReadCollection<CloudFieldAgentDoc>('field_agents'),
+      idbReadCollection<CloudUserDoc>('users'),
+      idbReadCollection<CloudAppUserDoc>('app_users'),
+      idbReadCollection<CloudInternalAdminDoc>('internal_admins', 'hq'),
+    ]);
 
-  if (!candidateOwner && !candidateStaff && !candidateAgent && !candidateUser && !candidateAppUser) {
+  const ownerCandidates = cachedOwners.filter(
+    (o) =>
+      o &&
+      (normalizeAuthEmail(o.email) === normalizedEmail ||
+        (cleanPhone.length >= 6 && normalizeAuthPhone(o.phone) === cleanPhone))
+  );
+  const staffCandidates = cachedStaff.filter(
+    (s) =>
+      s &&
+      (normalizeAuthEmail(s.email) === normalizedEmail ||
+        (s.staff_id && s.staff_id.toLowerCase() === cleanId.toLowerCase()) ||
+        (cleanPhone.length >= 6 && normalizeAuthPhone(s.phone) === cleanPhone))
+  );
+  const agentCandidates = cachedAgents.filter(
+    (a) =>
+      a &&
+      (normalizeAuthEmail(a.email) === normalizedEmail ||
+        String(a.referral_code || '').toUpperCase() === upperCode ||
+        (cleanPhone.length >= 6 && normalizeAuthPhone(a.phone_number) === cleanPhone))
+  );
+  const userCandidates = cachedUsers.filter(
+    (u) =>
+      u &&
+      (normalizeAuthEmail(u.email) === normalizedEmail ||
+        (u.referralCode && u.referralCode.toUpperCase() === upperCode) ||
+        (cleanPhone.length >= 6 && normalizeAuthPhone(u.phone) === cleanPhone))
+  );
+  const appUserCandidates = cachedAppUsers.filter(
+    (u) =>
+      u &&
+      (normalizeAuthEmail(u.email) === normalizedEmail ||
+        (u.id && u.id.toLowerCase() === cleanId.toLowerCase()) ||
+        (cleanPhone.length >= 6 && u.phone && normalizeAuthPhone(u.phone) === cleanPhone))
+  );
+
+  // Merge local + cloud internal admin records for MASTER_SUPER_ADMIN / SUPER_ADMIN lookup
+  const localInternalAdmins = loadInternalTeamMembers().map((m) =>
+    toCloudInternalAdminDoc(m.id, m)
+  );
+  const adminCandidates = [...cachedInternalAdmins, ...localInternalAdmins].filter(
+    (adm) => adm && normalizeAuthEmail(adm.email) === normalizedEmail
+  );
+
+  if (
+    ownerCandidates.length === 0 &&
+    staffCandidates.length === 0 &&
+    agentCandidates.length === 0 &&
+    userCandidates.length === 0 &&
+    appUserCandidates.length === 0 &&
+    adminCandidates.length === 0
+  ) {
     return {
       ok: false,
       errorCode: 'USER_NOT_FOUND',
@@ -1466,76 +1555,108 @@ export async function lookupCloudCredentials(params: {
     };
   }
 
-  // Suspended check
-  if (
-    candidateStaff?.status === 'SUSPENDED' ||
-    candidateOwner?.status === 'SUSPENDED' ||
-    candidateAgent?.status === 'SUSPENDED' ||
-    candidateUser?.status === 'SUSPENDED' ||
-    candidateAppUser?.status === 'SUSPENDED'
-  ) {
-    return {
-      ok: false,
-      errorCode: 'ACCOUNT_SUSPENDED',
-      error: 'Account suspended. Contact your store owner or administrator.',
-      notFoundInCloud: false,
-    };
-  }
+  let matchedOwner: CloudOwnerDoc | null = ownerCandidates[0] || null;
+  let matchedStaff: CloudStaffMemberDoc | null = staffCandidates[0] || null;
+  let matchedAgent: CloudFieldAgentDoc | null = agentCandidates[0] || null;
+  let matchedUser: CloudUserDoc | null = userCandidates[0] || null;
+  let matchedAppUser: CloudAppUserDoc | null = appUserCandidates[0] || null;
+  let matchedAdmin: CloudInternalAdminDoc | null = adminCandidates[0] || null;
 
-  // Verify credentials across all matched records and auto-detect true role
-  let verifiedSource: 'staff' | 'owner' | 'agent' | 'user' | 'app_user' | null = null;
+  // Verify credentials across all matched records across every role
+  let verifiedSource: 'staff' | 'owner' | 'agent' | 'user' | 'app_user' | 'internal_admin' | null = null;
+  let anyActiveMatch = false;
 
-  if (candidateStaff) {
+  for (const s of staffCandidates) {
+    if (s.status === 'SUSPENDED') continue;
+    anyActiveMatch = true;
     if (
-      candidateStaff.password_hash &&
-      (await verifyPasswordSalted(cleanPassword, candidateStaff.password_hash))
+      (s.password_hash && (await verifyPasswordSalted(cleanPassword, s.password_hash))) ||
+      (allowPinFallback &&
+        s.pin_hash &&
+        /^\d{4}$/.test(cleanPassword.trim()) &&
+        (await verifySaltedSecret(cleanPassword.trim(), s.pin_hash)))
     ) {
       verifiedSource = 'staff';
-    } else if (
-      allowPinFallback &&
-      candidateStaff.pin_hash &&
-      /^\d{4}$/.test(cleanPassword.trim()) &&
-      (await verifySaltedSecret(cleanPassword.trim(), candidateStaff.pin_hash))
-    ) {
-      verifiedSource = 'staff';
-    }
-  }
-
-  if (!verifiedSource && candidateOwner?.password_hash) {
-    if (await verifyPasswordSalted(cleanPassword, candidateOwner.password_hash)) {
-      verifiedSource = 'owner';
-    }
-  }
-
-  if (!verifiedSource && candidateAgent?.password_hash) {
-    if (await verifyPasswordSalted(cleanPassword, candidateAgent.password_hash)) {
-      verifiedSource = 'agent';
-    }
-  }
-
-  if (!verifiedSource && candidateUser?.passwordHash) {
-    if (await verifyPasswordSalted(cleanPassword, candidateUser.passwordHash)) {
-      verifiedSource = 'user';
-    }
-  }
-
-  if (!verifiedSource && candidateAppUser) {
-    if (
-      candidateAppUser.password_hash &&
-      (await verifyPasswordSalted(cleanPassword, candidateAppUser.password_hash))
-    ) {
-      verifiedSource = 'app_user';
-    } else if (
-      allowPinFallback &&
-      candidateAppUser.pin_hash &&
-      /^\d{4}$/.test(cleanPassword.trim()) &&
-      (await verifySaltedSecret(cleanPassword.trim(), candidateAppUser.pin_hash))
-    ) {
-      verifiedSource = 'app_user';
+      matchedStaff = s;
+      break;
     }
   }
 
   if (!verifiedSource) {
+    for (const o of ownerCandidates) {
+      if (o.status === 'SUSPENDED') continue;
+      anyActiveMatch = true;
+      if (o.password_hash && (await verifyPasswordSalted(cleanPassword, o.password_hash))) {
+        verifiedSource = 'owner';
+        matchedOwner = o;
+        break;
+      }
+    }
+  }
+
+  if (!verifiedSource) {
+    for (const a of agentCandidates) {
+      if (a.status === 'SUSPENDED') continue;
+      anyActiveMatch = true;
+      if (a.password_hash && (await verifyPasswordSalted(cleanPassword, a.password_hash))) {
+        verifiedSource = 'agent';
+        matchedAgent = a;
+        break;
+      }
+    }
+  }
+
+  if (!verifiedSource) {
+    for (const u of userCandidates) {
+      if (u.status === 'SUSPENDED') continue;
+      anyActiveMatch = true;
+      if (u.passwordHash && (await verifyPasswordSalted(cleanPassword, u.passwordHash))) {
+        verifiedSource = 'user';
+        matchedUser = u;
+        break;
+      }
+    }
+  }
+
+  if (!verifiedSource) {
+    for (const au of appUserCandidates) {
+      if (au.status === 'SUSPENDED') continue;
+      anyActiveMatch = true;
+      if (
+        (au.password_hash && (await verifyPasswordSalted(cleanPassword, au.password_hash))) ||
+        (allowPinFallback &&
+          au.pin_hash &&
+          /^\d{4}$/.test(cleanPassword.trim()) &&
+          (await verifySaltedSecret(cleanPassword.trim(), au.pin_hash)))
+      ) {
+        verifiedSource = 'app_user';
+        matchedAppUser = au;
+        break;
+      }
+    }
+  }
+
+  if (!verifiedSource) {
+    for (const adm of adminCandidates) {
+      if (adm.status === 'SUSPENDED') continue;
+      anyActiveMatch = true;
+      if (adm.passwordHash && (await verifyPasswordSalted(cleanPassword, adm.passwordHash))) {
+        verifiedSource = 'internal_admin';
+        matchedAdmin = adm;
+        break;
+      }
+    }
+  }
+
+  if (!verifiedSource) {
+    if (!anyActiveMatch) {
+      return {
+        ok: false,
+        errorCode: 'ACCOUNT_SUSPENDED',
+        error: 'Account suspended. Contact your store owner or administrator.',
+        notFoundInCloud: false,
+      };
+    }
     return {
       ok: false,
       errorCode: 'INCORRECT_PASSWORD',
@@ -1544,129 +1665,170 @@ export async function lookupCloudCredentials(params: {
     };
   }
 
+  if (verifiedSource === 'internal_admin' && matchedAdmin) {
+    const nowIso = new Date().toISOString();
+    const adminAccount: RegisteredAccountRecord = {
+      id: matchedAdmin.id,
+      fullName: matchedAdmin.fullName,
+      email: normalizeAuthEmail(matchedAdmin.email),
+      phone: '',
+      role: 'paysyncos_internal_admin',
+      internalTeamRole: matchedAdmin.role,
+      portalKind: 'merchant',
+      passwordHash: matchedAdmin.passwordHash,
+      emailVerified: true,
+      authProvider: 'local',
+      businessId: 'hq',
+      storeName: 'MbiteOS Team HQ',
+      branchId: 'hq',
+      branchName: 'Super Admin HQ',
+      createdAt: matchedAdmin.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+    return {
+      ok: true,
+      account: adminAccount,
+    };
+  }
+
   const businessId =
-    (verifiedSource === 'staff' ? candidateStaff?.business_id : undefined) ||
-    (verifiedSource === 'app_user' ? candidateAppUser?.business_id : undefined) ||
-    candidateOwner?.business_id ||
-    candidateStaff?.business_id ||
-    candidateUser?.businessId ||
-    candidateAppUser?.business_id;
-  if (!storeDir && businessId && businessId !== 'hq') {
+    (verifiedSource === 'staff' ? matchedStaff?.business_id : undefined) ||
+    (verifiedSource === 'app_user' ? matchedAppUser?.business_id : undefined) ||
+    (verifiedSource === 'owner' ? matchedOwner?.business_id : undefined) ||
+    (verifiedSource === 'user' ? matchedUser?.businessId : undefined) ||
+    matchedOwner?.business_id ||
+    matchedStaff?.business_id ||
+    matchedUser?.businessId ||
+    matchedAppUser?.business_id;
+  if (!storeDir && businessId && businessId !== 'hq' && businessId !== 'agents') {
     storeDir = await fetchStoreDirectoryFromCloud({ businessId });
   }
 
   const nowIso = new Date().toISOString();
-  const appUserMappedRole = candidateAppUser
-    ? mapCloudAppUserRoleToLocal(candidateAppUser.role)
+  const appUserMappedRole = matchedAppUser
+    ? mapCloudAppUserRoleToLocal(matchedAppUser.role)
     : undefined;
   const resolvedRole: StaffRole | 'storefront_vendor' =
-    verifiedSource === 'agent' || (verifiedSource === 'user' && candidateUser?.role === 'sales_agent')
+    verifiedSource === 'agent' || (verifiedSource === 'user' && matchedUser?.role === 'sales_agent')
       ? 'sales_agent'
       : verifiedSource === 'owner'
       ? 'owner'
-      : verifiedSource === 'staff' && candidateStaff
-      ? candidateStaff.role
+      : verifiedSource === 'staff' && matchedStaff
+      ? matchedStaff.role
       : verifiedSource === 'app_user' && appUserMappedRole
       ? appUserMappedRole
-      : ((candidateUser?.role || candidateStaff?.role || appUserMappedRole || 'owner') as
+      : ((matchedUser?.role || matchedStaff?.role || appUserMappedRole || 'owner') as
           | StaffRole
           | 'storefront_vendor');
 
   const resolvedPortalKind: 'merchant' | 'agent' | 'storefront' =
     resolvedRole === 'sales_agent'
       ? 'agent'
-      : candidateUser?.portalKind === 'storefront' || resolvedRole === 'storefront_vendor'
+      : matchedUser?.portalKind === 'storefront' || resolvedRole === 'storefront_vendor'
       ? 'storefront'
       : 'merchant';
 
+  const resolvedInternalTeamRole =
+    resolvedRole === 'paysyncos_internal_admin'
+      ? matchedAdmin?.role || mapCloudRoleToInternalRole(matchedAppUser?.role || 'SUPER_ADMIN')
+      : undefined;
+
   const account: RegisteredAccountRecord = {
     id:
-      (verifiedSource === 'owner' && candidateOwner?.owner_id) ||
-      (verifiedSource === 'staff' && candidateStaff?.staff_id) ||
-      (verifiedSource === 'agent' && candidateAgent ? `agent-usr-${candidateAgent.agent_id}` : '') ||
-      (verifiedSource === 'app_user' && candidateAppUser?.id) ||
-      candidateUser?.userId ||
-      candidateUser?.id ||
-      candidateOwner?.owner_id ||
-      candidateStaff?.staff_id ||
-      candidateAppUser?.id ||
+      (verifiedSource === 'owner' && matchedOwner?.owner_id) ||
+      (verifiedSource === 'staff' && matchedStaff?.staff_id) ||
+      (verifiedSource === 'agent' && matchedAgent ? `agent-usr-${matchedAgent.agent_id}` : '') ||
+      (verifiedSource === 'app_user' && matchedAppUser?.id) ||
+      matchedUser?.userId ||
+      matchedUser?.id ||
+      matchedOwner?.owner_id ||
+      matchedStaff?.staff_id ||
+      matchedAppUser?.id ||
       `usr-${Date.now()}`,
     fullName:
-      (verifiedSource === 'owner' && candidateOwner?.full_name) ||
-      (verifiedSource === 'staff' && candidateStaff?.full_name) ||
-      (verifiedSource === 'agent' && candidateAgent?.full_name) ||
-      (verifiedSource === 'app_user' && candidateAppUser?.full_name) ||
-      candidateUser?.fullName ||
-      candidateOwner?.full_name ||
-      candidateStaff?.full_name ||
-      candidateAppUser?.full_name ||
+      (verifiedSource === 'owner' && matchedOwner?.full_name) ||
+      (verifiedSource === 'staff' && matchedStaff?.full_name) ||
+      (verifiedSource === 'agent' && matchedAgent?.full_name) ||
+      (verifiedSource === 'app_user' && matchedAppUser?.full_name) ||
+      matchedUser?.fullName ||
+      matchedOwner?.full_name ||
+      matchedStaff?.full_name ||
+      matchedAppUser?.full_name ||
       normalizedEmail.split('@')[0],
     email: normalizeAuthEmail(
-      candidateOwner?.email ||
-        candidateStaff?.email ||
-        candidateAgent?.email ||
-        candidateUser?.email ||
-        candidateAppUser?.email ||
+      (verifiedSource === 'owner' && matchedOwner?.email) ||
+        (verifiedSource === 'staff' && matchedStaff?.email) ||
+        (verifiedSource === 'agent' && matchedAgent?.email) ||
+        (verifiedSource === 'app_user' && matchedAppUser?.email) ||
+        (verifiedSource === 'user' && matchedUser?.email) ||
+        matchedOwner?.email ||
+        matchedStaff?.email ||
+        matchedAgent?.email ||
+        matchedUser?.email ||
+        matchedAppUser?.email ||
         normalizedEmail
     ),
     phone:
-      candidateOwner?.phone ||
-      candidateStaff?.phone ||
-      candidateAgent?.phone_number ||
-      candidateUser?.phone ||
-      candidateAppUser?.phone ||
+      matchedOwner?.phone ||
+      matchedStaff?.phone ||
+      matchedAgent?.phone_number ||
+      matchedUser?.phone ||
+      matchedAppUser?.phone ||
       '',
     role: resolvedRole,
+    internalTeamRole: resolvedInternalTeamRole,
     portalKind: resolvedPortalKind,
     passwordHash:
-      candidateOwner?.password_hash ||
-      candidateStaff?.password_hash ||
-      candidateAgent?.password_hash ||
-      candidateUser?.passwordHash ||
-      candidateAppUser?.password_hash ||
+      matchedOwner?.password_hash ||
+      matchedStaff?.password_hash ||
+      matchedAgent?.password_hash ||
+      matchedUser?.passwordHash ||
+      matchedAppUser?.password_hash ||
       '',
     emailVerified: true,
     authProvider: 'local',
     businessId,
     storeName:
       storeDir?.businessName ||
-      candidateOwner?.store_name ||
-      candidateUser?.storeName ||
+      matchedOwner?.store_name ||
+      matchedUser?.storeName ||
       (resolvedPortalKind === 'agent' ? 'MbiteOS Partner Network' : undefined),
-    storeSlug: candidateUser?.storeSlug,
+    storeSlug: matchedUser?.storeSlug,
     branchId:
-      (verifiedSource === 'staff' && candidateStaff?.branch_id) ||
-      (verifiedSource === 'app_user' && candidateAppUser?.branch_id) ||
-      candidateOwner?.branch_id ||
-      candidateUser?.branchId ||
-      candidateAppUser?.branch_id ||
+      (verifiedSource === 'staff' && matchedStaff?.branch_id) ||
+      (verifiedSource === 'app_user' && matchedAppUser?.branch_id) ||
+      matchedOwner?.branch_id ||
+      matchedUser?.branchId ||
+      matchedAppUser?.branch_id ||
       storeDir?.defaultBranchId ||
       'main',
     branchName:
       storeDir?.branches.find(
         (b) =>
           b.id ===
-          (candidateStaff?.branch_id ||
-            candidateOwner?.branch_id ||
-            candidateUser?.branchId ||
-            candidateAppUser?.branch_id)
+          (matchedStaff?.branch_id ||
+            matchedOwner?.branch_id ||
+            matchedUser?.branchId ||
+            matchedAppUser?.branch_id)
       )?.name ||
-      candidateUser?.branchName ||
-      (candidateAgent ? `Field Rep (${candidateAgent.referral_code})` : undefined),
-    agentId: candidateAgent?.agent_id || candidateUser?.agentId,
-    referralCode: candidateAgent?.referral_code || candidateUser?.referralCode,
-    createdAt: candidateOwner?.created_at || candidateUser?.createdAt || candidateAppUser?.created_at || nowIso,
+      matchedUser?.branchName ||
+      (matchedAgent ? `Field Rep (${matchedAgent.referral_code})` : undefined),
+    agentId: matchedAgent?.agent_id || matchedUser?.agentId,
+    referralCode: matchedAgent?.referral_code || matchedUser?.referralCode,
+    createdAt: matchedOwner?.created_at || matchedUser?.createdAt || matchedAppUser?.created_at || nowIso,
     updatedAt: nowIso,
   };
 
-  upsertRegisteredUser(account);
+  if (resolvedRole !== 'paysyncos_internal_admin') {
+    upsertRegisteredUser(account);
+  }
 
   return {
     ok: true,
     account,
-    staffDoc: candidateStaff,
-    ownerDoc: candidateOwner,
-    agentDoc: candidateAgent,
+    staffDoc: matchedStaff,
+    ownerDoc: matchedOwner,
+    agentDoc: matchedAgent,
     storeDirectory: storeDir,
   };
 }

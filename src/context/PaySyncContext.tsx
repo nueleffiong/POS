@@ -339,8 +339,11 @@ import {
   DEFAULT_BUSINESS_ID,
   buildBusinessDomainEmail,
   computeSupplierPaymentSettlement,
+  filterBusinessesForUser,
+  isStaffLockedRole,
   resolveFallbackBranchForBusiness,
   scopeByBusinessId,
+  stampBusinessOwnership,
 } from '../utils/businessIsolationLogic';
 import {
   calculateLoyaltyPointsEarned,
@@ -1855,6 +1858,9 @@ const EMPTY_SALES_AGENT_FALLBACK: SalesAgentRecord = {
 const PRESERVED_TRADEOS_CONFIG_KEYS = new Set<string>([
   'mbite_theme',
   'mbite_analytics_consent',
+  'mbite_registered_users',
+  'mbite_internal_team_v1',
+  'mbite_master_recovery_hash_v1',
   'mbiteos_published_plans_v1',
   'mbiteos_platform_billing_config_v1',
   'mbiteos_support_channels_v1',
@@ -2906,8 +2912,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         businessId: savedSession.businessId || 'workspace',
         key: 'businesses_v1',
       });
-      const storedBusinesses =
-        localStorage.getItem(scopedBizKey) || localStorage.getItem('mbiteos_businesses_v1');
+      const storedBusinesses = localStorage.getItem(scopedBizKey);
       if (!storedBusinesses) return [];
       const parsedBusinesses = JSON.parse(storedBusinesses);
       if (!Array.isArray(parsedBusinesses)) return [];
@@ -2918,30 +2923,27 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const savedMap = savedRaw ? (JSON.parse(savedRaw) as Record<string, any>) : null;
       const savedFeeMap = savedFeeRaw ? (JSON.parse(savedFeeRaw) as Record<string, any>) : null;
       const savedProfileMap = savedProfileRaw ? (JSON.parse(savedProfileRaw) as Record<string, any>) : null;
-      return parsedBusinesses
-        .filter((b: BusinessEntity) => {
-          if (savedSession.role !== 'owner' && savedSession.businessId) {
-            return b.id === savedSession.businessId;
-          }
-          if (b.primaryEmail && savedSession.email) {
-            return normalizeAuthEmail(b.primaryEmail) === normalizeAuthEmail(savedSession.email);
-          }
-          return true;
-        })
-        .map((b: BusinessEntity) => {
-          const prefs = savedMap && typeof savedMap === 'object' ? savedMap[b.id] : undefined;
-          const feeRules = savedFeeMap && typeof savedFeeMap === 'object' ? savedFeeMap[b.id] : undefined;
-          const profile = savedProfileMap && typeof savedProfileMap === 'object' ? savedProfileMap[b.id] : undefined;
-          return {
-            ...b,
-            ...(profile || {}),
-            ...(prefs?.logoDataUrl !== undefined ? { logoDataUrl: prefs.logoDataUrl || undefined } : {}),
-            ...(prefs?.receiptFooterNote !== undefined ? { receiptFooterNote: prefs.receiptFooterNote } : {}),
-            ...(prefs?.promptCustomerDetailsOnPos !== undefined ? { promptCustomerDetailsOnPos: prefs.promptCustomerDetailsOnPos } : {}),
-            ...(prefs?.showLogoOnReceipt !== undefined ? { showLogoOnReceipt: prefs.showLogoOnReceipt } : {}),
-            ...(feeRules ? { paymentRailFeeRules: feeRules } : {}),
-          };
-        });
+      const hydratedList = parsedBusinesses.map((b: BusinessEntity) => {
+        const prefs = savedMap && typeof savedMap === 'object' ? savedMap[b.id] : undefined;
+        const feeRules = savedFeeMap && typeof savedFeeMap === 'object' ? savedFeeMap[b.id] : undefined;
+        const profile = savedProfileMap && typeof savedProfileMap === 'object' ? savedProfileMap[b.id] : undefined;
+        return {
+          ...b,
+          ...(profile || {}),
+          ...(prefs?.logoDataUrl !== undefined ? { logoDataUrl: prefs.logoDataUrl || undefined } : {}),
+          ...(prefs?.receiptFooterNote !== undefined ? { receiptFooterNote: prefs.receiptFooterNote } : {}),
+          ...(prefs?.promptCustomerDetailsOnPos !== undefined ? { promptCustomerDetailsOnPos: prefs.promptCustomerDetailsOnPos } : {}),
+          ...(prefs?.showLogoOnReceipt !== undefined ? { showLogoOnReceipt: prefs.showLogoOnReceipt } : {}),
+          ...(feeRules ? { paymentRailFeeRules: feeRules } : {}),
+        };
+      });
+      return filterBusinessesForUser({
+        businesses: hydratedList,
+        role: savedSession.role,
+        userEmail: savedSession.email,
+        assignedBusinessId: savedSession.businessId,
+        allowPlatformWide: isSuperAdminRole(savedSession.role),
+      });
     } catch {
       return [];
     }
@@ -2955,6 +2957,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return businesses[0]?.id || 'biz-default';
   });
 
+  const authorizedBusinesses = useMemo(() => {
+    if (!currentUser) return [];
+    const savedSession = loadCurrentAuthSession();
+    return filterBusinessesForUser({
+      businesses,
+      role: currentUser.role,
+      userEmail: currentUser.email,
+      assignedBusinessId: savedSession?.businessId || activeBusinessId,
+      allowPlatformWide: isSuperAdminRole(currentUser.role),
+    });
+  }, [businesses, currentUser, activeBusinessId]);
+
   useEffect(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -2967,25 +2981,29 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             businessId: activeBusinessId || 'workspace',
             key: 'businesses_v1',
           });
-          localStorage.setItem(scopedBizKey, JSON.stringify(businesses));
+          localStorage.setItem(scopedBizKey, JSON.stringify(authorizedBusinesses));
         }
       } catch {
         // ignore quota errors
       }
     }
-  }, [businesses, activeBusinessId]);
+  }, [authorizedBusinesses, activeBusinessId, currentUser?.email]);
 
   useEffect(() => {
-    const savedBizId = loadCurrentAuthSession()?.businessId;
-    if (savedBizId && activeBusinessId === savedBizId) {
+    const savedSession = loadCurrentAuthSession();
+    const savedBizId = savedSession?.businessId;
+    const isCurrentValid =
+      authorizedBusinesses.length > 0 && authorizedBusinesses.some((b) => b.id === activeBusinessId);
+    if (isCurrentValid) return;
+
+    if (authorizedBusinesses.length > 0) {
+      setActiveBusinessIdState(authorizedBusinesses[0].id);
+    } else if (savedBizId && activeBusinessId === savedBizId) {
       return;
-    }
-    if (businesses.length > 0 && !businesses.some((b) => b.id === activeBusinessId)) {
-      setActiveBusinessIdState(businesses[0].id);
-    } else if (businesses.length === 0 && !savedBizId && activeBusinessId !== 'biz-default') {
+    } else if (!savedBizId && activeBusinessId !== 'biz-default') {
       setActiveBusinessIdState('biz-default');
     }
-  }, [businesses, activeBusinessId]);
+  }, [authorizedBusinesses, activeBusinessId]);
 
   const [onboardingPrefill, setOnboardingPrefill] = useState<{
     businessName?: string;
@@ -2998,10 +3016,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   } | null>(null);
   const activeBusiness = useMemo(
     () =>
-      businesses.find((b) => b.id === activeBusinessId) ||
-      businesses[0] ||
+      authorizedBusinesses.find((b) => b.id === activeBusinessId) ||
+      authorizedBusinesses[0] ||
       EMPTY_WORKSPACE_FALLBACK,
-    [businesses, activeBusinessId]
+    [authorizedBusinesses, activeBusinessId]
   );
 
   // Inventory & Stock (Stored Globally, Strictly Scoped Per Active Business)
@@ -3074,11 +3092,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         // Strictly authorized businesses lookup (never fetches all owners' businesses)
         const sessionInfo = loadCurrentAuthSession();
         const actorEmail = sessionInfo?.email || currentUser?.email || '';
-        const isLockedStaff = Boolean(
-          sessionInfo &&
-            sessionInfo.role !== 'owner' &&
-            !['SUPER_ADMIN', 'MASTER_SUPER_ADMIN'].includes(String(sessionInfo.role).toUpperCase())
-        );
+        const actorRole = sessionInfo?.role || currentUser?.role;
+        const isLockedStaff = isStaffLockedRole(actorRole);
+        const isAdminActor = isSuperAdminRole(actorRole);
         if (actorEmail || firebaseAuth?.currentUser?.uid) {
           const authorizedBiz = await getDatabaseAdapter().getAuthorizedBusinesses({
             userEmail: actorEmail,
@@ -3088,16 +3104,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           });
           if (!cancelled && authorizedBiz.length > 0) {
             setBusinesses((prev) => {
-              const map = new Map(
-                (isLockedStaff
-                  ? prev.filter((b) => b.id === (sessionInfo?.businessId || activeBusinessId))
-                  : prev
-                ).map((b) => [b.id, b])
-              );
+              const filteredPrev = filterBusinessesForUser({
+                businesses: prev,
+                role: actorRole,
+                userEmail: actorEmail,
+                assignedBusinessId: sessionInfo?.businessId || activeBusinessId,
+                allowPlatformWide: isAdminActor,
+              });
+              const map = new Map(filteredPrev.map((b) => [b.id, b]));
               for (const ab of authorizedBiz) {
                 map.set(ab.id, { ...(map.get(ab.id) || {}), ...ab });
               }
-              return Array.from(map.values());
+              return filterBusinessesForUser({
+                businesses: Array.from(map.values()),
+                role: actorRole,
+                userEmail: actorEmail,
+                assignedBusinessId: sessionInfo?.businessId || activeBusinessId,
+                allowPlatformWide: isAdminActor,
+              });
             });
           }
         }
@@ -3939,38 +3963,70 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const applyCrossDeviceBootstrap = async (boot: CrossDeviceBootstrapResult) => {
+    const activeSession = loadCurrentAuthSession();
+    const actorEmail = normalizeAuthEmail(
+      currentUser?.email || activeSession?.email || boot.profile.email || ''
+    );
+    const actorRole = currentUser?.role || activeSession?.role || 'owner';
+    const assignedBiz = activeSession?.businessId || boot.activeBusinessId || activeBusinessId;
+
     if (boot.businesses.length > 0) {
       setBusinesses((prev) => {
-        const map = new Map(prev.map((b) => [b.id, b]));
+        const map = new Map(
+          filterBusinessesForUser({
+            businesses: prev,
+            role: actorRole,
+            userEmail: actorEmail,
+            assignedBusinessId: assignedBiz,
+            allowPlatformWide: isSuperAdminRole(actorRole),
+          }).map((b) => [b.id, b])
+        );
         for (const rb of boot.businesses) {
           const existing = map.get(rb.id);
           const countryCode = String(rb.countryCode || existing?.countryCode || 'NG');
           const currencyCode = String(rb.currencyCode || existing?.currencyCode || 'NGN');
-          const nextEntity: BusinessEntity = {
-            ...(existing || {}),
-            id: rb.id,
-            name: rb.name || existing?.name || 'My Business',
-            domain: String(rb.domain || existing?.domain || `${rb.id}.mbiteos.com`),
-            businessType: (rb.businessType || existing?.businessType || 'general_retail') as BusinessVerticalType,
-            storeCode: rb.storeCode ? String(rb.storeCode) : existing?.storeCode,
-            countryCode,
-            currencyCode,
-            dateFormat: existing?.dateFormat || 'DD/MM/YYYY',
-            paperSize: existing?.paperSize || 'A4',
-            taxLabel: existing?.taxLabel || 'VAT',
-            taxIdLabel: existing?.taxIdLabel || 'TIN',
-            taxRatePercent: existing?.taxRatePercent ?? 7.5,
-            taxMode: existing?.taxMode || 'exclusive',
-            defaultBranchId: String(rb.defaultBranchId || existing?.defaultBranchId || 'main'),
-            categories: existing?.categories || ['General'],
-            brands: existing?.brands || [],
-            primaryEmail: rb.ownerEmail || existing?.primaryEmail,
-            ownerUid: rb.ownerUid || rb.ownerId || existing?.ownerUid,
-            createdAt: existing?.createdAt || rb.updatedAt || Date.now(),
-          };
+          const resolvedEmail =
+            normalizeAuthEmail(
+              rb.owner_email || rb.ownerEmail || rb.created_by_email || existing?.primaryEmail || ''
+            ) || undefined;
+          const nextEntity: BusinessEntity = stampBusinessOwnership(
+            {
+              ...(existing || {}),
+              id: rb.id,
+              name: rb.name || existing?.name || 'My Business',
+              domain: String(rb.domain || existing?.domain || `${rb.id}.mbiteos.com`),
+              businessType: (rb.businessType || existing?.businessType || 'general_retail') as BusinessVerticalType,
+              storeCode: rb.storeCode ? String(rb.storeCode) : existing?.storeCode,
+              countryCode,
+              currencyCode,
+              dateFormat: existing?.dateFormat || 'DD/MM/YYYY',
+              paperSize: existing?.paperSize || 'A4',
+              taxLabel: existing?.taxLabel || 'VAT',
+              taxIdLabel: existing?.taxIdLabel || 'TIN',
+              taxRatePercent: existing?.taxRatePercent ?? 7.5,
+              taxMode: existing?.taxMode || 'exclusive',
+              defaultBranchId: String(rb.defaultBranchId || existing?.defaultBranchId || 'main'),
+              categories: existing?.categories || ['General'],
+              brands: existing?.brands || [],
+              primaryEmail: resolvedEmail,
+              ownerEmail: resolvedEmail,
+              owner_email: resolvedEmail,
+              created_by_email:
+                normalizeAuthEmail(rb.created_by_email || resolvedEmail || '') || undefined,
+              ownerUid: rb.ownerUid || rb.ownerId || existing?.ownerUid,
+              createdAt: existing?.createdAt || rb.updatedAt || Date.now(),
+            },
+            resolvedEmail
+          );
           map.set(rb.id, nextEntity);
         }
-        return Array.from(map.values());
+        return filterBusinessesForUser({
+          businesses: Array.from(map.values()),
+          role: actorRole,
+          userEmail: actorEmail,
+          assignedBusinessId: assignedBiz,
+          allowPlatformWide: isSuperAdminRole(actorRole),
+        });
       });
     }
 
@@ -4717,36 +4773,38 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [staffMembers, activeBusinessId]);
 
-  // Auto-migrate existing local accounts, businesses, branches, staff, agents & team HQ records to Cloud DB on boot
+  // Auto-migrate existing local accounts, businesses, branches, staff, agents & team HQ records to Cloud DB once per structural change
+  const lastCloudMigrationRunRef = React.useRef<number>(0);
   useEffect(() => {
     if (cloudSyncState.provider === 'indexeddb_local' || !cloudSyncState.isOnline) return;
+    const now = Date.now();
+    if (now - lastCloudMigrationRunRef.current < 15000) return;
     let cancelled = false;
-    const runMigration = async () => {
-      try {
-        await migrateLocalAccountsToCloud({
-          registeredUsers: loadRegisteredUsers(),
-          businesses,
-          branches: allBranches,
-          staffMembers,
-          salesAgents,
-          internalTeamMembers: loadInternalTeamMembers(),
-        });
-      } catch {
-        // Non-fatal background sync
-      }
+    const timer = setTimeout(() => {
       if (cancelled) return;
-    };
-    void runMigration();
+      lastCloudMigrationRunRef.current = Date.now();
+      void migrateLocalAccountsToCloud({
+        registeredUsers: loadRegisteredUsers(),
+        businesses,
+        branches: allBranches,
+        staffMembers,
+        salesAgents,
+        internalTeamMembers: loadInternalTeamMembers(),
+      }).catch(() => {
+        // Non-fatal background sync
+      });
+    }, 800);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [
     cloudSyncState.provider,
     cloudSyncState.isOnline,
-    businesses,
-    allBranches,
-    staffMembers,
-    salesAgents,
+    businesses.length,
+    allBranches.length,
+    staffMembers.length,
+    salesAgents.length,
   ]);
 
   const addStaffMember = async (
@@ -11857,6 +11915,49 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }) => {
     const { account, destination } = params;
     const nowIso = new Date().toISOString();
+    const prevEmail = normalizeAuthEmail(currentUser?.email || loadCurrentAuthSession()?.email || '');
+    const nextEmail = normalizeAuthEmail(account.email);
+    if (prevEmail && nextEmail && prevEmail !== nextEmail) {
+      resetLocalTradeOsState();
+    }
+
+    if (account.role === 'paysyncos_internal_admin') {
+      const adminUser: AuthUser = {
+        id: account.id,
+        name: account.fullName,
+        role: 'paysyncos_internal_admin',
+        internalTeamRole: account.internalTeamRole || 'master_super_admin',
+        email: nextEmail,
+        phone: account.phone || '',
+        storeName: 'MbiteOS Platform HQ',
+        branchId: 'ikeja',
+        branchName: 'Platform Operations HQ',
+      };
+      setInternalTeamMembers(loadInternalTeamMembers());
+      setCurrentUser(adminUser);
+      setAuthenticatedAgentId(null);
+      setIsAuthenticated(true);
+      saveCurrentAuthSession({
+        userId: adminUser.id,
+        email: adminUser.email,
+        fullName: adminUser.name,
+        phone: adminUser.phone,
+        role: adminUser.role,
+        internalTeamRole: (adminUser.internalTeamRole as InternalTeamRole),
+        portalKind: 'merchant',
+        storeName: adminUser.storeName,
+        branchId: adminUser.branchId,
+        branchName: adminUser.branchName,
+        loggedInAt: nowIso,
+      });
+      setCurrentRoute('/app/admin');
+      setActiveModule('superadmin');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/app/admin') {
+        window.history.pushState(null, '', '/app/admin');
+      }
+      speakAlert(`Authenticated as ${adminUser.name}.`);
+      return;
+    }
 
     if (account.portalKind === 'agent' || account.role === 'sales_agent') {
       const matchedAgent =
@@ -11872,7 +11973,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         id: account.id,
         name: matchedAgent?.fullName || account.fullName,
         role: 'sales_agent',
-        email: account.email,
+        email: nextEmail,
         phone: matchedAgent?.phoneNumber || account.phone || '',
         storeName: 'MbiteOS Partner Network',
         branchId: account.branchId || 'main',
@@ -11913,7 +12014,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       saveCurrentAuthSession({
         userId: account.id,
-        email: account.email,
+        email: nextEmail,
         fullName: account.fullName,
         phone: account.phone,
         role: 'storefront_vendor',
@@ -11927,7 +12028,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         id: account.id,
         name: account.fullName,
         role: 'owner',
-        email: account.email,
+        email: nextEmail,
         phone: account.phone,
         storeName: account.storeName || 'Mbite Storefront',
         branchId: 'main',
@@ -11952,7 +12053,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: account.id,
       name: account.fullName,
       role: staffRole,
-      email: normalizeAuthEmail(account.email),
+      email: nextEmail,
       phone: account.phone,
       storeName: account.storeName || currentTenant?.businessName || activeBusiness.name,
       branchId,
@@ -12006,19 +12107,37 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const hydrateBusinessFromCloudDirectory = async (
     dir?: CloudStoreDirectoryDoc | null,
-    extraStaff?: StaffMember | null
+    extraStaff?: StaffMember | null,
+    actorAccount?: RegisteredAccountRecord | null
   ): Promise<{ business: BusinessEntity; branches: Branch[] } | null> => {
     if (dir && dir.businessId) {
       const converted = cloudDirectoryToBusinessAndBranches(dir);
+      const stampedBusiness = actorAccount?.role === 'owner'
+        ? stampBusinessOwnership(converted.business, actorAccount.email)
+        : converted.business;
       setBusinesses((prev) => {
-        const exists = prev.some((b) => b.id === converted.business.id);
-        return exists
+        const exists = prev.some((b) => b.id === stampedBusiness.id);
+        const updated = exists
           ? prev.map((b) =>
-              b.id === converted.business.id
-                ? { ...b, storeCode: converted.business.storeCode || b.storeCode }
+              b.id === stampedBusiness.id
+                ? {
+                    ...b,
+                    ...stampedBusiness,
+                    storeCode: stampedBusiness.storeCode || b.storeCode,
+                  }
                 : b
             )
-          : [...prev, converted.business];
+          : [...prev, stampedBusiness];
+        if (actorAccount) {
+          return filterBusinessesForUser({
+            businesses: updated,
+            role: actorAccount.role,
+            userEmail: actorAccount.email,
+            assignedBusinessId: actorAccount.businessId || dir.businessId,
+            allowPlatformWide: isSuperAdminRole(actorAccount.role),
+          });
+        }
+        return updated;
       });
       if (converted.branches.length > 0) {
         setBranches((prev) => {
@@ -12126,7 +12245,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
               shiftSchedule: cloudResult.staffDoc.shift_schedule || undefined,
             }
           : null;
-        await hydrateBusinessFromCloudDirectory(cloudResult.storeDirectory, extraStaff);
+        await hydrateBusinessFromCloudDirectory(cloudResult.storeDirectory, extraStaff, cloudResult.account);
         if (cloudResult.account.businessId) {
           setActiveBusinessIdState(cloudResult.account.businessId);
         }
@@ -12134,9 +12253,16 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           account: cloudResult.account,
           destination: credentials.destination,
         });
+        const scopedCloudBiz = filterBusinessesForUser({
+          businesses,
+          role: cloudResult.account.role,
+          userEmail: cloudResult.account.email,
+          assignedBusinessId: cloudResult.account.businessId,
+          allowPlatformWide: isSuperAdminRole(cloudResult.account.role),
+        });
         void migrateLocalAccountsToCloud({
           registeredUsers: loadRegisteredUsers(),
-          businesses,
+          businesses: scopedCloudBiz,
           branches,
           staffMembers,
           salesAgents,
@@ -12145,7 +12271,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: true };
       }
 
-      if (!cloudResult.notFoundInCloud) {
+      if (!cloudResult.notFoundInCloud && cloudResult.errorCode === 'ACCOUNT_SUSPENDED') {
         return {
           ok: false,
           errorCode: cloudResult.errorCode,
@@ -12170,8 +12296,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           destination: credentials.destination,
         });
         const matchedBiz =
-          businesses.find((b) => b.id === authResult.account.businessId) ||
-          (businesses.length > 0 ? businesses[0] : null);
+          filterBusinessesForUser({
+            businesses,
+            role: authResult.account.role,
+            userEmail: authResult.account.email,
+            assignedBusinessId: authResult.account.businessId,
+          }).find((b) => b.id === authResult.account.businessId) ||
+          filterBusinessesForUser({
+            businesses,
+            role: authResult.account.role,
+            userEmail: authResult.account.email,
+            assignedBusinessId: authResult.account.businessId,
+          })[0] ||
+          null;
         if (authResult.account.role === 'owner') {
           void upsertCloudOwnerAccount({
             account: authResult.account,
@@ -12201,20 +12338,74 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: true };
       }
 
-      // 3. Firebase Auth fallback
-      if (
-        (authResult.errorCode === 'INCORRECT_PASSWORD' ||
-          authResult.errorCode === 'USER_NOT_FOUND') &&
-        normalizedEmail.includes('@') &&
-        firebaseAuth
-      ) {
+      // 2b. Team HQ / Master Super Admin fallback (regardless of highlighted role tab)
+      if (normalizedEmail.includes('@')) {
+        const internalTeamAuth = await authenticateInternalTeamLogin({
+          email: normalizedEmail,
+          password,
+        });
+        if (internalTeamAuth.ok) {
+          const teamMember = internalTeamAuth.member;
+          completeMatchedAccountSignIn({
+            account: {
+              id: teamMember.id,
+              fullName: teamMember.fullName,
+              email: teamMember.email,
+              phone: '',
+              role: 'paysyncos_internal_admin',
+              internalTeamRole: teamMember.role,
+              portalKind: 'merchant',
+              passwordHash: teamMember.passwordHash,
+              emailVerified: true,
+              authProvider: 'local',
+              businessId: 'hq',
+              storeName: 'MbiteOS Platform HQ',
+              branchId: 'ikeja',
+              branchName: 'Platform Operations HQ',
+              createdAt: teamMember.createdAt,
+              updatedAt: teamMember.updatedAt,
+            },
+            destination: credentials.destination,
+          });
+          return { ok: true };
+        }
+      }
+
+      // 3. Firebase Auth fallback & auto-signup / auto-provisioning
+      if (normalizedEmail.includes('@') && firebaseAuth) {
         try {
-          const cred = await signInWithEmailAndPassword(firebaseAuth, normalizedEmail, password);
+          let cred: any = null;
+          try {
+            cred = await signInWithEmailAndPassword(firebaseAuth, normalizedEmail, password);
+          } catch (signInErr: any) {
+            const code = String(signInErr?.code || '');
+            if (
+              code === 'auth/user-not-found' ||
+              code === 'auth/invalid-credential' ||
+              code === 'auth/invalid-email' ||
+              authResult.errorCode === 'USER_NOT_FOUND'
+            ) {
+              try {
+                cred = await createUserWithEmailAndPassword(firebaseAuth, normalizedEmail, password);
+              } catch (createErr) {
+                throw createErr;
+              }
+            } else {
+              throw signInErr;
+            }
+          }
+
           if (cred?.user) {
+            const prevSessionEmail = normalizeAuthEmail(
+              currentUser?.email || loadCurrentAuthSession()?.email || ''
+            );
+            if (prevSessionEmail && prevSessionEmail !== normalizedEmail) {
+              resetLocalTradeOsState();
+            }
             const boot = await syncService.ensureUserProfileAndBootstrap({
               uid: cred.user.uid,
               email: normalizedEmail,
-              displayName: cred.user.displayName,
+              displayName: cred.user.displayName || normalizedEmail.split('@')[0],
             });
             await applyCrossDeviceBootstrap(boot);
             const newHash = await hashDeterministicAuthSecret(password);
@@ -12253,7 +12444,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             void upsertCloudUserAccount({ account: syncedAccount, business: activeBusiness });
             recordPosAuditEvent({
               category: 'auth_login',
-              details: `User ${syncedAccount.email} signed in via Firebase Auth (${syncedAccount.role})`,
+              details: `User ${syncedAccount.email} auto-provisioned/signed in via Firebase Auth (${syncedAccount.role})`,
               actorName: syncedAccount.fullName,
               actorRole: syncedAccount.role,
             });
@@ -12274,11 +12465,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         actorName: cleanInput,
       });
 
+      const resolvedErrorCode =
+        !cloudResult.notFoundInCloud && cloudResult.errorCode === 'INCORRECT_PASSWORD'
+          ? 'INCORRECT_PASSWORD'
+          : authResult.errorCode;
       return {
         ok: false,
-        errorCode: authResult.errorCode,
+        errorCode: resolvedErrorCode,
         error:
-          authResult.errorCode === 'USER_NOT_FOUND'
+          resolvedErrorCode === 'INCORRECT_PASSWORD'
+            ? cloudResult.error || authResult.error
+            : authResult.errorCode === 'USER_NOT_FOUND'
             ? cloudResult.error || authResult.error
             : authResult.error,
       };
@@ -12342,6 +12539,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const staff = matchedStaff;
       const nowIso = new Date().toISOString();
+      const staffEmail = normalizeAuthEmail(staff.email) || `${staff.id}@mbiteos.local`;
+      const prevEmail = normalizeAuthEmail(currentUser?.email || loadCurrentAuthSession()?.email || '');
+      if (prevEmail && prevEmail !== staffEmail) {
+        resetLocalTradeOsState();
+      }
       const canonicalStaffBizId =
         staff.businessId || matchedStoreDir?.businessId || activeBusinessId;
       if (canonicalStaffBizId) {
@@ -12360,7 +12562,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         id: staff.id,
         name: staff.name,
         role: staff.role,
-        email: normalizeAuthEmail(staff.email) || `${staff.id}@mbiteos.local`,
+        email: staffEmail,
         phone: staff.phone || '',
         storeName:
           matchedStoreDir?.businessName || currentTenant?.businessName || activeBusiness.name,
@@ -12955,7 +13157,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: true, agent: matchedAgent };
       }
 
-      if (!cloudResult.notFoundInCloud) {
+      if (!cloudResult.notFoundInCloud && cloudResult.errorCode === 'ACCOUNT_SUSPENDED') {
         return {
           ok: false,
           errorCode: cloudResult.errorCode,
@@ -12988,6 +13190,76 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
           });
         }
         return { ok: true, agent: matchedAgent };
+      }
+
+      // Team HQ / Firebase Auth cross-role fallback even when Field Agent tab is highlighted
+      const normalizedClean = normalizeAuthEmail(cleanInput);
+      if (normalizedClean.includes('@')) {
+        const internalTeamAuth = await authenticateInternalTeamLogin({
+          email: normalizedClean,
+          password,
+        });
+        if (internalTeamAuth.ok) {
+          const teamMember = internalTeamAuth.member;
+          completeMatchedAccountSignIn({
+            account: {
+              id: teamMember.id,
+              fullName: teamMember.fullName,
+              email: teamMember.email,
+              phone: '',
+              role: 'paysyncos_internal_admin',
+              internalTeamRole: teamMember.role,
+              portalKind: 'merchant',
+              passwordHash: teamMember.passwordHash,
+              emailVerified: true,
+              authProvider: 'local',
+              businessId: 'hq',
+              storeName: 'MbiteOS Platform HQ',
+              branchId: 'ikeja',
+              branchName: 'Platform Operations HQ',
+              createdAt: teamMember.createdAt,
+              updatedAt: teamMember.updatedAt,
+            },
+          });
+          return { ok: true, agent: null };
+        }
+        if (firebaseAuth) {
+          try {
+            const cred = await signInWithEmailAndPassword(firebaseAuth, normalizedClean, password);
+            if (cred?.user) {
+              const boot = await syncService.ensureUserProfileAndBootstrap({
+                uid: cred.user.uid,
+                email: normalizedClean,
+                displayName: cred.user.displayName,
+              });
+              await applyCrossDeviceBootstrap(boot);
+              const newHash = await hashDeterministicAuthSecret(password);
+              const nowIso = new Date().toISOString();
+              const syncedAccount: RegisteredAccountRecord = {
+                id: cred.user.uid,
+                fullName: cred.user.displayName || normalizedClean.split('@')[0],
+                email: normalizedClean,
+                phone: cred.user.phoneNumber || '',
+                role: 'owner',
+                portalKind: 'merchant',
+                passwordHash: newHash,
+                emailVerified: Boolean(cred.user.emailVerified),
+                authProvider: 'firebase',
+                businessId: boot.activeBusinessId || deriveCanonicalBusinessIdFromEmail(normalizedClean),
+                storeName: boot.businesses[0]?.name,
+                branchId: boot.activeBranchId || 'main',
+                branchName: boot.branches[0]?.name,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              };
+              upsertRegisteredUser(syncedAccount);
+              completeMatchedAccountSignIn({ account: syncedAccount });
+              return { ok: true, agent: null };
+            }
+          } catch {
+            // Fall through cleanly
+          }
+        }
       }
 
       // If agent exists in salesAgents without a local passwordHash yet, allow code/email fallback ONLY if no passwordHash exists
@@ -13135,37 +13407,50 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
     const domain = `${bizSlug.replace(/-/g, '') || 'store'}.com`;
 
-    const initialBusiness: BusinessEntity = {
-      id: initialBusinessId,
-      storeCode: initialStoreCode,
-      name: businessLabel,
-      domain,
-      businessType: 'supermarket',
-      workspaceMode: 'pos_and_b2b',
-      categories: ['General'],
-      brands: [],
-      defaultBranchId: initialBranchId,
-      countryCode: country.iso2,
-      currencyCode: currency.code,
-      dateFormat: country.dateFormat,
-      paperSize: country.paperSize,
-      taxEnabled: false,
-      taxLabel: country.taxLabel,
-      taxIdLabel: country.taxIdLabel,
-      taxRatePercent: 0,
-      taxMode: 'exclusive',
-      localPaymentLabels: country.localPaymentLabels,
-      uiLanguage: 'en',
-      receiptLanguage: country.iso2 === 'AE' || country.iso2 === 'SA' ? 'en_ar_bilingual' : 'match_ui',
-      primaryEmail: normalizedEmail,
-      primaryPhone: merchantData.phone.trim(),
-      rules: buildDefaultBusinessRules({
-        businessName: businessLabel,
-        currencyCode: currency.code,
+    const prevEmail = normalizeAuthEmail(currentUser?.email || loadCurrentAuthSession()?.email || '');
+    if (prevEmail && prevEmail !== normalizedEmail) {
+      resetLocalTradeOsState();
+    }
+
+    const initialBusiness: BusinessEntity = stampBusinessOwnership(
+      {
+        id: initialBusinessId,
+        storeCode: initialStoreCode,
+        name: businessLabel,
+        domain,
         businessType: 'supermarket',
-      }),
-      onboardingCompletedAt: undefined,
-    };
+        workspaceMode: 'pos_and_b2b',
+        categories: ['General'],
+        brands: [],
+        defaultBranchId: initialBranchId,
+        countryCode: country.iso2,
+        currencyCode: currency.code,
+        dateFormat: country.dateFormat,
+        paperSize: country.paperSize,
+        taxEnabled: false,
+        taxLabel: country.taxLabel,
+        taxIdLabel: country.taxIdLabel,
+        taxRatePercent: 0,
+        taxMode: 'exclusive',
+        localPaymentLabels: country.localPaymentLabels,
+        uiLanguage: 'en',
+        receiptLanguage:
+          country.iso2 === 'AE' || country.iso2 === 'SA' ? 'en_ar_bilingual' : 'match_ui',
+        primaryEmail: normalizedEmail,
+        ownerEmail: normalizedEmail,
+        owner_email: normalizedEmail,
+        created_by_email: normalizedEmail,
+        ownerUid,
+        primaryPhone: merchantData.phone.trim(),
+        rules: buildDefaultBusinessRules({
+          businessName: businessLabel,
+          currencyCode: currency.code,
+          businessType: 'supermarket',
+        }),
+        onboardingCompletedAt: undefined,
+      },
+      normalizedEmail
+    );
 
     const initialBranch: Branch = {
       id: initialBranchId,
@@ -13185,8 +13470,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       accentColor: '#2563EB',
     };
 
-    setBusinesses((prev) => [...prev, initialBusiness]);
-    setBranches((prev) => [...prev, initialBranch]);
+    setBusinesses([initialBusiness]);
+    setBranches([initialBranch]);
     setActiveBusinessIdState(initialBusinessId);
     setActiveBranchIdState(initialBranchId);
 
@@ -13253,20 +13538,22 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       updatedAt: nowIso,
     };
 
-    const ownerCloudRes = await upsertCloudOwnerAccount({
-      account: registeredOwnerRecord,
-      business: initialBusiness,
-      branches: [initialBranch],
-      countryCode: country.iso2,
-    });
-    void syncService.createOrUpdateBusiness(
-      { ...(initialBusiness as unknown as Record<string, unknown>), id: initialBusinessId, name: initialBusiness.name },
-      { userUid: ownerUid, ownerEmail: normalizedEmail }
-    );
-    void syncService.createOrUpdateBranch(
-      { ...(initialBranch as unknown as Record<string, unknown>), id: initialBranchId, businessId: initialBusinessId, name: initialBranch.name },
-      { userUid: ownerUid }
-    );
+    const [ownerCloudRes] = await Promise.all([
+      upsertCloudOwnerAccount({
+        account: registeredOwnerRecord,
+        business: initialBusiness,
+        branches: [initialBranch],
+        countryCode: country.iso2,
+      }),
+      syncService.createOrUpdateBusiness(
+        { ...(initialBusiness as unknown as Record<string, unknown>), id: initialBusinessId, name: initialBusiness.name },
+        { userUid: ownerUid, ownerEmail: normalizedEmail }
+      ),
+      syncService.createOrUpdateBranch(
+        { ...(initialBranch as unknown as Record<string, unknown>), id: initialBranchId, businessId: initialBusinessId, name: initialBranch.name },
+        { userUid: ownerUid }
+      ),
+    ]);
     upsertRegisteredUser(registeredOwnerRecord);
 
     setStaffMembers((prev) => {
@@ -13652,6 +13939,11 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const fbUser = result?.user;
       const email = normalizeAuthEmail(fbUser?.email || '');
       if (!email || !fbUser) return false;
+
+      const prevEmail = normalizeAuthEmail(currentUser?.email || loadCurrentAuthSession()?.email || '');
+      if (prevEmail && prevEmail !== email) {
+        resetLocalTradeOsState();
+      }
 
       const boot = await syncService.ensureUserProfileAndBootstrap({
         uid: fbUser.uid,
@@ -15024,45 +15316,52 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: newBusinessId,
       name: draft.businessName.trim(),
     });
-    const newBusiness: BusinessEntity = {
-      id: newBusinessId,
-      storeCode: generatedStoreCode,
-      name: draft.businessName.trim(),
-      domain,
-      businessType: draft.businessType,
-      workspaceMode: draft.workspaceMode || 'pos_and_b2b',
-      categories,
-      brands,
-      defaultBranchId: newBranchId,
-      countryCode: country.iso2,
-      currencyCode: currency.code,
-      dateFormat: country.dateFormat,
-      paperSize: country.paperSize,
-      taxEnabled: draft.taxEnabled,
-      taxLabel: draft.taxEnabled ? draft.taxLabel.trim() || country.taxLabel : country.taxLabel,
-      taxIdLabel: country.taxIdLabel,
-      taxRegistrationNumber: draft.taxRegistrationNumber.trim() || undefined,
-      taxRatePercent: draft.taxEnabled ? Number(draft.taxRatePercent) || 0 : 0,
-      taxMode: draft.taxMode,
-      localPaymentLabels: country.localPaymentLabels,
-      uiLanguage: draft.uiLanguage,
-      receiptLanguage:
-        country.iso2 === 'AE' || country.iso2 === 'SA' ? 'en_ar_bilingual' : 'match_ui',
-      primaryEmail: normalizeAuthEmail(
-        currentUser?.email || onboardingPrefill?.ownerEmail || ''
-      ) || undefined,
-      primaryPhone: cleanPhone,
-      logoDataUrl: draft.logoDataUrl || undefined,
-      rules: buildDefaultBusinessRules({
-        businessName: draft.businessName.trim(),
-        currencyCode: currency.code,
+    const ownerEmailForBusiness =
+      normalizeAuthEmail(currentUser?.email || onboardingPrefill?.ownerEmail || '') || undefined;
+    const newBusiness: BusinessEntity = stampBusinessOwnership(
+      {
+        id: newBusinessId,
+        storeCode: generatedStoreCode,
+        name: draft.businessName.trim(),
+        domain,
         businessType: draft.businessType,
-      }),
-      hasSampleData: isSample,
-      sampleDataBannerDismissed: false,
-      onboardingChecklistDismissed: false,
-      onboardingCompletedAt: new Date().toISOString(),
-    };
+        workspaceMode: draft.workspaceMode || 'pos_and_b2b',
+        categories,
+        brands,
+        defaultBranchId: newBranchId,
+        countryCode: country.iso2,
+        currencyCode: currency.code,
+        dateFormat: country.dateFormat,
+        paperSize: country.paperSize,
+        taxEnabled: draft.taxEnabled,
+        taxLabel: draft.taxEnabled ? draft.taxLabel.trim() || country.taxLabel : country.taxLabel,
+        taxIdLabel: country.taxIdLabel,
+        taxRegistrationNumber: draft.taxRegistrationNumber.trim() || undefined,
+        taxRatePercent: draft.taxEnabled ? Number(draft.taxRatePercent) || 0 : 0,
+        taxMode: draft.taxMode,
+        localPaymentLabels: country.localPaymentLabels,
+        uiLanguage: draft.uiLanguage,
+        receiptLanguage:
+          country.iso2 === 'AE' || country.iso2 === 'SA' ? 'en_ar_bilingual' : 'match_ui',
+        primaryEmail: ownerEmailForBusiness,
+        ownerEmail: ownerEmailForBusiness,
+        owner_email: ownerEmailForBusiness,
+        created_by_email: ownerEmailForBusiness,
+        ownerUid: firebaseAuth?.currentUser?.uid || currentUser?.id,
+        primaryPhone: cleanPhone,
+        logoDataUrl: draft.logoDataUrl || undefined,
+        rules: buildDefaultBusinessRules({
+          businessName: draft.businessName.trim(),
+          currencyCode: currency.code,
+          businessType: draft.businessType,
+        }),
+        hasSampleData: isSample,
+        sampleDataBannerDismissed: false,
+        onboardingChecklistDismissed: false,
+        onboardingCompletedAt: new Date().toISOString(),
+      },
+      ownerEmailForBusiness
+    );
 
     const branchCodePrefix =
       draft.branchName
@@ -16800,11 +17099,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         webhookLogs,
         simulateIncomingWebhook,
         isOffline,
-        isStaffAccountLocked: Boolean(
-          currentUser &&
-            currentUser.role !== 'owner' &&
-            !['SUPER_ADMIN', 'MASTER_SUPER_ADMIN'].includes(String(currentUser.role).toUpperCase())
-        ),
+        isStaffAccountLocked: isStaffLockedRole(currentUser?.role),
         toggleOffline,
         offlineQueue,
         offlineSyncQueue,
@@ -16824,7 +17119,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setActiveCheckoutMethod,
         isListenerDrawerOpen,
         setIsListenerDrawerOpen,
-        businesses,
+        businesses: authorizedBusinesses,
         activeBusinessId,
         activeBusiness,
         setActiveBusinessId,

@@ -52,7 +52,8 @@ service cloud.firestore {
           (get(/databases/$(database)/documents/businesses/$(businessId)).data.get('memberUids', []) is list &&
             request.auth.uid in get(/databases/$(database)/documents/businesses/$(businessId)).data.get('memberUids', [])) ||
           isEmailMatch(get(/databases/$(database)/documents/businesses/$(businessId)).data.get('ownerEmail', '')) ||
-          isEmailMatch(get(/databases/$(database)/documents/businesses/$(businessId)).data.get('owner_email', ''))
+          isEmailMatch(get(/databases/$(database)/documents/businesses/$(businessId)).data.get('owner_email', '')) ||
+          isEmailMatch(get(/databases/$(database)/documents/businesses/$(businessId)).data.get('created_by_email', ''))
         );
     }
 
@@ -75,7 +76,7 @@ service cloud.firestore {
     function isValidBusiness(data) {
       return data.keys().hasAll(['id', 'name']) &&
         data.keys().hasOnly([
-          'id', 'ownerId', 'ownerUid', 'memberUids', 'ownerEmail', 'owner_email', 'name', 'storeCode', 'store_code',
+          'id', 'ownerId', 'ownerUid', 'memberUids', 'ownerEmail', 'owner_email', 'created_by_email', 'name', 'storeCode', 'store_code',
           'domain', 'businessType', 'business_type', 'countryCode', 'country',
           'currencyCode', 'currency', 'defaultBranchId', 'default_branch_id',
           'storefrontConnected', 'storefrontStandaloneUrl', 'createdAt', 'created_at',
@@ -91,6 +92,7 @@ service cloud.firestore {
         )) &&
         (!('ownerEmail' in data) || data.ownerEmail == null || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
         (!('owner_email' in data) || data.owner_email == null || (data.owner_email is string && data.owner_email.size() <= 160)) &&
+        (!('created_by_email' in data) || data.created_by_email == null || (data.created_by_email is string && data.created_by_email.size() <= 160)) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
         (!('storeCode' in data) || (data.storeCode is string && data.storeCode.size() <= 64)) &&
         (!('store_code' in data) || (data.store_code is string && data.store_code.size() <= 64)) &&
@@ -434,7 +436,8 @@ service cloud.firestore {
         existing().get('ownerUid', '') == request.auth.uid ||
         (existing().get('memberUids', []) is list && request.auth.uid in existing().get('memberUids', [])) ||
         isEmailMatch(existing().get('ownerEmail', '')) ||
-        isEmailMatch(existing().get('owner_email', ''))
+        isEmailMatch(existing().get('owner_email', '')) ||
+        isEmailMatch(existing().get('created_by_email', ''))
       );
       allow create: if isValidId(businessId) &&
         isValidBusiness(incoming()) &&
@@ -448,9 +451,10 @@ service cloud.firestore {
             isOwnerUid(existing().get('ownerUid', '')) ||
             (existing().get('memberUids', []) is list && request.auth.uid in existing().get('memberUids', [])) ||
             isEmailMatch(existing().get('ownerEmail', '')) ||
-            isEmailMatch(existing().get('owner_email', ''))) &&
+            isEmailMatch(existing().get('owner_email', '')) ||
+            isEmailMatch(existing().get('created_by_email', ''))) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'ownerId', 'ownerUid', 'memberUids', 'ownerEmail', 'owner_email', 'storeCode', 'store_code', 'domain',
+            'name', 'ownerId', 'ownerUid', 'memberUids', 'ownerEmail', 'owner_email', 'created_by_email', 'storeCode', 'store_code', 'domain',
             'businessType', 'business_type', 'countryCode', 'country', 'currencyCode', 'currency',
             'defaultBranchId', 'default_branch_id', 'storefrontConnected', 'storefrontStandaloneUrl',
             'updatedAt', 'updated_at'

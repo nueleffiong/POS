@@ -214,390 +214,393 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] bg-spatial-dots-16 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-      {/* Return to Public Portal link */}
-      <div className="sm:mx-auto sm:w-full sm:max-w-md px-4 mb-4 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => navigateTo('/')}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-[#09090B] transition cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to MbiteOS</span>
-        </button>
-
-        {isSuperAdminPortal ? (
+    <div className="min-h-screen bg-[#F7F7F5] bg-spatial-dots-16 flex flex-col items-center overflow-y-auto px-4 pt-8 pb-16 sm:px-6 sm:pt-12 sm:pb-20">
+      <div className="my-auto w-full max-w-[460px]">
+        {/* Return to Public Portal link */}
+        <div className="mb-5 flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => navigateTo('/login')}
-            className="text-xs font-semibold text-[#2563EB] hover:text-blue-800 cursor-pointer"
+            onClick={() => navigateTo('/')}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-[#09090B] transition cursor-pointer"
           >
-            Merchant Login →
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to MbiteOS</span>
           </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => navigateTo('/admin/login')}
-            className="inline-flex items-center gap-1 text-[11px] font-mono text-zinc-400 hover:text-[#09090B] cursor-pointer"
-          >
-            <Lock className="w-3 h-3" />
-            <span>Team Portal</span>
-          </button>
-        )}
-      </div>
 
-      <div className="sm:mx-auto sm:w-full sm:max-w-md px-4 text-center">
-        <div className="flex items-center justify-center mb-3">
-          <MbiteOsLogo size="md" badge={isSuperAdminPortal ? 'TEAM HQ' : 'OS 2.6'} />
+          {isSuperAdminPortal ? (
+            <button
+              type="button"
+              onClick={() => navigateTo('/login')}
+              className="text-xs font-semibold text-[#2563EB] hover:text-blue-800 cursor-pointer"
+            >
+              Merchant Login →
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigateTo('/admin/login')}
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-zinc-500 hover:text-[#09090B] cursor-pointer"
+            >
+              <Lock className="w-3 h-3" />
+              <span>Team Portal</span>
+            </button>
+          )}
         </div>
 
-        <h1 className="text-center text-xl font-bold tracking-[-0.03em] text-[#09090B]">
-          {isSuperAdminPortal
-            ? 'MbiteOS Internal Super Admin Sign-In'
-            : 'Sign In to Your MbiteOS Workspace'}
-        </h1>
-        <p className="mt-1 text-center text-xs text-zinc-500">
-          {isSuperAdminPortal
-            ? 'Restricted to your primary owner account and authorized internal MbiteOS team members.'
-            : 'Access your branch dashboard, cashier POS terminal, staff workspace, or field sales portal.'}
-        </p>
-      </div>
-
-      <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-md px-4">
-        {/* Mode Switcher when on Workspace Login */}
-        {!isSuperAdminPortal && (
-          <div
-            role="tablist"
-            aria-label="Workspace Login Role"
-            className="mb-4 bg-white rounded-full border border-[#E4E4E7] p-1 grid grid-cols-3 gap-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={portalTab === 'merchant'}
-              data-testid="login-tab-merchant"
-              onClick={() => setPortalTab('merchant')}
-              className={`py-2 px-2 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer ${
-                portalTab === 'merchant'
-                  ? 'bg-[#09090B] text-white tactile-btn-shadow'
-                  : 'text-zinc-600 hover:text-[#09090B]'
-              }`}
-            >
-              <Store className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Owner / Merchant</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={portalTab === 'staff'}
-              data-testid="login-tab-staff"
-              onClick={() => setPortalTab('staff')}
-              className={`py-2 px-2 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer ${
-                portalTab === 'staff'
-                  ? 'bg-[#09090B] text-white tactile-btn-shadow'
-                  : 'text-zinc-600 hover:text-[#09090B]'
-              }`}
-            >
-              <UserCheck className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Cashier / Staff</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={portalTab === 'agent'}
-              data-testid="login-tab-agent"
-              onClick={() => setPortalTab('agent')}
-              className={`py-2 px-2 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 transition cursor-pointer ${
-                portalTab === 'agent'
-                  ? 'bg-[#09090B] text-white tactile-btn-shadow'
-                  : 'text-zinc-600 hover:text-[#09090B]'
-              }`}
-            >
-              <Briefcase className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Field Agent</span>
-            </button>
+        <div className="text-center">
+          <div className="flex items-center justify-center mb-3.5">
+            <MbiteOsLogo size="md" badge={isSuperAdminPortal ? 'TEAM HQ' : 'OS 2.6'} />
           </div>
-        )}
 
-        {isSuperAdminPortal && (
-          <div className="mb-4 bg-[#09090B] text-white rounded-2xl p-3.5 border border-zinc-800 flex items-center justify-between gap-3">
-            <div className="text-xs">
-              <div className="font-mono text-[10px] uppercase text-[#10B981] font-bold">
-                Master &amp; Team HQ Access Control
-              </div>
-              <div className="text-zinc-300 text-[11px] mt-0.5">
-                Cloud-synced for <code className="font-mono text-white">superadmin@mbiteos.com</code>{' '}
-                and any internal team member added in Team &amp; Admin Access.
-              </div>
-            </div>
-          </div>
-        )}
+          <h1 className="text-center text-xl font-bold tracking-[-0.03em] text-[#09090B]">
+            {isSuperAdminPortal
+              ? 'MbiteOS Internal Super Admin Sign-In'
+              : 'Sign In to Your MbiteOS Workspace'}
+          </h1>
+          <p className="mt-1.5 text-center text-xs text-zinc-500 leading-relaxed max-w-sm mx-auto">
+            {isSuperAdminPortal
+              ? 'Restricted to your primary owner account and authorized internal MbiteOS team members.'
+              : 'Access your branch dashboard, cashier POS terminal, staff workspace, or field sales portal.'}
+          </p>
+        </div>
 
-        {/* Main Login Card */}
-        <div className="bg-white py-7 px-6 rounded-2xl border border-[#E4E4E7] spatial-card sm:px-8">
-          {/* Cashier / Staff Credential Mode Selector */}
-          {!isSuperAdminPortal && portalTab === 'staff' && (
-            <div className="mb-4 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] grid grid-cols-2 gap-1">
+        <div className="mt-6">
+          {/* Mode Switcher when on Workspace Login */}
+          {!isSuperAdminPortal && (
+            <div
+              role="tablist"
+              aria-label="Workspace Login Role"
+              className="mb-4 bg-white rounded-full border border-[#E4E4E7] p-1 grid grid-cols-3 gap-1 shadow-xs"
+            >
               <button
                 type="button"
-                data-testid="staff-mode-password-btn"
-                onClick={() => setStaffAuthMode('password')}
-                className={`py-2 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                  staffAuthMode === 'password'
-                    ? 'bg-white text-[#09090B] border border-[#E4E4E7] shadow-xs'
-                    : 'text-zinc-500 hover:text-[#09090B]'
+                role="tab"
+                aria-selected={portalTab === 'merchant'}
+                data-testid="login-tab-merchant"
+                onClick={() => setPortalTab('merchant')}
+                className={`py-2 px-2.5 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  portalTab === 'merchant'
+                    ? 'bg-[#09090B] text-white tactile-btn-shadow'
+                    : 'text-zinc-600 hover:text-[#09090B]'
                 }`}
               >
-                <Mail className="w-3.5 h-3.5" />
-                <span>Email + Password</span>
+                <Store className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Owner / Merchant</span>
               </button>
               <button
                 type="button"
-                data-testid="staff-mode-pin-btn"
-                onClick={() => setStaffAuthMode('pin')}
-                className={`py-2 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                  staffAuthMode === 'pin'
-                    ? 'bg-white text-[#09090B] border border-[#E4E4E7] shadow-xs'
-                    : 'text-zinc-500 hover:text-[#09090B]'
+                role="tab"
+                aria-selected={portalTab === 'staff'}
+                data-testid="login-tab-staff"
+                onClick={() => setPortalTab('staff')}
+                className={`py-2 px-2.5 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  portalTab === 'staff'
+                    ? 'bg-[#09090B] text-white tactile-btn-shadow'
+                    : 'text-zinc-600 hover:text-[#09090B]'
                 }`}
               >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>Quick Counter PIN</span>
+                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Cashier / Staff</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={portalTab === 'agent'}
+                data-testid="login-tab-agent"
+                onClick={() => setPortalTab('agent')}
+                className={`py-2 px-2.5 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  portalTab === 'agent'
+                    ? 'bg-[#09090B] text-white tactile-btn-shadow'
+                    : 'text-zinc-600 hover:text-[#09090B]'
+                }`}
+              >
+                <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Field Agent</span>
               </button>
             </div>
           )}
 
-          <form className="space-y-4" onSubmit={handleSubmit}>
-            {(error || lockoutStatus.locked) && (
-              <div
-                role="alert"
-                data-testid="login-error-alert"
-                className="p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-xs text-[#E11D48] font-semibold flex items-start gap-2"
-              >
-                <ShieldAlert className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
-                <span>
-                  {lockoutStatus.locked
-                    ? `Too many failed attempts. Sign-in locked for ${formatLockoutRemaining(
-                        lockoutStatus.remainingMs
-                      )}.`
-                    : error}
-                </span>
-              </div>
-            )}
-
-            {/* Branch selector for Quick Counter PIN Sign-In */}
-            {!isSuperAdminPortal && portalTab === 'staff' && staffAuthMode === 'pin' && (
-              <div>
-                <label
-                  htmlFor="staff-pin-branch-select"
-                  className="block text-xs font-bold text-zinc-700"
-                >
-                  Counter Branch
-                </label>
-                <div className="mt-1 relative rounded-xl">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
-                    <Building2 className="w-4 h-4" />
-                  </div>
-                  <select
-                    id="staff-pin-branch-select"
-                    data-testid="staff-pin-branch-select"
-                    value={selectedPinBranchId}
-                    onChange={(e) => setSelectedPinBranchId(e.target.value)}
-                    className="block w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] font-medium text-[#09090B]"
-                  >
-                    <option value="all">All Branches (Auto-Match Staff Branch)</option>
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
+          {isSuperAdminPortal && (
+            <div className="mb-4 bg-[#09090B] text-white rounded-2xl p-3.5 border border-zinc-800 flex items-center justify-between gap-3">
+              <div className="text-xs">
+                <div className="font-mono text-[10px] uppercase text-[#10B981] font-bold">
+                  Master &amp; Team HQ Access Control
                 </div>
-              </div>
-            )}
-
-            {/* Optional Store Code for Cross-Device Staff Sign-In */}
-            {!isSuperAdminPortal && portalTab === 'staff' && (
-              <div>
-                <div className="flex items-center justify-between">
-                  <label
-                    htmlFor="login-store-code-input"
-                    className="block text-xs font-bold text-zinc-700"
-                  >
-                    Store Code <span className="font-normal text-zinc-400">(Optional)</span>
-                  </label>
-                  <span className="text-[10px] font-mono text-zinc-400">Cross-device lookup</span>
+                <div className="text-zinc-300 text-[11px] mt-0.5">
+                  Cloud-synced for <code className="font-mono text-white">superadmin@mbiteos.com</code>{' '}
+                  and any internal team member added in Team &amp; Admin Access.
                 </div>
-                <div className="mt-1 relative rounded-xl">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
-                    <Store className="w-4 h-4" />
-                  </div>
-                  <input
-                    id="login-store-code-input"
-                    data-testid="login-store-code-input"
-                    type="text"
-                    value={storeCode}
-                    onChange={(e) => setStoreCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. MB-STORE-1234"
-                    className="block w-full pl-9 pr-3 py-2 text-xs font-mono uppercase rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] text-[#09090B]"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-bold text-zinc-700">
-                {isSuperAdminPortal
-                  ? 'Master Super Admin or Team HQ Email *'
-                  : portalTab === 'agent'
-                  ? 'Agent Email Address or Referral Code *'
-                  : portalTab === 'staff' && staffAuthMode === 'pin'
-                  ? 'Staff Email, Phone, or Staff ID *'
-                  : portalTab === 'staff'
-                  ? 'Assigned Staff Email Address *'
-                  : 'Email Address *'}
-              </label>
-              <div className="mt-1 relative rounded-xl">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
-                  <Mail className="w-4 h-4" />
-                </div>
-                <input
-                  type="text"
-                  data-testid="login-identifier-input"
-                  aria-label="Login Email or Credential"
-                  value={emailOrPhone}
-                  onChange={(e) => setEmailOrPhone(e.target.value)}
-                  placeholder={
-                    isSuperAdminPortal
-                      ? 'superadmin@mbiteos.com or team@yourcompany.com'
-                      : portalTab === 'agent'
-                      ? 'Enter agent email or referral code'
-                      : portalTab === 'staff' && staffAuthMode === 'pin'
-                      ? 'cashier@store.com or stf-...'
-                      : 'staff@company.com'
-                  }
-                  className="block w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] font-medium"
-                  required
-                />
               </div>
             </div>
+          )}
 
-            {/* Either 4-Digit Terminal PIN or Password Input */}
-            {!isSuperAdminPortal && portalTab === 'staff' && staffAuthMode === 'pin' ? (
-              <div>
-                <label
-                  htmlFor="staff-pin-input"
-                  className="block text-xs font-bold text-zinc-700"
+          {/* Main Login Card */}
+          <div className="bg-white py-7 px-5 sm:px-8 rounded-2xl border border-[#E4E4E7] spatial-card shadow-xs">
+            {/* Cashier / Staff Credential Mode Selector */}
+            {!isSuperAdminPortal && portalTab === 'staff' && (
+              <div className="mb-4 p-1 rounded-xl bg-[#F7F7F5] border border-[#E4E4E7] grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  data-testid="staff-mode-password-btn"
+                  onClick={() => setStaffAuthMode('password')}
+                  className={`py-2 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                    staffAuthMode === 'password'
+                      ? 'bg-white text-[#09090B] border border-[#E4E4E7] shadow-xs'
+                      : 'text-zinc-500 hover:text-[#09090B]'
+                  }`}
                 >
-                  4-Digit Terminal PIN *
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Email + Password</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="staff-mode-pin-btn"
+                  onClick={() => setStaffAuthMode('pin')}
+                  className={`py-2 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                    staffAuthMode === 'pin'
+                      ? 'bg-white text-[#09090B] border border-[#E4E4E7] shadow-xs'
+                      : 'text-zinc-500 hover:text-[#09090B]'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Quick Counter PIN</span>
+                </button>
+              </div>
+            )}
+
+            <form className="space-y-4" onSubmit={handleSubmit}>
+              {(error || lockoutStatus.locked) && (
+                <div
+                  role="alert"
+                  data-testid="login-error-alert"
+                  className="p-3 rounded-xl bg-[#E11D48]/[0.08] border border-[#E11D48]/30 text-xs text-[#E11D48] font-semibold flex items-start gap-2"
+                >
+                  <ShieldAlert className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
+                  <span>
+                    {lockoutStatus.locked
+                      ? `Too many failed attempts. Sign-in locked for ${formatLockoutRemaining(
+                          lockoutStatus.remainingMs
+                        )}.`
+                      : error}
+                  </span>
+                </div>
+              )}
+
+              {/* Branch selector for Quick Counter PIN Sign-In */}
+              {!isSuperAdminPortal && portalTab === 'staff' && staffAuthMode === 'pin' && (
+                <div>
+                  <label
+                    htmlFor="staff-pin-branch-select"
+                    className="block text-xs font-bold text-zinc-700"
+                  >
+                    Counter Branch
+                  </label>
+                  <div className="mt-1 relative rounded-xl">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
+                      <Building2 className="w-4 h-4" />
+                    </div>
+                    <select
+                      id="staff-pin-branch-select"
+                      data-testid="staff-pin-branch-select"
+                      value={selectedPinBranchId}
+                      onChange={(e) => setSelectedPinBranchId(e.target.value)}
+                      className="block w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] font-medium text-[#09090B]"
+                    >
+                      <option value="all">All Branches (Auto-Match Staff Branch)</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Optional Store Code for Cross-Device Staff Sign-In */}
+              {!isSuperAdminPortal && portalTab === 'staff' && (
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="login-store-code-input"
+                      className="block text-xs font-bold text-zinc-700"
+                    >
+                      Store Code <span className="font-normal text-zinc-400">(Optional)</span>
+                    </label>
+                    <span className="text-[10px] font-mono text-zinc-400">Cross-device lookup</span>
+                  </div>
+                  <div className="mt-1 relative rounded-xl">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
+                      <Store className="w-4 h-4" />
+                    </div>
+                    <input
+                      id="login-store-code-input"
+                      data-testid="login-store-code-input"
+                      type="text"
+                      value={storeCode}
+                      onChange={(e) => setStoreCode(e.target.value.toUpperCase())}
+                      placeholder="e.g. MB-STORE-1234"
+                      className="block w-full pl-9 pr-3 py-2 text-xs font-mono uppercase rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] text-[#09090B]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-zinc-700">
+                  {isSuperAdminPortal
+                    ? 'Master Super Admin or Team HQ Email *'
+                    : portalTab === 'agent'
+                    ? 'Agent Email Address or Referral Code *'
+                    : portalTab === 'staff' && staffAuthMode === 'pin'
+                    ? 'Staff Email, Phone, or Staff ID *'
+                    : portalTab === 'staff'
+                    ? 'Assigned Staff Email Address *'
+                    : 'Email Address *'}
                 </label>
                 <div className="mt-1 relative rounded-xl">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
-                    <KeyRound className="w-4 h-4" />
+                    <Mail className="w-4 h-4" />
                   </div>
                   <input
-                    id="staff-pin-input"
-                    data-testid="staff-pin-input"
-                    type={showPassword ? 'text' : 'password'}
-                    inputMode="numeric"
-                    maxLength={4}
-                    value={staffPin}
-                    onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="••••"
-                    className="block w-full pl-9 pr-10 py-2.5 text-sm font-mono font-bold tracking-widest rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5]"
-                    required
-                  />
-                  <button
-                    type="button"
-                    aria-label={showPassword ? 'Hide PIN' : 'Show PIN'}
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-400 hover:text-zinc-600 cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div>
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-slate-700">Password *</label>
-                  <button
-                    type="button"
-                    data-testid="login-forgot-password-btn"
-                    onClick={() =>
-                      navigateTo(
-                        isSuperAdminPortal ? '/app/forgot-password?from=admin' : '/app/forgot-password'
-                      )
+                    type="text"
+                    data-testid="login-identifier-input"
+                    aria-label="Login Email or Credential"
+                    value={emailOrPhone}
+                    onChange={(e) => setEmailOrPhone(e.target.value)}
+                    placeholder={
+                      isSuperAdminPortal
+                        ? 'superadmin@mbiteos.com or team@yourcompany.com'
+                        : portalTab === 'agent'
+                        ? 'Enter agent email or referral code'
+                        : portalTab === 'staff' && staffAuthMode === 'pin'
+                        ? 'cashier@store.com or stf-...'
+                        : 'staff@company.com'
                     }
-                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-                <div className="mt-1 relative rounded-xl">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                    <Lock className="w-4 h-4" />
-                  </div>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    data-testid="login-password-input"
-                    aria-label="Login Password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="block w-full pl-9 pr-10 py-2.5 text-xs rounded-xl border border-[#E2E8F0] focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-[#F8FAFC]"
+                    className="block w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] font-medium text-[#09090B]"
                     required
                   />
-                  <button
-                    type="button"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
                 </div>
               </div>
-            )}
 
-            {!isSuperAdminPortal && portalTab === 'merchant' && (
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Default Workspace After Sign-In
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDestination('dashboard')}
-                    className={`py-2 px-3 rounded-lg border text-xs font-bold transition cursor-pointer ${
-                      destination === 'dashboard'
-                        ? 'bg-blue-50 border-blue-500 text-blue-900'
-                        : 'bg-[#F8FAFC] border-[#E2E8F0] text-slate-600'
-                    }`}
+              {/* Either 4-Digit Terminal PIN or Password Input */}
+              {!isSuperAdminPortal && portalTab === 'staff' && staffAuthMode === 'pin' ? (
+                <div>
+                  <label
+                    htmlFor="staff-pin-input"
+                    className="block text-xs font-bold text-zinc-700"
                   >
-                    Branch Dashboard
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDestination('pos')}
-                    className={`py-2 px-3 rounded-lg border text-xs font-bold transition cursor-pointer ${
-                      destination === 'pos'
-                        ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
-                        : 'bg-[#F8FAFC] border-[#E2E8F0] text-slate-600'
-                    }`}
-                  >
-                    POS Counter
-                  </button>
+                    4-Digit Terminal PIN *
+                  </label>
+                  <div className="mt-1 relative rounded-xl">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
+                      <KeyRound className="w-4 h-4" />
+                    </div>
+                    <input
+                      id="staff-pin-input"
+                      data-testid="staff-pin-input"
+                      type={showPassword ? 'text' : 'password'}
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={staffPin}
+                      onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="••••"
+                      className="block w-full pl-9 pr-10 py-2.5 text-sm font-mono font-bold tracking-widest rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] text-[#09090B]"
+                      required
+                    />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'Hide PIN' : 'Show PIN'}
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              ) : (
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-bold text-zinc-700">Password *</label>
+                    <button
+                      type="button"
+                      data-testid="login-forgot-password-btn"
+                      onClick={() =>
+                        navigateTo(
+                          isSuperAdminPortal ? '/app/forgot-password?from=admin' : '/app/forgot-password'
+                        )
+                      }
+                      className="text-[11px] font-semibold text-[#2563EB] hover:text-blue-800 cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                  <div className="mt-1 relative rounded-xl">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
+                      <Lock className="w-4 h-4" />
+                    </div>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      data-testid="login-password-input"
+                      aria-label="Login Password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="block w-full pl-9 pr-10 py-2.5 text-xs rounded-xl border border-[#E4E4E7] focus:ring-2 focus:ring-[#2563EB] focus:border-[#2563EB] bg-[#F7F7F5] text-[#09090B]"
+                      required
+                    />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              )}
 
-            {!isSuperAdminPortal && portalTab === 'staff' && (
-              <div className="rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] px-3 py-2 text-[11px] text-zinc-600">
-                Cashiers route directly to the <strong>POS Checkout Terminal</strong>; Branch Managers
-                and HR Staff route to their permitted workspace automatically.
-              </div>
-            )}
+              {!isSuperAdminPortal && portalTab === 'merchant' && (
+                <div>
+                  <label className="block text-xs font-bold text-zinc-700 mb-1.5">
+                    Default Workspace After Sign-In
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      data-testid="login-dest-dashboard-btn"
+                      onClick={() => setDestination('dashboard')}
+                      className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                        destination === 'dashboard'
+                          ? 'bg-[#2563EB]/[0.08] border-[#2563EB] text-[#1D4ED8]'
+                          : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
+                      }`}
+                    >
+                      Branch Dashboard
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="login-dest-pos-btn"
+                      onClick={() => setDestination('pos')}
+                      className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                        destination === 'pos'
+                          ? 'bg-[#10B981]/[0.1] border-[#10B981] text-[#047857]'
+                          : 'bg-[#F7F7F5] border-[#E4E4E7] text-zinc-600 hover:text-[#09090B]'
+                      }`}
+                    >
+                      POS Counter
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!isSuperAdminPortal && portalTab === 'staff' && (
+                <div className="rounded-xl border border-[#E4E4E7] bg-[#F7F7F5] px-3 py-2 text-[11px] text-zinc-600">
+                  Cashiers route directly to the <strong>POS Checkout Terminal</strong>; Branch Managers
+                  and HR Staff route to their permitted workspace automatically.
+                </div>
+              )}
 
             <div className="flex items-center justify-between pt-1">
               <label className="flex items-center gap-2 cursor-pointer">
@@ -727,5 +730,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode }) => {
         </div>
       </div>
     </div>
+  </div>
   );
 };

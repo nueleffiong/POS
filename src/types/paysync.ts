@@ -227,6 +227,9 @@ export interface BusinessEntity {
   tradingName?: string;
   cacNumber?: string;
   primaryEmail?: string;
+  ownerEmail?: string;
+  owner_email?: string;
+  created_by_email?: string;
   primaryPhone?: string;
   headOfficeAddress?: string;
   logoDataUrl?: string;
@@ -555,11 +558,7 @@ export interface AuthUser {
   email: string;
   phone: string;
   role: StaffRole;
-  internalTeamRole?:
-    | 'super_admin'
-    | 'operations_disputes'
-    | 'merchant_onboarding'
-    | 'finance_treasury';
+  internalTeamRole?: string;
   storeName: string;
   branchId: string;
   branchName: string;
