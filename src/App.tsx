@@ -1,4 +1,6 @@
 import React from 'react';
+import { AuthProvider } from './context/AuthContext';
+import { TenantProvider } from './context/TenantContext';
 import { PaySyncProvider, usePaySync } from './context/PaySyncContext';
 import { I18nProvider } from './context/I18nContext';
 import { MbiteOsAppShell } from './components/MbiteOsAppShell';
@@ -648,10 +650,14 @@ function AppContent() {
 
 export default function App() {
   return (
-    <PaySyncProvider>
-      <I18nProvider>
-        <AppContent />
-      </I18nProvider>
-    </PaySyncProvider>
+    <AuthProvider>
+      <TenantProvider>
+        <PaySyncProvider>
+          <I18nProvider>
+            <AppContent />
+          </I18nProvider>
+        </PaySyncProvider>
+      </TenantProvider>
+    </AuthProvider>
   );
 }

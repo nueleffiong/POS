@@ -77,7 +77,7 @@ export const TRANSLATIONS = {
 
     // Shell & Top Bar
     'shell.quickSearch': 'Quick Search / Barcode Jump',
-    'shell.onlineSynced': 'ONLINE · LIVE CLOUD',
+    'shell.onlineSynced': 'ONLINE · FIRESTORE LIVE',
     'shell.offlineMode': 'OFFLINE CHECKOUT MODE · Catalog Cached',
     'shell.pendingSync': 'Pending Sync',
     'shell.openRegister': 'Open Register',

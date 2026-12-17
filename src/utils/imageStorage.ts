@@ -4,11 +4,9 @@
  * Supports:
  * - Client-side image compression to <= 800px width with aspect ratio preservation
  * - Mobile camera capture & desktop drag-and-drop
- * - Supabase Storage bucket ('product-images') upload with offline / client fallback
+ * - Compressed persistent client data URLs (Dexie & local storage)
  * - Branded category placeholders and curated product thumbnails
  */
-
-import { getActiveSupabaseConfig } from '../lib/supabase';
 
 export interface CompressionResult {
   dataUrl: string;
@@ -133,8 +131,8 @@ export async function compressImageClientSide(
 }
 
 /**
- * Uploads a compressed image to Supabase Storage bucket ('product-images')
- * with graceful fallback to compressed persistent data URLs.
+ * Compresses a product image client-side and returns a persistent data URL
+ * for Dexie, localStorage, and catalog display.
  */
 export async function uploadProductImageToStorage(
   file: File | Blob,
@@ -146,40 +144,6 @@ export async function uploadProductImageToStorage(
   const storageKey = `${cleanSku}-${timestamp}.jpg`;
   const storageBucket = 'product-images';
 
-  const supaCfg = getActiveSupabaseConfig();
-  const supabaseUrl = supaCfg?.supabaseUrl || '';
-  const supabaseAnonKey = supaCfg?.supabaseAnonKey || '';
-
-  if (supabaseUrl && supabaseAnonKey && typeof fetch !== 'undefined') {
-    try {
-      const uploadEndpoint = `${supabaseUrl}/storage/v1/object/${storageBucket}/${storageKey}`;
-      const res = await fetch(uploadEndpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${supabaseAnonKey}`,
-          apikey: supabaseAnonKey,
-          'Content-Type': 'image/jpeg',
-          'x-upsert': 'true',
-        },
-        body: compressed.blob,
-      });
-
-      if (res.ok) {
-        const publicUrl = `${supabaseUrl}/storage/v1/object/public/${storageBucket}/${storageKey}`;
-        return {
-          publicUrl,
-          storageBucket,
-          storageKey,
-          sizeKb: compressed.sizeKb,
-          originalSizeKb: compressed.originalSizeKb,
-        };
-      }
-    } catch {
-      // Gracefully fall back to compressed data URL
-    }
-  }
-
-  // Fallback: Return client-side compressed data URL (persists in app state, Dexie, & local storage)
   return {
     publicUrl: compressed.dataUrl,
     storageBucket,

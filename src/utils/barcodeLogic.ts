@@ -231,7 +231,7 @@ export function parseBulkProductCSV(csvContent: string): CSVImportResult {
 
     const errors: string[] = [];
     if (!name || name.length < 2) errors.push('Product name is required');
-    if (isNaN(rawPrice) || rawPrice <= 0) errors.push('Valid selling price (> 0) required');
+    if (isNaN(rawPrice) || rawPrice <= 0) errors.push('Invalid selling price: valid price (> 0) required');
     if (isNaN(rawCost) || rawCost < 0) errors.push('Valid cost price (>= 0) required');
     if (!isNaN(rawPrice) && !isNaN(rawCost) && rawPrice < rawCost) {
       errors.push('Selling price is below cost price');

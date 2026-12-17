@@ -8,7 +8,6 @@ import {
 import {
   BRUTE_FORCE_LOCKOUT_DURATION_MS,
   MAX_FAILED_AUTH_ATTEMPTS,
-  SUPABASE_RLS_SQL_TEMPLATE,
   buildLockoutKey,
   clearAuthLockout,
   getAuthLockoutStatus,
@@ -29,7 +28,8 @@ import {
   stockAdjustmentToLedgerRecord,
   toPersistedProductDoc,
 } from '../services/inventoryRepository';
-import { getSupabaseEnvDiagnostics } from '../lib/supabase';
+import { FIRESTORE_RULES_TEMPLATE } from './cloudSchemaTemplates';
+import { getFirebaseEnvDiagnostics } from '../lib/firebase';
 import type { Product, StaffMember, StockAdjustment } from '../types/paysync';
 
 describe('Device-Locked Barcode Scanner Logic', () => {
@@ -164,12 +164,12 @@ describe('Security Hardening: Salted PINs, Brute-Force Lockout, Idle Lock & Rule
     assert.equal(expiredCheck.failedAttempts, 0);
   });
 
-  it('resolves idle lock timeouts and provides Supabase RLS security templates', () => {
+  it('resolves idle lock timeouts and provides Cloud Firestore security rules template', () => {
     assert.equal(idleLockSettingToMs('off'), null);
     assert.equal(idleLockSettingToMs('5m'), 300_000);
     assert.equal(idleLockSettingToMs('15m'), 900_000);
     assert.equal(idleLockSettingToMs('30m'), 1_800_000);
-    assert.ok(SUPABASE_RLS_SQL_TEMPLATE.includes('ENABLE ROW LEVEL SECURITY'));
+    assert.ok(FIRESTORE_RULES_TEMPLATE.includes("rules_version = '2'"));
   });
 });
 
@@ -246,20 +246,18 @@ describe('Offline-First Product Cache & Sync Queue Repository', () => {
     await clearOfflineVaultAndQueue();
   });
 
-  it('detects cloud backend provider, sanitizes cloud IDs, and reports safe env diagnostics', () => {
+  it('detects Cloud Firestore backend provider, sanitizes cloud IDs, and reports safe env diagnostics', () => {
     assert.equal(sanitizeCloudId('biz/my store#1'), 'biz_my_store_1');
     assert.equal(sanitizeCloudId('   '), 'doc');
 
-    const envDiag = getSupabaseEnvDiagnostics();
-    assert.equal(typeof envDiag.urlLoaded, 'boolean');
-    assert.equal(typeof envDiag.anonKeyLoaded, 'boolean');
+    const envDiag = getFirebaseEnvDiagnostics();
+    assert.equal(typeof envDiag.apiKeyLoaded, 'boolean');
+    assert.equal(typeof envDiag.projectIdLoaded, 'boolean');
     assert.equal(typeof envDiag.configured, 'boolean');
 
     const detected = detectCloudBackendProvider();
     assert.ok(
-      detected.provider === 'supabase_postgres' ||
-        detected.provider === 'cloud_firestore' ||
-        detected.provider === 'cloud_sql_bridge' ||
+      detected.provider === 'cloud_firestore' ||
         detected.provider === 'indexeddb_local'
     );
     assert.ok(detected.providerLabel.length > 0);

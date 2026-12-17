@@ -572,7 +572,7 @@ export const PaySyncTopBar: React.FC = () => {
               ) : (
                 <>
                   <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span className="hidden sm:inline">ONLINE · LIVE CLOUD</span>
+                  <span className="hidden sm:inline">ONLINE · FIRESTORE LIVE</span>
                 </>
               )}
             </button>

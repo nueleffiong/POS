@@ -1,67 +1,151 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { 
-  auth, 
-  googleProvider, 
-  signInWithPopup, 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  fbSignOut, 
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import {
+  auth,
+  googleProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  fbSignOut,
   onAuthStateChanged,
-  FirebaseUser 
+  FirebaseUser,
 } from '../lib/firebase';
 import { db as dexieDb } from '../db/db';
+import {
+  syncService,
+  type CrossDeviceBootstrapResult,
+  type FirebaseUserProfileDoc,
+} from '../services/syncService';
 
 interface AuthContextType {
   firebaseUser: FirebaseUser | null;
+  userProfile: FirebaseUserProfileDoc | null;
+  bootstrapData: CrossDeviceBootstrapResult | null;
   loading: boolean;
   signInWithGoogle: () => Promise<void>;
   signInEmail: (e: string, p: string) => Promise<void>;
   signUpEmail: (e: string, p: string) => Promise<void>;
   signOut: () => Promise<boolean>; // returns false if aborted due to unsynced receipts
+  refreshBootstrap: () => Promise<CrossDeviceBootstrapResult | null>;
   unsyncedReceiptsCount: number;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function isMobileOrPopupBlockedError(err: unknown): boolean {
+  const code = String((err as { code?: string })?.code || '');
+  return (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    code === 'auth/unauthorized-domain'
+  );
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [userProfile, setUserProfile] = useState<FirebaseUserProfileDoc | null>(null);
+  const [bootstrapData, setBootstrapData] = useState<CrossDeviceBootstrapResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [unsyncedReceiptsCount, setUnsyncedReceiptsCount] = useState(0);
 
+  const runBootstrapForUser = useCallback(async (user: FirebaseUser): Promise<CrossDeviceBootstrapResult | null> => {
+    try {
+      const result = await syncService.ensureUserProfileAndBootstrap({
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName,
+      });
+      setUserProfile(result.profile);
+      setBootstrapData(result);
+      return result;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const refreshBootstrap = useCallback(async (): Promise<CrossDeviceBootstrapResult | null> => {
+    if (!auth.currentUser) return null;
+    return runBootstrapForUser(auth.currentUser);
+  }, [runBootstrapForUser]);
+
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
+    syncService.initOnlineListener();
+    let mounted = true;
+
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (mounted && res?.user) {
+          setFirebaseUser(res.user);
+          void runBootstrapForUser(res.user);
+        }
+      })
+      .catch(() => undefined);
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!mounted) return;
       setFirebaseUser(user);
-      setLoading(false);
+      if (user) {
+        await runBootstrapForUser(user);
+      } else {
+        setUserProfile(null);
+        setBootstrapData(null);
+      }
+      if (mounted) {
+        setLoading(false);
+      }
     });
 
-    // Check unsynced pending sales in IndexedDB
     const checkUnsynced = async () => {
       try {
-        const count = await dexieDb.pendingSales.where('synced').equals(0).count();
-        setUnsyncedReceiptsCount(count);
+        const [salesCount, catalogMutCount] = await Promise.all([
+          dexieDb.pendingSales.where('synced').equals(0).count(),
+          dexieDb.pendingCatalogMutations.where('synced').equals(0).count(),
+        ]);
+        if (mounted) {
+          setUnsyncedReceiptsCount(salesCount + catalogMutCount);
+        }
       } catch {
-        setUnsyncedReceiptsCount(0);
+        if (mounted) setUnsyncedReceiptsCount(0);
       }
     };
-    checkUnsynced();
+    void checkUnsynced();
     const interval = setInterval(checkUnsynced, 5000);
 
     return () => {
+      mounted = false;
       unsubscribe();
       clearInterval(interval);
     };
-  }, []);
+  }, [runBootstrapForUser]);
 
   const signInWithGoogle = async () => {
-    await signInWithPopup(auth, googleProvider);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred?.user) {
+        await runBootstrapForUser(cred.user);
+      }
+    } catch (err) {
+      if (isMobileOrPopupBlockedError(err)) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      throw err;
+    }
   };
 
   const signInEmail = async (e: string, p: string) => {
-    await signInWithEmailAndPassword(auth, e, p);
+    const cred = await signInWithEmailAndPassword(auth, e.trim(), p);
+    if (cred?.user) {
+      await runBootstrapForUser(cred.user);
+    }
   };
 
   const signUpEmail = async (e: string, p: string) => {
-    await createUserWithEmailAndPassword(auth, e, p);
+    const cred = await createUserWithEmailAndPassword(auth, e.trim(), p);
+    if (cred?.user) {
+      await runBootstrapForUser(cred.user);
+    }
   };
 
   const signOut = async (): Promise<boolean> => {
@@ -74,7 +158,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     await fbSignOut(auth);
-    // Logout Safety Check: Clear active session token but preserve catalog store intact
+    setUserProfile(null);
+    setBootstrapData(null);
     try {
       localStorage.removeItem('mbite_active_session');
     } catch {}
@@ -85,11 +170,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         firebaseUser,
+        userProfile,
+        bootstrapData,
         loading,
         signInWithGoogle,
         signInEmail,
         signUpEmail,
         signOut,
+        refreshBootstrap,
         unsyncedReceiptsCount,
       }}
     >

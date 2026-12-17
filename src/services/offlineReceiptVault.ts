@@ -114,7 +114,7 @@ export async function saveOfflineCatalogSnapshot(params: {
   const catalogKey = getOfflineCatalogKey(businessId);
   const snapshot: OfflineCatalogSnapshot = {
     businessId,
-    backend: params.backend || 'supabase',
+    backend: params.backend || 'firestore',
     ownerEmail: normalizeAuthEmail(params.ownerEmail || ''),
     updatedAt: Date.now(),
     products: params.products,

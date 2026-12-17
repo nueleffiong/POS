@@ -16,6 +16,47 @@ export interface CatalogItem {
   [key: string]: any;
 }
 
+export interface LocalBusinessRecord {
+  id: string;
+  name: string;
+  ownerId: string;
+  ownerUid?: string;
+  ownerEmail?: string;
+  memberUids?: string[];
+  currencyCode?: string;
+  countryCode?: string;
+  businessType?: string;
+  defaultBranchId?: string;
+  updatedAt: number;
+  [key: string]: any;
+}
+
+export interface LocalBranchRecord {
+  id: string;
+  businessId: string;
+  name: string;
+  code?: string;
+  address?: string;
+  phone?: string;
+  managerName?: string;
+  isActive?: boolean;
+  updatedAt: number;
+  [key: string]: any;
+}
+
+export interface PendingCatalogMutation {
+  id: string;
+  kind: 'business' | 'branch' | 'product' | 'stock_adjustment';
+  businessId: string;
+  branchId?: string;
+  entityId: string;
+  userUid?: string;
+  payload: Record<string, any>;
+  synced: number; // 0 = pending, 1 = synced
+  createdAt: number;
+  syncError?: string;
+}
+
 export interface ActiveCartItem {
   cartKey: string; // [businessId+branchId+cashierId]
   businessId: string;
@@ -51,12 +92,12 @@ export interface PendingSaleItem {
   total: number;
   paymentMethod: string;
   createdAt: number;
-  synced: boolean;
+  synced: boolean | number;
   syncError?: string;
 }
 
 export interface MetaRecord {
-  key: string; // e.g., lastSyncedAt_[scopeId]
+  key: string; // e.g., lastSyncedAt_[scopeId] or cachedTenants_[uid]
   value: any;
 }
 
@@ -74,6 +115,9 @@ export class MbiteosDatabase extends Dexie {
   activeCarts!: Table<ActiveCartItem, string>;
   pendingSales!: Table<PendingSaleItem, string>;
   meta!: Table<MetaRecord, string>;
+  businesses!: Table<LocalBusinessRecord, string>;
+  branches!: Table<LocalBranchRecord, string>;
+  pendingCatalogMutations!: Table<PendingCatalogMutation, string>;
 
   constructor() {
     super('MbiteosOfflineDB_v2');
@@ -82,6 +126,15 @@ export class MbiteosDatabase extends Dexie {
       activeCarts: 'cartKey, [businessId+branchId]',
       pendingSales: 'receiptId, synced, [businessId+branchId], createdAt',
       meta: 'key',
+    });
+    this.version(2).stores({
+      catalog: 'id, [businessId+branchId], [businessId+branchId+category], [businessId+branchId+barcode], inventoryScopeId, businessId, updatedAt',
+      activeCarts: 'cartKey, [businessId+branchId]',
+      pendingSales: 'receiptId, synced, [businessId+branchId], createdAt',
+      meta: 'key',
+      businesses: 'id, ownerId, updatedAt',
+      branches: 'id, businessId, updatedAt',
+      pendingCatalogMutations: 'id, synced, kind, businessId, createdAt',
     });
   }
 
@@ -93,10 +146,10 @@ export class MbiteosDatabase extends Dexie {
     const carts = await this.activeCarts
       .where('businessId')
       .equals(businessId)
-      .and(c => c.branchId === branchId && c.cashierId === cashierId)
+      .and((c) => c.branchId === branchId && c.cashierId === cashierId)
       .toArray();
 
-    const keys = carts.map(c => c.cartKey);
+    const keys = carts.map((c) => c.cartKey);
     if (keys.length > 0) {
       await this.activeCarts.bulkDelete(keys);
     }
@@ -108,11 +161,10 @@ export class MbiteosDatabase extends Dexie {
    * Preserves pendingSales and activeCarts.
    */
   async clearBranchCatalogCache(businessId: string, branchId: string, inventoryScopeId?: string): Promise<void> {
-    const unsyncedCount = await this.pendingSales
-      .where('synced')
-      .equals(0)
-      .and(s => s.businessId === businessId && s.branchId === branchId)
-      .count();
+    const allPending = await this.pendingSales.toArray();
+    const unsyncedCount = allPending.filter(
+      (s) => (s.synced === false || (s.synced as unknown) === 0) && s.businessId === businessId && s.branchId === branchId
+    ).length;
 
     if (unsyncedCount > 0) {
       throw new UnsyncedSalesError(
@@ -124,7 +176,7 @@ export class MbiteosDatabase extends Dexie {
     const scope = inventoryScopeId || businessId;
     await this.transaction('rw', [this.catalog, this.meta], async () => {
       const items = await this.catalog.where('inventoryScopeId').equals(scope).toArray();
-      const ids = items.map(i => i.id);
+      const ids = items.map((i) => i.id);
       if (ids.length > 0) {
         await this.catalog.bulkDelete(ids);
       }
@@ -138,7 +190,8 @@ export class MbiteosDatabase extends Dexie {
    * Clears all stores in a readwrite transaction without deleting the Dexie database instance (keeping live queries reactive).
    */
   async hardResetLocalDatabase(options?: { force?: boolean }): Promise<void> {
-    const unsyncedCount = await this.pendingSales.where('synced').equals(0).count();
+    const allPending = await this.pendingSales.toArray();
+    const unsyncedCount = allPending.filter((s) => s.synced === false || (s.synced as unknown) === 0).length;
     if (unsyncedCount > 0 && !options?.force) {
       throw new UnsyncedSalesError(
         unsyncedCount,
@@ -146,12 +199,27 @@ export class MbiteosDatabase extends Dexie {
       );
     }
 
-    await this.transaction('rw', [this.catalog, this.activeCarts, this.pendingSales, this.meta], async () => {
-      await this.catalog.clear();
-      await this.activeCarts.clear();
-      await this.pendingSales.clear();
-      await this.meta.clear();
-    });
+    await this.transaction(
+      'rw',
+      [
+        this.catalog,
+        this.activeCarts,
+        this.pendingSales,
+        this.meta,
+        this.businesses,
+        this.branches,
+        this.pendingCatalogMutations,
+      ],
+      async () => {
+        await this.catalog.clear();
+        await this.activeCarts.clear();
+        await this.pendingSales.clear();
+        await this.meta.clear();
+        await this.businesses.clear();
+        await this.branches.clear();
+        await this.pendingCatalogMutations.clear();
+      }
+    );
   }
 }
 

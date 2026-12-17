@@ -28,7 +28,7 @@ export interface RegisteredAccountRecord {
   portalKind: RegisteredPortalKind;
   passwordHash: string; // salted sha256$<salt>$<hex>
   emailVerified: boolean;
-  authProvider: 'local' | 'supabase';
+  authProvider: 'local' | 'firebase';
   referralCode?: string;
   agentId?: string;
   businessId?: string;

@@ -1,7 +1,9 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   runTransaction,
@@ -15,23 +17,13 @@ import {
   handleFirestoreError,
   testFirestoreConnection,
 } from '../lib/firebase';
-import {
-  getActiveSupabaseConfig,
-  getSupabaseEnvDiagnostics,
-  supabase,
-} from '../lib/supabase';
 import type { BusinessEntity, Product } from '../types/paysync';
 import {
   deriveCanonicalBusinessIdFromEmail,
   normalizeAuthEmail,
 } from '../utils/authPersistenceLogic';
 
-export type CloudBackendType = 'supabase' | 'firestore' | 'cloud_sql';
-
-export interface CloudSqlHttpsBridgeConfig {
-  apiUrl: string;
-  apiKey: string;
-}
+export type CloudBackendType = 'firestore';
 
 export interface PosSaleAtomicItem {
   product_id: string;
@@ -69,6 +61,7 @@ export interface DatabaseAdapter {
   backend: CloudBackendType;
   getAuthorizedBusinesses(params: {
     userEmail: string;
+    userUid?: string;
     assignedBusinessId?: string;
     isStaffLocked?: boolean;
   }): Promise<BusinessEntity[]>;
@@ -104,81 +97,11 @@ export interface DatabaseAdapter {
 
 const BACKEND_PREF_STORAGE_KEY = 'mbite_preferred_cloud_backend_v1';
 
-function readViteOrProc(key: string): string {
-  try {
-    const val = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env?.[key];
-    if (val && String(val).trim()) return String(val).trim();
-  } catch {
-    // non-vite runtime
-  }
-  try {
-    if (typeof process !== 'undefined' && process.env?.[key]) {
-      return String(process.env[key]).trim();
-    }
-  } catch {
-    // ignore
-  }
-  return '';
-}
-
-export function getCloudSqlHttpsBridgeConfig(): CloudSqlHttpsBridgeConfig | null {
-  const apiUrl = readViteOrProc('VITE_CLOUD_SQL_API_URL').replace(/\/$/, '');
-  const apiKey = readViteOrProc('VITE_CLOUD_SQL_API_KEY');
-  if (!apiUrl || !apiKey) return null;
-  try {
-    const parsed = new URL(apiUrl);
-    if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
-      return null;
-    }
-    return { apiUrl, apiKey };
-  } catch {
-    return null;
-  }
-}
-
-export function sanitizeProductCloudRow(params: {
-  product: Product;
-  businessId: string;
-  branchId: string;
-  ownerEmail?: string;
-}): Record<string, unknown> {
-  const { product, businessId, branchId, ownerEmail } = params;
-  const sku = String(product.sku || product.id || 'SKU-ITEM').trim();
-  const barcode =
-    product.barcode && String(product.barcode).trim()
-      ? String(product.barcode).trim()
-      : sku || null;
-
-  const serials = Array.isArray(product.deviceUnits)
-    ? product.deviceUnits
-        .filter((u) => u.status === 'available')
-        .map((u) => u.imei || u.serialNumber || '')
-        .filter(Boolean)
-    : [];
-
-  const row: Record<string, unknown> = {
-    id: String(product.id).trim(),
-    business_id: String(businessId || product.businessId || 'biz_default').trim(),
-    branch_id: String(product.branchId || branchId || 'main').trim(),
-    sku,
-    barcode,
-    name: String(product.name || 'Product').trim().slice(0, 200),
-    category: String(product.category || 'General').trim().slice(0, 120),
-    cost_price: Number(product.costPrice) || 0,
-    retail_price: Number(product.sellingPrice ?? product.price) || 0,
-    wholesale_price: Number(product.wholesalePrice ?? product.sellingPrice ?? product.price) || 0,
-    stock_qty: Math.round(Number(product.stock) || 0),
-    carton_size: Math.max(1, Math.round(Number(product.unitsPerBulk ?? product.cartonRatio) || 1)),
-    serials,
-    updated_at: new Date().toISOString(),
-  };
-
-  const cleanOwnerEmail = normalizeAuthEmail(ownerEmail || '');
-  if (cleanOwnerEmail) {
-    row.owner_email = cleanOwnerEmail;
-  }
-
-  return stripUndefinedValues(row);
+export function sanitizeFirestoreDocId(raw: string, maxLen = 120): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  return (cleaned || 'doc').slice(0, maxLen);
 }
 
 export function stripUndefinedValues(obj: Record<string, unknown>): Record<string, unknown> {
@@ -189,6 +112,77 @@ export function stripUndefinedValues(obj: Record<string, unknown>): Record<strin
     }
   }
   return out;
+}
+
+export function sanitizeProductCloudRow(params: {
+  product: Product;
+  businessId: string;
+  branchId: string;
+  ownerEmail?: string;
+}): Record<string, unknown> {
+  const { product, businessId, branchId, ownerEmail } = params;
+  const cleanId = sanitizeFirestoreDocId(product.id);
+  const cleanBizId = sanitizeFirestoreDocId(businessId || product.businessId || 'biz_default');
+  const cleanBranchId = sanitizeFirestoreDocId(product.branchId || branchId || 'main');
+  const sku = String(product.sku || product.id || 'SKU-ITEM').trim().slice(0, 64);
+  const barcode =
+    product.barcode && String(product.barcode).trim()
+      ? String(product.barcode).trim().slice(0, 64)
+      : sku || null;
+
+  const serials = Array.isArray(product.deviceUnits)
+    ? product.deviceUnits
+        .filter((u) => u.status === 'available')
+        .map((u) => u.imei || u.serialNumber || '')
+        .filter(Boolean)
+        .slice(0, 250)
+    : [];
+
+  const retailPrice = Number(product.sellingPrice ?? product.price) || 0;
+  const wholesalePrice = Number(product.wholesalePrice ?? retailPrice) || retailPrice;
+  const costPrice = Number(product.costPrice) || 0;
+  const stockQty = Math.round(Number(product.stock) || 0);
+  const cartonSize = Math.max(1, Math.round(Number(product.unitsPerBulk ?? product.cartonRatio) || 1));
+  const nowIso = new Date().toISOString();
+
+  const row: Record<string, unknown> = {
+    id: cleanId,
+    businessId: cleanBizId,
+    business_id: cleanBizId,
+    branchId: cleanBranchId,
+    branch_id: cleanBranchId,
+    sku,
+    barcode,
+    name: String(product.name || 'Product').trim().slice(0, 200),
+    category: String(product.category || 'General').trim().slice(0, 120),
+    costPrice,
+    cost_price: costPrice,
+    retailPrice,
+    retail_price: retailPrice,
+    sellingPrice: retailPrice,
+    price: retailPrice,
+    wholesalePrice,
+    wholesale_price: wholesalePrice,
+    stockQty,
+    stock_qty: stockQty,
+    cartonSize,
+    carton_size: cartonSize,
+    serials,
+    updatedAt: nowIso,
+    updated_at: nowIso,
+  };
+
+  if (product.imageUrl && /^https?:\/\//i.test(product.imageUrl)) {
+    row.imageUrl = String(product.imageUrl).slice(0, 500);
+  }
+
+  const cleanOwnerEmail = normalizeAuthEmail(ownerEmail || '');
+  if (cleanOwnerEmail) {
+    row.ownerEmail = cleanOwnerEmail;
+    row.owner_email = cleanOwnerEmail;
+  }
+
+  return stripUndefinedValues(row);
 }
 
 export function reconstructProductFromAdapterRow(
@@ -212,7 +206,7 @@ export function reconstructProductFromAdapterRow(
     };
   }
 
-  const retailPrice = Number(row.retailPrice ?? row.retail_price ?? row.price) || 0;
+  const retailPrice = Number(row.retailPrice ?? row.retail_price ?? row.sellingPrice ?? row.price) || 0;
   return {
     id,
     businessId: String(row.businessId || row.business_id || fallbackBusinessId || 'biz_default'),
@@ -230,6 +224,7 @@ export function reconstructProductFromAdapterRow(
     unit: 'unit',
     unitsPerBulk: Number(row.cartonSize ?? row.carton_size) || 1,
     expiryDate: '',
+    imageUrl: typeof row.imageUrl === 'string' ? row.imageUrl : undefined,
   };
 }
 
@@ -245,7 +240,7 @@ export function mapRemoteBusinessRowToEntity(row: Record<string, unknown>): Busi
     id,
     name,
     domain: String(row.domain || `${id}.mbiteos.com`),
-    businessType: (String(row.businessType || row.business_type || 'general_retail') as BusinessEntity['businessType']),
+    businessType: String(row.businessType || row.business_type || 'general_retail') as BusinessEntity['businessType'],
     storeCode: row.storeCode || row.store_code ? String(row.storeCode || row.store_code) : undefined,
     countryCode: String(row.country || row.countryCode || row.country_code || 'NG'),
     currencyCode: String(row.currency || row.currencyCode || row.currency_code || 'NGN'),
@@ -259,7 +254,7 @@ export function mapRemoteBusinessRowToEntity(row: Record<string, unknown>): Busi
     categories: ['General'],
     brands: [],
     primaryEmail: ownerEmail || undefined,
-    ownerUid: ownerEmail || undefined,
+    ownerUid: String(row.ownerUid || ownerEmail || '') || undefined,
     createdAt: row.created_at
       ? new Date(String(row.created_at)).getTime()
       : Number(row.createdAt) || Date.now(),
@@ -267,303 +262,77 @@ export function mapRemoteBusinessRowToEntity(row: Record<string, unknown>): Busi
 }
 
 export function detectPreferredCloudBackend(): CloudBackendType {
-  const hasSupa = Boolean(getActiveSupabaseConfig());
-  const hasCloudSql = Boolean(getCloudSqlHttpsBridgeConfig());
-  const hasFirestore = getFirebaseEnvDiagnostics().configured;
+  return 'firestore';
+}
 
+export function setPreferredCloudBackend(_backend: CloudBackendType): void {
   if (typeof window !== 'undefined') {
     try {
-      const saved = window.localStorage.getItem(BACKEND_PREF_STORAGE_KEY) as CloudBackendType | null;
-      if (saved === 'supabase' && hasSupa) return 'supabase';
-      if (saved === 'firestore' && hasFirestore) return 'firestore';
-      if (saved === 'cloud_sql' && hasCloudSql) return 'cloud_sql';
+      window.localStorage.setItem(BACKEND_PREF_STORAGE_KEY, 'firestore');
     } catch {
       // ignore
     }
   }
-
-  if (hasSupa) return 'supabase';
-  if (hasFirestore) return 'firestore';
-  if (hasCloudSql) return 'cloud_sql';
-  return 'supabase';
-}
-
-export function setPreferredCloudBackend(backend: CloudBackendType): void {
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(BACKEND_PREF_STORAGE_KEY, backend);
-    } catch {
-      // ignore
-    }
-  }
-}
-
-async function postJsonWithTimeout(
-  url: string,
-  body: unknown,
-  headers: Record<string, string> = {},
-  timeoutMs = 8000
-): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null; error?: string }> {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      signal: controller?.signal,
-    });
-    const parsed = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!res.ok) {
-      return {
-        ok: false,
-        status: res.status,
-        data: parsed,
-        error: String(parsed?.error || parsed?.message || `HTTP ${res.status}`),
-      };
-    }
-    return { ok: true, status: res.status, data: parsed };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      data: null,
-      error: err instanceof Error ? err.message : 'Network error',
-    };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-function createSupabaseAdapter(): DatabaseAdapter {
-  return {
-    backend: 'supabase',
-    async getAuthorizedBusinesses({ userEmail, assignedBusinessId, isStaffLocked }) {
-      const cleanEmail = normalizeAuthEmail(userEmail);
-      if (!cleanEmail && !assignedBusinessId) return [];
-
-      if (typeof window !== 'undefined') {
-        const res = await postJsonWithTimeout('/api/cloud/businesses/authorized', {
-          userEmail: cleanEmail,
-          assignedBusinessId,
-          isStaffLocked: Boolean(isStaffLocked),
-        });
-        if (res.ok && res.data && Array.isArray(res.data.businesses)) {
-          return (res.data.businesses as Record<string, unknown>[]).map(mapRemoteBusinessRowToEntity);
-        }
-      }
-
-      if (supabase) {
-        if (isStaffLocked && assignedBusinessId) {
-          const { data } = await supabase
-            .from('businesses')
-            .select('*')
-            .eq('id', assignedBusinessId)
-            .limit(1);
-          return Array.isArray(data)
-            ? (data as Record<string, unknown>[]).map(mapRemoteBusinessRowToEntity)
-            : [];
-        }
-        if (cleanEmail) {
-          const { data: rpcData, error: rpcErr } = await supabase.rpc('get_authorized_businesses', {
-            p_user_email: cleanEmail,
-          });
-          if (!rpcErr && Array.isArray(rpcData)) {
-            return (rpcData as Record<string, unknown>[]).map(mapRemoteBusinessRowToEntity);
-          }
-          const { data } = await supabase
-            .from('businesses')
-            .select('*')
-            .ilike('owner_email', cleanEmail)
-            .limit(25);
-          return Array.isArray(data)
-            ? (data as Record<string, unknown>[]).map(mapRemoteBusinessRowToEntity)
-            : [];
-        }
-      }
-      return [];
-    },
-
-    async upsertBusiness(biz) {
-      const ownerEmail = normalizeAuthEmail(biz.primaryEmail || biz.ownerUid || '');
-      const row = stripUndefinedValues({
-        id: biz.id,
-        name: biz.name,
-        owner_email: ownerEmail || `${biz.id}@mbiteos.local`,
-        currency: biz.currencyCode || 'NGN',
-        country: biz.countryCode || 'NG',
-        created_at: new Date(biz.createdAt || Date.now()).toISOString(),
-      });
-
-      if (typeof window !== 'undefined') {
-        const res = await postJsonWithTimeout('/api/cloud/sync/upsert', {
-          table: 'businesses',
-          rows: [row],
-        });
-        if (res.ok) return { ok: true };
-        if (res.status !== 404) {
-          return { ok: false, error: res.error || 'Failed to sync business' };
-        }
-      }
-      if (supabase) {
-        const { error } = await supabase.from('businesses').upsert(row);
-        return error ? { ok: false, error: error.message } : { ok: true };
-      }
-      return { ok: false, error: 'Supabase not configured' };
-    },
-
-    async upsertProductsBatch({ products, businessId, branchId, ownerEmail }) {
-      if (products.length === 0) return { ok: true, count: 0 };
-      const rows = products.map((product) =>
-        sanitizeProductCloudRow({ product, businessId, branchId, ownerEmail })
-      );
-
-      if (typeof window !== 'undefined') {
-        const res = await postJsonWithTimeout('/api/cloud/sync/upsert', {
-          table: 'products',
-          rows,
-        });
-        if (res.ok) return { ok: true, count: rows.length };
-        if (res.status !== 404) {
-          return { ok: false, count: 0, error: res.error || 'Product cloud upsert failed' };
-        }
-      }
-      if (supabase) {
-        const { error } = await supabase.from('products').upsert(rows);
-        if (error) return { ok: false, count: 0, error: error.message };
-        return { ok: true, count: rows.length };
-      }
-      return { ok: false, count: 0, error: 'Supabase not configured' };
-    },
-
-    async appendStockLedger(entry) {
-      const row = stripUndefinedValues({
-        id: entry.id,
-        business_id: entry.businessId,
-        branch_id: entry.branchId || 'main',
-        product_id: entry.productId,
-        delta_qty: Math.round(entry.deltaQty),
-        before_qty: Math.round(entry.beforeQty),
-        after_qty: Math.round(entry.afterQty),
-        reason: entry.reason,
-        reference_id: entry.sku || entry.id,
-        created_at: entry.createdAt || new Date().toISOString(),
-      });
-
-      if (typeof window !== 'undefined') {
-        const res = await postJsonWithTimeout('/api/cloud/sync/upsert', {
-          table: 'stock_ledger',
-          rows: [row],
-        });
-        if (res.ok) return { ok: true };
-        if (res.status !== 404) return { ok: false, error: res.error };
-      }
-      if (supabase) {
-        const { error } = await supabase.from('stock_ledger').upsert(row);
-        return error ? { ok: false, error: error.message } : { ok: true };
-      }
-      return { ok: false, error: 'Supabase not configured' };
-    },
-
-    async recordPosSaleAtomic(payload) {
-      if (typeof window !== 'undefined') {
-        const res = await postJsonWithTimeout('/api/cloud/sales/record', payload);
-        if (res.ok) {
-          return {
-            ok: true,
-            idempotentDuplicate: Boolean(res.data?.idempotentDuplicate),
-          };
-        }
-        if (res.status !== 404) {
-          return { ok: false, error: res.error || 'Atomic sale RPC failed' };
-        }
-      }
-      if (supabase) {
-        const { data, error } = await supabase.rpc('record_pos_sale', payload);
-        if (error) return { ok: false, error: error.message };
-        const rec = data as { idempotent_duplicate?: boolean } | null;
-        return { ok: true, idempotentDuplicate: Boolean(rec?.idempotent_duplicate) };
-      }
-      return { ok: false, error: 'Supabase not configured' };
-    },
-
-    async pullBusinessProducts(businessId) {
-      if (!businessId) return [];
-      if (typeof window !== 'undefined') {
-        try {
-          const qs = new URLSearchParams({ table: 'products', businessId });
-          const res = await fetch(`/api/cloud/sync/pull?${qs.toString()}`);
-          if (res.ok) {
-            const body = (await res.json()) as { ok?: boolean; rows?: Record<string, unknown>[] };
-            if (body.ok && Array.isArray(body.rows)) {
-              return body.rows
-                .map((r) => reconstructProductFromAdapterRow(r, businessId))
-                .filter((p): p is Product => Boolean(p));
-            }
-          }
-        } catch {
-          // fallback below
-        }
-      }
-      if (supabase) {
-        const { data } = await supabase
-          .from('products')
-          .select('*')
-          .eq('business_id', businessId)
-          .limit(300);
-        if (Array.isArray(data)) {
-          return (data as Record<string, unknown>[])
-            .map((r) => reconstructProductFromAdapterRow(r, businessId))
-            .filter((p): p is Product => Boolean(p));
-        }
-      }
-      return [];
-    },
-
-    subscribeBusinessProducts(businessId, onProductsChanged) {
-      if (!businessId || !supabase || typeof window === 'undefined') return () => {};
-      try {
-        const channel = supabase
-          .channel(`mbite-products-${businessId}`)
-          .on(
-            'postgres_changes',
-            {
-              event: '*',
-              schema: 'public',
-              table: 'products',
-              filter: `business_id=eq.${businessId}`,
-            },
-            () => {
-              void this.pullBusinessProducts(businessId).then((items) => {
-                if (items.length > 0) onProductsChanged(items);
-              });
-            }
-          )
-          .subscribe();
-        return () => {
-          void supabase?.removeChannel(channel);
-        };
-      } catch {
-        return () => {};
-      }
-    },
-  };
 }
 
 function createFirestoreAdapter(): DatabaseAdapter {
   return {
     backend: 'firestore',
-    async getAuthorizedBusinesses({ userEmail, assignedBusinessId, isStaffLocked }) {
+
+    async getAuthorizedBusinesses({ userEmail, userUid, assignedBusinessId, isStaffLocked }) {
       const db = getFirebaseDb();
       if (!db) return [];
       const cleanEmail = normalizeAuthEmail(userEmail);
+      const cleanUid = String(userUid || '').trim();
+
       try {
-        const q =
-          isStaffLocked && assignedBusinessId
-            ? query(collection(db, 'businesses'), where('id', '==', assignedBusinessId))
-            : query(collection(db, 'businesses'), where('ownerEmail', '==', cleanEmail));
-        const snap = await getDocs(q);
-        return snap.docs.map((d) => mapRemoteBusinessRowToEntity(d.data() as Record<string, unknown>));
+        if (isStaffLocked && assignedBusinessId) {
+          const cleanBizId = sanitizeFirestoreDocId(assignedBusinessId);
+          const snap = await getDoc(doc(db, 'businesses', cleanBizId));
+          if (!snap.exists()) return [];
+          return [mapRemoteBusinessRowToEntity(snap.data() as Record<string, unknown>)];
+        }
+
+        const results = new Map<string, BusinessEntity>();
+        const queryTasks: Array<Promise<{ docs: Array<{ data: () => unknown }> }>> = [];
+
+        if (cleanUid) {
+          queryTasks.push(
+            getDocs(query(collection(db, 'businesses'), where('memberUids', 'array-contains', cleanUid), limit(25))) as any,
+            getDocs(query(collection(db, 'businesses'), where('ownerId', '==', cleanUid), limit(25))) as any,
+            getDocs(query(collection(db, 'businesses'), where('ownerUid', '==', cleanUid), limit(25))) as any
+          );
+        }
+
+        if (cleanEmail) {
+          queryTasks.push(
+            getDocs(query(collection(db, 'businesses'), where('ownerEmail', '==', cleanEmail), limit(25))) as any,
+            getDocs(query(collection(db, 'businesses'), where('owner_email', '==', cleanEmail), limit(25))) as any
+          );
+        }
+
+        if (queryTasks.length > 0) {
+          const settled = await Promise.allSettled(queryTasks);
+          for (const res of settled) {
+            if (res.status === 'fulfilled') {
+              for (const d of res.value.docs) {
+                const entity = mapRemoteBusinessRowToEntity(d.data() as Record<string, unknown>);
+                results.set(entity.id, entity);
+              }
+            }
+          }
+        }
+
+        if (results.size === 0 && assignedBusinessId) {
+          const cleanBizId = sanitizeFirestoreDocId(assignedBusinessId);
+          const snap = await getDoc(doc(db, 'businesses', cleanBizId));
+          if (snap.exists()) {
+            const entity = mapRemoteBusinessRowToEntity(snap.data() as Record<string, unknown>);
+            results.set(entity.id, entity);
+          }
+        }
+
+        return Array.from(results.values());
       } catch (err) {
         handleFirestoreError(err, 'list', 'businesses');
         return [];
@@ -573,25 +342,46 @@ function createFirestoreAdapter(): DatabaseAdapter {
     async upsertBusiness(biz) {
       const db = getFirebaseDb();
       if (!db) return { ok: false, error: 'Firestore not initialized' };
+      const cleanBizId = sanitizeFirestoreDocId(biz.id);
       try {
-        const ownerEmail = normalizeAuthEmail(biz.primaryEmail || biz.ownerUid || '');
+        const ownerEmail = normalizeAuthEmail(biz.primaryEmail || biz.ownerUid || '') || `${cleanBizId}@mbiteos.local`;
+        const resolvedOwnerUid = String(biz.ownerUid || ownerEmail).slice(0, 160);
+        const rawMembers = Array.isArray((biz as unknown as Record<string, unknown>).memberUids)
+          ? ((biz as unknown as Record<string, unknown>).memberUids as string[])
+          : [];
+        const memberUids = Array.from(
+          new Set([...rawMembers, ...(biz.ownerUid ? [String(biz.ownerUid)] : [])].filter(Boolean))
+        ).slice(0, 50);
+        const nowIso = new Date().toISOString();
+        const createdIso = new Date(biz.createdAt || Date.now()).toISOString();
         await setDoc(
-          doc(db, 'businesses', biz.id),
+          doc(db, 'businesses', cleanBizId),
           stripUndefinedValues({
-            id: biz.id,
-            name: biz.name,
+            id: cleanBizId,
+            name: String(biz.name || 'My Store').slice(0, 160),
             ownerEmail,
-            ownerUid: biz.ownerUid || ownerEmail,
-            currencyCode: biz.currencyCode || 'NGN',
-            countryCode: biz.countryCode || 'NG',
-            defaultBranchId: biz.defaultBranchId || 'main',
-            updatedAt: new Date().toISOString(),
+            owner_email: ownerEmail,
+            ownerId: resolvedOwnerUid,
+            ownerUid: resolvedOwnerUid,
+            memberUids,
+            storeCode: biz.storeCode ? String(biz.storeCode).slice(0, 64) : undefined,
+            store_code: biz.storeCode ? String(biz.storeCode).slice(0, 64) : undefined,
+            businessType: biz.businessType ? String(biz.businessType).slice(0, 64) : undefined,
+            currencyCode: String(biz.currencyCode || 'NGN').slice(0, 8),
+            currency: String(biz.currencyCode || 'NGN').slice(0, 8),
+            countryCode: String(biz.countryCode || 'NG').slice(0, 8),
+            country: String(biz.countryCode || 'NG').slice(0, 8),
+            defaultBranchId: sanitizeFirestoreDocId(biz.defaultBranchId || 'main'),
+            default_branch_id: sanitizeFirestoreDocId(biz.defaultBranchId || 'main'),
+            created_at: createdIso,
+            updatedAt: nowIso,
+            updated_at: nowIso,
           }),
           { merge: true }
         );
         return { ok: true };
       } catch (err) {
-        const info = handleFirestoreError(err, 'write', `businesses/${biz.id}`);
+        const info = handleFirestoreError(err, 'write', `businesses/${cleanBizId}`);
         return { ok: false, error: info.error };
       }
     },
@@ -599,25 +389,19 @@ function createFirestoreAdapter(): DatabaseAdapter {
     async upsertProductsBatch({ products, businessId, branchId, ownerEmail }) {
       const db = getFirebaseDb();
       if (!db) return { ok: false, count: 0, error: 'Firestore not initialized' };
+      if (products.length === 0) return { ok: true, count: 0 };
+
       try {
-        const batch = writeBatch(db);
-        for (const p of products) {
-          const row = sanitizeProductCloudRow({ product: p, businessId, branchId, ownerEmail });
-          batch.set(
-            doc(db, 'products', p.id),
-            {
-              ...row,
-              businessId,
-              branchId: row.branch_id,
-              ownerEmail: row.owner_email || null,
-              stockQty: row.stock_qty,
-              retailPrice: row.retail_price,
-              updatedAt: new Date().toISOString(),
-            },
-            { merge: true }
-          );
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < products.length; i += CHUNK_SIZE) {
+          const chunk = products.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          for (const p of chunk) {
+            const row = sanitizeProductCloudRow({ product: p, businessId, branchId, ownerEmail });
+            batch.set(doc(db, 'products', String(row.id)), row, { merge: true });
+          }
+          await batch.commit();
         }
-        await batch.commit();
         return { ok: true, count: products.length };
       } catch (err) {
         const info = handleFirestoreError(err, 'write', 'products');
@@ -628,14 +412,38 @@ function createFirestoreAdapter(): DatabaseAdapter {
     async appendStockLedger(entry) {
       const db = getFirebaseDb();
       if (!db) return { ok: false, error: 'Firestore not initialized' };
+      const cleanId = sanitizeFirestoreDocId(entry.id);
+      const cleanBizId = sanitizeFirestoreDocId(entry.businessId);
+      const cleanBranchId = sanitizeFirestoreDocId(entry.branchId || 'main');
+      const cleanProdId = sanitizeFirestoreDocId(entry.productId);
+      const createdAt = entry.createdAt || new Date().toISOString();
       try {
-        await setDoc(doc(db, 'stock_ledger', entry.id), {
-          ...entry,
-          createdAt: entry.createdAt || new Date().toISOString(),
-        });
+        await setDoc(
+          doc(db, 'stock_ledger', cleanId),
+          stripUndefinedValues({
+            id: cleanId,
+            businessId: cleanBizId,
+            business_id: cleanBizId,
+            branchId: cleanBranchId,
+            branch_id: cleanBranchId,
+            productId: cleanProdId,
+            product_id: cleanProdId,
+            sku: entry.sku ? String(entry.sku).slice(0, 64) : undefined,
+            deltaQty: Math.round(Number(entry.deltaQty) || 0),
+            delta_qty: Math.round(Number(entry.deltaQty) || 0),
+            beforeQty: Math.round(Number(entry.beforeQty) || 0),
+            before_qty: Math.round(Number(entry.beforeQty) || 0),
+            afterQty: Math.round(Number(entry.afterQty) || 0),
+            after_qty: Math.round(Number(entry.afterQty) || 0),
+            reason: String(entry.reason || 'Adjustment').slice(0, 240),
+            actorName: entry.actorName ? String(entry.actorName).slice(0, 120) : undefined,
+            createdAt,
+            created_at: createdAt,
+          })
+        );
         return { ok: true };
       } catch (err) {
-        const info = handleFirestoreError(err, 'create', `stock_ledger/${entry.id}`);
+        const info = handleFirestoreError(err, 'create', `stock_ledger/${cleanId}`);
         return { ok: false, error: info.error };
       }
     },
@@ -643,56 +451,84 @@ function createFirestoreAdapter(): DatabaseAdapter {
     async recordPosSaleAtomic(payload) {
       const db = getFirebaseDb();
       if (!db) return { ok: false, error: 'Firestore not initialized' };
+      const cleanSaleId = sanitizeFirestoreDocId(payload.p_sale_id);
+      const cleanBizId = sanitizeFirestoreDocId(payload.p_business_id);
+      const cleanBranchId = sanitizeFirestoreDocId(payload.p_branch_id || 'main');
+      const cashierEmail = normalizeAuthEmail(payload.p_cashier_email);
+      const nowIso = new Date().toISOString();
+
       try {
         let duplicate = false;
         await runTransaction(db, async (tx) => {
-          const saleRef = doc(db, 'sales', payload.p_sale_id);
+          const saleRef = doc(db, 'sales', cleanSaleId);
           const existingSale = await tx.get(saleRef);
           if (existingSale.exists()) {
             duplicate = true;
             return;
           }
 
-          for (const item of payload.p_items) {
-            const prodRef = doc(db, 'products', item.product_id);
-            const prodSnap = await tx.get(prodRef);
+          const prodSnaps = await Promise.all(
+            payload.p_items.map(async (item) => {
+              const cleanProdId = sanitizeFirestoreDocId(item.product_id);
+              const prodRef = doc(db, 'products', cleanProdId);
+              const prodSnap = await tx.get(prodRef);
+              return { item, cleanProdId, prodRef, prodSnap };
+            })
+          );
+
+          for (const { item, cleanProdId, prodRef, prodSnap } of prodSnaps) {
             if (prodSnap.exists()) {
               const currQty = Number(prodSnap.data()?.stockQty ?? prodSnap.data()?.stock_qty ?? 0);
-              const nextQty = Math.max(0, currQty - Math.max(0, item.qty));
+              const nextQty = Math.max(0, currQty - Math.max(0, Number(item.qty) || 0));
               tx.set(
                 prodRef,
-                { stockQty: nextQty, stock_qty: nextQty, updatedAt: new Date().toISOString() },
+                { stockQty: nextQty, stock_qty: nextQty, updatedAt: nowIso, updated_at: nowIso },
                 { merge: true }
               );
-              const ledRef = doc(db, 'stock_ledger', `${payload.p_sale_id}_${item.product_id}`);
-              tx.set(ledRef, {
-                id: `${payload.p_sale_id}_${item.product_id}`,
-                businessId: payload.p_business_id,
-                branchId: payload.p_branch_id,
-                productId: item.product_id,
-                deltaQty: -Math.abs(item.qty),
+              const ledId = sanitizeFirestoreDocId(`${cleanSaleId}_${cleanProdId}`);
+              tx.set(doc(db, 'stock_ledger', ledId), {
+                id: ledId,
+                businessId: cleanBizId,
+                business_id: cleanBizId,
+                branchId: cleanBranchId,
+                branch_id: cleanBranchId,
+                productId: cleanProdId,
+                product_id: cleanProdId,
+                deltaQty: -Math.abs(Math.round(Number(item.qty) || 0)),
+                delta_qty: -Math.abs(Math.round(Number(item.qty) || 0)),
                 beforeQty: currQty,
+                before_qty: currQty,
                 afterQty: nextQty,
+                after_qty: nextQty,
                 reason: 'POS Sale',
-                createdAt: new Date().toISOString(),
+                createdAt: nowIso,
+                created_at: nowIso,
               });
             }
           }
 
           tx.set(saleRef, {
-            id: payload.p_sale_id,
-            businessId: payload.p_business_id,
-            branchId: payload.p_branch_id,
-            cashierEmail: normalizeAuthEmail(payload.p_cashier_email),
-            totalAmount: payload.p_total_amount,
-            paymentMethod: payload.p_payment_method,
-            items: payload.p_items,
-            createdAt: new Date().toISOString(),
+            id: cleanSaleId,
+            businessId: cleanBizId,
+            business_id: cleanBizId,
+            branchId: cleanBranchId,
+            branch_id: cleanBranchId,
+            cashierEmail,
+            cashier_email: cashierEmail,
+            totalAmount: Number(payload.p_total_amount) || 0,
+            total_amount: Number(payload.p_total_amount) || 0,
+            paymentMethod: String(payload.p_payment_method || 'cash').slice(0, 32),
+            payment_method: String(payload.p_payment_method || 'cash').slice(0, 32),
+            items: payload.p_items.slice(0, 200),
+            synced: true,
+            createdAt: nowIso,
+            created_at: nowIso,
+            updatedAt: nowIso,
           });
         });
         return { ok: true, idempotentDuplicate: duplicate };
       } catch (err) {
-        const info = handleFirestoreError(err, 'write', `sales/${payload.p_sale_id}`);
+        const info = handleFirestoreError(err, 'write', `sales/${cleanSaleId}`);
         return { ok: false, error: info.error };
       }
     },
@@ -700,12 +536,24 @@ function createFirestoreAdapter(): DatabaseAdapter {
     async pullBusinessProducts(businessId) {
       const db = getFirebaseDb();
       if (!db || !businessId) return [];
+      const cleanBizId = sanitizeFirestoreDocId(businessId);
       try {
-        const q = query(collection(db, 'products'), where('businessId', '==', businessId));
-        const snap = await getDocs(q);
-        return snap.docs
-          .map((d) => reconstructProductFromAdapterRow(d.data() as Record<string, unknown>, businessId))
-          .filter((p): p is Product => Boolean(p));
+        const [camelSnap, snakeSnap, subCatalogSnap] = await Promise.allSettled([
+          getDocs(query(collection(db, 'products'), where('businessId', '==', cleanBizId), limit(500))),
+          getDocs(query(collection(db, 'products'), where('business_id', '==', cleanBizId), limit(500))),
+          getDocs(query(collection(db, 'businesses', cleanBizId, 'catalog'), limit(500))),
+        ]);
+        const byId = new Map<string, Product>();
+        const allDocs = [
+          ...(camelSnap.status === 'fulfilled' ? camelSnap.value.docs : []),
+          ...(snakeSnap.status === 'fulfilled' ? snakeSnap.value.docs : []),
+          ...(subCatalogSnap.status === 'fulfilled' ? subCatalogSnap.value.docs : []),
+        ];
+        for (const d of allDocs) {
+          const p = reconstructProductFromAdapterRow(d.data() as Record<string, unknown>, cleanBizId);
+          if (p) byId.set(p.id, p);
+        }
+        return Array.from(byId.values());
       } catch (err) {
         handleFirestoreError(err, 'list', 'products');
         return [];
@@ -715,13 +563,14 @@ function createFirestoreAdapter(): DatabaseAdapter {
     subscribeBusinessProducts(businessId, onProductsChanged) {
       const db = getFirebaseDb();
       if (!db || !businessId) return () => {};
+      const cleanBizId = sanitizeFirestoreDocId(businessId);
       try {
-        const q = query(collection(db, 'products'), where('businessId', '==', businessId));
+        const q = query(collection(db, 'products'), where('business_id', '==', cleanBizId));
         return onSnapshot(
           q,
           (snap) => {
             const items = snap.docs
-              .map((d) => reconstructProductFromAdapterRow(d.data() as Record<string, unknown>, businessId))
+              .map((d) => reconstructProductFromAdapterRow(d.data() as Record<string, unknown>, cleanBizId))
               .filter((p): p is Product => Boolean(p));
             if (items.length > 0) onProductsChanged(items);
           },
@@ -736,203 +585,45 @@ function createFirestoreAdapter(): DatabaseAdapter {
   };
 }
 
-function createCloudSqlHttpsAdapter(): DatabaseAdapter {
-  const headers = (): Record<string, string> => {
-    const cfg = getCloudSqlHttpsBridgeConfig();
-    return cfg ? { Authorization: `Bearer ${cfg.apiKey}`, 'x-api-key': cfg.apiKey } : {};
-  };
-
-  return {
-    backend: 'cloud_sql',
-    async getAuthorizedBusinesses({ userEmail, assignedBusinessId, isStaffLocked }) {
-      const cfg = getCloudSqlHttpsBridgeConfig();
-      if (!cfg) return [];
-      const res = await postJsonWithTimeout(
-        `${cfg.apiUrl}/rpc/get_authorized_businesses`,
-        {
-          p_user_email: normalizeAuthEmail(userEmail),
-          assigned_business_id: assignedBusinessId,
-          is_staff_locked: Boolean(isStaffLocked),
-        },
-        headers()
-      );
-      if (res.ok && res.data && Array.isArray(res.data.businesses)) {
-        return (res.data.businesses as Record<string, unknown>[]).map(mapRemoteBusinessRowToEntity);
+export function subscribeBusinessCollectionRealtime<T = Record<string, unknown>>(
+  collectionName: 'sales' | 'stock_ledger' | 'app_users' | 'products',
+  businessId: string,
+  onDocsChanged: (rows: T[]) => void
+): () => void {
+  const db = getFirebaseDb();
+  if (!db || !businessId) return () => {};
+  const cleanBizId = sanitizeFirestoreDocId(businessId);
+  try {
+    const q = query(collection(db, collectionName), where('business_id', '==', cleanBizId), limit(250));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const rows = snap.docs.map((d) => d.data() as T);
+        onDocsChanged(rows);
+      },
+      (err) => {
+        handleFirestoreError(err, 'list', collectionName);
       }
-      return [];
-    },
-
-    async upsertBusiness(biz) {
-      const cfg = getCloudSqlHttpsBridgeConfig();
-      if (!cfg) return { ok: false, error: 'Cloud SQL HTTPS Bridge not configured' };
-      const res = await postJsonWithTimeout(
-        `${cfg.apiUrl}/tables/businesses/upsert`,
-        {
-          rows: [
-            stripUndefinedValues({
-              id: biz.id,
-              name: biz.name,
-              owner_email: normalizeAuthEmail(biz.primaryEmail || biz.ownerUid || ''),
-              currency: biz.currencyCode || 'NGN',
-              country: biz.countryCode || 'NG',
-            }),
-          ],
-        },
-        headers()
-      );
-      return res.ok ? { ok: true } : { ok: false, error: res.error };
-    },
-
-    async upsertProductsBatch({ products, businessId, branchId, ownerEmail }) {
-      const cfg = getCloudSqlHttpsBridgeConfig();
-      if (!cfg) return { ok: false, count: 0, error: 'Cloud SQL HTTPS Bridge not configured' };
-      const rows = products.map((product) =>
-        sanitizeProductCloudRow({ product, businessId, branchId, ownerEmail })
-      );
-      const res = await postJsonWithTimeout(
-        `${cfg.apiUrl}/tables/products/upsert`,
-        { rows },
-        headers()
-      );
-      return res.ok
-        ? { ok: true, count: rows.length }
-        : { ok: false, count: 0, error: res.error || 'Cloud SQL product upsert failed' };
-    },
-
-    async appendStockLedger(entry) {
-      const cfg = getCloudSqlHttpsBridgeConfig();
-      if (!cfg) return { ok: false, error: 'Cloud SQL HTTPS Bridge not configured' };
-      const res = await postJsonWithTimeout(
-        `${cfg.apiUrl}/tables/stock_ledger/upsert`,
-        { rows: [entry] },
-        headers()
-      );
-      return res.ok ? { ok: true } : { ok: false, error: res.error };
-    },
-
-    async recordPosSaleAtomic(payload) {
-      const cfg = getCloudSqlHttpsBridgeConfig();
-      if (!cfg) return { ok: false, error: 'Cloud SQL HTTPS Bridge not configured' };
-      const res = await postJsonWithTimeout(
-        `${cfg.apiUrl}/rpc/record_pos_sale`,
-        payload,
-        headers()
-      );
-      if (!res.ok) return { ok: false, error: res.error || 'Cloud SQL sale RPC failed' };
-      return {
-        ok: true,
-        idempotentDuplicate: Boolean(res.data?.idempotent_duplicate),
-      };
-    },
-
-    async pullBusinessProducts(businessId) {
-      const cfg = getCloudSqlHttpsBridgeConfig();
-      if (!cfg || !businessId) return [];
-      try {
-        const res = await fetch(
-          `${cfg.apiUrl}/tables/products?business_id=${encodeURIComponent(businessId)}`,
-          { headers: headers() }
-        );
-        if (!res.ok) return [];
-        const data = (await res.json()) as { rows?: Record<string, unknown>[] };
-        if (!Array.isArray(data.rows)) return [];
-        return data.rows
-          .map((r) => reconstructProductFromAdapterRow(r, businessId))
-          .filter((p): p is Product => Boolean(p));
-      } catch {
-        return [];
-      }
-    },
-
-    subscribeBusinessProducts(businessId, onProductsChanged) {
-      if (typeof window === 'undefined' || !businessId) return () => {};
-      const poll = () => {
-        void this.pullBusinessProducts(businessId).then((items) => {
-          if (items.length > 0) onProductsChanged(items);
-        });
-      };
-      const timer = window.setInterval(poll, 15000);
-      window.addEventListener('focus', poll);
-      return () => {
-        window.clearInterval(timer);
-        window.removeEventListener('focus', poll);
-      };
-    },
-  };
+    );
+  } catch {
+    return () => {};
+  }
 }
 
-export function getDatabaseAdapter(overrideBackend?: CloudBackendType): DatabaseAdapter {
-  const active = overrideBackend || detectPreferredCloudBackend();
-  if (active === 'firestore') return createFirestoreAdapter();
-  if (active === 'cloud_sql') return createCloudSqlHttpsAdapter();
-  return createSupabaseAdapter();
+export function getDatabaseAdapter(_overrideBackend?: CloudBackendType): DatabaseAdapter {
+  return createFirestoreAdapter();
 }
 
 export async function runMultiBackendDiagnostics(): Promise<MultiBackendDiagnosticsReport> {
-  const activeBackend = detectPreferredCloudBackend();
-  const supaDiag = getSupabaseEnvDiagnostics();
-  const supaCfg = getActiveSupabaseConfig();
   const fbDiag = getFirebaseEnvDiagnostics();
-  const cloudSqlCfg = getCloudSqlHttpsBridgeConfig();
-
-  const supaStarted = Date.now();
-  let supaConnected = false;
-  let supaMsg = 'Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY.';
-  if (supaCfg) {
-    try {
-      const healthRes =
-        typeof window !== 'undefined'
-          ? await fetch('/api/health', { cache: 'no-store' })
-          : await fetch(`${supaCfg.supabaseUrl}/auth/v1/settings`, {
-              headers: { apikey: supaCfg.supabaseAnonKey },
-            });
-      supaConnected = healthRes.ok;
-      supaMsg = healthRes.ok
-        ? 'Supabase PostgreSQL & Realtime endpoint active.'
-        : `Supabase HTTP ${healthRes.status}`;
-    } catch (err) {
-      supaMsg = err instanceof Error ? err.message : 'Supabase check failed';
-    }
-  }
-  const supaLatency = Date.now() - supaStarted;
-
   const fbResult = fbDiag.configured
     ? await testFirestoreConnection()
-    : { ok: false, latencyMs: 0, message: 'Firebase environment / applet config missing.' };
-
-  const csqlStarted = Date.now();
-  let csqlConnected = false;
-  let csqlMsg = 'Missing VITE_CLOUD_SQL_API_URL or VITE_CLOUD_SQL_API_KEY (HTTPS bridge).';
-  if (cloudSqlCfg) {
-    try {
-      const res = await fetch(`${cloudSqlCfg.apiUrl}/health`, {
-        headers: { Authorization: `Bearer ${cloudSqlCfg.apiKey}` },
-      });
-      csqlConnected = res.ok;
-      csqlMsg = res.ok
-        ? 'Google Cloud SQL HTTPS bridge responded.'
-        : `Cloud SQL Bridge HTTP ${res.status}`;
-    } catch (err) {
-      csqlMsg = err instanceof Error ? err.message : 'Cloud SQL bridge unreachable';
-    }
-  }
+    : { ok: false, latencyMs: 0, message: 'Firebase configuration missing.' };
 
   return {
-    activeBackend,
+    activeBackend: 'firestore',
     checkedAt: Date.now(),
     backends: [
-      {
-        backend: 'supabase',
-        label: 'Supabase PostgreSQL (Primary)',
-        configured: supaDiag.configured,
-        connected: supaConnected,
-        latencyMs: supaLatency,
-        message: supaMsg,
-        details: {
-          urlLoaded: supaDiag.urlLoaded,
-          anonKeyLoaded: supaDiag.anonKeyLoaded,
-        },
-      },
       {
         backend: 'firestore',
         label: 'Firebase / Cloud Firestore',
@@ -944,18 +635,6 @@ export async function runMultiBackendDiagnostics(): Promise<MultiBackendDiagnost
           projectId: fbDiag.projectId,
           databaseId: fbDiag.databaseId,
           source: fbDiag.source,
-        },
-      },
-      {
-        backend: 'cloud_sql',
-        label: 'Google Cloud SQL (HTTPS Bridge)',
-        configured: Boolean(cloudSqlCfg),
-        connected: csqlConnected,
-        latencyMs: Date.now() - csqlStarted,
-        message: csqlMsg,
-        details: {
-          apiUrlLoaded: Boolean(cloudSqlCfg?.apiUrl),
-          apiKeyLoaded: Boolean(cloudSqlCfg?.apiKey),
         },
       },
     ],

@@ -1001,9 +1001,12 @@ export const MbiteOsAppShell: React.FC<MbiteOsAppShellProps> = ({ children }) =>
                   ? pendingSyncCount > 0
                     ? `OFFLINE CHECKOUT MODE · ${pendingSyncCount} QUEUED`
                     : 'OFFLINE CHECKOUT MODE · Catalog Cached'
+                  : cloudSyncState?.provider === 'indexeddb_local' ||
+                    cloudSyncState?.connectionStatus === 'local_cache_only'
+                  ? 'FIREBASE CONFIG REQUIRED'
                   : pendingSyncCount > 0
                   ? `ONLINE · ${pendingSyncCount} QUEUED`
-                  : 'ONLINE · LIVE CLOUD'}
+                  : 'ONLINE · FIRESTORE LIVE'}
               </span>
             </button>
 

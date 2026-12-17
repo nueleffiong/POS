@@ -1927,31 +1927,47 @@ export const CashierModule: React.FC = () => {
 
         {/* Right: Live Cloud Pill + Compact Hardware ▾ Popover + Check Shift + End Shift */}
         <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
-          {/* POS Terminal Live Cloud / Offline Checkout Pill */}
+          {/* POS Terminal Live Firestore / Offline Checkout Pill */}
           <div
             data-testid="pos-cloud-status-pill"
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-mono text-[10px] font-bold uppercase whitespace-nowrap shrink-0 ${
               isOffline || cloudSyncState?.isOnline === false
                 ? 'bg-amber-50 border-amber-300 text-amber-800'
+                : cloudSyncState?.provider === 'indexeddb_local' ||
+                  cloudSyncState?.connectionStatus === 'local_cache_only'
+                ? 'bg-rose-50 border-rose-300 text-rose-700'
                 : 'bg-[#10B981]/10 border-[#10B981]/30 text-emerald-800'
             }`}
           >
             <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
               <span
                 className={`absolute inline-flex h-full w-full rounded-full opacity-55 motion-safe:animate-ping [animation-duration:2.8s] ${
-                  isOffline || cloudSyncState?.isOnline === false ? 'bg-amber-500' : 'bg-[#10B981]'
+                  isOffline || cloudSyncState?.isOnline === false
+                    ? 'bg-amber-500'
+                    : cloudSyncState?.provider === 'indexeddb_local' ||
+                      cloudSyncState?.connectionStatus === 'local_cache_only'
+                    ? 'bg-rose-500'
+                    : 'bg-[#10B981]'
                 }`}
               />
               <span
                 className={`relative inline-flex h-1.5 w-1.5 rounded-full motion-safe:animate-pulse [animation-duration:2.8s] ${
-                  isOffline || cloudSyncState?.isOnline === false ? 'bg-amber-500' : 'bg-[#10B981]'
+                  isOffline || cloudSyncState?.isOnline === false
+                    ? 'bg-amber-500'
+                    : cloudSyncState?.provider === 'indexeddb_local' ||
+                      cloudSyncState?.connectionStatus === 'local_cache_only'
+                    ? 'bg-rose-500'
+                    : 'bg-[#10B981]'
                 }`}
               />
             </span>
             <span>
               {isOffline || cloudSyncState?.isOnline === false
                 ? 'OFFLINE CHECKOUT MODE · Catalog Cached'
-                : 'ONLINE · LIVE CLOUD'}
+                : cloudSyncState?.provider === 'indexeddb_local' ||
+                  cloudSyncState?.connectionStatus === 'local_cache_only'
+                ? 'FIREBASE CONFIG REQUIRED'
+                : 'ONLINE · FIRESTORE LIVE'}
             </span>
           </div>
 

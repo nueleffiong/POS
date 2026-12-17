@@ -14,23 +14,7 @@ import { mbitePspVault } from './src/services/mbitePspSecretVault.ts';
 import { MbiteMerchantGatewayVaultService } from './src/services/mbiteMerchantGatewayVault.ts';
 import { resolveNigerianNubanAccount } from './src/services/mbiteNubanResolverService.ts';
 import { NIGERIAN_CBN_BANKS } from './src/utils/mbiteNubanPayoutLogic.ts';
-import { getServerSupabaseEnvStatus, resolveServerSupabaseEnv } from './src/utils/supabase/server.ts';
-import { supabaseSessionRefreshMiddleware } from './src/utils/supabase/middleware.ts';
-import { isValidSupabaseApiUrl } from './src/lib/supabase.ts';
-import {
-  ALLOWED_SYNC_TABLES,
-  authenticateCloudAppUser,
-  authenticateCloudStaffPin,
-  queryAppUsersByIdentifier,
-  sanitizeAppUserForClient,
-  sanitizeRowForSupabaseTable,
-  seedMasterSuperAdminInSupabase,
-  supaServiceRest,
-  upsertAppUserInSupabase,
-  type AllowedSyncTable,
-  type SupabaseAppUserRow,
-} from './src/services/serverCloudProxy.ts';
-import { normalizeAuthEmail, verifyPasswordSalted } from './src/utils/authPersistenceLogic.ts';
+import { normalizeAuthEmail } from './src/utils/authPersistenceLogic.ts';
 import {
   getOrCreateUser,
   getPaySyncCoreSnapshot,
@@ -72,65 +56,11 @@ import {
 dotenv.config({ path: '.env.local' });
 dotenv.config();
 
-// Ensure non-empty Supabase credentials from .env are not masked by empty .env.local entries,
-// and replace stale non-Supabase VITE_SUPABASE_URL values (e.g. *.vercel.app) before Vite middleware boots.
-(() => {
-  const parsedMerged: Record<string, string> = {};
-  for (const fileName of ['.env', '.env.local']) {
-    try {
-      if (fs.existsSync(fileName)) {
-        const parsed = dotenv.parse(fs.readFileSync(fileName));
-        for (const [k, v] of Object.entries(parsed)) {
-          if (String(v || '').trim()) {
-            parsedMerged[k] = String(v).trim();
-          }
-        }
-      }
-    } catch {
-      // ignore missing/unreadable env file
-    }
-  }
-  const supaKeys = [
-    'SUPABASE_URL',
-    'SUPABASE_PUBLISHABLE_KEY',
-    'SUPABASE_SECRET_KEY',
-    'SUPABASE_JWKS_URL',
-    'NEXT_PUBLIC_SUPABASE_URL',
-    'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
-    'VITE_SUPABASE_URL',
-    'VITE_SUPABASE_ANON_KEY',
-  ];
-  for (const key of supaKeys) {
-    const fileVal = parsedMerged[key] || '';
-    const currentVal = String(process.env[key] || '').trim();
-    const needsUrlFix = key.endsWith('_URL') && currentVal && !isValidSupabaseApiUrl(currentVal);
-    if ((!currentVal || needsUrlFix) && fileVal) {
-      if (!key.endsWith('_URL') || isValidSupabaseApiUrl(fileVal)) {
-        process.env[key] = fileVal;
-      }
-    }
-  }
-  if (!isValidSupabaseApiUrl(process.env.VITE_SUPABASE_URL || '')) {
-    const validFallback =
-      [
-        process.env.NEXT_PUBLIC_SUPABASE_URL,
-        process.env.SUPABASE_URL,
-        parsedMerged.VITE_SUPABASE_URL,
-        parsedMerged.NEXT_PUBLIC_SUPABASE_URL,
-        parsedMerged.SUPABASE_URL,
-      ].filter((u): u is string => Boolean(u)).find((u) => isValidSupabaseApiUrl(u)) || '';
-    if (validFallback) {
-      process.env.VITE_SUPABASE_URL = validFallback;
-    }
-  }
-})();
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = express();
-  app.use(supabaseSessionRefreshMiddleware);
   const server = http.createServer(app);
   const io = new SocketIOServer(server, {
     cors: { origin: '*' },
@@ -147,7 +77,8 @@ async function startServer() {
     res.status(200).json({
       ok: true,
       status: 'healthy',
-      supabase: getServerSupabaseEnvStatus(),
+      backend: 'firestore',
+      firebaseProjectId: process.env.VITE_FIREBASE_PROJECT_ID || 'concise-theorem-m61jg',
     });
   });
 
@@ -159,320 +90,6 @@ async function startServer() {
       },
     })
   );
-
-  // ============================================================================
-  // SUPABASE CLOUD AUTH & RLS-SAFE SERVER PROXY (/api/cloud/*)
-  // Uses SUPABASE_SECRET_KEY strictly server-side (never returned to browser).
-  // ============================================================================
-  app.post('/api/cloud/auth/login', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const { identifier, password, allowPinFallback } = req.body || {};
-      const result = await authenticateCloudAppUser({
-        identifier: String(identifier || ''),
-        password: String(password || ''),
-        allowPinFallback: allowPinFallback !== false,
-      });
-      if (!result.ok) {
-        return res.status(result.errorCode === 'INCORRECT_PASSWORD' ? 401 : 404).json(result);
-      }
-      return res.status(200).json(result);
-    } catch (err: any) {
-      return res.status(500).json({
-        ok: false,
-        errorCode: 'USER_NOT_FOUND',
-        error: err?.message || 'Cloud login failed',
-      });
-    }
-  });
-
-  app.post('/api/cloud/auth/pin-login', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const { identifier, pin, branchId } = req.body || {};
-      const result = await authenticateCloudStaffPin({
-        identifier: String(identifier || ''),
-        pin: String(pin || ''),
-        branchId: branchId ? String(branchId) : undefined,
-      });
-      if (!result.ok) {
-        return res.status(result.errorCode === 'INCORRECT_PASSWORD' ? 401 : 404).json(result);
-      }
-      return res.status(200).json(result);
-    } catch (err: any) {
-      return res.status(500).json({
-        ok: false,
-        errorCode: 'USER_NOT_FOUND',
-        error: err?.message || 'Cloud PIN login failed',
-      });
-    }
-  });
-
-  app.post('/api/cloud/auth/upsert-user', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const { user, business } = req.body || {};
-      if (!user || !user.email) {
-        return res.status(400).json({ ok: false, error: 'user.email is required' });
-      }
-      const userRes = await upsertAppUserInSupabase(user);
-      let businessOk = true;
-      let businessError: string | undefined;
-      if (business && business.id) {
-        const sanitizedBiz = await sanitizeRowForSupabaseTable('businesses', business);
-        const bizWrite = await supaServiceRest('/rest/v1/businesses', {
-          method: 'POST',
-          prefer: 'resolution=merge-duplicates,return=representation',
-          body: JSON.stringify(sanitizedBiz),
-        });
-        businessOk = bizWrite.ok;
-        businessError = bizWrite.errorText;
-      }
-      return res.status(userRes.ok ? 200 : 400).json({
-        ok: userRes.ok,
-        syncedToCloud: userRes.ok && businessOk,
-        user: userRes.user,
-        error: userRes.error || businessError,
-      });
-    } catch (err: any) {
-      return res.status(500).json({ ok: false, syncedToCloud: false, error: err?.message || 'Upsert failed' });
-    }
-  });
-
-  app.post('/api/cloud/auth/check-exists', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const normalized = normalizeAuthEmail(String(req.body?.email || ''));
-      if (!normalized || !normalized.includes('@')) {
-        return res.status(200).json({ ok: true, exists: false });
-      }
-      const rows = await queryAppUsersByIdentifier(normalized);
-      return res.status(200).json({
-        ok: true,
-        exists: rows.length > 0,
-        user: rows[0] ? sanitizeAppUserForClient(rows[0]) : null,
-      });
-    } catch {
-      return res.status(200).json({ ok: false, exists: false });
-    }
-  });
-
-  app.post('/api/cloud/auth/reset-password', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const { email, newPasswordHash } = req.body || {};
-      const normalized = normalizeAuthEmail(String(email || ''));
-      if (!normalized || !newPasswordHash) {
-        return res.status(400).json({ ok: false, error: 'email and newPasswordHash are required' });
-      }
-      const existing = await queryAppUsersByIdentifier(normalized);
-      if (existing.length === 0) {
-        return res.status(404).json({ ok: false, error: 'No account found with this email.' });
-      }
-      const updated = await upsertAppUserInSupabase({
-        id: existing[0].id,
-        email: existing[0].email,
-        full_name: existing[0].full_name,
-        business_id: existing[0].business_id,
-        branch_id: existing[0].branch_id || 'main',
-        role: existing[0].role,
-        password_hash: String(newPasswordHash),
-        status: existing[0].status || 'ACTIVE',
-      });
-      return res.status(updated.ok ? 200 : 500).json({
-        ok: updated.ok,
-        user: updated.user,
-        error: updated.error,
-      });
-    } catch (err: any) {
-      return res.status(500).json({ ok: false, error: err?.message || 'Password reset failed' });
-    }
-  });
-
-  app.get('/api/cloud/auth/admins', async (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      await seedMasterSuperAdminInSupabase();
-      const rowsRes = await supaServiceRest(
-        '/rest/v1/app_users?role=in.(MASTER_SUPER_ADMIN,SUPER_ADMIN,OPERATIONS_DISPUTES,MERCHANT_ONBOARDING,FINANCE_TREASURY)&limit=100'
-      );
-      const admins =
-        rowsRes.ok && Array.isArray(rowsRes.data)
-          ? (rowsRes.data as SupabaseAppUserRow[]).map(sanitizeAppUserForClient)
-          : [];
-      return res.status(200).json({ ok: true, admins });
-    } catch {
-      return res.status(200).json({ ok: false, admins: [] });
-    }
-  });
-
-  app.post('/api/cloud/auth/admins/seed', async (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const master = await seedMasterSuperAdminInSupabase();
-      return res.status(200).json({ ok: Boolean(master), master });
-    } catch {
-      return res.status(200).json({ ok: false, master: null });
-    }
-  });
-
-  app.post('/api/cloud/auth/admin-login', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const normalized = normalizeAuthEmail(String(req.body?.email || ''));
-      const password = String(req.body?.password || '');
-      if (!normalized || !password) {
-        return res.status(400).json({ ok: false, error: 'Email and password are required.' });
-      }
-      await seedMasterSuperAdminInSupabase();
-      const rows = await queryAppUsersByIdentifier(normalized);
-      const adminRow = rows.find((r) => {
-        const upper = String(r.role || '').toUpperCase();
-        return (
-          upper === 'MASTER_SUPER_ADMIN' ||
-          upper === 'SUPER_ADMIN' ||
-          upper === 'OPERATIONS_DISPUTES' ||
-          upper === 'MERCHANT_ONBOARDING' ||
-          upper === 'FINANCE_TREASURY'
-        );
-      });
-      if (!adminRow) {
-        return res.status(404).json({ ok: false, notFoundInCloud: true });
-      }
-      if (String(adminRow.status || 'ACTIVE').toUpperCase() === 'SUSPENDED') {
-        return res.status(403).json({
-          ok: false,
-          error: 'Account suspended. Contact the Master Super Admin.',
-        });
-      }
-      const valid = await verifyPasswordSalted(password, adminRow.password_hash);
-      if (!valid) {
-        return res.status(401).json({
-          ok: false,
-          error:
-            'Incorrect Team HQ password. Check your password or use Forgot password? with Master Recovery.',
-        });
-      }
-      return res.status(200).json({
-        ok: true,
-        admin: sanitizeAppUserForClient(adminRow),
-      });
-    } catch {
-      return res.status(500).json({ ok: false, error: 'Team HQ verification failed.' });
-    }
-  });
-
-  app.get('/api/cloud/auth/staff', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const businessId = String(req.query.businessId || '').trim();
-      if (!businessId) {
-        return res.status(200).json({ ok: true, staff: [], business: null });
-      }
-      const [staffRes, bizRes] = await Promise.all([
-        supaServiceRest(
-          `/rest/v1/app_users?business_id=eq.${encodeURIComponent(businessId)}&limit=200`
-        ),
-        supaServiceRest(
-          `/rest/v1/businesses?id=eq.${encodeURIComponent(businessId)}&limit=1`
-        ),
-      ]);
-      const staff =
-        staffRes.ok && Array.isArray(staffRes.data)
-          ? (staffRes.data as SupabaseAppUserRow[]).map(sanitizeAppUserForClient)
-          : [];
-      const business =
-        bizRes.ok && Array.isArray(bizRes.data) && bizRes.data[0] ? bizRes.data[0] : null;
-      return res.status(200).json({ ok: true, staff, business });
-    } catch {
-      return res.status(200).json({ ok: false, staff: [], business: null });
-    }
-  });
-
-  app.post('/api/cloud/sync/upsert', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const table = String(req.body?.table || '') as AllowedSyncTable;
-      if (!ALLOWED_SYNC_TABLES.includes(table)) {
-        return res.status(400).json({ ok: false, error: `Unsupported table: ${table}` });
-      }
-      const rawInput = Array.isArray(req.body?.rows)
-        ? req.body.rows
-        : req.body?.row
-        ? [req.body.row]
-        : [];
-      if (rawInput.length === 0) {
-        return res.status(200).json({ ok: true, count: 0 });
-      }
-      const sanitizedRows = await Promise.all(
-        rawInput.map((r: Record<string, unknown>) => sanitizeRowForSupabaseTable(table, r || {}))
-      );
-      const writeRes = await supaServiceRest(`/rest/v1/${table}`, {
-        method: 'POST',
-        prefer: 'resolution=merge-duplicates',
-        body: JSON.stringify(sanitizedRows.length === 1 ? sanitizedRows[0] : sanitizedRows),
-      });
-      if (!writeRes.ok) {
-        return res.status(writeRes.status || 400).json({
-          ok: false,
-          error: writeRes.errorText || `Sync failed (${writeRes.status})`,
-        });
-      }
-      return res.status(200).json({ ok: true, count: sanitizedRows.length });
-    } catch (err: any) {
-      return res.status(500).json({ ok: false, error: err?.message || 'Cloud sync failed' });
-    }
-  });
-
-  app.get('/api/cloud/sync/pull', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const table = String(req.query.table || '') as AllowedSyncTable;
-      if (!ALLOWED_SYNC_TABLES.includes(table)) {
-        return res.status(400).json({ ok: false, error: `Unsupported table: ${table}`, rows: [] });
-      }
-      const businessId = String(req.query.businessId || '').trim();
-      const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 250));
-      const filter = businessId
-        ? table === 'businesses'
-          ? `id=eq.${encodeURIComponent(businessId)}&`
-          : `business_id=eq.${encodeURIComponent(businessId)}&`
-        : '';
-      const readRes = await supaServiceRest(`/rest/v1/${table}?${filter}limit=${limit}`);
-      if (!readRes.ok || !Array.isArray(readRes.data)) {
-        return res.status(200).json({ ok: false, rows: [], error: readRes.errorText });
-      }
-      return res.status(200).json({ ok: true, rows: readRes.data });
-    } catch {
-      return res.status(200).json({ ok: false, rows: [] });
-    }
-  });
-
-  app.post('/api/cloud/businesses/authorized', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const { getAuthorizedBusinessesFromSupabase } = await import('./src/services/serverCloudProxy.ts');
-      const result = await getAuthorizedBusinessesFromSupabase({
-        userEmail: req.body?.userEmail,
-        assignedBusinessId: req.body?.assignedBusinessId,
-        isStaffLocked: Boolean(req.body?.isStaffLocked),
-      });
-      return res.status(result.ok ? 200 : 400).json(result);
-    } catch (err: any) {
-      return res.status(500).json({ ok: false, businesses: [], error: err?.message || 'Authorized business lookup failed' });
-    }
-  });
-
-  app.post('/api/cloud/sales/record', async (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      const { recordPosSaleInSupabase } = await import('./src/services/serverCloudProxy.ts');
-      const result = await recordPosSaleInSupabase(req.body || {});
-      return res.status(result.ok ? 200 : 400).json(result);
-    } catch (err: any) {
-      return res.status(500).json({ ok: false, error: err?.message || 'Atomic sale record failed' });
-    }
-  });
 
   // Real-Time Socket.io Connection & Subscriptions
   io.on('connection', (socket) => {
@@ -1404,21 +1021,18 @@ async function startServer() {
       const rawToken = authHeader.slice(7).trim();
       if (rawToken) {
         try {
-          const supaEnv = resolveServerSupabaseEnv();
-          if (supaEnv.supabaseUrl && supaEnv.publishableKey) {
-            const { createClient: createSupaClient } = await import('@supabase/supabase-js');
-            const supaClient = createSupaClient(supaEnv.supabaseUrl, supaEnv.publishableKey, {
-              auth: { persistSession: false, autoRefreshToken: false },
-            });
-            const { data } = await supaClient.auth.getUser(rawToken);
-            const email = (data?.user?.email || '').toLowerCase();
-            if (
-              email.endsWith('@mbiteos.com') ||
-              email.endsWith('@paysyncos.com') ||
-              email.endsWith('@mbite.store')
-            ) {
-              return { ok: true, actorEmail: email };
-            }
+          const { getApps, initializeApp } = await import('firebase-admin/app');
+          const { getAuth } = await import('firebase-admin/auth');
+          const projectId = process.env.VITE_FIREBASE_PROJECT_ID || 'concise-theorem-m61jg';
+          const fbApp = getApps().length ? getApps()[0] : initializeApp({ projectId });
+          const decoded = await getAuth(fbApp).verifyIdToken(rawToken);
+          const email = normalizeAuthEmail(decoded.email || '');
+          if (
+            email.endsWith('@mbiteos.com') ||
+            email.endsWith('@paysyncos.com') ||
+            email.endsWith('@mbite.store')
+          ) {
+            return { ok: true, actorEmail: email };
           }
         } catch {
           // fall through to 401/403 response

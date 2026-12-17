@@ -423,7 +423,21 @@ import {
   formatShortSyncToken,
 } from '../services/offlineSyncEngine';
 
-import { getActiveSupabaseConfig, supabase } from '../lib/supabase';
+import {
+  auth as firebaseAuth,
+  createUserWithEmailAndPassword,
+  confirmPasswordReset,
+  fbSignOut,
+  getRedirectResult,
+  googleProvider,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
+} from '../lib/firebase';
+import { db as dexieDb } from '../db/db';
+import { syncService, type CrossDeviceBootstrapResult } from '../services/syncService';
 import {
   normalizeAuthEmail,
   deriveCanonicalBusinessIdFromEmail,
@@ -481,6 +495,7 @@ import {
 import {
   detectPreferredCloudBackend,
   getDatabaseAdapter,
+  subscribeBusinessCollectionRealtime,
 } from '../services/databaseAdapter';
 import {
   buildMinimalReceiptPayload,
@@ -3064,9 +3079,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             sessionInfo.role !== 'owner' &&
             !['SUPER_ADMIN', 'MASTER_SUPER_ADMIN'].includes(String(sessionInfo.role).toUpperCase())
         );
-        if (actorEmail) {
+        if (actorEmail || firebaseAuth?.currentUser?.uid) {
           const authorizedBiz = await getDatabaseAdapter().getAuthorizedBusinesses({
             userEmail: actorEmail,
+            userUid: firebaseAuth?.currentUser?.uid,
             assignedBusinessId: sessionInfo?.businessId || activeBusinessId,
             isStaffLocked: isLockedStaff,
           });
@@ -3170,6 +3186,76 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       mergeRemoteProducts
     );
 
+    const unsubLedgerRealtime = subscribeBusinessCollectionRealtime<Record<string, unknown>>(
+      'stock_ledger',
+      activeBusinessId,
+      (rows) => {
+        if (cancelled || rows.length === 0) return;
+        setStockAdjustments((prev) => {
+          const byId = new Map(prev.map((a) => [a.id, a]));
+          for (const r of rows) {
+            const id = String(r.id || '').trim();
+            if (!id || byId.has(id)) continue;
+            byId.set(id, {
+              id,
+              productId: String(r.productId || r.product_id || ''),
+              productName: String(r.sku || r.productId || 'Product'),
+              previousStock: Number(r.beforeQty ?? r.before_qty) || 0,
+              quantityAdjusted: Number(r.deltaQty ?? r.delta_qty) || 0,
+              newStock: Number(r.afterQty ?? r.after_qty) || 0,
+              reason: String(r.reason || 'Adjustment') as StockAdjustment['reason'],
+              loggedBy: String(r.actorName || 'Cloud Sync'),
+              timestamp: r.createdAt
+                ? new Date(String(r.createdAt)).getTime()
+                : Date.now(),
+            });
+          }
+          return Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp);
+        });
+      }
+    );
+
+    const unsubStaffRealtime = subscribeBusinessCollectionRealtime<Record<string, unknown>>(
+      'app_users',
+      activeBusinessId,
+      (rows) => {
+        if (cancelled || rows.length === 0) return;
+        setStaffMembers((prev) => {
+          const byId = new Map(prev.map((s) => [s.id, s]));
+          for (const r of rows) {
+            const id = String(r.id || '').trim();
+            const roleStr = String(r.role || '').toLowerCase();
+            if (!id || roleStr === 'storefront_vendor') continue;
+            const prevMember = byId.get(id);
+            const mappedRole = (
+              roleStr === 'branch_manager'
+                ? 'manager'
+                : roleStr === 'field_agent'
+                ? 'sales_agent'
+                : roleStr === 'super_admin' || roleStr === 'master_super_admin'
+                ? 'owner'
+                : roleStr
+            ) as StaffRole;
+            byId.set(id, {
+              ...(prevMember || {}),
+              id,
+              businessId: String(r.business_id || activeBusinessId),
+              branchId: String(r.branch_id || prevMember?.branchId || 'main'),
+              name: String(r.full_name || prevMember?.name || 'Staff Member'),
+              email: normalizeAuthEmail(String(r.email || prevMember?.email || '')),
+              phone: String(r.phone || prevMember?.phone || ''),
+              role: prevMember?.role || mappedRole || 'cashier',
+              pin: prevMember?.pin || '',
+              pinHash: typeof r.pin_hash === 'string' ? r.pin_hash : prevMember?.pinHash,
+              status: String(r.status || 'ACTIVE').toUpperCase() === 'SUSPENDED' ? 'suspended' : 'active',
+              lastActive: prevMember?.lastActive || 'Firestore synced',
+            });
+          }
+          return Array.from(byId.values());
+        });
+      }
+    );
+
     let lastFocusSyncAt = 0;
     const handleFocusOrOnlineRefresh = () => {
       if (cancelled) return;
@@ -3190,6 +3276,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => {
       cancelled = true;
       unsubRealtime();
+      unsubLedgerRealtime();
+      unsubStaffRealtime();
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', handleFocusOrOnlineRefresh);
         window.removeEventListener('online', handleFocusOrOnlineRefresh);
@@ -3850,6 +3938,180 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [branches, activeBranchId, allBranches]
   );
 
+  const applyCrossDeviceBootstrap = async (boot: CrossDeviceBootstrapResult) => {
+    if (boot.businesses.length > 0) {
+      setBusinesses((prev) => {
+        const map = new Map(prev.map((b) => [b.id, b]));
+        for (const rb of boot.businesses) {
+          const existing = map.get(rb.id);
+          const countryCode = String(rb.countryCode || existing?.countryCode || 'NG');
+          const currencyCode = String(rb.currencyCode || existing?.currencyCode || 'NGN');
+          const nextEntity: BusinessEntity = {
+            ...(existing || {}),
+            id: rb.id,
+            name: rb.name || existing?.name || 'My Business',
+            domain: String(rb.domain || existing?.domain || `${rb.id}.mbiteos.com`),
+            businessType: (rb.businessType || existing?.businessType || 'general_retail') as BusinessVerticalType,
+            storeCode: rb.storeCode ? String(rb.storeCode) : existing?.storeCode,
+            countryCode,
+            currencyCode,
+            dateFormat: existing?.dateFormat || 'DD/MM/YYYY',
+            paperSize: existing?.paperSize || 'A4',
+            taxLabel: existing?.taxLabel || 'VAT',
+            taxIdLabel: existing?.taxIdLabel || 'TIN',
+            taxRatePercent: existing?.taxRatePercent ?? 7.5,
+            taxMode: existing?.taxMode || 'exclusive',
+            defaultBranchId: String(rb.defaultBranchId || existing?.defaultBranchId || 'main'),
+            categories: existing?.categories || ['General'],
+            brands: existing?.brands || [],
+            primaryEmail: rb.ownerEmail || existing?.primaryEmail,
+            ownerUid: rb.ownerUid || rb.ownerId || existing?.ownerUid,
+            createdAt: existing?.createdAt || rb.updatedAt || Date.now(),
+          };
+          map.set(rb.id, nextEntity);
+        }
+        return Array.from(map.values());
+      });
+    }
+
+    if (boot.branches.length > 0) {
+      setBranches((prev) => {
+        const map = new Map(prev.map((br) => [br.id, br]));
+        for (const rbr of boot.branches) {
+          const existing = map.get(rbr.id);
+          const nextBranch: Branch = {
+            ...(existing || {}),
+            id: rbr.id,
+            businessId: rbr.businessId,
+            name: rbr.name || existing?.name || 'Main Branch',
+            code: rbr.code || existing?.code || 'HQ-01',
+            type: existing?.type || 'retail_branch',
+            address: rbr.address || existing?.address || '',
+            phone: rbr.phone || existing?.phone || '',
+            managerName: rbr.managerName || existing?.managerName || 'Store Manager',
+            isActive: rbr.isActive !== false,
+            activeCashiers: existing?.activeCashiers ?? 1,
+            terminalsCount: existing?.terminalsCount ?? 1,
+            dailyTarget: existing?.dailyTarget ?? 2500000,
+            accentColor: existing?.accentColor || '#2563EB',
+          };
+          map.set(rbr.id, nextBranch);
+        }
+        return Array.from(map.values());
+      });
+    }
+
+    if (boot.activeBusinessId) {
+      setActiveBusinessIdState(boot.activeBusinessId);
+    }
+    if (boot.activeBranchId) {
+      setActiveBranchIdState(boot.activeBranchId);
+    }
+
+    const bizIds = boot.businesses.map((b) => b.id).filter(Boolean);
+    if (bizIds.length > 0) {
+      try {
+        const cachedItems = await dexieDb.catalog.where('businessId').anyOf(bizIds).toArray();
+        if (cachedItems.length > 0) {
+          setProducts((prev) => {
+            const map = new Map(prev.map((p) => [p.id, p]));
+            for (const item of cachedItems) {
+              const existing = map.get(item.id);
+              const price = Number(item.retailPrice ?? item.price) || existing?.sellingPrice || 0;
+              map.set(item.id, {
+                ...(existing || {}),
+                id: item.id,
+                businessId: item.businessId,
+                branchId: item.branchId || existing?.branchId || 'main',
+                sku: item.sku || item.id,
+                barcode: item.barcode || item.sku || '',
+                name: item.name,
+                category: item.category || 'General',
+                costPrice: Number(item.costPrice) || existing?.costPrice || 0,
+                sellingPrice: price,
+                price,
+                wholesalePrice: Number(item.wholesalePrice) || existing?.wholesalePrice || price,
+                stock: Number(item.stockQty) || 0,
+                reorderLevel: existing?.reorderLevel ?? 5,
+                unit: existing?.unit || 'unit',
+                unitsPerBulk: Number(item.cartonSize) || existing?.unitsPerBulk || 1,
+                expiryDate: existing?.expiryDate || '',
+              });
+            }
+            return Array.from(map.values());
+          });
+        }
+      } catch {
+        // ignore Dexie read errors
+      }
+    }
+  };
+
+  useEffect(() => {
+    syncService.initOnlineListener();
+    let mounted = true;
+    if (!firebaseAuth) return;
+
+    void getRedirectResult(firebaseAuth)
+      .then(async (result) => {
+        if (!mounted || !result?.user) return;
+        const fbUser = result.user;
+        const email = normalizeAuthEmail(fbUser.email || '');
+        if (!email) return;
+        const boot = await syncService.ensureUserProfileAndBootstrap({
+          uid: fbUser.uid,
+          email,
+          displayName: fbUser.displayName,
+        });
+        if (!mounted) return;
+        await applyCrossDeviceBootstrap(boot);
+        const existingLocal = loadRegisteredUsers().find((u) => normalizeAuthEmail(u.email) === email);
+        const nowIso = new Date().toISOString();
+        const redirectAccount: RegisteredAccountRecord = {
+          id: existingLocal?.id || fbUser.uid,
+          fullName: existingLocal?.fullName || fbUser.displayName || email.split('@')[0],
+          email,
+          phone: existingLocal?.phone || fbUser.phoneNumber || '',
+          role: existingLocal?.role || 'owner',
+          portalKind: existingLocal?.portalKind || 'merchant',
+          passwordHash: existingLocal?.passwordHash || '',
+          emailVerified: fbUser.emailVerified !== false,
+          authProvider: 'firebase',
+          businessId: boot.activeBusinessId || existingLocal?.businessId || deriveCanonicalBusinessIdFromEmail(email),
+          storeName: existingLocal?.storeName || boot.businesses[0]?.name,
+          storeSlug: existingLocal?.storeSlug,
+          branchId: boot.activeBranchId || existingLocal?.branchId || 'main',
+          branchName: existingLocal?.branchName || boot.branches[0]?.name,
+          agentId: existingLocal?.agentId,
+          referralCode: existingLocal?.referralCode,
+          createdAt: existingLocal?.createdAt || nowIso,
+          updatedAt: nowIso,
+        };
+        upsertRegisteredUser(redirectAccount);
+        completeMatchedAccountSignIn({ account: redirectAccount });
+      })
+      .catch(() => undefined);
+
+    const unsubAuth = onAuthStateChanged(firebaseAuth, (fbUser) => {
+      if (!mounted || !fbUser) return;
+      void syncService
+        .ensureUserProfileAndBootstrap({
+          uid: fbUser.uid,
+          email: fbUser.email,
+          displayName: fbUser.displayName,
+        })
+        .then(async (boot) => {
+          if (!mounted) return;
+          await applyCrossDeviceBootstrap(boot);
+        });
+    });
+
+    return () => {
+      mounted = false;
+      unsubAuth();
+    };
+  }, []);
+
   const businessVertical: BusinessVerticalType = activeBusiness.businessType;
   const workspaceMode: BusinessWorkspaceMode = activeBusiness.workspaceMode || 'pos_and_b2b';
 
@@ -4076,6 +4338,10 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     setBranches((prev) => [...prev, newBranch]);
+    void syncService.createOrUpdateBranch(
+      newBranch as unknown as Record<string, unknown> & { id: string; businessId: string; name: string },
+      { userUid: firebaseAuth?.currentUser?.uid || currentUser?.id }
+    );
     void syncBusinessAndBranchesToCloud({
       business: activeBusiness,
       branches: [
@@ -7593,15 +7859,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  // INVENTORY OPERATIONS (Online-First Direct Cloud Writes)
+  // INVENTORY OPERATIONS (Cloud-First Dual-Write + Offline Mutation Queue)
   const addProduct = (productData: Omit<Product, 'id'>) => {
-    const offlineNow = isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false);
-    if (offlineNow) {
-      setSyncToast('Requires internet connection — Adding products is disabled while offline.');
-      setTimeout(() => setSyncToast(null), 4000);
-      return;
-    }
-
     const cleanBarcode =
       productData.barcode && String(productData.barcode).trim()
         ? String(productData.barcode).trim()
@@ -7616,15 +7875,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setProducts((prev) => [newProduct, ...prev]);
     const targetBranch = newProduct.branchId || activeBranch?.id || activeBranchId || 'main';
     const ownerEmail = normalizeAuthEmail(currentUser?.email || activeBusiness.primaryEmail || '');
-    void getDatabaseAdapter()
-      .upsertProductsBatch({
-        products: [newProduct],
+    void syncService
+      .upsertProductDualWrite(newProduct as unknown as Record<string, unknown> & { id: string; name: string }, {
         businessId: activeBusinessId,
         branchId: targetBranch,
+        userUid: firebaseAuth?.currentUser?.uid || currentUser?.id,
         ownerEmail,
       })
       .then((res) => {
-        if (!res.ok) {
+        if (res.queuedOffline) {
+          setSyncToast('Saved offline · Will sync to Cloud automatically when online.');
+          setTimeout(() => setSyncToast(null), 4000);
+        } else if (!res.ok) {
           setSyncToast(`Product save failed: ${res.error || 'Cloud error'}`);
           setTimeout(() => setSyncToast(null), 4500);
         }
@@ -7632,13 +7894,6 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const updateProduct = (id: string, updates: Partial<Product>) => {
-    const offlineNow = isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false);
-    if (offlineNow) {
-      setSyncToast('Requires internet connection — Editing products is disabled while offline.');
-      setTimeout(() => setSyncToast(null), 4000);
-      return;
-    }
-
     const ownerEmail = normalizeAuthEmail(currentUser?.email || activeBusiness.primaryEmail || '');
     setProducts((prev) =>
       prev.map((p) => {
@@ -7653,15 +7908,18 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             price: nextPrice,
           };
           const targetBranch = updated.branchId || activeBranch?.id || activeBranchId || 'main';
-          void getDatabaseAdapter()
-            .upsertProductsBatch({
-              products: [updated],
+          void syncService
+            .upsertProductDualWrite(updated as unknown as Record<string, unknown> & { id: string; name: string }, {
               businessId: activeBusinessId,
               branchId: targetBranch,
+              userUid: firebaseAuth?.currentUser?.uid || currentUser?.id,
               ownerEmail,
             })
             .then((res) => {
-              if (!res.ok) {
+              if (res.queuedOffline) {
+                setSyncToast('Saved offline · Will sync to Cloud automatically when online.');
+                setTimeout(() => setSyncToast(null), 4000);
+              } else if (!res.ok) {
                 setSyncToast(`Product update failed: ${res.error || 'Cloud error'}`);
                 setTimeout(() => setSyncToast(null), 4500);
               }
@@ -8138,8 +8396,8 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
 
     const ledgerBranch = targetProd?.branchId || activeBranch?.id || activeBranchId || 'main';
-    void getDatabaseAdapter().appendStockLedger({
-      id: newAdj.id,
+    void syncService.adjustStockDualWrite({
+      entryId: newAdj.id,
       businessId: activeBusinessId,
       branchId: ledgerBranch,
       productId: newAdj.productId,
@@ -8149,7 +8407,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       afterQty: Number(newAdj.newStock ?? 0),
       reason: newAdj.reason,
       actorName: newAdj.loggedBy || newAdj.adjustedBy || 'Staff',
-      createdAt: new Date(newAdj.timestamp || Date.now()).toISOString(),
+      userUid: firebaseAuth?.currentUser?.uid || currentUser?.id,
     });
 
     setStockAdjustments((prev) => [newAdj, ...prev]);
@@ -11943,42 +12201,49 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: true };
       }
 
-      // 3. Supabase Auth fallback
+      // 3. Firebase Auth fallback
       if (
         (authResult.errorCode === 'INCORRECT_PASSWORD' ||
           authResult.errorCode === 'USER_NOT_FOUND') &&
         normalizedEmail.includes('@') &&
-        supabase
+        firebaseAuth
       ) {
         try {
-          const { data: supaAuthData, error: supaAuthErr } = await supabase.auth.signInWithPassword({
-            email: normalizedEmail,
-            password,
-          });
-          if (!supaAuthErr && supaAuthData?.user) {
+          const cred = await signInWithEmailAndPassword(firebaseAuth, normalizedEmail, password);
+          if (cred?.user) {
+            const boot = await syncService.ensureUserProfileAndBootstrap({
+              uid: cred.user.uid,
+              email: normalizedEmail,
+              displayName: cred.user.displayName,
+            });
+            await applyCrossDeviceBootstrap(boot);
             const newHash = await hashDeterministicAuthSecret(password);
             const nowIso = new Date().toISOString();
             const existingLocal = registeredUsers.find(
               (u) => normalizeAuthEmail(u.email) === normalizedEmail
             );
+            const canonicalBizId =
+              boot.activeBusinessId ||
+              existingLocal?.businessId ||
+              deriveCanonicalBusinessIdFromEmail(normalizedEmail);
             const syncedAccount: RegisteredAccountRecord = {
-              id: existingLocal?.id || supaAuthData.user.id,
+              id: existingLocal?.id || cred.user.uid,
               fullName:
                 existingLocal?.fullName ||
-                (supaAuthData.user.user_metadata?.full_name as string) ||
+                cred.user.displayName ||
                 normalizedEmail.split('@')[0],
               email: normalizedEmail,
-              phone: existingLocal?.phone || (supaAuthData.user.phone as string) || '',
+              phone: existingLocal?.phone || cred.user.phoneNumber || '',
               role: existingLocal?.role || ('owner' as const),
               portalKind: existingLocal?.portalKind || ('merchant' as const),
               passwordHash: newHash,
-              emailVerified: Boolean(supaAuthData.user.email_confirmed_at),
-              authProvider: 'supabase' as const,
-              businessId: existingLocal?.businessId,
-              storeName: existingLocal?.storeName,
+              emailVerified: Boolean(cred.user.emailVerified),
+              authProvider: 'firebase' as const,
+              businessId: canonicalBizId,
+              storeName: existingLocal?.storeName || boot.businesses[0]?.name,
               storeSlug: existingLocal?.storeSlug,
-              branchId: existingLocal?.branchId,
-              branchName: existingLocal?.branchName,
+              branchId: boot.activeBranchId || existingLocal?.branchId || 'main',
+              branchName: existingLocal?.branchName || boot.branches[0]?.name,
               agentId: existingLocal?.agentId,
               referralCode: existingLocal?.referralCode,
               createdAt: existingLocal?.createdAt || nowIso,
@@ -11988,7 +12253,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             void upsertCloudUserAccount({ account: syncedAccount, business: activeBusiness });
             recordPosAuditEvent({
               category: 'auth_login',
-              details: `User ${syncedAccount.email} signed in via Supabase Auth (${syncedAccount.role})`,
+              details: `User ${syncedAccount.email} signed in via Firebase Auth (${syncedAccount.role})`,
               actorName: syncedAccount.fullName,
               actorRole: syncedAccount.role,
             });
@@ -12832,23 +13097,19 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const passwordHash = await hashDeterministicAuthSecret(merchantData.password);
     const nowTs = Date.now();
-    let authProvider: 'local' | 'supabase' = 'local';
+    let authProvider: 'local' | 'firebase' = 'local';
     let ownerUid = `stf-owner-${nowTs}`;
 
-    if (supabase) {
+    if (firebaseAuth) {
       try {
-        const { data: supaData, error: supaErr } = await supabase.auth.signUp({
-          email: normalizedEmail,
-          password: merchantData.password,
-          options: {
-            data: {
-              full_name: merchantData.fullName.trim(),
-            },
-          },
-        });
-        if (!supaErr && supaData?.user) {
-          authProvider = 'supabase';
-          ownerUid = supaData.user.id;
+        const fbCred = await createUserWithEmailAndPassword(
+          firebaseAuth,
+          normalizedEmail,
+          merchantData.password
+        );
+        if (fbCred?.user) {
+          authProvider = 'firebase';
+          ownerUid = fbCred.user.uid;
         }
       } catch {
         authProvider = 'local';
@@ -12992,13 +13253,20 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       updatedAt: nowIso,
     };
 
-    // Persist owner account, initial business, and branch to Cloud DB & await confirmation before completing signup
     const ownerCloudRes = await upsertCloudOwnerAccount({
       account: registeredOwnerRecord,
       business: initialBusiness,
       branches: [initialBranch],
       countryCode: country.iso2,
     });
+    void syncService.createOrUpdateBusiness(
+      { ...(initialBusiness as unknown as Record<string, unknown>), id: initialBusinessId, name: initialBusiness.name },
+      { userUid: ownerUid, ownerEmail: normalizedEmail }
+    );
+    void syncService.createOrUpdateBranch(
+      { ...(initialBranch as unknown as Record<string, unknown>), id: initialBranchId, businessId: initialBusinessId, name: initialBranch.name },
+      { userUid: ownerUid }
+    );
     upsertRegisteredUser(registeredOwnerRecord);
 
     setStaffMembers((prev) => {
@@ -13080,6 +13348,7 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCurrentUser(null);
     setAuthenticatedAgentId(null);
     setIsAuthenticated(false);
+    void fbSignOut(firebaseAuth).catch(() => undefined);
     navigateTo('/app/login');
     speakAlert('You have been logged out.');
   };
@@ -13142,38 +13411,22 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? `${window.location.origin}/app/forgot-password`
         : 'http://localhost:3000/app/forgot-password';
 
-    const supaCfg = getActiveSupabaseConfig();
-    const supabaseUrl = supaCfg?.supabaseUrl || '';
-    const supabaseAnonKey = supaCfg?.supabaseAnonKey || '';
-
-    // 1. Live Supabase Auth recovery API if configured
-    if (supabaseUrl && supabaseAnonKey && targetEmail.includes('@')) {
+    // 1. Live Firebase Auth password reset email if configured
+    if (firebaseAuth && targetEmail.includes('@')) {
       try {
-        const supaRes = await fetch(
-          `${supabaseUrl}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectUrl)}`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              apikey: supabaseAnonKey,
-            },
-            body: JSON.stringify({ email: targetEmail }),
-          }
-        );
-        if (supaRes.ok) {
-          return {
-            ok: true,
-            mode: 'email_link',
-            email: targetEmail,
-            redirectUrl,
-          };
-        }
+        await sendPasswordResetEmail(firebaseAuth, targetEmail, { url: redirectUrl });
+        return {
+          ok: true,
+          mode: 'email_link',
+          email: targetEmail,
+          redirectUrl,
+        };
       } catch {
-        // Fall through to standalone fallback
+        // Fall through to standalone 6-digit reset code fallback
       }
     }
 
-    // 3. Standalone / Sandbox mode: verify account exists & issue 6-digit verification code
+    // 2. Standalone / Sandbox mode: verify account exists & issue 6-digit verification code
     const code = generateSixDigitResetCode();
     storePendingResetCode(targetEmail, code);
     return {
@@ -13271,40 +13524,13 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
 
 
-    const supaCfg = getActiveSupabaseConfig();
-    const supabaseUrl = supaCfg?.supabaseUrl || '';
-    const supabaseAnonKey = supaCfg?.supabaseAnonKey || '';
-    if (params.accessToken && supabaseUrl && supabaseAnonKey) {
+    if (params.oobCode && firebaseAuth) {
       try {
-        const res = await fetch(`${supabaseUrl}/auth/v1/user`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            apikey: supabaseAnonKey,
-            Authorization: `Bearer ${params.accessToken}`,
-          },
-          body: JSON.stringify({ password: params.newPassword }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          return { ok: false, error: data?.msg || 'Failed to update password.' };
-        }
-        const recoveredEmail = normalizeAuthEmail(data?.email || '');
-        if (recoveredEmail) {
-          const upd = await updateRegisteredUserPassword({
-            emailOrIdentifier: recoveredEmail,
-            newPassword: params.newPassword,
-          });
-          if (upd.newPasswordHash) {
-            await updateCloudPasswordAcrossAuthStores({
-              email: recoveredEmail,
-              newPasswordHash: upd.newPasswordHash,
-            });
-          }
-        }
-        return { ok: true, email: recoveredEmail };
-      } catch {
-        return { ok: false, error: 'Network error updating recovery password.' };
+        await confirmPasswordReset(firebaseAuth, params.oobCode, params.newPassword);
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to confirm password reset.';
+        return { ok: false, error: msg };
       }
     }
 
@@ -13406,20 +13632,64 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const loginWithGooglePopup = async (): Promise<boolean> => {
     try {
-      if (supabase) {
-        const { error } = await supabase.auth.signInWithOAuth({
-          provider: 'google',
-          options: {
-            redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
-          },
-        });
-        if (error) {
-          console.error('Google Sign-In error:', error);
-          return false;
+      if (!firebaseAuth) return false;
+      let result;
+      try {
+        result = await signInWithPopup(firebaseAuth, googleProvider);
+      } catch (popupErr) {
+        const errCode = String((popupErr as { code?: string })?.code || '');
+        if (
+          errCode === 'auth/popup-blocked' ||
+          errCode === 'auth/operation-not-supported-in-this-environment' ||
+          errCode === 'auth/unauthorized-domain'
+        ) {
+          await signInWithRedirect(firebaseAuth, googleProvider);
+          return true;
         }
-        return true;
+        throw popupErr;
       }
-      return false;
+
+      const fbUser = result?.user;
+      const email = normalizeAuthEmail(fbUser?.email || '');
+      if (!email || !fbUser) return false;
+
+      const boot = await syncService.ensureUserProfileAndBootstrap({
+        uid: fbUser.uid,
+        email,
+        displayName: fbUser.displayName,
+      });
+      await applyCrossDeviceBootstrap(boot);
+
+      const existingUsers = loadRegisteredUsers();
+      const existingLocal = existingUsers.find((u) => normalizeAuthEmail(u.email) === email);
+      const businessId =
+        boot.activeBusinessId || existingLocal?.businessId || deriveCanonicalBusinessIdFromEmail(email);
+      const branchId = boot.activeBranchId || existingLocal?.branchId || 'main';
+      const nowIso = new Date().toISOString();
+      const googleAccount: RegisteredAccountRecord = {
+        id: existingLocal?.id || fbUser.uid,
+        fullName: existingLocal?.fullName || fbUser.displayName || email.split('@')[0],
+        email,
+        phone: existingLocal?.phone || fbUser.phoneNumber || '',
+        role: existingLocal?.role || 'owner',
+        portalKind: existingLocal?.portalKind || 'merchant',
+        passwordHash: existingLocal?.passwordHash || '',
+        emailVerified: fbUser.emailVerified !== false,
+        authProvider: 'firebase',
+        businessId,
+        storeName: existingLocal?.storeName || boot.businesses[0]?.name,
+        storeSlug: existingLocal?.storeSlug,
+        branchId,
+        branchName: existingLocal?.branchName || boot.branches[0]?.name,
+        agentId: existingLocal?.agentId,
+        referralCode: existingLocal?.referralCode,
+        createdAt: existingLocal?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+      upsertRegisteredUser(googleAccount);
+      void upsertCloudUserAccount({ account: googleAccount, business: activeBusiness });
+      completeMatchedAccountSignIn({ account: googleAccount });
+      return true;
     } catch (error) {
       console.error('Google Sign-In error:', error);
       return false;
@@ -14830,6 +15100,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (seededSuppliers.length > 0) {
       setSuppliers((prev) => [...seededSuppliers, ...prev]);
     }
+    const actorUid = firebaseAuth?.currentUser?.uid || currentUser?.id;
+    void syncService.createOrUpdateBusiness(
+      { ...(newBusiness as unknown as Record<string, unknown>), id: newBusinessId, name: newBusiness.name },
+      { userUid: actorUid, ownerEmail: newBusiness.primaryEmail }
+    );
+    void syncService.createOrUpdateBranch(
+      { ...(newBranch as unknown as Record<string, unknown>), id: newBranchId, businessId: newBusinessId, name: newBranch.name },
+      { userUid: actorUid }
+    );
     void syncBusinessAndBranchesToCloud({
       business: newBusiness,
       branches: [newBranch],
@@ -14844,11 +15123,17 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       payload: newBranch as unknown as Record<string, unknown>,
     });
     if (seededProducts.length > 0) {
-      void getDatabaseAdapter().upsertProductsBatch({
-        products: seededProducts,
-        businessId: newBusinessId,
-        branchId: newBranchId,
-        ownerEmail: normalizeAuthEmail(currentUser?.email || newBusiness.primaryEmail || ''),
+      const seededOwnerEmail = normalizeAuthEmail(currentUser?.email || newBusiness.primaryEmail || '');
+      seededProducts.forEach((p) => {
+        void syncService.upsertProductDualWrite(
+          p as unknown as Record<string, unknown> & { id: string; name: string },
+          {
+            businessId: newBusinessId,
+            branchId: newBranchId,
+            userUid: actorUid,
+            ownerEmail: seededOwnerEmail,
+          }
+        );
       });
     }
 

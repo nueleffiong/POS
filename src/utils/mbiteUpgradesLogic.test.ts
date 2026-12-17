@@ -28,7 +28,19 @@ test('Excel template workbook round-trips cleanly via SheetJS parser and validat
   assert.equal(parsed.validRows.length, 4);
   assert.equal(parsed.invalidRows.length, 0);
 
-  const phone = parsed.validRows[0];
+  const drink = parsed.validRows[0];
+  assert.equal(drink.sku, 'DRK-TROPHY-600ML');
+  assert.equal(drink.posPrice, 900);
+  assert.equal(drink.storefrontPrice, 950);
+  assert.equal(drink.vatCategory, 'standard_7_5');
+  assert.equal(drink.syncToStorefront, true);
+
+  const cable = parsed.validRows[2];
+  assert.equal(cable.sku, 'HRD-CABLE-6MM-DC');
+  assert.equal(cable.allowDecimalQty, true);
+  assert.equal(cable.warrantyMonths, 12);
+
+  const phone = parsed.validRows[3];
   assert.equal(phone.sku, 'PHN-IP15P-256');
   assert.equal(phone.posPrice, 1650000);
   assert.equal(phone.storefrontPrice, 1680000);
@@ -38,10 +50,6 @@ test('Excel template workbook round-trips cleanly via SheetJS parser and validat
   assert.equal(phone.deviceUnits.length, 2);
   assert.equal(phone.deviceUnits[0].imei, '354829104829101');
   assert.equal(phone.deviceUnits[0].serialNumber, 'F2LZN981Q6L');
-
-  const pharma = parsed.validRows[2];
-  assert.equal(pharma.vatCategory, 'exempt');
-  assert.equal(pharma.syncToStorefront, false);
 });
 
 test('Excel parser flags missing SKU or invalid POS price as invalid rows', () => {

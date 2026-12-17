@@ -177,7 +177,7 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
         portalKind: 'merchant',
         passwordHash: unverifiedHash,
         emailVerified: false,
-        authProvider: 'supabase',
+        authProvider: 'firebase',
         createdAt: now,
         updatedAt: now,
       },
@@ -505,10 +505,10 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
     }
   });
 
-  it('derives deterministic Postgres UUIDs and validates Supabase URL vs stale app origin', async () => {
+  it('sanitizes Firestore document IDs, strips forbidden fields, and loads Firebase diagnostics', async () => {
     const { deriveDeterministicUuid, isUuidString } = await import('./authPersistenceLogic');
-    const { isValidSupabaseApiUrl } = await import('../lib/supabase');
-    const { sanitizeRowForSupabaseTable } = await import('../services/serverCloudProxy');
+    const { getFirebaseEnvDiagnostics } = await import('../lib/firebase');
+    const { sanitizeFirestoreDocId, sanitizeProductCloudRow } = await import('../services/databaseAdapter');
 
     const u1 = await deriveDeterministicUuid('app_user:test@mbiteos.com');
     const u2 = await deriveDeterministicUuid('app_user:test@mbiteos.com');
@@ -516,36 +516,38 @@ describe('Auth persistence, cross-role matching, logout isolation & password res
     assert.equal(isUuidString(u1), true);
     assert.equal(isUuidString('adm_superadmin_123'), false);
 
-    assert.equal(isValidSupabaseApiUrl('https://vbttpebfcpsetwoxrahx.supabase.co'), true);
-    assert.equal(isValidSupabaseApiUrl('https://pos-nnamdi-bravo.vercel.app'), false);
-    assert.equal(isValidSupabaseApiUrl(''), false);
+    const fbDiag = getFirebaseEnvDiagnostics();
+    assert.equal(typeof fbDiag.configured, 'boolean');
+    assert.equal(typeof fbDiag.projectIdLoaded, 'boolean');
+    assert.equal(typeof fbDiag.apiKeyLoaded, 'boolean');
 
-    const sanitizedProduct = await sanitizeRowForSupabaseTable('products', {
-      id: 'prod-101',
+    assert.equal(sanitizeFirestoreDocId('prod.101:branch/ikeja'), 'prod_101_branch_ikeja');
+
+    const sanitizedProduct = sanitizeProductCloudRow({
+      product: {
+        id: 'prod.101',
+        businessId: 'biz_test',
+        branchId: 'ikeja',
+        name: 'Golden Morn 500g',
+        sku: 'GM-500',
+        barcode: 'GM-500',
+        category: 'Grains',
+        costPrice: 950,
+        sellingPrice: 1200,
+        price: 1200,
+        stock: 15,
+        reorderLevel: 3,
+        unit: 'Pack',
+        expiryDate: '',
+      },
       businessId: 'biz_test',
-      name: 'Golden Morn 500g',
-      sku: 'GM-500',
-      retailPrice: 1200,
-      stock: 15,
-      raw_product: { shouldNotLeak: true },
+      branchId: 'ikeja',
+      ownerEmail: 'owner@mbiteos.com',
     });
+    assert.equal(sanitizedProduct.id, 'prod_101');
     assert.equal(sanitizedProduct.barcode, 'GM-500');
-    assert.equal('raw_product' in sanitizedProduct, false);
+    assert.equal('rawProduct' in sanitizedProduct, false);
     assert.equal(sanitizedProduct.stock_qty, 15);
-
-    const sanitizedLedger = await sanitizeRowForSupabaseTable('stock_ledger', {
-      id: 'ledger_non_uuid_999',
-      business_id: 'biz_test',
-      product_id: 'prod-101',
-      delta_qty: 5,
-      before_qty: 10,
-      after_qty: 15,
-      reason: 'Restock',
-      sku: 'GM-500',
-      actor_name: 'Owner',
-    });
-    assert.equal(isUuidString(String(sanitizedLedger.id)), true);
-    assert.equal('sku' in sanitizedLedger, false);
-    assert.equal('actor_name' in sanitizedLedger, false);
+    assert.equal(sanitizedProduct.stockQty, 15);
   });
 });

@@ -1,8 +1,9 @@
 import type { Request, Response, NextFunction } from 'express';
-import { createClient } from '@supabase/supabase-js';
-import { resolveServerSupabaseEnv } from '../utils/supabase/server.ts';
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import firebaseConfigJson from '../../firebase-applet-config.json' with { type: 'json' };
 
-export interface VerifiedSupabaseUser {
+export interface VerifiedFirebaseUser {
   uid: string;
   email?: string;
   role?: string;
@@ -11,7 +12,16 @@ export interface VerifiedSupabaseUser {
 }
 
 export interface AuthRequest extends Request {
-  user?: VerifiedSupabaseUser;
+  user?: VerifiedFirebaseUser;
+}
+
+function getFirebaseAdminAuth() {
+  const projectId =
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    (firebaseConfigJson as { projectId?: string }).projectId ||
+    undefined;
+  const app = getApps().length ? getApps()[0] : initializeApp(projectId ? { projectId } : undefined);
+  return getAuth(app);
 }
 
 export const requireAuth = async (
@@ -30,27 +40,17 @@ export const requireAuth = async (
   }
 
   try {
-    const env = resolveServerSupabaseEnv();
-    if (!env.supabaseUrl || !env.publishableKey) {
-      return res.status(503).json({ error: 'Supabase authentication not configured on server' });
-    }
-    const client = createClient(env.supabaseUrl, env.publishableKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await client.auth.getUser(token);
-    if (error || !data?.user) {
-      return res.status(401).json({ error: 'Unauthorized: Invalid token' });
-    }
+    const decoded = await getFirebaseAdminAuth().verifyIdToken(token);
     req.user = {
-      uid: data.user.id,
-      email: data.user.email,
-      role: data.user.role,
-      app_metadata: data.user.app_metadata,
-      user_metadata: data.user.user_metadata,
+      uid: decoded.uid,
+      email: decoded.email,
+      role: typeof decoded.role === 'string' ? decoded.role : 'owner',
+      app_metadata: { full_name: decoded.name || decoded.email?.split('@')[0] },
+      user_metadata: { name: decoded.name },
     };
     next();
   } catch (error) {
-    console.error('Error verifying Supabase JWT:', error);
+    console.error('Error verifying Firebase ID token:', error);
     return res.status(401).json({ error: 'Unauthorized: Invalid token' });
   }
 };

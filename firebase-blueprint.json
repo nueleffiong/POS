@@ -6,19 +6,28 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "memberUids": { "type": "array" },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "owner_email": { "type": "string", "maxLength": 160 },
         "name": { "type": "string", "minLength": 1, "maxLength": 160 },
         "storeCode": { "type": "string", "maxLength": 64 },
         "domain": { "type": "string", "maxLength": 160 },
         "businessType": { "type": "string", "maxLength": 64 },
         "countryCode": { "type": "string", "maxLength": 8 },
+        "country": { "type": "string", "maxLength": 8 },
         "currencyCode": { "type": "string", "maxLength": 8 },
+        "currency": { "type": "string", "maxLength": 8 },
         "defaultBranchId": { "type": "string", "maxLength": 128 },
         "storefrontConnected": { "type": "boolean" },
         "storefrontStandaloneUrl": { "type": "string", "maxLength": 240 },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "ownerUid", "name", "updatedAt"]
+      "required": ["id", "name"]
     },
     "Branch": {
       "title": "Branch",
@@ -27,14 +36,39 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "business_id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 140 },
         "code": { "type": "string", "maxLength": 32 },
         "address": { "type": "string", "maxLength": 240 },
+        "phone": { "type": "string", "maxLength": 64 },
         "isActive": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "businessId", "ownerUid", "name", "updatedAt"]
+      "required": ["id", "name"]
+    },
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Tenant-scoped merchant owner, staff, and cashier account document keyed by deterministic user UUID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "business_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "branch_id": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "full_name": { "type": "string", "maxLength": 140 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "role": { "type": "string", "maxLength": 64 },
+        "password_hash": { "type": "string", "maxLength": 200 },
+        "pin_hash": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "maxLength": 32 },
+        "created_at": { "type": "string", "maxLength": 64 },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "email", "role", "status"]
     },
     "Product": {
       "title": "Product",
@@ -42,24 +76,35 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "business_id": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "branch_id": { "type": "string", "maxLength": 128 },
+        "inventoryScopeId": { "type": "string", "maxLength": 160 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "owner_email": { "type": "string", "maxLength": 160 },
         "sku": { "type": "string", "minLength": 1, "maxLength": 64 },
         "barcode": { "type": "string", "maxLength": 64 },
         "name": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "category": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 120 },
         "costPrice": { "type": "number" },
+        "cost_price": { "type": "number" },
         "landedCost": { "type": "number" },
         "retailPrice": { "type": "number" },
+        "retail_price": { "type": "number" },
         "wholesalePrice": { "type": "number" },
+        "wholesale_price": { "type": "number" },
         "stockQty": { "type": "number" },
+        "stock_qty": { "type": "number" },
         "cartonSize": { "type": "number" },
+        "carton_size": { "type": "number" },
         "fifoLots": { "type": "array" },
         "serials": { "type": "array" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "businessId", "branchId", "ownerUid", "sku", "name", "stockQty", "updatedAt"]
+      "required": ["id", "sku", "name"]
     },
     "StockLedgerEntry": {
       "title": "StockLedgerEntry",
@@ -67,19 +112,26 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "business_id": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "branch_id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "product_id": { "type": "string", "maxLength": 128 },
         "sku": { "type": "string", "maxLength": 64 },
         "deltaQty": { "type": "number" },
+        "delta_qty": { "type": "number" },
         "beforeQty": { "type": "number" },
+        "before_qty": { "type": "number" },
         "afterQty": { "type": "number" },
-        "reason": { "type": "string", "maxLength": 140 },
+        "after_qty": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 240 },
         "actorName": { "type": "string", "maxLength": 120 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "created_at": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "businessId", "branchId", "ownerUid", "productId", "deltaQty", "reason", "createdAt"]
+      "required": ["id", "reason"]
     },
     "AuditLog": {
       "title": "AuditLog",
@@ -87,17 +139,22 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "business_id": { "type": "string", "maxLength": 128 },
         "branchId": { "type": "string", "maxLength": 128 },
-        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branch_id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
         "category": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "maxLength": 64 },
         "actorName": { "type": "string", "maxLength": 120 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
         "actorRole": { "type": "string", "maxLength": 64 },
         "authorizedBy": { "type": "string", "maxLength": 120 },
         "details": { "type": "string", "maxLength": 500 },
-        "timestamp": { "type": "number" }
+        "timestamp": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "businessId", "ownerUid", "category", "actorName", "details", "timestamp"]
+      "required": ["id"]
     },
     "UserPrivate": {
       "title": "UserPrivate",
@@ -270,21 +327,35 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "receiptId": { "type": "string", "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "business_id": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "branch_id": { "type": "string", "maxLength": 128 },
+        "inventoryScopeId": { "type": "string", "maxLength": 160 },
         "ownerUid": { "type": "string", "maxLength": 128 },
         "receiptNumber": { "type": "string", "maxLength": 64 },
-        "subtotal": { "type": "number" },
-        "vatAmount": { "type": "number" },
-        "totalAmount": { "type": "number" },
-        "paymentMethod": { "type": "string", "maxLength": 32 },
-        "status": { "type": "string", "maxLength": 32 },
+        "cashierId": { "type": "string", "maxLength": 128 },
+        "cashierEmail": { "type": "string", "maxLength": 160 },
+        "cashier_email": { "type": "string", "maxLength": 160 },
         "cashierName": { "type": "string", "maxLength": 120 },
         "terminalId": { "type": "string", "maxLength": 64 },
+        "subtotal": { "type": "number" },
+        "tax": { "type": "number" },
+        "vatAmount": { "type": "number" },
+        "total": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "total_amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 32 },
+        "payment_method": { "type": "string", "maxLength": 32 },
+        "items": { "type": "array" },
+        "status": { "type": "string", "maxLength": 32 },
+        "synced": { "type": "boolean" },
+        "syncedAt": { "type": "number" },
         "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "businessId", "branchId", "receiptNumber", "totalAmount", "paymentMethod", "status", "updatedAt"]
+      "required": ["id"]
     },
     "RegisterShift": {
       "title": "RegisterShift",
@@ -375,6 +446,37 @@
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "accountCode", "direction", "amount", "currency", "createdAt"]
+    },
+    "FirebaseUserProfile": {
+      "title": "FirebaseUserProfile",
+      "description": "Cross-device Firebase Auth user profile stored at users/{uid} with businessIds membership and active branch cursors.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 140 },
+        "businessIds": { "type": "array" },
+        "activeBusinessId": { "type": "string", "maxLength": 128 },
+        "activeBranchId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "InventoryLevel": {
+      "title": "InventoryLevel",
+      "description": "Branch-scoped or shared-pool inventory stock document under businesses/{businessId}/inventory/{inventoryDocId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inventoryScopeId": { "type": "string", "maxLength": 160 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "stockQty": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "productId", "stockQty", "updatedAt"]
     }
   },
   "firestore": {
@@ -382,9 +484,25 @@
       "schema": { "$ref": "#/entities/Business" },
       "description": "Tenant merchant business documents."
     },
+    "/businesses/{businessId}/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Branches subcollection scoped under a business document."
+    },
+    "/businesses/{businessId}/catalog/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Master SKU catalog subcollection scoped under a business document."
+    },
+    "/businesses/{businessId}/inventory/{inventoryDocId}": {
+      "schema": { "$ref": "#/entities/InventoryLevel" },
+      "description": "Real-time inventory stock levels per branch or shared pool under a business document."
+    },
     "/branches/{branchId}": {
       "schema": { "$ref": "#/entities/Branch" },
       "description": "Store branches linked to a tenant business."
+    },
+    "/app_users/{userId}": {
+      "schema": { "$ref": "#/entities/AppUser" },
+      "description": "Tenant-scoped owner, staff, cashier, and agent accounts."
     },
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },

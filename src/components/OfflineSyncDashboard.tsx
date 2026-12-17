@@ -156,7 +156,7 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
                     ? 'OFFLINE CHECKOUT MODE · Catalog Cached'
                     : actionableCount > 0
                     ? `${actionableCount} Queued Receipt(s)`
-                    : 'ONLINE · LIVE CLOUD'}
+                    : 'ONLINE · FIRESTORE LIVE'}
                 </span>
               </div>
               <p className="text-xs text-zinc-500 mt-0.5">

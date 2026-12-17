@@ -451,7 +451,9 @@ export function canAccessModule(
       ((module === 'bank_accounts' ||
         module === 'invoices_hub' ||
         module === 'campaigns_hub' ||
-        module === 'ai_sentinel') &&
+        module === 'ai_sentinel' ||
+        module === 'ledger_stream' ||
+        module === 'terminals_hub') &&
         role === 'manager')
     ) {
       return { allowed: true, fallbackModule: module };
@@ -528,6 +530,8 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'shifts_hub',
       'invoices_hub',
       'bank_accounts',
+      'ledger_stream',
+      'terminals_hub',
       'campaigns_hub',
       'ai_sentinel',
       'hardware_hub',
@@ -554,6 +558,8 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
       'shifts_hub',
       'invoices_hub',
       'bank_accounts',
+      'ledger_stream',
+      'terminals_hub',
       'campaigns_hub',
       'ai_sentinel',
       'hardware_hub',
@@ -581,6 +587,8 @@ export function getPermittedModulesForRole(role: StaffRole): ActiveModule[] {
     'shifts_hub',
     'invoices_hub',
     'bank_accounts',
+    'ledger_stream',
+    'terminals_hub',
     'campaigns_hub',
     'ai_sentinel',
     'hardware_hub',
