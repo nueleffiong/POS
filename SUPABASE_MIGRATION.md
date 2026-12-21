@@ -1,8 +1,13 @@
 # Supabase migration — POS single source of truth
 
-Status: **foundation written, nothing applied, nothing installed, app not
-wired yet.** This document is the apply/verify runbook for when Emmanuel
-gives the go-ahead to touch a real Supabase project.
+Status: **Phase 0 applied and merged; Phase 1 checkout wiring built.**
+Fresh project **paysync-pos** (ref `ucdgaydcehssmzvrbszx`, eu-west-1)
+created 21 Dec 2026 and this migration run successfully there (11 tables
++ `process_pos_sale` verified). PR #1 merged to main (`973d182`).
+`@supabase/supabase-js` is installed (lockfile updated in Phase 0).
+Checkout now enqueues to the outbox and the sync worker starts at app
+boot — but both stay dormant until the bootstrap below is done and the
+env vars are set, so live behaviour is unchanged until then.
 
 ## What was added
 
@@ -13,7 +18,37 @@ gives the go-ahead to touch a real Supabase project.
 | `src/lib/outbox.ts` | Dexie durable outbox: `enqueueSale`, `pending`, `ack`, backoff, `syncOutbox`, `startOutboxSyncWorker` |
 | `package.json` | `@supabase/supabase-js: ^2.0.0` declared (**not installed** — no lockfile change) |
 
-Nothing imports the new modules yet, so current app behaviour is unchanged.
+Phase 1 wiring (branch `feat/checkout-outbox-wiring`):
+
+| File | Purpose |
+|---|---|
+| `src/lib/posSalePayload.ts` | Pure Order → `PosSalePayload` mapper + bootstrap mapping config; unit-tested (`posSalePayload.test.ts`) |
+| `src/context/PaySyncContext.tsx` | `completeCheckout` enqueues before the receipt opens; legacy offline order queue bypassed only for sales the outbox accepted |
+| `src/main.tsx` | `startOutboxSyncWorker()` at boot (no-ops unconfigured / no session) |
+| `.env.example` | Supabase URL + anon-key placeholder + bootstrap UUID vars |
+
+**Dormant until bootstrap.** The app's business/branch/product/customer/
+shift/cashier ids are Firestore-era strings, not Supabase UUIDs, and
+paysync-pos has no business/branch/membership/product rows yet.
+Enqueueing is therefore gated on `VITE_SUPABASE_BUSINESS_ID` /
+`VITE_SUPABASE_BRANCH_ID` holding the UUIDs created at bootstrap; until
+then checkout behaves exactly as before (Firestore + legacy offline
+queue). Optional ids pass through only when already UUIDs, else null —
+item snapshots land, but Supabase stock/customer-spend linkage waits for
+catalogue/customer sync. Cashier defaults to the signed-in Supabase user
+server-side, so a Supabase Auth session + membership are also required
+before anything syncs (the worker pauses on auth errors, sales stay
+queued).
+
+Sales the RPC cannot represent exactly are **not enqueued** (existing
+paths still record them): part-payment/credit with balance due (RPC
+requires full cover; no credit model yet), gift-card liability sales,
+unsettled split legs, and any order whose recomputed total disagrees
+with the amount charged. Gift-card redemption and store credit map to
+`other` payment legs (`provider: gift_card` / `store_credit`). The Order
+model stores no cash-tendered/change, so the main payment leg is the
+exact amount charged. Bulk/carton lines send carton quantity × bulk
+price (stock linkage is null-product until catalogue sync; revisit then).
 
 ## What existed before (inspected, now superseded)
 
@@ -172,34 +207,35 @@ Returns `{"status":"created"|"duplicate","sale_id":…,"receipt_number":…,
 `.env.local` (git-ignored, never commit real values):
 
 ```bash
-VITE_SUPABASE_URL=https://<project-ref>.supabase.co
+VITE_SUPABASE_URL=https://ucdgaydcehssmzvrbszx.supabase.co
 VITE_SUPABASE_ANON_KEY=<anon/publishable key>
+VITE_SUPABASE_BUSINESS_ID=<businesses.id uuid from bootstrap>
+VITE_SUPABASE_BRANCH_ID=<branches.id uuid from bootstrap>
 ```
 
 Only the anon/publishable key goes in the browser — RLS is what protects
 the data. **Never** put the service-role key in a `VITE_*` variable:
 Vite inlines it into the shipped bundle and it bypasses RLS.
 
-## Apply steps (when approved — not done yet)
+## Apply steps
 
-1. Install the declared dependency and confirm the lockfile diff:
-   `bun install` (repo has `bun.lock`).
-2. Pick the target project. Fresh project preferred; if reusing the
-   MBite project, first check for legacy table collisions (warning
-   above) and note the pre-existing `public.profiles` dependency of the
-   20261123 migrations.
-3. Apply migrations in filename order (`supabase link` + `supabase db
-   push`, or paste this file into the SQL editor). This migration is
-   self-contained apart from `auth.users`.
-4. Bootstrap: sign up the owner in Supabase Auth, then either create the
+Done 21 Dec 2026: dependency installed, fresh project paysync-pos
+created, migration applied and verified, checkout wired (Phase 1,
+dormant until bootstrap). Remaining, in order:
+
+1. Bootstrap: sign up the owner in Supabase Auth, then either create the
    business from the client (`created_by = auth.uid()`, then insert own
    `owner` membership — the bootstrap policy allows exactly that) or
    seed via SQL editor with the owner's user UUID. Add branch,
    memberships for staff, products, opening `branch_stock` +
    `stock_movements` (`movement_type='opening'`).
-5. Set `.env.local`, wire `startOutboxSyncWorker()` into the app shell
-   after sign-in, and switch checkout to `enqueueSale` (next task, not
-   this one).
+2. Set `.env.local` / host env: anon key + the bootstrap business/branch
+   UUIDs. Checkout then enqueues and the worker syncs once a Supabase
+   session exists. Decide how cashiers get that session (Supabase Auth
+   sign-in in the app vs Firebase→Supabase bridge) — not built yet.
+3. Catalogue/customer sync so product/customer ids become Supabase UUIDs
+   and stock/customer-spend linkage switches on; then retire the legacy
+   offline order queue and `schema.sql` / `enterprise_schema.sql`.
 
 ## Verification (after applying, before trusting it)
 

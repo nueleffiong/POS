@@ -20,9 +20,10 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * cannot proceed without the backend should use getSupabaseClient(),
  * which throws a clear configuration error instead of failing obscurely.
  *
- * Note: `@supabase/supabase-js` is declared in package.json but is not
- * installed yet, and nothing imports this module yet. Run the install
- * step in SUPABASE_MIGRATION.md before wiring it into the app.
+ * Phase 1: checkout enqueues sales to the outbox (src/lib/outbox.ts via
+ * src/lib/posSalePayload.ts) and the sync worker starts at app boot.
+ * Both no-op until these env vars (plus the bootstrap business/branch
+ * UUIDs) are set and a Supabase session exists.
  */
 
 function readEnv(name: 'VITE_SUPABASE_URL' | 'VITE_SUPABASE_ANON_KEY'): string {
