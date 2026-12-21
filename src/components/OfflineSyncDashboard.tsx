@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
+import { SupabaseSyncCard } from './SupabaseSyncCard';
 import {
   computeOfflineSyncMetrics,
   getPlainOfflineSyncStatusLabel,
@@ -192,6 +193,8 @@ export const OfflineSyncModal: React.FC<OfflineSyncModalProps> = ({ isOpen, onCl
             </button>
           </div>
         </div>
+
+        <SupabaseSyncCard />
 
         {/* Summary Strip */}
         <div className="px-6 py-3.5 bg-[#F7F7F5] border-b border-[#E4E4E7] grid grid-cols-3 gap-3 shrink-0">

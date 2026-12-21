@@ -1,6 +1,7 @@
 # Supabase migration — POS single source of truth
 
-Status: **Phase 0 applied and merged; Phase 1 checkout wiring built.**
+Status: **Phase 0 applied and merged; Phase 1 checkout wiring + Phase 2
+Supabase sign-in built (PR #2). Bootstrap is the remaining gate.**
 Fresh project **paysync-pos** (ref `ucdgaydcehssmzvrbszx`, eu-west-1)
 created 21 Dec 2026 and this migration run successfully there (11 tables
 + `process_pos_sale` verified). PR #1 merged to main (`973d182`).
@@ -26,6 +27,15 @@ Phase 1 wiring (branch `feat/checkout-outbox-wiring`):
 | `src/context/PaySyncContext.tsx` | `completeCheckout` enqueues before the receipt opens; legacy offline order queue bypassed only for sales the outbox accepted |
 | `src/main.tsx` | `startOutboxSyncWorker()` at boot (no-ops unconfigured / no session) |
 | `.env.example` | Supabase URL + anon-key placeholder + bootstrap UUID vars |
+
+Phase 2 sign-in + bootstrap readiness (same branch):
+
+| File | Purpose |
+|---|---|
+| `src/components/SupabaseSyncCard.tsx` | Email+password Supabase sign-in/out + queued count + Sync now, mounted in the Offline Sync modal. Separate from Firebase app sign-in, which is unchanged |
+| `src/lib/supabaseAuth.ts` | Pure sync-gating + plain-language auth errors; unit-tested (`supabaseAuth.test.ts`) |
+| `src/lib/outbox.ts` | Worker also flushes on `SIGNED_IN` / `TOKEN_REFRESHED` / `INITIAL_SESSION`; signed-out runs pause quietly, queue kept |
+| `supabase/bootstrap.sql` | Idempotent business + branch + owner-membership seed; prints the env UUIDs |
 
 **Dormant until bootstrap.** The app's business/branch/product/customer/
 shift/cashier ids are Firestore-era strings, not Supabase UUIDs, and
@@ -200,7 +210,9 @@ Returns `{"status":"created"|"duplicate","sale_id":…,"receipt_number":…,
    30s; returns a stop function. Entries stuck in `syncing` >5min
    (tab died mid-sync) are reclaimed automatically.
 5. Unconfigured Supabase or no session → sync is a no-op
-   (`skipped: 'not_configured' | 'no_session'`); sales stay queued.
+   (`skipped: 'not_configured' | 'no_session'`); sales stay queued with
+   attempts untouched. Sign-in, token refresh, or a restored session
+   flushes the queue immediately; sign-out/expiry just pauses it.
 
 ## Configuration
 
@@ -220,22 +232,35 @@ Vite inlines it into the shipped bundle and it bypasses RLS.
 ## Apply steps
 
 Done 21 Dec 2026: dependency installed, fresh project paysync-pos
-created, migration applied and verified, checkout wired (Phase 1,
-dormant until bootstrap). Remaining, in order:
+created, migration applied and verified, checkout wired (Phase 1),
+Supabase sign-in built (Phase 2, PR #2). Remaining — the bootstrap
+sequence, in order:
 
-1. Bootstrap: sign up the owner in Supabase Auth, then either create the
-   business from the client (`created_by = auth.uid()`, then insert own
-   `owner` membership — the bootstrap policy allows exactly that) or
-   seed via SQL editor with the owner's user UUID. Add branch,
-   memberships for staff, products, opening `branch_stock` +
-   `stock_movements` (`movement_type='opening'`).
-2. Set `.env.local` / host env: anon key + the bootstrap business/branch
-   UUIDs. Checkout then enqueues and the worker syncs once a Supabase
-   session exists. Decide how cashiers get that session (Supabase Auth
-   sign-in in the app vs Firebase→Supabase bridge) — not built yet.
-3. Catalogue/customer sync so product/customer ids become Supabase UUIDs
-   and stock/customer-spend linkage switches on; then retire the legacy
-   offline order queue and `schema.sql` / `enterprise_schema.sql`.
+1. **Create the owner Auth user.** Supabase dashboard → paysync-pos →
+   Authentication → Users → Add user: owner email + password, tick
+   **Auto Confirm User**. (No sign-up in the app by design.)
+2. **Run `supabase/bootstrap.sql`** in the SQL Editor (runs as
+   `postgres`, bypasses RLS). Edit the variables at the top first —
+   owner email, business name/slug, branch name/code — and the slug in
+   the final SELECT. It creates/reuses the business, branch and owner
+   membership (`branch_id NULL` = all branches) and prints
+   `business_id` / `branch_id`. Safe to re-run.
+3. **Set env** in `.env.local` / host env and rebuild/redeploy:
+   `VITE_SUPABASE_URL=https://ucdgaydcehssmzvrbszx.supabase.co`,
+   `VITE_SUPABASE_ANON_KEY` (Project Settings → API Keys →
+   publishable/anon key), `VITE_SUPABASE_BUSINESS_ID` and
+   `VITE_SUPABASE_BRANCH_ID` from step 2. Checkout now enqueues.
+4. **Sign in in the app**: Offline Sync modal → Supabase Sales Sync →
+   owner email + password. Queued sales flush on sign-in.
+5. **Prove it**: make one real test sale, then in the SQL Editor check
+   it landed — `select receipt_number, total_kobo, status, created_at
+   from public.sales order by created_at desc limit 5;` — and the
+   card's queue count returns to clear.
+6. Later: staff memberships, catalogue/customer sync so product/
+   customer ids become Supabase UUIDs and stock/customer-spend linkage
+   switches on; opening `branch_stock` + `stock_movements`
+   (`movement_type='opening'`); then retire the legacy offline order
+   queue and `schema.sql` / `enterprise_schema.sql`.
 
 ## Verification (after applying, before trusting it)
 

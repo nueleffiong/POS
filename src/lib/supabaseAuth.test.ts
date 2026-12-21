@@ -1,0 +1,60 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  describeSupabaseAuthError,
+  isPlaceholderEnvValue,
+  shouldFlushOutboxOnAuthEvent,
+  syncGateDecision,
+} from './supabaseAuth';
+
+describe('syncGateDecision', () => {
+  it('syncs only when configured with a session', () => {
+    assert.equal(syncGateDecision({ configured: true, hasSession: true }), 'sync');
+  });
+  it('waits (queue kept) when signed out', () => {
+    assert.equal(syncGateDecision({ configured: true, hasSession: false }), 'wait_sign_in');
+  });
+  it('waits when env unset, session or not', () => {
+    assert.equal(syncGateDecision({ configured: false, hasSession: false }), 'wait_not_configured');
+    assert.equal(syncGateDecision({ configured: false, hasSession: true }), 'wait_not_configured');
+  });
+});
+
+describe('shouldFlushOutboxOnAuthEvent', () => {
+  it('flushes on sign-in, refresh and restored session', () => {
+    for (const e of ['SIGNED_IN', 'TOKEN_REFRESHED', 'INITIAL_SESSION']) {
+      assert.equal(shouldFlushOutboxOnAuthEvent(e, true), true, e);
+    }
+  });
+  it('never flushes without a session or on sign-out', () => {
+    assert.equal(shouldFlushOutboxOnAuthEvent('SIGNED_IN', false), false);
+    assert.equal(shouldFlushOutboxOnAuthEvent('SIGNED_OUT', false), false);
+    assert.equal(shouldFlushOutboxOnAuthEvent('SIGNED_OUT', true), false);
+    assert.equal(shouldFlushOutboxOnAuthEvent('USER_UPDATED', true), false);
+  });
+});
+
+describe('isPlaceholderEnvValue', () => {
+  it('treats unset and placeholder values as unconfigured', () => {
+    for (const v of [undefined, null, '', '  ', '<anon/publishable key>', 'your-anon-key']) {
+      assert.equal(isPlaceholderEnvValue(v), true, String(v));
+    }
+  });
+  it('accepts real-looking values', () => {
+    assert.equal(isPlaceholderEnvValue('https://ucdgaydcehssmzvrbszx.supabase.co'), false);
+    assert.equal(isPlaceholderEnvValue('sb_publishable_abc123'), false);
+  });
+});
+
+describe('describeSupabaseAuthError', () => {
+  it('maps common failures to plain language', () => {
+    assert.match(describeSupabaseAuthError(new Error('Invalid login credentials')), /do not match/);
+    assert.match(describeSupabaseAuthError({ message: 'Email not confirmed' }), /not confirmed/);
+    assert.match(describeSupabaseAuthError(new Error('Failed to fetch')), /Could not reach Supabase/);
+    assert.match(describeSupabaseAuthError(new Error('Invalid API key')), /anon\/publishable/);
+  });
+  it('falls back without throwing on odd shapes', () => {
+    assert.match(describeSupabaseAuthError(null), /Sign-in failed/);
+    assert.match(describeSupabaseAuthError('boom'), /boom/);
+  });
+});

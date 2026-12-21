@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { isPlaceholderEnvValue } from './supabaseAuth';
 
 /**
  * Supabase client (single source of truth for POS data; see
@@ -22,8 +23,10 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  *
  * Phase 1: checkout enqueues sales to the outbox (src/lib/outbox.ts via
  * src/lib/posSalePayload.ts) and the sync worker starts at app boot.
- * Both no-op until these env vars (plus the bootstrap business/branch
- * UUIDs) are set and a Supabase session exists.
+ * Phase 2: email+password sign-in lives in the Offline Sync modal
+ * (src/components/SupabaseSyncCard.tsx); session persists via
+ * supabase-js defaults below. Both no-op until these env vars (plus the
+ * bootstrap business/branch UUIDs) are set and a session exists.
  */
 
 function readEnv(name: 'VITE_SUPABASE_URL' | 'VITE_SUPABASE_ANON_KEY'): string {
@@ -31,11 +34,10 @@ function readEnv(name: 'VITE_SUPABASE_URL' | 'VITE_SUPABASE_ANON_KEY'): string {
     typeof import.meta !== 'undefined' && import.meta.env
       ? (import.meta.env as Record<string, string | undefined>)[name]
       : undefined;
-  const value = (raw ?? '').trim();
   // Treat untouched placeholders as "not configured" rather than letting
   // the client try to talk to https://<project-ref>.supabase.co.
-  if (!value || value.includes('<') || value.includes('your-')) return '';
-  return value;
+  if (isPlaceholderEnvValue(raw)) return '';
+  return (raw ?? '').trim();
 }
 
 const supabaseUrl = readEnv('VITE_SUPABASE_URL');
