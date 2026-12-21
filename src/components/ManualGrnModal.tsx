@@ -9,6 +9,7 @@ import {
 } from '../utils/wholesaleDistributionLogic';
 import { usePaySync } from '../context/PaySyncContext';
 import { getCurrencySymbol } from '../utils/formatMoney';
+import { SupplierCombobox } from './SupplierCombobox';
 
 interface ManualGrnModalProps {
   isOpen: boolean;
@@ -57,8 +58,9 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
   products,
   onSubmitGrn,
 }) => {
-  const { formatAmount, activeCurrencyCode } = usePaySync();
+  const { formatAmount, activeCurrencyCode, addSupplier } = usePaySync();
   const currencySymbol = getCurrencySymbol(activeCurrencyCode);
+  const [supplierId, setSupplierId] = useState(suppliers[0]?.id || '');
   const [supplierName, setSupplierName] = useState(suppliers[0]?.name || '');
   const [invoiceNumber, setInvoiceNumber] = useState(
     `INV-GRN-${Math.floor(1000 + Math.random() * 9000)}`
@@ -259,30 +261,25 @@ export const ManualGrnModal: React.FC<ManualGrnModalProps> = ({
           {/* Top Metadata: Free-text Supplier Combobox + Invoice + Date Received */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-white p-4 rounded-xl border border-[#E4E4E7]">
             <div>
-              <label
-                htmlFor="grn-supplier-input"
-                className="block font-semibold text-[#09090B] mb-1.5"
-              >
-                Distributor / Supplier *
-              </label>
-              <input
-                id="grn-supplier-input"
-                list="grn-suppliers-datalist"
-                type="text"
-                required
-                value={supplierName}
-                onChange={(e) => setSupplierName(e.target.value)}
-                placeholder="Select or type any new distributor..."
-                className="w-full px-3 py-2 bg-[#F7F7F5] border border-[#E4E4E7] rounded-xl text-xs text-[#09090B] focus:bg-white focus:border-[#2563EB] focus:outline-none"
+              <SupplierCombobox
+                label="Distributor / Supplier *"
+                suppliers={suppliers}
+                value={supplierId}
+                onChange={(id) => {
+                  setSupplierId(id);
+                  const found = suppliers.find((s) => s.id === id);
+                  if (found) setSupplierName(found.name);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                onQuickAddSupplier={(input) => {
+                  const created = addSupplier(input);
+                  setSupplierId(created.id);
+                  setSupplierName(created.name);
+                  return created;
+                }}
+                testIdPrefix="manual-grn"
+                hasError={Boolean(errorMsg && !supplierName.trim())}
               />
-              <datalist id="grn-suppliers-datalist">
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.name} />
-                ))}
-              </datalist>
-              <p className="text-[10px] text-zinc-500 mt-1">
-                New names auto-save for future autocomplete.
-              </p>
             </div>
 
             <div>

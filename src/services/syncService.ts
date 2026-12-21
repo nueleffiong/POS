@@ -6,22 +6,11 @@ import {
   getDocs,
   limit,
   query,
-  runTransaction,
   setDoc,
   where,
 } from 'firebase/firestore';
 import {
-  db as dexieDb,
-  type CatalogItem,
-  type LocalBranchRecord,
-  type LocalBusinessRecord,
-  type PendingCatalogMutation,
-  type PendingSaleItem,
-  UnsyncedSalesError,
-} from '../db/db';
-import {
   auth as firebaseAuth,
-  db as firestoreDb,
   getFirebaseDb,
   handleFirestoreError,
   OperationType,
@@ -29,6 +18,84 @@ import {
 import { sanitizeFirestoreDocId, stripUndefinedValues } from './databaseAdapter';
 
 export type BackendType = 'firestore';
+
+export interface CatalogItem {
+  id: string;
+  businessId: string;
+  branchId: string;
+  inventoryScopeId: string;
+  sku: string;
+  barcode: string;
+  name: string;
+  category: string;
+  price: number;
+  taxRate: number;
+  stockQty: number;
+  updatedAt: number;
+  [key: string]: any;
+}
+
+export interface LocalBusinessRecord {
+  id: string;
+  name: string;
+  ownerId: string;
+  ownerUid?: string;
+  ownerEmail?: string;
+  owner_email?: string;
+  created_by_email?: string;
+  memberUids?: string[];
+  currencyCode?: string;
+  countryCode?: string;
+  businessType?: string;
+  defaultBranchId?: string;
+  updatedAt: number;
+  [key: string]: any;
+}
+
+export interface LocalBranchRecord {
+  id: string;
+  businessId: string;
+  name: string;
+  code?: string;
+  address?: string;
+  phone?: string;
+  managerName?: string;
+  isActive?: boolean;
+  updatedAt: number;
+  [key: string]: any;
+}
+
+export interface PendingSaleItem {
+  receiptId: string;
+  businessId: string;
+  branchId: string;
+  inventoryScopeId: string;
+  cashierId: string;
+  items: Array<{
+    productId: string;
+    sku: string;
+    name: string;
+    price: number;
+    qty: number;
+    taxRate: number;
+  }>;
+  subtotal: number;
+  tax: number;
+  total: number;
+  paymentMethod: string;
+  createdAt: number;
+  synced: boolean | number;
+  syncError?: string;
+}
+
+export class UnsyncedSalesError extends Error {
+  unsyncedCount: number;
+  constructor(unsyncedCount: number, message?: string) {
+    super(message || `Operation blocked: ${unsyncedCount} unsynced receipt(s) pending sync.`);
+    this.name = 'UnsyncedSalesError';
+    this.unsyncedCount = unsyncedCount;
+  }
+}
 
 export interface FirebaseUserProfileDoc {
   uid: string;
@@ -92,9 +159,7 @@ function normalizeRemoteBusiness(raw: Record<string, unknown>, docId?: string): 
       ? [ownerId]
       : [];
 
-  const ownerEmail = String(
-    raw.owner_email || raw.ownerEmail || raw.created_by_email || ''
-  )
+  const ownerEmail = String(raw.owner_email || raw.ownerEmail || raw.created_by_email || '')
     .trim()
     .toLowerCase();
   const createdByEmail = String(raw.created_by_email || ownerEmail).trim().toLowerCase();
@@ -117,7 +182,11 @@ function normalizeRemoteBusiness(raw: Record<string, unknown>, docId?: string): 
   };
 }
 
-function normalizeRemoteBranch(raw: Record<string, unknown>, fallbackBizId: string, docId?: string): LocalBranchRecord {
+function normalizeRemoteBranch(
+  raw: Record<string, unknown>,
+  fallbackBizId: string,
+  docId?: string
+): LocalBranchRecord {
   const id = sanitizeFirestoreDocId(String(raw.id || docId || 'main'));
   const businessId = sanitizeFirestoreDocId(String(raw.businessId || raw.business_id || fallbackBizId));
   return {
@@ -134,43 +203,8 @@ function normalizeRemoteBranch(raw: Record<string, unknown>, fallbackBizId: stri
   };
 }
 
-function normalizeRemoteCatalogItem(
-  raw: Record<string, unknown>,
-  fallbackBizId: string,
-  fallbackBranchId: string,
-  fallbackScopeId: string,
-  docId?: string
-): CatalogItem {
-  const id = sanitizeFirestoreDocId(String(raw.id || docId || 'prod'));
-  const businessId = sanitizeFirestoreDocId(String(raw.businessId || raw.business_id || fallbackBizId));
-  const branchId = sanitizeFirestoreDocId(String(raw.branchId || raw.branch_id || fallbackBranchId || 'main'));
-  const sku = String(raw.sku || id);
-  const price = Number(raw.retailPrice ?? raw.retail_price ?? raw.sellingPrice ?? raw.price) || 0;
-  return {
-    ...raw,
-    id,
-    businessId,
-    branchId,
-    inventoryScopeId: String(raw.inventoryScopeId || raw.inventory_scope_id || fallbackScopeId || businessId),
-    sku,
-    barcode: String(raw.barcode || sku || ''),
-    name: String(raw.name || 'Product'),
-    category: String(raw.category || 'General'),
-    price,
-    costPrice: Number(raw.costPrice ?? raw.cost_price) || 0,
-    retailPrice: price,
-    wholesalePrice: Number(raw.wholesalePrice ?? raw.wholesale_price ?? price) || price,
-    taxRate: Number(raw.taxRate ?? raw.tax_rate) || 0,
-    stockQty: Number(raw.stockQty ?? raw.stock_qty) || 0,
-    updatedAt: toTimestampMs(raw.updatedAt || raw.updated_at),
-  };
-}
-
 export class SyncService {
   private static instance: SyncService;
-  private isSyncing = false;
-  private isFlushingCatalog = false;
-  private onlineListenerAttached = false;
   private bootstrapInFlight = new Map<string, Promise<CrossDeviceBootstrapResult>>();
 
   private constructor() {}
@@ -183,21 +217,14 @@ export class SyncService {
   }
 
   public initOnlineListener() {
-    if (this.onlineListenerAttached || typeof window === 'undefined') return;
-    this.onlineListenerAttached = true;
-
-    window.addEventListener('online', () => {
-      void this.flushPendingCatalogMutations();
-      void this.flushPendingSales();
-    });
+    // Cloud Firestore manages live reconnection & real-time snapshots natively.
   }
 
   /**
-   * Cross-Device User Profile & Tenant Bootstrap:
+   * Cross-Device User Profile & Tenant Bootstrap (100% Cloud Firestore):
    * - Creates/merges users/{uid} in Firestore on sign-up / login
    * - Fetches businesses where memberUids contains uid or ownerId == uid (plus legacy ownerEmail fallback)
-   * - Fetches branches & catalog from Firestore into local Dexie IndexedDB
-   * - Falls back to local Dexie cache only if offline
+   * - Fetches branches directly from Firestore
    */
   public async ensureUserProfileAndBootstrap(user: {
     uid: string;
@@ -232,73 +259,28 @@ export class SyncService {
       .trim()
       .slice(0, 140);
     const nowIso = new Date().toISOString();
-    const fallbackMetaKey = `cachedTenants_${cleanUid}`;
     const fsDb = getFirebaseDb();
 
-    const readOfflineFallback = async (): Promise<CrossDeviceBootstrapResult> => {
-      const cachedMeta = await dexieDb.meta.get(fallbackMetaKey);
-      if (cachedMeta?.value && Array.isArray(cachedMeta.value.businesses)) {
-        return {
-          profile: {
-            uid: cleanUid,
-            email: cleanEmail,
-            displayName: cleanDisplayName,
-            businessIds: cachedMeta.value.businesses.map((b: LocalBusinessRecord) => b.id),
-            activeBusinessId: String(cachedMeta.value.activeBusinessId || ''),
-            activeBranchId: String(cachedMeta.value.activeBranchId || ''),
-            updatedAt: nowIso,
-          },
-          businesses: cachedMeta.value.businesses,
-          branches: Array.isArray(cachedMeta.value.branches) ? cachedMeta.value.branches : [],
-          activeBusinessId: String(cachedMeta.value.activeBusinessId || ''),
-          activeBranchId: String(cachedMeta.value.activeBranchId || ''),
-          source: 'offline_cache',
-          syncedCatalogCount: 0,
-        };
-      }
-      const [localBiz, localBranches] = await Promise.all([
-        dexieDb.businesses.toArray(),
-        dexieDb.branches.toArray(),
-      ]);
-      const ownedBiz = localBiz.filter((b) => {
-        const bOwnerEmail = String(b.owner_email || b.ownerEmail || b.created_by_email || '')
-          .trim()
-          .toLowerCase();
-        if (cleanEmail && bOwnerEmail) {
-          return bOwnerEmail === cleanEmail;
-        }
-        return (
-          Boolean(cleanUid && b.ownerId === cleanUid) ||
-          Boolean(cleanUid && b.ownerUid === cleanUid) ||
-          Boolean(cleanUid && Array.isArray(b.memberUids) && b.memberUids.includes(cleanUid))
-        );
-      });
-      const activeBusinessId = ownedBiz[0]?.id || '';
-      const activeBranchId =
-        localBranches.find((br) => br.businessId === activeBusinessId)?.id ||
-        ownedBiz[0]?.defaultBranchId ||
-        '';
-      return {
-        profile: {
-          uid: cleanUid,
-          email: cleanEmail,
-          displayName: cleanDisplayName,
-          businessIds: ownedBiz.map((b) => b.id),
-          activeBusinessId,
-          activeBranchId,
-          updatedAt: nowIso,
-        },
-        businesses: ownedBiz,
-        branches: localBranches,
-        activeBusinessId,
-        activeBranchId,
-        source: 'offline_cache',
-        syncedCatalogCount: 0,
-      };
+    const emptyResult: CrossDeviceBootstrapResult = {
+      profile: {
+        uid: cleanUid,
+        email: cleanEmail,
+        displayName: cleanDisplayName,
+        businessIds: [],
+        activeBusinessId: '',
+        activeBranchId: '',
+        updatedAt: nowIso,
+      },
+      businesses: [],
+      branches: [],
+      activeBusinessId: '',
+      activeBranchId: '',
+      source: 'firestore',
+      syncedCatalogCount: 0,
     };
 
     if (!fsDb || !isOnlineNavigator()) {
-      return readOfflineFallback();
+      return emptyResult;
     }
 
     try {
@@ -399,10 +381,13 @@ export class SyncService {
       }
 
       const businesses = Array.from(bizMap.values());
-      const branchMap = new Map<string, LocalBranchRecord>();
 
+      let finalBusinesses = businesses;
+      let finalBranchesMap = new Map<string, LocalBranchRecord>();
+
+      // Load branches for all found businesses
       await Promise.allSettled(
-        businesses.map(async (biz) => {
+        finalBusinesses.map(async (biz) => {
           const [subBranches, topCamelBranches, topSnakeBranches] = await Promise.allSettled([
             getDocs(query(collection(fsDb, 'businesses', biz.id, 'branches'), limit(50))),
             getDocs(query(collection(fsDb, 'branches'), where('businessId', '==', biz.id), limit(50))),
@@ -416,26 +401,82 @@ export class SyncService {
           ];
           for (const d of docs) {
             const normalizedBranch = normalizeRemoteBranch(d.data() as Record<string, unknown>, biz.id, d.id);
-            branchMap.set(`${normalizedBranch.businessId}:${normalizedBranch.id}`, normalizedBranch);
+            finalBranchesMap.set(`${normalizedBranch.businessId}:${normalizedBranch.id}`, normalizedBranch);
           }
         })
       );
 
-      const branches = Array.from(branchMap.values());
+      // If user genuinely has zero businesses, create a deterministic default business and branch
+      if (finalBusinesses.length === 0) {
+        const defaultBizId = `biz_${cleanUid.slice(0, 12)}`;
+        const defaultBranchId = 'branch_main';
+        const defaultBiz: LocalBusinessRecord = {
+          id: defaultBizId,
+          name: 'My Store',
+          ownerId: cleanUid,
+          ownerUid: cleanUid,
+          memberUids: [cleanUid],
+          ownerEmail: cleanEmail || undefined,
+          currencyCode: 'NGN',
+          countryCode: 'NG',
+          businessType: 'general_retail',
+          defaultBranchId: defaultBranchId,
+          updatedAt: Date.now(),
+        };
+        const defaultBranch: LocalBranchRecord = {
+          id: defaultBranchId,
+          businessId: defaultBizId,
+          name: 'Main Branch',
+          isActive: true,
+          updatedAt: Date.now(),
+        };
+
+        await setDoc(doc(fsDb, 'businesses', defaultBizId), {
+          ...defaultBiz,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }, { merge: true });
+
+        await setDoc(doc(fsDb, 'businesses', defaultBizId, 'branches', defaultBranchId), {
+          ...defaultBranch,
+          updatedAt: nowIso,
+        }, { merge: true });
+
+        finalBusinesses = [defaultBiz];
+        finalBranchesMap.set(`${defaultBizId}:${defaultBranchId}`, defaultBranch);
+      }
+
+      const branches = Array.from(finalBranchesMap.values());
+      if (branches.length === 0 && finalBusinesses.length > 0) {
+        const biz = finalBusinesses[0];
+        const defaultBranchId = biz.defaultBranchId || 'branch_main';
+        const defBranch: LocalBranchRecord = {
+          id: defaultBranchId,
+          businessId: biz.id,
+          name: 'Main Branch',
+          isActive: true,
+          updatedAt: Date.now(),
+        };
+        await setDoc(doc(fsDb, 'businesses', biz.id, 'branches', defaultBranchId), {
+          ...defBranch,
+          updatedAt: nowIso,
+        }, { merge: true });
+        branches.push(defBranch);
+      }
 
       const resolvedActiveBusinessId =
-        mergedProfile.activeBusinessId && bizMap.has(mergedProfile.activeBusinessId)
+        mergedProfile.activeBusinessId && finalBusinesses.some((b) => b.id === mergedProfile.activeBusinessId)
           ? mergedProfile.activeBusinessId
-          : businesses[0]?.id || '';
+          : finalBusinesses[0]?.id || '';
 
       const matchingBranches = branches.filter((br) => br.businessId === resolvedActiveBusinessId);
       const resolvedActiveBranchId =
         mergedProfile.activeBranchId && matchingBranches.some((br) => br.id === mergedProfile.activeBranchId)
           ? mergedProfile.activeBranchId
           : matchingBranches[0]?.id ||
-            (resolvedActiveBusinessId ? bizMap.get(resolvedActiveBusinessId)?.defaultBranchId || 'main' : '');
+            (resolvedActiveBusinessId ? finalBusinesses.find((b) => b.id === resolvedActiveBusinessId)?.defaultBranchId || 'branch_main' : '');
 
-      const finalBusinessIds = Array.from(new Set([...mergedProfile.businessIds, ...businesses.map((b) => b.id)])).slice(
+      const finalBusinessIds = Array.from(new Set([...mergedProfile.businessIds, ...finalBusinesses.map((b) => b.id)])).slice(
         0,
         50
       );
@@ -443,67 +484,32 @@ export class SyncService {
       mergedProfile.activeBusinessId = resolvedActiveBusinessId;
       mergedProfile.activeBranchId = resolvedActiveBranchId;
 
-      if (
-        finalBusinessIds.length !== initialBusinessIds.length ||
-        resolvedActiveBusinessId !== String(existingProfile.activeBusinessId || '') ||
-        resolvedActiveBranchId !== String(existingProfile.activeBranchId || '')
-      ) {
-        void setDoc(
-          userRef,
-          {
-            uid: cleanUid,
-            businessIds: finalBusinessIds,
-            activeBusinessId: resolvedActiveBusinessId,
-            activeBranchId: resolvedActiveBranchId,
-            updatedAt: nowIso,
-          },
-          { merge: true }
-        ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `users/${cleanUid}`));
-      }
-
-      if (businesses.length > 0) {
-        await dexieDb.businesses.bulkPut(businesses);
-      }
-      if (branches.length > 0) {
-        await dexieDb.branches.bulkPut(branches);
-      }
-      await dexieDb.meta.put({
-        key: fallbackMetaKey,
-        value: {
-          businesses,
-          branches,
+      await setDoc(
+        userRef,
+        {
+          uid: cleanUid,
+          email: cleanEmail,
+          displayName: cleanDisplayName,
+          businessIds: finalBusinessIds,
           activeBusinessId: resolvedActiveBusinessId,
           activeBranchId: resolvedActiveBranchId,
-          updatedAt: Date.now(),
+          updatedAt: nowIso,
         },
-      });
-
-      let syncedCatalogCount = 0;
-      if (resolvedActiveBusinessId) {
-        syncedCatalogCount = await this.pullCatalogDelta(
-          resolvedActiveBusinessId,
-          resolvedActiveBranchId || 'main',
-          resolvedActiveBusinessId,
-          'firestore',
-          { forceFullPull: true }
-        );
-      }
-
-      void this.flushPendingCatalogMutations();
-      void this.flushPendingSales();
+        { merge: true }
+      ).catch((err) => handleFirestoreError(err, OperationType.UPDATE, `users/${cleanUid}`));
 
       return {
         profile: mergedProfile,
-        businesses,
+        businesses: finalBusinesses,
         branches,
         activeBusinessId: resolvedActiveBusinessId,
         activeBranchId: resolvedActiveBranchId,
         source: 'firestore',
-        syncedCatalogCount,
+        syncedCatalogCount: 0,
       };
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, `users/${cleanUid}`);
-      return readOfflineFallback();
+      return emptyResult;
     }
   }
 
@@ -532,109 +538,17 @@ export class SyncService {
     }
   }
 
-  /**
-   * Pulls catalog items from Firestore (businesses/{id}/catalog, businesses/{id}/inventory, and top-level products)
-   * into local Dexie catalog store.
-   */
   public async pullCatalogDelta(
-    businessId: string,
-    branchId: string,
-    inventoryScopeId: string,
+    _businessId: string,
+    _branchId: string,
+    _inventoryScopeId: string,
     _backend: BackendType = 'firestore',
-    options?: { forceFullPull?: boolean }
+    _options?: { forceFullPull?: boolean }
   ): Promise<number> {
-    if (!businessId) return 0;
-    const cleanBizId = sanitizeFirestoreDocId(businessId);
-    const fsDb = getFirebaseDb();
-    if (!fsDb) return 0;
-
-    try {
-      const metaKey = `lastSyncedAt_${inventoryScopeId || cleanBizId}`;
-      const [meta, localScopeCount] = await Promise.all([
-        dexieDb.meta.get(metaKey),
-        dexieDb.catalog.where('inventoryScopeId').equals(inventoryScopeId || cleanBizId).count(),
-      ]);
-      const lastSyncedAt = options?.forceFullPull || localScopeCount === 0 ? 0 : Number(meta?.value || 0);
-
-      const [subCatalogSnap, subInventorySnap, topSnakeSnap, topCamelSnap] = await Promise.allSettled([
-        getDocs(query(collection(fsDb, 'businesses', cleanBizId, 'catalog'), limit(500))),
-        getDocs(query(collection(fsDb, 'businesses', cleanBizId, 'inventory'), limit(500))),
-        getDocs(query(collection(fsDb, 'products'), where('business_id', '==', cleanBizId), limit(500))),
-        getDocs(query(collection(fsDb, 'products'), where('businessId', '==', cleanBizId), limit(500))),
-      ]);
-
-      const inventoryStockByKey = new Map<string, number>();
-      if (subInventorySnap.status === 'fulfilled') {
-        for (const d of subInventorySnap.value.docs) {
-          const data = d.data() as Record<string, unknown>;
-          const prodId = String(data.productId || '').trim();
-          const scopeKey = String(data.inventoryScopeId || data.branchId || '').trim();
-          if (prodId) {
-            inventoryStockByKey.set(`${prodId}:${scopeKey}`, Number(data.stockQty) || 0);
-            if (!inventoryStockByKey.has(prodId)) {
-              inventoryStockByKey.set(prodId, Number(data.stockQty) || 0);
-            }
-          }
-        }
-      }
-
-      const combinedMap = new Map<string, CatalogItem>();
-      const allProductDocs = [
-        ...(topSnakeSnap.status === 'fulfilled' ? topSnakeSnap.value.docs : []),
-        ...(topCamelSnap.status === 'fulfilled' ? topCamelSnap.value.docs : []),
-        ...(subCatalogSnap.status === 'fulfilled' ? subCatalogSnap.value.docs : []),
-      ];
-
-      for (const d of allProductDocs) {
-        const item = normalizeRemoteCatalogItem(
-          d.data() as Record<string, unknown>,
-          cleanBizId,
-          branchId || 'main',
-          inventoryScopeId || cleanBizId,
-          d.id
-        );
-        const scopedOverride =
-          inventoryStockByKey.get(`${item.id}:${inventoryScopeId}`) ??
-          inventoryStockByKey.get(`${item.id}:${branchId}`) ??
-          inventoryStockByKey.get(item.id);
-        if (typeof scopedOverride === 'number') {
-          item.stockQty = scopedOverride;
-        }
-        const prev = combinedMap.get(item.id);
-        if (!prev || item.updatedAt >= prev.updatedAt) {
-          combinedMap.set(item.id, item);
-        }
-      }
-
-      const remoteItems = Array.from(combinedMap.values()).filter(
-        (item) => !lastSyncedAt || item.updatedAt > lastSyncedAt
-      );
-
-      if (remoteItems.length > 0) {
-        await dexieDb.catalog.bulkPut(remoteItems);
-      }
-
-      await dexieDb.meta.put({ key: metaKey, value: Date.now() });
-      return remoteItems.length;
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, `businesses/${cleanBizId}/catalog`);
-      return 0;
-    }
+    // Live onSnapshot listeners in useLiveModuleData handle real-time product streaming.
+    return 0;
   }
 
-  private async enqueueCatalogMutation(mutation: Omit<PendingCatalogMutation, 'synced' | 'createdAt'>): Promise<void> {
-    await dexieDb.pendingCatalogMutations.put({
-      ...mutation,
-      synced: 0,
-      createdAt: Date.now(),
-    });
-  }
-
-  /**
-   * Dual-Write Business Creation / Update:
-   * 1) Updates Dexie businesses table immediately
-   * 2) Writes businesses/{businessId} + updates users/{uid}.businessIds in Firestore (or queues offline)
-   */
   public async createOrUpdateBusiness(
     business: Record<string, unknown> & { id: string; name: string },
     opts?: { userUid?: string; ownerEmail?: string }
@@ -652,9 +566,7 @@ export class SyncService {
     )
       .trim()
       .toLowerCase();
-    const createdByEmail = String(business.created_by_email || cleanEmail || '')
-      .trim()
-      .toLowerCase();
+    const createdByEmail = String(business.created_by_email || cleanEmail || '').trim().toLowerCase();
     const nowIso = new Date().toISOString();
 
     const rawMembers = Array.isArray(business.memberUids) ? (business.memberUids as string[]) : [];
@@ -683,19 +595,9 @@ export class SyncService {
       updated_at: nowIso,
     });
 
-    await dexieDb.businesses.put(normalizeRemoteBusiness(firestorePayload, cleanBizId));
-
     const fsDb = getFirebaseDb();
-    if (!fsDb || !isOnlineNavigator()) {
-      await this.enqueueCatalogMutation({
-        id: `mut_biz_${cleanBizId}`,
-        kind: 'business',
-        businessId: cleanBizId,
-        entityId: cleanBizId,
-        userUid: uid !== 'doc' ? uid : undefined,
-        payload: firestorePayload,
-      });
-      return { ok: true, queuedOffline: true };
+    if (!fsDb) {
+      return { ok: false, error: 'Firestore not initialized' };
     }
 
     try {
@@ -716,23 +618,10 @@ export class SyncService {
       return { ok: true };
     } catch (err) {
       const info = handleFirestoreError(err, OperationType.WRITE, `businesses/${cleanBizId}`);
-      await this.enqueueCatalogMutation({
-        id: `mut_biz_${cleanBizId}`,
-        kind: 'business',
-        businessId: cleanBizId,
-        entityId: cleanBizId,
-        userUid: uid !== 'doc' ? uid : undefined,
-        payload: firestorePayload,
-      });
-      return { ok: false, queuedOffline: true, error: info.error };
+      return { ok: false, error: info.error };
     }
   }
 
-  /**
-   * Dual-Write Branch Creation / Update:
-   * 1) Writes to Dexie branches store immediately
-   * 2) Writes businesses/{businessId}/branches/{branchId} AND top-level branches/{branchId} (or queues offline)
-   */
   public async createOrUpdateBranch(
     branch: Record<string, unknown> & { id: string; businessId: string; name: string },
     opts?: { userUid?: string }
@@ -757,52 +646,22 @@ export class SyncService {
       updated_at: nowIso,
     });
 
-    await dexieDb.branches.put(normalizeRemoteBranch(firestorePayload, cleanBizId, cleanBranchId));
-
     const fsDb = getFirebaseDb();
-    if (!fsDb || !isOnlineNavigator()) {
-      await this.enqueueCatalogMutation({
-        id: `mut_br_${cleanBizId}_${cleanBranchId}`,
-        kind: 'branch',
-        businessId: cleanBizId,
-        branchId: cleanBranchId,
-        entityId: cleanBranchId,
-        userUid: uid !== 'doc' ? uid : undefined,
-        payload: firestorePayload,
-      });
-      return { ok: true, queuedOffline: true };
+    if (!fsDb) {
+      return { ok: false, error: 'Firestore not initialized' };
     }
 
     try {
-      await Promise.all([
-        setDoc(doc(fsDb, 'businesses', cleanBizId, 'branches', cleanBranchId), firestorePayload, { merge: true }).catch(
-          (subErr) => {
-            handleFirestoreError(subErr, OperationType.WRITE, `businesses/${cleanBizId}/branches/${cleanBranchId}`);
-          }
-        ),
-        setDoc(doc(fsDb, 'branches', cleanBranchId), firestorePayload, { merge: true }),
-      ]);
+      await setDoc(doc(fsDb, 'businesses', cleanBizId, 'branches', cleanBranchId), firestorePayload, {
+        merge: true,
+      });
       return { ok: true };
     } catch (err) {
-      const info = handleFirestoreError(err, OperationType.WRITE, `branches/${cleanBranchId}`);
-      await this.enqueueCatalogMutation({
-        id: `mut_br_${cleanBizId}_${cleanBranchId}`,
-        kind: 'branch',
-        businessId: cleanBizId,
-        branchId: cleanBranchId,
-        entityId: cleanBranchId,
-        userUid: uid !== 'doc' ? uid : undefined,
-        payload: firestorePayload,
-      });
-      return { ok: false, queuedOffline: true, error: info.error };
+      const info = handleFirestoreError(err, OperationType.WRITE, `businesses/${cleanBizId}/branches/${cleanBranchId}`);
+      return { ok: false, error: info.error };
     }
   }
 
-  /**
-   * Dual-Write Product Creation / Update:
-   * 1) Writes to Dexie catalog immediately
-   * 2) Writes businesses/{businessId}/catalog/{productId}, businesses/{businessId}/inventory/{invDocId}, and products/{productId}
-   */
   public async upsertProductDualWrite(
     product: Record<string, unknown> & { id: string; name: string },
     opts: {
@@ -828,7 +687,10 @@ export class SyncService {
     const wholesalePrice = Number(product.wholesalePrice ?? retailPrice) || retailPrice;
     const costPrice = Number(product.costPrice) || 0;
     const stockQty = Math.round(Number(product.stock ?? product.stockQty) || 0);
-    const cartonSize = Math.max(1, Math.round(Number(product.unitsPerBulk ?? product.cartonRatio ?? product.cartonSize) || 1));
+    const cartonSize = Math.max(
+      1,
+      Math.round(Number(product.unitsPerBulk ?? product.cartonRatio ?? product.cartonSize) || 1)
+    );
 
     const productPayload = stripUndefinedValues({
       id: cleanProdId,
@@ -872,22 +734,9 @@ export class SyncService {
       updatedAt: nowIso,
     });
 
-    await dexieDb.catalog.put(
-      normalizeRemoteCatalogItem(productPayload, cleanBizId, cleanBranchId, scopeId, cleanProdId)
-    );
-
     const fsDb = getFirebaseDb();
-    if (!fsDb || !isOnlineNavigator()) {
-      await this.enqueueCatalogMutation({
-        id: `mut_prod_${cleanBizId}_${cleanProdId}`,
-        kind: 'product',
-        businessId: cleanBizId,
-        branchId: cleanBranchId,
-        entityId: cleanProdId,
-        userUid: uid !== 'doc' ? uid : undefined,
-        payload: { productPayload, inventoryPayload, invDocId },
-      });
-      return { ok: true, queuedOffline: true };
+    if (!fsDb) {
+      return { ok: false, error: 'Firestore not initialized' };
     }
 
     try {
@@ -896,31 +745,16 @@ export class SyncService {
           (subErr) => handleFirestoreError(subErr, OperationType.WRITE, `businesses/${cleanBizId}/catalog/${cleanProdId}`)
         ),
         setDoc(doc(fsDb, 'businesses', cleanBizId, 'inventory', invDocId), inventoryPayload, { merge: true }).catch(
-          (subErr) =>
-            handleFirestoreError(subErr, OperationType.WRITE, `businesses/${cleanBizId}/inventory/${invDocId}`)
+          (subErr) => handleFirestoreError(subErr, OperationType.WRITE, `businesses/${cleanBizId}/inventory/${invDocId}`)
         ),
-        setDoc(doc(fsDb, 'products', cleanProdId), productPayload, { merge: true }),
       ]);
       return { ok: true };
     } catch (err) {
-      const info = handleFirestoreError(err, OperationType.WRITE, `products/${cleanProdId}`);
-      await this.enqueueCatalogMutation({
-        id: `mut_prod_${cleanBizId}_${cleanProdId}`,
-        kind: 'product',
-        businessId: cleanBizId,
-        branchId: cleanBranchId,
-        entityId: cleanProdId,
-        userUid: uid !== 'doc' ? uid : undefined,
-        payload: { productPayload, inventoryPayload, invDocId },
-      });
-      return { ok: false, queuedOffline: true, error: info.error };
+      const info = handleFirestoreError(err, OperationType.WRITE, `businesses/${cleanBizId}/catalog/${cleanProdId}`);
+      return { ok: false, error: info.error };
     }
   }
 
-  /**
-   * Dual-Write Stock Adjustment:
-   * Updates Dexie catalog immediately and syncs inventory + catalog + stock_ledger in Firestore (or queues offline).
-   */
   public async adjustStockDualWrite(params: {
     entryId: string;
     businessId: string;
@@ -938,40 +772,10 @@ export class SyncService {
     const cleanBizId = sanitizeFirestoreDocId(params.businessId);
     const cleanBranchId = sanitizeFirestoreDocId(params.branchId || 'main');
     const cleanProdId = sanitizeFirestoreDocId(params.productId);
-    const cleanEntryId = sanitizeFirestoreDocId(params.entryId);
     const scopeId = params.inventoryScopeId || cleanBizId;
     const invDocId = sanitizeFirestoreDocId(`${cleanProdId}_${scopeId}`, 120);
     const nextStock = Math.max(0, Math.round(Number(params.afterQty) || 0));
     const nowIso = new Date().toISOString();
-
-    const localExisting = await dexieDb.catalog.get(cleanProdId);
-    if (localExisting) {
-      await dexieDb.catalog.update(cleanProdId, {
-        stockQty: nextStock,
-        updatedAt: Date.now(),
-      });
-    }
-
-    const ledgerPayload = stripUndefinedValues({
-      id: cleanEntryId,
-      businessId: cleanBizId,
-      business_id: cleanBizId,
-      branchId: cleanBranchId,
-      branch_id: cleanBranchId,
-      productId: cleanProdId,
-      product_id: cleanProdId,
-      sku: params.sku ? String(params.sku).slice(0, 64) : undefined,
-      deltaQty: Math.round(Number(params.deltaQty) || 0),
-      delta_qty: Math.round(Number(params.deltaQty) || 0),
-      beforeQty: Math.round(Number(params.beforeQty) || 0),
-      before_qty: Math.round(Number(params.beforeQty) || 0),
-      afterQty: nextStock,
-      after_qty: nextStock,
-      reason: String(params.reason || 'Stock adjustment').slice(0, 240),
-      actorName: params.actorName ? String(params.actorName).slice(0, 120) : undefined,
-      createdAt: nowIso,
-      created_at: nowIso,
-    });
 
     const inventoryPayload = {
       id: invDocId,
@@ -985,24 +789,8 @@ export class SyncService {
     };
 
     const fsDb = getFirebaseDb();
-    if (!fsDb || !isOnlineNavigator()) {
-      await this.enqueueCatalogMutation({
-        id: `mut_adj_${cleanEntryId}`,
-        kind: 'stock_adjustment',
-        businessId: cleanBizId,
-        branchId: cleanBranchId,
-        entityId: cleanProdId,
-        userUid: params.userUid,
-        payload: {
-          cleanProdId,
-          invDocId,
-          nextStock,
-          nowIso,
-          ledgerPayload,
-          inventoryPayload,
-        },
-      });
-      return { ok: true, queuedOffline: true };
+    if (!fsDb) {
+      return { ok: false, error: 'Firestore not initialized' };
     }
 
     try {
@@ -1013,294 +801,44 @@ export class SyncService {
             id: cleanProdId,
             businessId: cleanBizId,
             sku: String(params.sku || cleanProdId).slice(0, 64),
-            name: String(localExisting?.name || params.sku || 'Product').slice(0, 200),
             stockQty: nextStock,
             stock_qty: nextStock,
             updatedAt: nowIso,
             updated_at: nowIso,
           },
           { merge: true }
-        ).catch((subErr) =>
-          handleFirestoreError(subErr, OperationType.UPDATE, `businesses/${cleanBizId}/catalog/${cleanProdId}`)
-        ),
+        ).catch(() => undefined),
         setDoc(doc(fsDb, 'businesses', cleanBizId, 'inventory', invDocId), inventoryPayload, { merge: true }).catch(
-          (subErr) =>
-            handleFirestoreError(subErr, OperationType.WRITE, `businesses/${cleanBizId}/inventory/${invDocId}`)
+          () => undefined
         ),
-        setDoc(
-          doc(fsDb, 'products', cleanProdId),
-          {
-            stockQty: nextStock,
-            stock_qty: nextStock,
-            updatedAt: nowIso,
-            updated_at: nowIso,
-          },
-          { merge: true }
-        ),
-        setDoc(doc(fsDb, 'stock_ledger', cleanEntryId), ledgerPayload),
       ]);
       return { ok: true };
     } catch (err) {
-      const info = handleFirestoreError(err, OperationType.WRITE, `stock_ledger/${cleanEntryId}`);
-      await this.enqueueCatalogMutation({
-        id: `mut_adj_${cleanEntryId}`,
-        kind: 'stock_adjustment',
-        businessId: cleanBizId,
-        branchId: cleanBranchId,
-        entityId: cleanProdId,
-        userUid: params.userUid,
-        payload: {
-          cleanProdId,
-          invDocId,
-          nextStock,
-          nowIso,
-          ledgerPayload,
-          inventoryPayload,
-        },
-      });
-      return { ok: false, queuedOffline: true, error: info.error };
+      const info = handleFirestoreError(err, OperationType.WRITE, `businesses/${cleanBizId}/inventory/${invDocId}`);
+      return { ok: false, error: info.error };
     }
   }
 
-  /**
-   * Flushes any offline-queued business, branch, product, or stock adjustment mutations to Firestore.
-   */
   public async flushPendingCatalogMutations(): Promise<number> {
-    if (this.isFlushingCatalog || !isOnlineNavigator()) return 0;
-    const fsDb = getFirebaseDb();
-    if (!fsDb) return 0;
-
-    this.isFlushingCatalog = true;
-    let flushedCount = 0;
-
-    try {
-      const pending = await dexieDb.pendingCatalogMutations.where('synced').equals(0).sortBy('createdAt');
-      for (const mut of pending) {
-        try {
-          if (mut.kind === 'business') {
-            await setDoc(doc(fsDb, 'businesses', mut.businessId), mut.payload, { merge: true });
-            if (mut.userUid && firebaseAuth?.currentUser?.uid === mut.userUid) {
-              await setDoc(
-                doc(fsDb, 'users', mut.userUid),
-                {
-                  uid: mut.userUid,
-                  businessIds: arrayUnion(mut.businessId),
-                  updatedAt: new Date().toISOString(),
-                },
-                { merge: true }
-              );
-            }
-          } else if (mut.kind === 'branch') {
-            const branchId = sanitizeFirestoreDocId(mut.branchId || mut.entityId);
-            await Promise.all([
-              setDoc(doc(fsDb, 'businesses', mut.businessId, 'branches', branchId), mut.payload, { merge: true }).catch(
-                () => undefined
-              ),
-              setDoc(doc(fsDb, 'branches', branchId), mut.payload, { merge: true }),
-            ]);
-          } else if (mut.kind === 'product') {
-            const productPayload = (mut.payload.productPayload || mut.payload) as Record<string, unknown>;
-            const inventoryPayload = mut.payload.inventoryPayload as Record<string, unknown> | undefined;
-            const invDocId = String(mut.payload.invDocId || `${mut.entityId}_${mut.businessId}`);
-            await Promise.all([
-              setDoc(doc(fsDb, 'businesses', mut.businessId, 'catalog', mut.entityId), productPayload, {
-                merge: true,
-              }).catch(() => undefined),
-              inventoryPayload
-                ? setDoc(doc(fsDb, 'businesses', mut.businessId, 'inventory', invDocId), inventoryPayload, {
-                    merge: true,
-                  }).catch(() => undefined)
-                : Promise.resolve(),
-              setDoc(doc(fsDb, 'products', mut.entityId), productPayload, { merge: true }),
-            ]);
-          } else if (mut.kind === 'stock_adjustment') {
-            const invDocId = String(mut.payload.invDocId || `${mut.entityId}_${mut.businessId}`);
-            const nextStock = Number(mut.payload.nextStock) || 0;
-            const nowIso = String(mut.payload.nowIso || new Date().toISOString());
-            await Promise.all([
-              setDoc(
-                doc(fsDb, 'businesses', mut.businessId, 'catalog', mut.entityId),
-                { stockQty: nextStock, stock_qty: nextStock, updatedAt: nowIso, updated_at: nowIso },
-                { merge: true }
-              ).catch(() => undefined),
-              mut.payload.inventoryPayload
-                ? setDoc(
-                    doc(fsDb, 'businesses', mut.businessId, 'inventory', invDocId),
-                    mut.payload.inventoryPayload,
-                    { merge: true }
-                  ).catch(() => undefined)
-                : Promise.resolve(),
-              setDoc(
-                doc(fsDb, 'products', mut.entityId),
-                { stockQty: nextStock, stock_qty: nextStock, updatedAt: nowIso, updated_at: nowIso },
-                { merge: true }
-              ),
-              mut.payload.ledgerPayload
-                ? setDoc(doc(fsDb, 'stock_ledger', String(mut.payload.ledgerPayload.id)), mut.payload.ledgerPayload)
-                : Promise.resolve(),
-            ]);
-          }
-          await dexieDb.pendingCatalogMutations.update(mut.id, { synced: 1, syncError: undefined });
-          flushedCount += 1;
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err);
-          await dexieDb.pendingCatalogMutations.update(mut.id, { syncError: msg });
-        }
-      }
-    } finally {
-      this.isFlushingCatalog = false;
-    }
-
-    return flushedCount;
+    return 0;
   }
 
-  /**
-   * Optimistic Offline Checkout: Writes immutable receipt to Dexie pendingSales and decrements stock locally
-   */
-  public async processOptimisticCheckout(payload: CheckoutPayload): Promise<string> {
-    const saleItem: PendingSaleItem = {
-      receiptId: payload.receiptId,
-      businessId: payload.businessId,
-      branchId: payload.branchId,
-      inventoryScopeId: payload.inventoryScopeId,
-      cashierId: payload.cashierId,
-      items: payload.items,
-      subtotal: payload.subtotal,
-      tax: payload.tax,
-      total: payload.total,
-      paymentMethod: payload.paymentMethod,
-      createdAt: Date.now(),
-      synced: false,
-    };
-
-    await dexieDb.transaction('rw', [dexieDb.catalog, dexieDb.pendingSales], async () => {
-      await dexieDb.pendingSales.add(saleItem);
-
-      for (const item of payload.items) {
-        const catalogRecord = await dexieDb.catalog.get(item.productId);
-        if (catalogRecord) {
-          const newStock = Math.max(0, catalogRecord.stockQty - item.qty);
-          await dexieDb.catalog.update(item.productId, {
-            stockQty: newStock,
-            updatedAt: Date.now(),
-          });
-        }
-      }
-    });
-
-    if (isOnlineNavigator()) {
-      void this.flushPendingSales();
-    }
-
-    return saleItem.receiptId;
-  }
-
-  /**
-   * Atomic, Idempotent Server Push to Firestore (Devices -> Cloud Firestore)
-   */
   public async flushPendingSales(_backend: BackendType = 'firestore'): Promise<void> {
-    if (this.isSyncing) return;
-    this.isSyncing = true;
-
-    try {
-      const unsyncedSales = await dexieDb.pendingSales.where('synced').equals(0).toArray();
-      if (unsyncedSales.length === 0) {
-        this.isSyncing = false;
-        return;
-      }
-
-      for (const sale of unsyncedSales) {
-        try {
-          await runTransaction(firestoreDb, async (transaction) => {
-            const saleRef = doc(firestoreDb, 'sales', sale.receiptId);
-            const saleDoc = await transaction.get(saleRef);
-
-            if (saleDoc.exists()) {
-              return;
-            }
-
-            for (const item of sale.items) {
-              const prodRef = doc(firestoreDb, 'products', item.productId);
-              const prodDoc = await transaction.get(prodRef);
-              if (prodDoc.exists()) {
-                const currentStock = Number(prodDoc.data()?.stock_qty ?? prodDoc.data()?.stockQty ?? 0);
-                const updatedStock = Math.max(0, currentStock - item.qty);
-                transaction.update(prodRef, {
-                  stock_qty: updatedStock,
-                  stockQty: updatedStock,
-                  updatedAt: new Date().toISOString(),
-                });
-
-                const ledgerRef = doc(firestoreDb, 'stock_ledger', `${sale.receiptId}_${item.productId}`);
-                transaction.set(ledgerRef, {
-                  id: `${sale.receiptId}_${item.productId}`,
-                  business_id: sale.businessId,
-                  branch_id: sale.branchId,
-                  productId: item.productId,
-                  deltaQty: -Math.abs(item.qty),
-                  beforeQty: currentStock,
-                  afterQty: updatedStock,
-                  reason: 'POS Sale',
-                  createdAt: new Date().toISOString(),
-                });
-              }
-            }
-
-            transaction.set(saleRef, {
-              ...sale,
-              business_id: sale.businessId,
-              branch_id: sale.branchId,
-              synced: true,
-              syncedAt: Date.now(),
-            });
-          });
-
-          await dexieDb.pendingSales.update(sale.receiptId, { synced: true, syncError: undefined });
-        } catch (err: unknown) {
-          handleFirestoreError(err, OperationType.WRITE, `sales/${sale.receiptId}`);
-          const msg = err instanceof Error ? err.message : String(err);
-          await dexieDb.pendingSales.update(sale.receiptId, {
-            syncError: msg,
-          });
-        }
-      }
-    } finally {
-      this.isSyncing = false;
-    }
+    // Sales are committed transactionally directly to Firestore.
   }
 
-  public async clearCashierSession(businessId: string, branchId: string, cashierId: string): Promise<void> {
-    await dexieDb.clearCashierSession(businessId, branchId, cashierId);
-  }
+  public async clearCashierSession(_businessId: string, _branchId: string, _cashierId: string): Promise<void> {}
 
   public async clearBranchCatalogCache(
-    businessId: string,
-    branchId: string,
-    inventoryScopeId?: string,
-    backend: BackendType = 'firestore'
-  ): Promise<void> {
-    await dexieDb.clearBranchCatalogCache(businessId, branchId, inventoryScopeId);
-    await this.pullCatalogDelta(businessId, branchId, inventoryScopeId || businessId, backend, { forceFullPull: true });
-  }
+    _businessId: string,
+    _branchId: string,
+    _inventoryScopeId?: string,
+    _backend: BackendType = 'firestore'
+  ): Promise<void> {}
 
-  public async hardResetLocalDatabase(options?: { force?: boolean }): Promise<void> {
-    await dexieDb.hardResetLocalDatabase(options);
-  }
+  public async hardResetLocalDatabase(_options?: { force?: boolean }): Promise<void> {}
 
-  public async clearAllDummyDataAndDatabases(): Promise<void> {
-    await dexieDb.hardResetLocalDatabase({ force: true });
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < window.localStorage.length; i++) {
-        const key = window.localStorage.key(i);
-        if (key && (key.startsWith('mbite_') || key.startsWith('mbiteos_') || key.startsWith('paysync_'))) {
-          keysToRemove.push(key);
-        }
-      }
-      keysToRemove.forEach((k) => window.localStorage.removeItem(k));
-    }
-  }
+  public async clearAllDummyDataAndDatabases(): Promise<void> {}
 }
 
 export const syncService = SyncService.getInstance();
-export { UnsyncedSalesError };

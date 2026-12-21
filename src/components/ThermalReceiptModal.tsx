@@ -58,6 +58,15 @@ import {
   ReceiptPrintPaperFormat,
   triggerIsolatedDomPrint,
 } from '../utils/printIsolation';
+import {
+  printReceiptWithSheet,
+  setRegisteredPrintableReceipt,
+} from './PrintableReceiptSheet';
+import {
+  buildPrintableReceiptPayload,
+  buildStandaloneReceiptHtml,
+  buildTestSlipPayload,
+} from '../utils/printableReceiptLogic';
 
 interface ThermalReceiptModalProps {
   order: Order | null;
@@ -151,6 +160,71 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     order?.customerDetails?.receiptNote,
   ]);
 
+  const resolvedPrintPayload = React.useMemo(() => {
+    if (!order || !resolvedCustomer) return null;
+    const digest = computeTamperProofHash(order, 'SHIFT-01');
+    const orderCurrency =
+      order.currencyCode || order.currency || activeCurrencyCode || 'USD';
+    const orderTaxLabel =
+      order.taxLabel ||
+      activeBusiness.taxLabel ||
+      activeGlobalCountry.taxLabel ||
+      'VAT';
+    const orderTaxRate =
+      order.taxRatePercent ??
+      activeBusiness.taxRatePercent ??
+      activeGlobalCountry.defaultTaxRate;
+    const orderTaxMode =
+      order.taxMode ||
+      activeBusiness.taxMode ||
+      activeGlobalCountry.defaultTaxMode;
+
+    return buildPrintableReceiptPayload({
+      order,
+      format: printFormat,
+      storeName: currentTenant?.businessName || 'MbiteOS Retail & Hospitality',
+      branchName: activeBranch?.name || 'Main Store Outlet',
+      branchAddress: activeBranch?.address || '',
+      branchPhone: activeBranch?.phone || '',
+      tinLabel: activeBusiness.taxIdLabel || activeGlobalCountry.taxIdLabel,
+      tinNumber: activeBusiness.taxRegistrationNumber,
+      logoDataUrl: activeBusiness.logoDataUrl,
+      showLogo: activeBusiness.showLogoOnReceipt !== false,
+      terminalLabel: printerState.deviceName || 'POS Terminal #1',
+      customerName: resolvedCustomer.fullName,
+      customerPhone: resolvedCustomer.phone,
+      customerAddress: resolvedCustomer.address,
+      customerCompanyOrTin: resolvedCustomer.companyOrTin,
+      receiptNote: resolvedCustomer.receiptNote,
+      currencyCode: orderCurrency,
+      taxLabel: orderTaxLabel,
+      taxRatePercent: orderTaxRate,
+      taxMode: orderTaxMode,
+      referenceId: digest.referenceId,
+      transactionHash: digest.transactionHash,
+      footerNote: activeBusiness.receiptFooterNote,
+    });
+  }, [
+    order,
+    resolvedCustomer,
+    printFormat,
+    activeCurrencyCode,
+    activeBusiness,
+    activeGlobalCountry,
+    currentTenant?.businessName,
+    activeBranch?.name,
+    activeBranch?.address,
+    activeBranch?.phone,
+    printerState.deviceName,
+  ]);
+
+  useEffect(() => {
+    setRegisteredPrintableReceipt(resolvedPrintPayload);
+    return () => {
+      setRegisteredPrintableReceipt(null);
+    };
+  }, [resolvedPrintPayload]);
+
   if (!order || !resolvedCustomer) return null;
 
   const customerRows = buildReceiptCustomerDisplayRows(resolvedCustomer);
@@ -183,38 +257,64 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
     }
   };
 
-  const handlePrint = async () => {
-    if (printFormat !== 'A4') {
+  const handlePrint = async (formatOverride?: ReceiptPrintPaperFormat) => {
+    const targetFormat = formatOverride || printFormat;
+    if (formatOverride) {
+      handleSelectPrintFormat(formatOverride);
+    }
+
+    if (targetFormat !== 'A4') {
       const res = await printOrderReceipt(order, {
         triggerBrowserPrintFallback: false,
       });
       setPrintStatusMsg(
-        `✓ Sent receipt to ${printFormat} printer (${res.byteBuffer.length} ESC/POS bytes)`
+        `✓ Sent receipt to ${targetFormat} printer (${res.byteBuffer.length} ESC/POS bytes)`
       );
     } else {
       setPrintStatusMsg('✓ Sent A4 receipt to system print dialog');
     }
 
+    if (resolvedPrintPayload) {
+      printReceiptWithSheet(resolvedPrintPayload, targetFormat);
+      return;
+    }
+
     triggerIsolatedDomPrint({
       sourceElement: printableReceiptRef.current,
-      pageCssRule: getReceiptPrintPageCssRule(printFormat),
+      pageCssRule: getReceiptPrintPageCssRule(targetFormat),
       contentWidthCss:
-        printFormat === '58mm' ? '58mm' : printFormat === 'A4' ? '100%' : '80mm',
+        targetFormat === '58mm' ? '58mm' : targetFormat === 'A4' ? '100%' : '80mm',
       contentPaddingCss:
-        printFormat === '58mm' ? '4mm' : printFormat === 'A4' ? '0' : '6mm',
+        targetFormat === '58mm' ? '4mm' : targetFormat === 'A4' ? '0' : '6mm',
     });
   };
 
   const handleTestPrint = () => {
-    triggerIsolatedDomPrint({
-      sourceElement: printableTestReceiptRef.current,
-      pageCssRule: getReceiptPrintPageCssRule(printFormat),
-      contentWidthCss:
-        printFormat === '58mm' ? '58mm' : printFormat === 'A4' ? '100%' : '80mm',
-      contentPaddingCss:
-        printFormat === '58mm' ? '4mm' : printFormat === 'A4' ? '0' : '6mm',
+    const testSlip = buildTestSlipPayload({
+      format: printFormat,
+      storeName,
+      branchName,
+      currencyCode: currency,
+      logoDataUrl: activeBusiness.logoDataUrl,
+      showLogo: activeBusiness.showLogoOnReceipt !== false,
     });
+    printReceiptWithSheet(testSlip, printFormat);
     setPrintStatusMsg(`✓ Test print dispatched for ${printFormat} paper format`);
+  };
+
+  const handleDownloadHtmlReceipt = () => {
+    if (!resolvedPrintPayload) return;
+    const html = buildStandaloneReceiptHtml(resolvedPrintPayload);
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `receipt-${order.receiptNumber || order.id}.html`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setPrintStatusMsg(`✓ Standalone HTML receipt downloaded (${order.receiptNumber})`);
   };
 
   const handleKickDrawer = async () => {
@@ -512,6 +612,17 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
 
               <button
                 type="button"
+                data-testid="receipt-download-html-btn"
+                onClick={handleDownloadHtmlReceipt}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
+                title="Download standalone printable HTML receipt"
+              >
+                <Download className="w-3.5 h-3.5 text-zinc-600" />
+                <span>Download HTML</span>
+              </button>
+
+              <button
+                type="button"
                 data-testid="receipt-download-waybill-btn"
                 onClick={handleDownloadWaybill}
                 className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
@@ -523,11 +634,22 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
 
               <button
                 type="button"
-                onClick={handlePrint}
+                data-testid="receipt-print-80mm-btn"
+                onClick={() => void handlePrint('80mm')}
                 className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F7F7F5] hover:bg-zinc-200/70 text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
               >
-                <Printer className="w-3.5 h-3.5 text-zinc-600" />
-                <span>{t('receipt.print')}</span>
+                <Printer className="w-3.5 h-3.5 text-zinc-700" />
+                <span>Print Thermal 80mm</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="receipt-print-a4-btn"
+                onClick={() => void handlePrint('A4')}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-[#F7F7F5] text-[#09090B] border border-[#E4E4E7] inline-flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Printer className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Print A4</span>
               </button>
 
               <button
@@ -1382,7 +1504,8 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ order,
             </button>
             <button
               type="button"
-              onClick={handlePrint}
+              data-testid="receipt-primary-print-btn"
+              onClick={() => void handlePrint()}
               className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white dark:text-[#09090B] bg-[#09090B] dark:bg-[#FAFAFA] hover:opacity-90 rounded-xl transition-colors cursor-pointer tactile-btn-shadow"
             >
               <Printer className="w-4 h-4" />

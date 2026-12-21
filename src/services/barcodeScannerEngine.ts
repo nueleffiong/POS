@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { shouldScannerInterceptKeydown } from '../utils/scannerInputGuard';
 
 export type BarcodeSymbology =
   | 'EAN-13'
@@ -720,69 +721,95 @@ export function useUniversalScanner(options: UseUniversalScannerOptions = {}) {
         }
       }
 
+      const activeDomEl = document.activeElement as HTMLElement | null;
+      const activeDescriptor = activeDomEl
+        ? {
+            tagName: activeDomEl.tagName,
+            isContentEditable: activeDomEl.isContentEditable,
+            inputType: (activeDomEl as HTMLInputElement).type || null,
+            datasetScannerField: activeDomEl.getAttribute('data-scanner-field'),
+          }
+        : null;
+
       if (e.key === 'Enter' || e.key === 'Tab') {
-        if (keystrokeBufferRef.current.length >= currentCfg.minChars) {
-          const evalResult = evaluateHidKeystrokeStream(
-            keystrokeBufferRef.current,
-            e.key,
-            currentCfg
-          );
+        const currentBuffer = keystrokeBufferRef.current;
+        const evalResult =
+          currentBuffer.length >= currentCfg.minChars
+            ? evaluateHidKeystrokeStream(currentBuffer, e.key, currentCfg)
+            : null;
+        const decision = shouldScannerInterceptKeydown({
+          activeElement: activeDescriptor,
+          key: e.key,
+          bufferLength: currentBuffer.length,
+          minChars: currentCfg.minChars,
+          isHardwareBurstConfirmed: Boolean(evalResult?.isHardwareScan),
+        });
 
-          if (evalResult.isHardwareScan) {
-            // Prevent default form submission or focus jump
-            e.preventDefault();
-            e.stopPropagation();
+        if (decision.shouldInterceptTerminator && evalResult && evalResult.isHardwareScan) {
+          // Prevent default form submission or focus jump for hardware burst
+          e.preventDefault();
+          e.stopPropagation();
 
-            // If characters were typed into an active input during the ultra-fast burst, clean them out
-            const activeEl = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
-            if (
-              activeEl &&
-              (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') &&
-              typeof activeEl.value === 'string' &&
-              activeEl.value.endsWith(evalResult.code)
-            ) {
-              const cleanedVal = activeEl.value.slice(0, activeEl.value.length - evalResult.code.length);
-              try {
-                const proto =
-                  activeEl.tagName === 'TEXTAREA'
-                    ? window.HTMLTextAreaElement.prototype
-                    : window.HTMLInputElement.prototype;
-                const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-                if (setter) {
-                  setter.call(activeEl, cleanedVal);
-                  activeEl.dispatchEvent(new Event('input', { bubbles: true }));
-                } else {
-                  activeEl.value = cleanedVal;
-                }
-              } catch {
+          // If characters leaked into an active input during the ultra-fast burst, strip only the scanned suffix
+          const activeEl = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
+          if (
+            activeEl &&
+            (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') &&
+            typeof activeEl.value === 'string' &&
+            activeEl.value.endsWith(evalResult.code)
+          ) {
+            const cleanedVal = activeEl.value.slice(0, activeEl.value.length - evalResult.code.length);
+            try {
+              const proto =
+                activeEl.tagName === 'TEXTAREA'
+                  ? window.HTMLTextAreaElement.prototype
+                  : window.HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+              if (setter) {
+                setter.call(activeEl, cleanedVal);
+                activeEl.dispatchEvent(new Event('input', { bubbles: true }));
+              } else {
                 activeEl.value = cleanedVal;
               }
+            } catch {
+              activeEl.value = cleanedVal;
             }
-
-            const scanEvent: ScanDiagnosticEvent = {
-              code: evalResult.code,
-              symbology: evalResult.symbology,
-              sourceMode: 'hid_wedge',
-              timestamp: Date.now(),
-              keystrokeIntervalsMs: evalResult.intervalsMs,
-              averageIntervalMs: evalResult.averageIntervalMs,
-              maxIntervalMs: evalResult.maxIntervalMs,
-              totalDurationMs: evalResult.totalDurationMs,
-              suffixDetected: e.key,
-              isHardwareSpeedConfirmed: true,
-            };
-
-            keystrokeBufferRef.current = [];
-            universalScannerStore.emitScan(scanEvent);
-            return;
           }
+
+          const scanEvent: ScanDiagnosticEvent = {
+            code: evalResult.code,
+            symbology: evalResult.symbology,
+            sourceMode: 'hid_wedge',
+            timestamp: Date.now(),
+            keystrokeIntervalsMs: evalResult.intervalsMs,
+            averageIntervalMs: evalResult.averageIntervalMs,
+            maxIntervalMs: evalResult.maxIntervalMs,
+            totalDurationMs: evalResult.totalDurationMs,
+            suffixDetected: e.key,
+            isHardwareSpeedConfirmed: true,
+          };
+
+          keystrokeBufferRef.current = [];
+          universalScannerStore.emitScan(scanEvent);
+          return;
         }
         keystrokeBufferRef.current = [];
         return;
       }
 
-      // Printable single character
+      // Printable single character: never hijack keystrokes inside unrelated <input>, <textarea>, or <select>
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const decision = shouldScannerInterceptKeydown({
+          activeElement: activeDescriptor,
+          key: e.key,
+          bufferLength: keystrokeBufferRef.current.length,
+          minChars: currentCfg.minChars,
+          isHardwareBurstConfirmed: false,
+        });
+        if (!decision.shouldBufferChar) {
+          return;
+        }
+
         keystrokeBufferRef.current.push({
           key: e.key,
           timestamp: now,

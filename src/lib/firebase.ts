@@ -124,32 +124,29 @@ function purgeLegacyFirestoreWebStorageKeys(): void {
 
 function createFirestoreClient(): Firestore {
   purgeLegacyFirestoreWebStorageKeys();
-  if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: memoryLocalCache(),
+        experimentalForceLongPolling: true,
+      },
+      firestoreDbId
+    );
+  } catch {
     try {
-      return initializeFirestore(
-        app,
-        {
-          localCache: persistentLocalCache({
-            tabManager: persistentSingleTabManager({ forceOwnership: true }),
-          }),
-        },
-        firestoreDbId
-      );
+      return getFirestore(app, firestoreDbId);
     } catch {
       try {
-        return initializeFirestore(
-          app,
-          {
-            localCache: memoryLocalCache(),
-          },
-          firestoreDbId
-        );
+        return initializeFirestore(app, {
+          localCache: memoryLocalCache(),
+          experimentalForceLongPolling: true,
+        });
       } catch {
-        return getFirestore(app, firestoreDbId);
+        return getFirestore(app);
       }
     }
   }
-  return getFirestore(app, firestoreDbId);
 }
 
 export const auth = getAuth(app);

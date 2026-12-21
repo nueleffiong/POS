@@ -431,6 +431,7 @@ import {
   createUserWithEmailAndPassword,
   confirmPasswordReset,
   fbSignOut,
+  getFirebaseDb,
   getRedirectResult,
   googleProvider,
   onAuthStateChanged,
@@ -439,8 +440,14 @@ import {
   signInWithPopup,
   signInWithRedirect,
 } from '../lib/firebase';
+import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import { db as dexieDb } from '../db/db';
 import { syncService, type CrossDeviceBootstrapResult } from '../services/syncService';
+import { commitAtomicPosSale } from '../services/posService';
+import {
+  saveCatalogProductAtomic,
+  saveSupplierToFirestore,
+} from '../services/catalogService';
 import {
   normalizeAuthEmail,
   deriveCanonicalBusinessIdFromEmail,
@@ -3297,11 +3304,64 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       window.addEventListener('online', handleFocusOrOnlineRefresh);
     }
 
+    let unsubSuppliersRealtime = () => {};
+    const fsDbForSuppliers = getFirebaseDb();
+    if (
+      fsDbForSuppliers &&
+      firebaseAuth?.currentUser &&
+      activeBusinessId &&
+      activeBusinessId !== 'biz_default' &&
+      activeBusinessId !== 'biz-default'
+    ) {
+      try {
+        const supQuery = query(
+          collection(fsDbForSuppliers, 'businesses', activeBusinessId, 'suppliers'),
+          limit(200)
+        );
+        unsubSuppliersRealtime = onSnapshot(
+          supQuery,
+          (snap) => {
+            if (cancelled || snap.empty) return;
+            setSuppliers((prev) => {
+              const map = new Map(prev.map((s) => [s.id, s]));
+              for (const docSnap of snap.docs) {
+                const d = docSnap.data();
+                const supId = String(d.id || docSnap.id);
+                if (!supId) continue;
+                const existing = map.get(supId);
+                map.set(supId, {
+                  id: supId,
+                  businessId: String(d.businessId || activeBusinessId),
+                  name: String(d.name || existing?.name || 'Supplier'),
+                  contactPerson: String(d.contactPerson ?? existing?.contactPerson ?? ''),
+                  phone: String(d.phone ?? existing?.phone ?? ''),
+                  email: String(d.email ?? existing?.email ?? ''),
+                  category: String(d.category ?? existing?.category ?? 'General Supplies'),
+                  outstandingBalance: Number(d.outstandingBalance ?? existing?.outstandingBalance ?? 0) || 0,
+                  overdueBalance: Number(d.overdueBalance ?? existing?.overdueBalance ?? 0) || 0,
+                  totalSupplied: Number(d.totalSupplied ?? existing?.totalSupplied ?? 0) || 0,
+                  leadTimeDays: Number(d.leadTimeDays ?? existing?.leadTimeDays ?? 2) || 2,
+                  notes: typeof d.notes === 'string' ? d.notes : existing?.notes,
+                });
+              }
+              return Array.from(map.values());
+            });
+          },
+          () => {
+            // Silently ignore if offline or unauthenticated
+          }
+        );
+      } catch {
+        // Ignore query initialization error
+      }
+    }
+
     return () => {
       cancelled = true;
       unsubRealtime();
       unsubLedgerRealtime();
       unsubStaffRealtime();
+      unsubSuppliersRealtime();
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', handleFocusOrOnlineRefresh);
         window.removeEventListener('online', handleFocusOrOnlineRefresh);
@@ -6865,7 +6925,52 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     if (!isOffline) {
-      // Online-First atomic POS sale RPC (record_pos_sale) + invoice persistence
+      // Online-First atomic POS sale RPC (record_pos_sale) + Firestore atomic sales/inventory transaction
+      if (firebaseAuth?.currentUser && activeBusinessId && activeBusinessId !== 'biz_default' && activeBusinessId !== 'biz-default') {
+        const atomicItems = finalizedOrder.items
+          .filter((item) => !isGiftCardCartItem(item))
+          .map((item) => {
+            const unitPrice = Number(item.product.sellingPrice ?? item.product.price) || 0;
+            const qty = Math.max(0, Number(item.quantity) || 0);
+            return {
+              productId: item.product.id,
+              sku: String(item.product.sku || item.product.id),
+              barcode: item.product.barcode,
+              name: item.product.name,
+              category: item.product.category,
+              quantity: qty,
+              unitPrice,
+              taxRate: finalizedOrder.taxRatePercent ?? 0,
+              lineTotal: Math.round(unitPrice * qty * 100) / 100,
+              initialStockQty: Number(item.product.stock ?? 0),
+            };
+          });
+        if (atomicItems.length > 0) {
+          void commitAtomicPosSale({
+            receiptId: finalizedOrder.id,
+            receiptNumber: finalizedOrder.receiptNumber,
+            businessId: finalizedOrder.businessId || activeBusinessId,
+            branchId: finalizedOrder.branchId || activeBranch?.id || activeBranchId || 'main',
+            branchName: activeBranch?.name || 'Main Branch',
+            cashierId: finalizedOrder.cashierId || currentUser?.id || firebaseAuth.currentUser.uid,
+            cashierEmail: currentUser?.email || firebaseAuth.currentUser.email || 'cashier@mbiteos.local',
+            cashierName: finalizedOrder.cashierName || currentUser?.name || 'Cashier',
+            customerId: finalizedOrder.customerId,
+            customerName: finalizedOrder.customerName,
+            currencyCode: finalizedOrder.currencyCode || finalizedOrder.currency || activeCurrencyCode,
+            items: atomicItems,
+            subtotal: Number(finalizedOrder.subtotal ?? finalizedOrder.totalAmount) || 0,
+            taxTotal: Number(finalizedOrder.vatAmount ?? 0) || 0,
+            discountTotal: Number(finalizedOrder.discountTotal ?? finalizedOrder.manualDiscountAmount ?? 0) || 0,
+            grandTotal: Number(finalizedOrder.totalAmount) || 0,
+            paymentMethod: finalizedOrder.paymentMethod,
+            amountTendered: Number(finalizedOrder.amountPaidToday ?? finalizedOrder.totalAmount) || 0,
+            changeDue: 0,
+            status: 'completed',
+          });
+        }
+      }
+
       void getDatabaseAdapter()
         .recordPosSaleAtomic({
           p_sale_id: minimalReceiptRecord.p_sale_id,
@@ -7933,6 +8038,15 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setProducts((prev) => [newProduct, ...prev]);
     const targetBranch = newProduct.branchId || activeBranch?.id || activeBranchId || 'main';
     const ownerEmail = normalizeAuthEmail(currentUser?.email || activeBusiness.primaryEmail || '');
+    if (firebaseAuth?.currentUser && activeBusinessId && activeBusinessId !== 'biz_default' && activeBusinessId !== 'biz-default') {
+      void saveCatalogProductAtomic({
+        businessId: activeBusinessId,
+        branchId: targetBranch,
+        product: newProduct,
+        isNew: true,
+        branchIdsForZeroInit: branches.map((b) => b.id),
+      });
+    }
     void syncService
       .upsertProductDualWrite(newProduct as unknown as Record<string, unknown> & { id: string; name: string }, {
         businessId: activeBusinessId,
@@ -7966,6 +8080,14 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
             price: nextPrice,
           };
           const targetBranch = updated.branchId || activeBranch?.id || activeBranchId || 'main';
+          if (firebaseAuth?.currentUser && activeBusinessId && activeBusinessId !== 'biz_default' && activeBusinessId !== 'biz-default') {
+            void saveCatalogProductAtomic({
+              businessId: activeBusinessId,
+              branchId: targetBranch,
+              product: updated,
+              isNew: false,
+            });
+          }
           void syncService
             .upsertProductDualWrite(updated as unknown as Record<string, unknown> & { id: string; name: string }, {
               businessId: activeBusinessId,
@@ -8017,6 +8139,9 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
       notes: input.notes?.trim() || undefined,
     };
     setSuppliers((prev) => [newSupplier, ...prev]);
+    if (firebaseAuth?.currentUser && activeBusinessId && activeBusinessId !== 'biz_default' && activeBusinessId !== 'biz-default') {
+      void saveSupplierToFirestore(activeBusinessId, newSupplier);
+    }
     setSyncToast(`Supplier "${newSupplier.name}" added.`);
     setTimeout(() => setSyncToast(null), 3500);
     return newSupplier;

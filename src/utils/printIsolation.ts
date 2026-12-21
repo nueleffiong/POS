@@ -202,20 +202,16 @@ export function triggerIsolatedDomPrint(options: {
     window.removeEventListener('afterprint', handleAfterPrint);
   }, 60000);
 
-  const hasImages = cloned.querySelectorAll('img').length > 0;
-
-  if (!hasImages) {
-    if (typeof window.print === 'function') {
-      window.print();
-    }
-    return true;
-  }
-
-  void waitForContainerImagesReady(portal).then(() => {
-    if (typeof window.print === 'function') {
-      window.print();
+  // Hide any broken images synchronously before print preview opens
+  Array.from(portal.querySelectorAll('img')).forEach((img) => {
+    if (img.complete && img.naturalWidth === 0) {
+      img.style.display = 'none';
     }
   });
+
+  if (typeof window.print === 'function') {
+    window.print();
+  }
 
   return true;
 }

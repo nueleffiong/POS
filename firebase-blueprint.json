@@ -94,14 +94,20 @@
         "landedCost": { "type": "number" },
         "retailPrice": { "type": "number" },
         "retail_price": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "price": { "type": "number" },
+        "basePrice": { "type": "number" },
         "wholesalePrice": { "type": "number" },
         "wholesale_price": { "type": "number" },
         "stockQty": { "type": "number" },
         "stock_qty": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "isActive": { "type": "boolean" },
         "cartonSize": { "type": "number" },
         "carton_size": { "type": "number" },
         "fifoLots": { "type": "array" },
         "serials": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "updated_at": { "type": "string", "format": "date-time" }
       },
@@ -474,10 +480,308 @@
         "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "inventoryScopeId": { "type": "string", "maxLength": 160 },
         "sku": { "type": "string", "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 120 },
         "stockQty": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "businessId", "productId", "stockQty", "updatedAt"]
+    },
+    "SubcollectionSale": {
+      "title": "SubcollectionSale",
+      "description": "Self-contained POS receipt transaction document stored under businesses/{businessId}/sales/{receiptId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "receiptId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchName": { "type": "string", "maxLength": 140 },
+        "inventoryScopeId": { "type": "string", "maxLength": 160 },
+        "ownerUid": { "type": "string", "maxLength": 160 },
+        "cashierId": { "type": "string", "maxLength": 128 },
+        "cashierEmail": { "type": "string", "maxLength": 160 },
+        "cashierName": { "type": "string", "maxLength": 120 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "currencyCode": { "type": "string", "maxLength": 8 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxTotal": { "type": "number" },
+        "discountTotal": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 32 },
+        "amountTendered": { "type": "number" },
+        "changeDue": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 },
+        "clientCreatedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["receiptId", "businessId", "branchId", "items", "grandTotal", "paymentMethod", "status"]
+    },
+    "SupplierRecord": {
+      "title": "SupplierRecord",
+      "description": "Merchant-scoped supplier/distributor record stored under businesses/{businessId}/suppliers/{supplierId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contactPerson": { "type": "string", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "email": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 120 },
+        "outstandingBalance": { "type": "number" },
+        "overdueBalance": { "type": "number" },
+        "totalSupplied": { "type": "number" },
+        "leadTimeDays": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "name"]
+    },
+    "HeldCartRecord": {
+      "title": "HeldCartRecord",
+      "description": "Cross-terminal parked POS cart stored under businesses/{businessId}/heldCarts/{cartId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "items": { "type": "array" },
+        "parkedAt": { "type": "number" },
+        "clientCreatedAt": { "type": "number" }
+      },
+      "required": ["id", "businessId", "branchId", "items"]
+    },
+    "RestockGrnRecord": {
+      "title": "RestockGrnRecord",
+      "description": "Goods Received Note record stored under businesses/{businessId}/restocks/{grnId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grnNumber": { "type": "string", "maxLength": 64 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "totalCost": { "type": "number" },
+        "clientCreatedAt": { "type": "number" }
+      },
+      "required": ["id", "businessId", "branchId", "items"]
+    },
+    "PurchaseOrderRecord": {
+      "title": "PurchaseOrderRecord",
+      "description": "Supplier purchase order stored under businesses/{businessId}/purchaseOrders/{poId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "poNumber": { "type": "string", "maxLength": 64 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "status": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "businessId", "branchId", "items", "status"]
+    },
+    "StockTransferRecord": {
+      "title": "StockTransferRecord",
+      "description": "Inter-branch stock transfer log stored under businesses/{businessId}/transfers/{transferId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromBranchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toBranchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "quantity": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "businessId", "productId", "fromBranchId", "toBranchId", "quantity"]
+    },
+    "StockAdjustmentRecord": {
+      "title": "StockAdjustmentRecord",
+      "description": "Stock audit/damage/shrinkage adjustment log under businesses/{businessId}/stockAdjustments/{adjustmentId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "quantityAdjusted": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "businessId", "branchId", "productId", "quantityAdjusted"]
+    },
+    "QuoteRecord": {
+      "title": "QuoteRecord",
+      "description": "Customer price quote stored under businesses/{businessId}/quotes/{quoteId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "quoteNo": { "type": "string", "maxLength": 64 },
+        "items": { "type": "array" },
+        "total": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "businessId", "items"]
+    },
+    "OperatingExpenseRecord": {
+      "title": "OperatingExpenseRecord",
+      "description": "Business operating expense under businesses/{businessId}/expenses/{expenseId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 240 }
+      },
+      "required": ["id", "businessId", "branchId", "amount"]
+    },
+    "CustomerRecord": {
+      "title": "CustomerRecord",
+      "description": "Business customer profile and loyalty/store-credit balance under businesses/{businessId}/customers/{customerId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "phoneNumber": { "type": "string", "maxLength": 64 },
+        "email": { "type": "string", "maxLength": 160 },
+        "loyaltyPointsBalance": { "type": "number" },
+        "storeCreditBalance": { "type": "number" },
+        "totalSpend": { "type": "number" }
+      },
+      "required": ["id", "businessId"]
+    },
+    "CustomerDebtRecord": {
+      "title": "CustomerDebtRecord",
+      "description": "Credit/part-payment receivable under businesses/{businessId}/customerDebts/{debtId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "totalCredit": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "businessId", "customerName"]
+    },
+    "StaffDirectoryRecord": {
+      "title": "StaffDirectoryRecord",
+      "description": "Business staff & HR member record under businesses/{businessId}/staff/{staffId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "role": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "businessId", "branchId", "name", "role"]
+    },
+    "PayrollDocRecord": {
+      "title": "PayrollDocRecord",
+      "description": "Payroll compensation profile, advance/deduction, or run document under businesses/{businessId}/payroll/{payrollDocId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordType": { "type": "string", "enum": ["comp_profile", "advance", "run"] }
+      },
+      "required": ["id", "businessId", "recordType"]
+    },
+    "BankAccountRecord": {
+      "title": "BankAccountRecord",
+      "description": "Configured settlement bank account under businesses/{businessId}/bankAccounts/{accountId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "accountNumber": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "businessId", "bankName", "accountNumber"]
+    },
+    "PosTerminalRecord": {
+      "title": "PosTerminalRecord",
+      "description": "Configured POS terminal hardware under businesses/{businessId}/posTerminals/{terminalId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 120 },
+        "terminalId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "businessId", "label", "terminalId"]
+    },
+    "CampaignRecord": {
+      "title": "CampaignRecord",
+      "description": "Loyalty or discount campaign under businesses/{businessId}/campaigns/{campaignId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "businessId", "name"]
+    },
+    "GiftCardRecord": {
+      "title": "GiftCardRecord",
+      "description": "Issued gift card or voucher under businesses/{businessId}/giftCards/{cardId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "businessId", "code"]
+    },
+    "CreditDebitNoteRecord": {
+      "title": "CreditDebitNoteRecord",
+      "description": "B2B credit/debit adjustment note under businesses/{businessId}/creditDebitNotes/{noteId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "noteType": { "type": "string", "maxLength": 32 },
+        "amount": { "type": "number" }
+      },
+      "required": ["id", "businessId", "noteType", "amount"]
+    },
+    "RecurringScheduleRecord": {
+      "title": "RecurringScheduleRecord",
+      "description": "Automated recurring invoice schedule under businesses/{businessId}/recurringSchedules/{scheduleId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "frequency": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "businessId", "frequency"]
+    },
+    "SignedWaybillRecord": {
+      "title": "SignedWaybillRecord",
+      "description": "Delivery proof & signed waybill record under businesses/{businessId}/signedWaybills/{waybillId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["id", "businessId"]
     }
   },
   "firestore": {
@@ -489,13 +793,109 @@
       "schema": { "$ref": "#/entities/Branch" },
       "description": "Branches subcollection scoped under a business document."
     },
+    "/businesses/{businessId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Unified real-time SKU catalog and per-branch stockByBranch subcollection under a business document."
+    },
     "/businesses/{businessId}/catalog/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
-      "description": "Master SKU catalog subcollection scoped under a business document."
+      "description": "Legacy master SKU catalog subcollection scoped under a business document."
     },
     "/businesses/{businessId}/inventory/{inventoryDocId}": {
       "schema": { "$ref": "#/entities/InventoryLevel" },
       "description": "Real-time inventory stock levels per branch or shared pool under a business document."
+    },
+    "/businesses/{businessId}/sales/{receiptId}": {
+      "schema": { "$ref": "#/entities/SubcollectionSale" },
+      "description": "Self-contained real-time POS sales receipts scoped under a business document."
+    },
+    "/businesses/{businessId}/heldCarts/{cartId}": {
+      "schema": { "$ref": "#/entities/HeldCartRecord" },
+      "description": "Cross-terminal held POS carts under a business document."
+    },
+    "/businesses/{businessId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/SupplierRecord" },
+      "description": "Merchant-scoped supplier directory documents under a business document."
+    },
+    "/businesses/{businessId}/restocks/{grnId}": {
+      "schema": { "$ref": "#/entities/RestockGrnRecord" },
+      "description": "Goods Received Notes (GRN) and restock history under a business document."
+    },
+    "/businesses/{businessId}/purchaseOrders/{poId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrderRecord" },
+      "description": "Purchase orders issued to suppliers under a business document."
+    },
+    "/businesses/{businessId}/transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/StockTransferRecord" },
+      "description": "Inter-branch stock transfer audit log under a business document."
+    },
+    "/businesses/{businessId}/stockAdjustments/{adjustmentId}": {
+      "schema": { "$ref": "#/entities/StockAdjustmentRecord" },
+      "description": "Damaged/expired/shrinkage/audit stock adjustments under a business document."
+    },
+    "/businesses/{businessId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/B2BInvoiceRecord" },
+      "description": "B2B invoices under a business document."
+    },
+    "/businesses/{businessId}/quotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/QuoteRecord" },
+      "description": "Customer quotations under a business document."
+    },
+    "/businesses/{businessId}/creditDebitNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/CreditDebitNoteRecord" },
+      "description": "Credit and debit notes under a business document."
+    },
+    "/businesses/{businessId}/recurringSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/RecurringScheduleRecord" },
+      "description": "Recurring invoice schedules under a business document."
+    },
+    "/businesses/{businessId}/signedWaybills/{waybillId}": {
+      "schema": { "$ref": "#/entities/SignedWaybillRecord" },
+      "description": "Signed delivery waybills under a business document."
+    },
+    "/businesses/{businessId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/OperatingExpenseRecord" },
+      "description": "Operating expenses under a business document."
+    },
+    "/businesses/{businessId}/ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/DoubleEntryLedgerRecord" },
+      "description": "Bookkeeping ledger stream entries under a business document."
+    },
+    "/businesses/{businessId}/customerDebts/{debtId}": {
+      "schema": { "$ref": "#/entities/CustomerDebtRecord" },
+      "description": "Customer credit/receivable records under a business document."
+    },
+    "/businesses/{businessId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerRecord" },
+      "description": "Customer directory and loyalty balances under a business document."
+    },
+    "/businesses/{businessId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryRecord" },
+      "description": "Staff directory and RBAC assignments under a business document."
+    },
+    "/businesses/{businessId}/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/RegisterShift" },
+      "description": "POS register shift sessions under a business document."
+    },
+    "/businesses/{businessId}/payroll/{payrollDocId}": {
+      "schema": { "$ref": "#/entities/PayrollDocRecord" },
+      "description": "HR compensation profiles, advances, and payroll runs under a business document."
+    },
+    "/businesses/{businessId}/bankAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/BankAccountRecord" },
+      "description": "Business settlement bank accounts under a business document."
+    },
+    "/businesses/{businessId}/posTerminals/{terminalId}": {
+      "schema": { "$ref": "#/entities/PosTerminalRecord" },
+      "description": "Business POS terminal hardware under a business document."
+    },
+    "/businesses/{businessId}/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/CampaignRecord" },
+      "description": "Promotional and loyalty campaigns under a business document."
+    },
+    "/businesses/{businessId}/giftCards/{cardId}": {
+      "schema": { "$ref": "#/entities/GiftCardRecord" },
+      "description": "Issued gift cards and vouchers under a business document."
     },
     "/branches/{branchId}": {
       "schema": { "$ref": "#/entities/Branch" },

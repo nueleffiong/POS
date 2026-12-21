@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from './AuthContext';
-import type { LocalBranchRecord, LocalBusinessRecord } from '../db/db';
+import type { LocalBranchRecord, LocalBusinessRecord } from '../services/syncService';
 import { syncService } from '../services/syncService';
 
 export type InventoryMode = 'shared_pool' | 'branch_strict';
@@ -28,33 +28,20 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [branches, setBranches] = useState<LocalBranchRecord[]>([]);
 
   const [activeBusinessId, setActiveBusinessId] = useState<string>(() => {
-    try {
-      return localStorage.getItem('mbite_active_business_id') || 'biz_default';
-    } catch {
-      return 'biz_default';
-    }
+    return bootstrapData?.activeBusinessId || (firebaseUser ? `biz_${firebaseUser.uid.slice(0, 12)}` : 'biz_default');
   });
-
   const [activeBranchId, setActiveBranchId] = useState<string>(() => {
-    try {
-      return localStorage.getItem('mbite_active_branch_id') || 'main';
-    } catch {
-      return 'main';
-    }
+    return bootstrapData?.activeBranchId || 'branch_main';
   });
-
-  const [inventoryMode, setInventoryMode] = useState<InventoryMode>(() => {
-    try {
-      return (localStorage.getItem('mbite_inventory_mode') as InventoryMode) || 'shared_pool';
-    } catch {
-      return 'shared_pool';
-    }
-  });
+  const [inventoryMode, setInventoryMode] = useState<InventoryMode>('shared_pool');
 
   useEffect(() => {
     if (!bootstrapData) {
-      setBusinesses([]);
-      setBranches([]);
+      if (firebaseUser) {
+        const fallbackBizId = `biz_${firebaseUser.uid.slice(0, 12)}`;
+        setActiveBusinessId(fallbackBizId);
+        setActiveBranchId('branch_main');
+      }
       return;
     }
     setBusinesses(bootstrapData.businesses);
@@ -65,7 +52,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (bootstrapData.activeBranchId) {
       setActiveBranchId(bootstrapData.activeBranchId);
     }
-  }, [bootstrapData]);
+  }, [bootstrapData, firebaseUser]);
 
   const inventoryScopeId = useMemo(() => {
     if (inventoryMode === 'branch_strict') {
@@ -74,28 +61,21 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return activeBusinessId;
   }, [activeBusinessId, activeBranchId, inventoryMode]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('mbite_active_business_id', activeBusinessId);
-      localStorage.setItem('mbite_active_branch_id', activeBranchId);
-      localStorage.setItem('mbite_inventory_mode', inventoryMode);
-    } catch {}
-  }, [activeBusinessId, activeBranchId, inventoryMode]);
-
-  // Trigger background delta-sync whenever user switches businesses, branches, or inventory mode
+  // Persist user's active workspace selection to Firestore whenever user switches businesses or branches
   useEffect(() => {
     if (!activeBusinessId || activeBusinessId === 'biz_default' || activeBusinessId === 'biz-default') return;
-    void syncService.pullCatalogDelta(activeBusinessId, activeBranchId || 'main', inventoryScopeId);
     if (firebaseUser?.uid) {
-      void syncService.updateUserActiveWorkspace(firebaseUser.uid, activeBusinessId, activeBranchId || 'main');
+      void syncService.updateUserActiveWorkspace(firebaseUser.uid, activeBusinessId, activeBranchId || 'branch_main');
     }
-  }, [activeBusinessId, activeBranchId, inventoryScopeId, firebaseUser?.uid]);
+  }, [activeBusinessId, activeBranchId, firebaseUser?.uid]);
 
   const refreshTenants = useCallback(async () => {
     const res = await refreshBootstrap();
     if (res) {
       setBusinesses(res.businesses);
       setBranches(res.branches);
+      if (res.activeBusinessId) setActiveBusinessId(res.activeBusinessId);
+      if (res.activeBranchId) setActiveBranchId(res.activeBranchId);
     }
   }, [refreshBootstrap]);
 

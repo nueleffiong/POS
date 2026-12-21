@@ -11,7 +11,6 @@ import {
   onAuthStateChanged,
   FirebaseUser,
 } from '../lib/firebase';
-import { db as dexieDb } from '../db/db';
 import {
   syncService,
   type CrossDeviceBootstrapResult,
@@ -96,26 +95,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     });
 
-    const checkUnsynced = async () => {
-      try {
-        const [salesCount, catalogMutCount] = await Promise.all([
-          dexieDb.pendingSales.where('synced').equals(0).count(),
-          dexieDb.pendingCatalogMutations.where('synced').equals(0).count(),
-        ]);
-        if (mounted) {
-          setUnsyncedReceiptsCount(salesCount + catalogMutCount);
-        }
-      } catch {
-        if (mounted) setUnsyncedReceiptsCount(0);
-      }
-    };
-    void checkUnsynced();
-    const interval = setInterval(checkUnsynced, 5000);
+    setUnsyncedReceiptsCount(0);
 
     return () => {
       mounted = false;
       unsubscribe();
-      clearInterval(interval);
     };
   }, [runBootstrapForUser]);
 
@@ -149,20 +133,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signOut = async (): Promise<boolean> => {
-    const unsyncedCount = await dexieDb.pendingSales.where('synced').equals(0).count();
-    if (unsyncedCount > 0) {
-      const confirmLogout = window.confirm(
-        `WARNING: You have ${unsyncedCount} unsynced offline POS receipt(s) stored locally!\n\nSigning out now will keep them in your local outbox, but they will not sync until you log back in online.\n\nDo you still want to sign out?`
-      );
-      if (!confirmLogout) return false;
-    }
-
     await fbSignOut(auth);
     setUserProfile(null);
     setBootstrapData(null);
-    try {
-      localStorage.removeItem('mbite_active_session');
-    } catch {}
     return true;
   };
 

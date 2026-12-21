@@ -157,19 +157,43 @@ html, body {
     margin: 0;
     size: 80mm auto;
   }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #09090b !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+  body.mbite-printing-receipt > *:not(#mbite-print-receipt) {
+    display: none !important;
+  }
+  body.mbite-printing-receipt #mbite-print-receipt {
+    display: block !important;
+    visibility: visible !important;
+    background: #ffffff !important;
+    color: #09090b !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  body.mbite-printing-receipt #mbite-print-receipt * {
+    visibility: visible !important;
+  }
   body.mbite-print-isolated > *:not(#mbite-print-portal) {
     display: none !important;
   }
-  body:not(.mbite-print-isolated) * {
+  body:not(.mbite-print-isolated):not(.mbite-printing-receipt) * {
     visibility: hidden;
   }
-  body:not(.mbite-print-isolated) #thermal-receipt-printable,
-  body:not(.mbite-print-isolated) #thermal-receipt-printable *,
-  body:not(.mbite-print-isolated) #paysync-printable-sticker-area,
-  body:not(.mbite-print-isolated) #paysync-printable-sticker-area * {
+  body:not(.mbite-print-isolated):not(.mbite-printing-receipt) #mbite-print-receipt,
+  body:not(.mbite-print-isolated):not(.mbite-printing-receipt) #mbite-print-receipt *,
+  body:not(.mbite-print-isolated):not(.mbite-printing-receipt) #thermal-receipt-printable,
+  body:not(.mbite-print-isolated):not(.mbite-printing-receipt) #thermal-receipt-printable *,
+  body:not(.mbite-print-isolated):not(.mbite-printing-receipt) #paysync-printable-sticker-area,
+  body:not(.mbite-print-isolated):not(.mbite-printing-receipt) #paysync-printable-sticker-area * {
     visibility: visible;
   }
-  body:not(.mbite-print-isolated) #thermal-receipt-printable {
+  body:not(.mbite-print-isolated):not(.mbite-printing-receipt) #thermal-receipt-printable {
     position: absolute;
     left: 0;
     top: 0;
@@ -182,6 +206,7 @@ html, body {
     border: none !important;
   }
   .mbite-receipt-logo,
+  #mbite-print-receipt .mbite-receipt-logo,
   #thermal-receipt-printable .mbite-receipt-logo {
     max-height: 44px !important;
     width: auto !important;

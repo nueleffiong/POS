@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { usePaySync } from '../context/PaySyncContext';
 import type {
   OperatingExpense,
@@ -12,6 +12,8 @@ import { computeSuppliersRestockSummary } from '../utils/businessIsolationLogic'
 import { calculateLandedCostAllocation } from '../utils/globalCommercialLogic';
 import { downloadPurchaseOrderPdf } from '../utils/receiptPdfGenerator';
 import { formatMoney } from '../utils/formatMoney';
+import { getReceiptPrintPageCssRule, triggerIsolatedDomPrint } from '../utils/printIsolation';
+import { SupplierCombobox } from './SupplierCombobox';
 import {
   AlertTriangle,
   ArrowRight,
@@ -100,6 +102,7 @@ export const SuppliersAndRestockScreen: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SuppliersTab>('purchase_orders');
   const [supplierSearch, setSupplierSearch] = useState('');
   const [toastBanner, setToastBanner] = useState<string | null>(null);
+  const grnPrintableRef = useRef<HTMLDivElement | null>(null);
 
   const showSuppliersToast = (msg: string) => {
     setToastBanner(msg);
@@ -1409,20 +1412,18 @@ export const SuppliersAndRestockScreen: React.FC = () => {
               {/* Supplier, Branch & Invoice Ref */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                    Supplier
-                  </label>
-                  <select
+                  <SupplierCombobox
+                    label="Supplier *"
+                    suppliers={suppliers}
                     value={grnSupplierId}
-                    onChange={(e) => setGrnSupplierId(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#E4E4E7] bg-white text-sm focus:outline-none focus:border-[#09090B]"
-                  >
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(id) => {
+                      setGrnSupplierId(id);
+                      if (grnError) setGrnError(null);
+                    }}
+                    onQuickAddSupplier={(input) => addSupplier(input)}
+                    testIdPrefix="grn"
+                    hasError={Boolean(grnError && !suppliers.some((s) => s.id === grnSupplierId))}
+                  />
                 </div>
 
                 <div>
@@ -2131,7 +2132,15 @@ export const SuppliersAndRestockScreen: React.FC = () => {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  data-testid="print-grn-btn"
+                  onClick={() =>
+                    triggerIsolatedDomPrint({
+                      sourceElement: grnPrintableRef.current,
+                      pageCssRule: getReceiptPrintPageCssRule('A4'),
+                      contentWidthCss: '100%',
+                      contentPaddingCss: '8mm',
+                    })
+                  }
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E4E4E7] bg-white hover:bg-[#F7F7F5] text-xs font-semibold text-[#09090B] cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
@@ -2147,7 +2156,15 @@ export const SuppliersAndRestockScreen: React.FC = () => {
               </div>
             </div>
 
-            <div className="p-6 space-y-5">
+            <div ref={grnPrintableRef} className="p-6 space-y-5 bg-white text-[#09090B]">
+              <div className="hidden print:block border-b border-[#E4E4E7] pb-3 mb-2">
+                <div className="text-base font-bold text-[#09090B]">
+                  Goods Received Note · {viewingGrn.grnNumber}
+                </div>
+                <div className="text-xs text-zinc-500">
+                  {activeBusiness.name} · {viewingGrn.branchName || activeBranch?.name}
+                </div>
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-[#F7F7F5] p-4 rounded-xl border border-[#E4E4E7]">
                 <div>
                   <div className="text-zinc-500">Supplier</div>
@@ -2296,18 +2313,18 @@ export const SuppliersAndRestockScreen: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Supplier</label>
-                  <select
+                  <SupplierCombobox
+                    label="Supplier *"
+                    suppliers={suppliers}
                     value={poSupplierId}
-                    onChange={(e) => setPoSupplierId(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#E4E4E7] bg-white text-sm"
-                  >
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(id) => {
+                      setPoSupplierId(id);
+                      if (poError) setPoError(null);
+                    }}
+                    onQuickAddSupplier={(input) => addSupplier(input)}
+                    testIdPrefix="po"
+                    hasError={Boolean(poError && !suppliers.some((s) => s.id === poSupplierId))}
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-zinc-700 mb-1.5">

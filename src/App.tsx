@@ -25,6 +25,7 @@ import { SecurityAuditTrailScreen } from './components/SecurityAuditTrailScreen'
 import { PaySyncAICopilotModule } from './components/copilot/PaySyncAICopilotModule';
 import { MerchantOnboardingModal } from './components/MerchantOnboardingModal';
 import { ThermalReceiptModal } from './components/ThermalReceiptModal';
+import { PrintableReceiptSheet } from './components/PrintableReceiptSheet';
 import { SupervisorPinModal } from './components/auth/SupervisorPinModal';
 import { LoginView } from './components/auth/LoginView';
 import { SignupView } from './components/auth/SignupView';
@@ -655,6 +656,7 @@ export default function App() {
         <PaySyncProvider>
           <I18nProvider>
             <AppContent />
+            <PrintableReceiptSheet />
           </I18nProvider>
         </PaySyncProvider>
       </TenantProvider>
