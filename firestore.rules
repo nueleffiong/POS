@@ -1,117 +1,362 @@
 rules_version = '2';
+
+// Phase 0 tenant isolation.
+//
+// Membership of a business is proven from the business document itself,
+// using the fields the app already writes (no schema change):
+//   - ownerUid / ownerId / created_by / createdBy == request.auth.uid, or
+//   - request.auth.uid in memberUids, or
+//   - ownerEmail / owner_email / created_by_email / primaryEmail matches the
+//     signed-in email (legacy businesses created before ownerUid/memberUids
+//     were stamped; note the app has no email-verification flow yet, so this
+//     branch is only as strong as Firebase email/password signup -- backfill
+//     memberUids/ownerUid and drop the email branch in a later phase).
+//
+// There is deliberately NO catch-all match: any collection not listed here
+// is denied. Membership is not role authorization -- any member can write
+// any subcollection of their business (payroll, staff, the business doc
+// itself). Role checks / custom claims are a later phase.
 service cloud.firestore {
   match /databases/{database}/documents {
     function isSignedIn() {
       return request.auth != null;
     }
 
+    function authEmail() {
+      return isSignedIn()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function emailMatches(data, field) {
+      return authEmail() != ''
+        && data.get(field, '') is string
+        && data.get(field, '').lower() == authEmail();
+    }
+
     function isValidFirebaseUserProfile(data) {
       return data is map;
     }
 
-    function isBusinessMember(businessId) {
-      return isSignedIn();
+    function isMemberOfBusinessData(data) {
+      return isSignedIn() && (
+        data.get('ownerUid', '') == request.auth.uid
+        || data.get('ownerId', '') == request.auth.uid
+        || data.get('created_by', '') == request.auth.uid
+        || data.get('createdBy', '') == request.auth.uid
+        || request.auth.uid in data.get('memberUids', [])
+        || emailMatches(data, 'ownerEmail')
+        || emailMatches(data, 'owner_email')
+        || emailMatches(data, 'created_by_email')
+        || emailMatches(data, 'primaryEmail')
+      );
     }
 
+    function isBusinessMember(businessId) {
+      return isSignedIn()
+        && businessId is string
+        && businessId.size() > 0
+        && exists(/databases/$(database)/documents/businesses/$(businessId))
+        && isMemberOfBusinessData(
+          get(/databases/$(database)/documents/businesses/$(businessId)).data
+        );
+    }
+
+    // Legacy top-level documents carry the tenant in business_id/businessId.
+    function bizIdOf(data) {
+      return data.get('business_id', '') is string && data.get('business_id', '') != ''
+        ? data.get('business_id', '')
+        : data.get('businessId', '');
+    }
+
+    // Custom-auth account documents (owners/staff/app_users/users): readable
+    // and writable by the account holder (matching email) or by a member of
+    // the business the account belongs to (so an owner can provision staff).
+    // These documents contain password/pin hashes -- see Phase 1 note in the
+    // handoff; membership scoping does not fix that schema issue.
+    function canAccessAccountDoc(data) {
+      return isSignedIn() && (
+        emailMatches(data, 'email')
+        || isBusinessMember(bizIdOf(data))
+      );
+    }
+
+    // users/{uid} Firebase profiles, plus legacy users/{deterministicKey}
+    // custom-auth documents.
     match /users/{userId} {
-      allow read, write: if isSignedIn() && request.auth.uid == userId;
+      allow get, list: if (isSignedIn() && request.auth.uid == userId)
+        || canAccessAccountDoc(resource.data);
+      allow create: if isValidFirebaseUserProfile(request.resource.data)
+        && ((isSignedIn() && request.auth.uid == userId)
+          || canAccessAccountDoc(request.resource.data));
+      allow update: if isValidFirebaseUserProfile(request.resource.data)
+        && ((isSignedIn() && request.auth.uid == userId)
+          || canAccessAccountDoc(resource.data))
+        && ((isSignedIn() && request.auth.uid == userId)
+          || canAccessAccountDoc(request.resource.data));
+      allow delete: if (isSignedIn() && request.auth.uid == userId)
+        || canAccessAccountDoc(resource.data);
     }
 
     match /businesses/{businessId} {
-      // memberUids is supported for tenant team members
-      allow read, write: if isSignedIn();
+      allow get, list: if isMemberOfBusinessData(resource.data);
+      // Creator must stamp themselves as owner/member/creator on the new doc.
+      allow create: if isMemberOfBusinessData(request.resource.data);
+      // Existing member only, and the result must still include the writer
+      // as a member (prevents lockout-by-rewrite and takeover-by-rewrite).
+      allow update: if isMemberOfBusinessData(resource.data)
+        && isMemberOfBusinessData(request.resource.data);
+      allow delete: if isMemberOfBusinessData(resource.data);
 
       match /branches/{branchId} {
-        allow read, write: if isSignedIn();
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /products/{productId} {
+        allow read, write: if isBusinessMember(businessId);
       }
 
       match /catalog/{productId} {
-        allow read, write: if isSignedIn();
+        allow read, write: if isBusinessMember(businessId);
       }
 
       match /inventory/{inventoryDocId} {
-        allow read, write: if isSignedIn();
+        allow read, write: if isBusinessMember(businessId);
       }
 
       match /sales/{receiptId} {
-        allow read, write: if isSignedIn();
-      }
-
-      match /suppliers/{supplierId} {
-        allow read, write: if isSignedIn();
-      }
-
-      match /restocks/{grnId} {
-        allow read, write: if isSignedIn();
-      }
-
-      match /purchaseOrders/{poId} {
-        allow read, write: if isSignedIn();
-      }
-
-      match /transfers/{transferId} {
-        allow read, write: if isSignedIn();
-      }
-
-      match /stockAdjustments/{adjustmentId} {
-        allow read, write: if isSignedIn();
-      }
-
-      match /invoices/{invoiceId} {
-        allow read, write: if isSignedIn();
-      }
-
-      match /quotes/{quoteId} {
-        allow read, write: if isSignedIn();
-      }
-
-      match /expenses/{expenseId} {
-        allow read, write: if isSignedIn();
-      }
-
-      match /customers/{customerId} {
-        allow read, write: if isSignedIn();
+        allow read, write: if isBusinessMember(businessId);
       }
 
       match /heldCarts/{cartId} {
-        allow read, write: if isSignedIn();
+        allow read, write: if isBusinessMember(businessId);
       }
 
-      match /{subcollection=**} {
-        allow read, write: if isSignedIn();
+      match /suppliers/{supplierId} {
+        allow read, write: if isBusinessMember(businessId);
       }
+
+      match /restocks/{grnId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /purchaseOrders/{poId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /transfers/{transferId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /stockAdjustments/{adjustmentId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /invoices/{invoiceId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /quotes/{quoteId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /expenses/{expenseId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /ledger/{entryId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /customers/{customerId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /customerDebts/{debtId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /staff/{staffId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /payroll/{payrollId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /shifts/{shiftId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /bankAccounts/{accountId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /posTerminals/{terminalId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /campaigns/{campaignId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /giftCards/{cardId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /creditDebitNotes/{noteId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /recurringSchedules/{scheduleId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+
+      match /signedWaybills/{waybillId} {
+        allow read, write: if isBusinessMember(businessId);
+      }
+    }
+
+    // Legacy top-level tenant collections: scoped by the business_id /
+    // businessId field on each document. Documents missing that field, or
+    // pointing at a business the writer is not a member of, are denied.
+    match /branches/{branchId} {
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
     }
 
     match /products/{productId} {
-      allow read, write: if isSignedIn();
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
     }
 
     match /sales/{saleId} {
-      allow read, write: if isSignedIn();
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
     }
 
     match /suppliers/{supplierId} {
-      allow read, write: if isSignedIn();
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
     }
 
     match /invoices/{invoiceId} {
-      allow read, write: if isSignedIn();
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
     }
 
     match /expenses/{expenseId} {
-      allow read, write: if isSignedIn();
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
     }
 
     match /customers/{customerId} {
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
+    }
+
+    match /shifts/{shiftId} {
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
+    }
+
+    match /stock_ledger/{entryId} {
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
+    }
+
+    match /audit_logs/{entryId} {
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
+    }
+
+    match /ledger_entries/{entryId} {
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
+    }
+
+    // Custom-auth account collections (see canAccessAccountDoc).
+    match /app_users/{appUserId} {
+      allow get, list, delete: if canAccessAccountDoc(resource.data);
+      allow create: if canAccessAccountDoc(request.resource.data);
+      allow update: if canAccessAccountDoc(resource.data)
+        && canAccessAccountDoc(request.resource.data);
+    }
+
+    match /owners/{ownerId} {
+      allow get, list, delete: if canAccessAccountDoc(resource.data);
+      allow create: if canAccessAccountDoc(request.resource.data);
+      allow update: if canAccessAccountDoc(resource.data)
+        && canAccessAccountDoc(request.resource.data);
+    }
+
+    match /staff_members/{staffMemberId} {
+      allow get, list, delete: if canAccessAccountDoc(resource.data);
+      allow create: if canAccessAccountDoc(request.resource.data);
+      allow update: if canAccessAccountDoc(resource.data)
+        && canAccessAccountDoc(request.resource.data);
+    }
+
+    // No business link in the schema: self (matching email) only.
+    match /field_agents/{agentId} {
+      allow get, list, delete: if emailMatches(resource.data, 'email');
+      allow create: if emailMatches(request.resource.data, 'email');
+      allow update: if emailMatches(resource.data, 'email')
+        && emailMatches(request.resource.data, 'email');
+    }
+
+    match /internal_admins/{adminId} {
+      allow get, list, delete: if emailMatches(resource.data, 'email');
+      allow create: if emailMatches(request.resource.data, 'email');
+      allow update: if emailMatches(resource.data, 'email')
+        && emailMatches(request.resource.data, 'email');
+    }
+
+    // Store directory: members of the business it describes only.
+    match /store_codes/{storeCodeId} {
+      allow get, list, delete: if isBusinessMember(bizIdOf(resource.data));
+      allow create: if isBusinessMember(bizIdOf(request.resource.data));
+      allow update: if isBusinessMember(bizIdOf(resource.data))
+        && isBusinessMember(bizIdOf(request.resource.data));
+    }
+
+    // RESIDUAL (schema limit): escrow_deals carry vendorSlug/buyerEmail but
+    // no businessId or uid, so they cannot be tenant-scoped without a schema
+    // change. Signed-in only for Phase 0 -- any signed-in user can still
+    // read/write every deal. Add vendorUid/businessId and scope in Phase 1.
+    match /escrow_deals/{dealId} {
       allow read, write: if isSignedIn();
     }
 
-    match /branches/{branchId} {
-      allow read, write: if isSignedIn();
+    // Connection probe used by testFirestoreConnection().
+    match /test/connection {
+      allow get: if isSignedIn();
     }
 
-    match /{document=**} {
-      allow read, write: if isSignedIn();
-    }
+    // Everything else: denied (no catch-all).
   }
 }

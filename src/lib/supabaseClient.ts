@@ -1,0 +1,69 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+/**
+ * Supabase client (single source of truth for POS data; see
+ * SUPABASE_MIGRATION.md).
+ *
+ * Configuration comes from Vite env vars -- set them in `.env.local`
+ * (never commit real values):
+ *
+ *   VITE_SUPABASE_URL=https://<project-ref>.supabase.co
+ *   VITE_SUPABASE_ANON_KEY=<anon/publishable key>
+ *
+ * Only the anon/publishable key belongs here. It is safe in the browser
+ * because Row Level Security decides what it can reach. The service-role
+ * key must NEVER be put in a VITE_* variable: Vite inlines those into the
+ * shipped bundle, and service-role bypasses RLS entirely.
+ *
+ * If the env vars are missing (or still placeholders), `supabase` is null
+ * and the app must keep working offline/local-only. Callers that truly
+ * cannot proceed without the backend should use getSupabaseClient(),
+ * which throws a clear configuration error instead of failing obscurely.
+ *
+ * Note: `@supabase/supabase-js` is declared in package.json but is not
+ * installed yet, and nothing imports this module yet. Run the install
+ * step in SUPABASE_MIGRATION.md before wiring it into the app.
+ */
+
+function readEnv(name: 'VITE_SUPABASE_URL' | 'VITE_SUPABASE_ANON_KEY'): string {
+  const raw =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env as Record<string, string | undefined>)[name]
+      : undefined;
+  const value = (raw ?? '').trim();
+  // Treat untouched placeholders as "not configured" rather than letting
+  // the client try to talk to https://<project-ref>.supabase.co.
+  if (!value || value.includes('<') || value.includes('your-')) return '';
+  return value;
+}
+
+const supabaseUrl = readEnv('VITE_SUPABASE_URL');
+const supabaseAnonKey = readEnv('VITE_SUPABASE_ANON_KEY');
+
+export const isSupabaseConfigured: boolean = Boolean(supabaseUrl && supabaseAnonKey);
+
+/** Non-secret config summary, for diagnostics/settings screens. */
+export const supabaseConfig: { url: string | null; configured: boolean } = {
+  url: supabaseUrl || null,
+  configured: isSupabaseConfigured,
+};
+
+export const supabase: SupabaseClient | null = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    })
+  : null;
+
+export function getSupabaseClient(): SupabaseClient {
+  if (!supabase) {
+    throw new Error(
+      'Supabase is not configured: set VITE_SUPABASE_URL and ' +
+        'VITE_SUPABASE_ANON_KEY in .env.local (see SUPABASE_MIGRATION.md).',
+    );
+  }
+  return supabase;
+}

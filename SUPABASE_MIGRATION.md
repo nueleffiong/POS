@@ -1,0 +1,238 @@
+# Supabase migration — POS single source of truth
+
+Status: **foundation written, nothing applied, nothing installed, app not
+wired yet.** This document is the apply/verify runbook for when Emmanuel
+gives the go-ahead to touch a real Supabase project.
+
+## What was added
+
+| File | Purpose |
+|---|---|
+| `supabase/migrations/20261221134029_pos_single_source.sql` | Tables, RLS, `process_pos_sale` RPC |
+| `src/lib/supabaseClient.ts` | Browser client from `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`; exports `null` when unconfigured |
+| `src/lib/outbox.ts` | Dexie durable outbox: `enqueueSale`, `pending`, `ack`, backoff, `syncOutbox`, `startOutboxSyncWorker` |
+| `package.json` | `@supabase/supabase-js: ^2.0.0` declared (**not installed** — no lockfile change) |
+
+Nothing imports the new modules yet, so current app behaviour is unchanged.
+
+## What existed before (inspected, now superseded)
+
+- `schema.sql` — a `sales`/`catalog` pair with TEXT ids, `NUMERIC` naira,
+  items as JSONB, no RLS, and stock silently clamped at zero
+  (`GREATEST(0, stock_qty - qty)`), which destroys oversell evidence.
+- `src/db/enterprise_schema.sql` + Drizzle tables in `src/db/schema.ts` —
+  `organizations` / `invoices` / `invoice_line_items` / `payment_legs`
+  naming, `NUMERIC` money, no membership/RLS model.
+- `supabase/migrations/20261123_mbite_*.sql` — PSP vault / virtual-account
+  migrations. They reference a `public.profiles` table that no migration
+  in this repo creates; that dependency is pre-existing and untouched.
+- `src/db/offlineDb.ts` — Dexie cache (`PaySyncOfflineDB`) with an offline
+  order queue. The new outbox is a **separate** Dexie database
+  (`PosOutboxDB`) so it needs no version bump there; the old queue should
+  be retired once checkout writes to the outbox instead.
+
+⚠️ **Collision warning:** if the legacy `schema.sql` / enterprise tables
+were ever applied to the target database, tables named `branches`,
+`products`, `customers`, `sales` already exist with different columns.
+This migration uses `CREATE TABLE IF NOT EXISTS`, so it would skip those
+tables and then fail on indexes/policies referencing new columns. That
+loud failure is intentional. Stop, decide fresh-project vs data
+migration, and reconcile — do not hand-edit around it.
+
+## Design decisions
+
+- **UUIDs everywhere.** Sale `id` and `idempotency_key` are generated on
+  the device at checkout; that is what makes offline retry safe.
+- **Money is integer kobo** (`BIGINT`, `*_kobo`; 100 kobo = ₦1). No
+  float/`NUMERIC` naira anywhere. Tax rate is integer basis points
+  (`tax_rate_bps`, 750 = 7.5%). Quantities are `NUMERIC(14,3)` for
+  weighed goods.
+- **Tables:** `businesses`, `branches`, `memberships`, `products`,
+  `branch_stock`, `customers`, `shifts`, `sales`, `sale_items`,
+  `payments`, `stock_movements`. Composite foreign keys
+  (`branch_id, business_id` → `branches(id, business_id)`, etc.) make it
+  structurally impossible for a child row to point across businesses.
+- **Stock may go negative.** An offline sale already happened; negative
+  `branch_stock` is a reportable condition, not something to clamp away.
+  `stock_movements` is the append-only ledger behind the quantity.
+- **Snapshots on `sale_items`** (name, sku, prices) so history survives
+  catalogue edits/deletes; `product_id` is nullable for custom lines.
+
+## RLS model
+
+RLS is enabled on every table; `anon` gets nothing.
+
+- Membership roles: `owner`, `admin`, `manager`, `cashier`,
+  `stock_keeper`, `viewer`. A membership with `branch_id = NULL` covers
+  all branches; otherwise it is branch-scoped.
+- Members read their business; branch-scoped members only their branch.
+- Catalogue/stock writes: owner/admin/manager/stock_keeper.
+  Customers: cashier-and-up create/update. Shifts: own shift, or
+  manager-and-up. Memberships: owner/admin only (plus one bootstrap
+  rule — the creator of a member-less business may insert their own
+  `owner` row, so first setup needs no service-role key in the client).
+- `sales`, `sale_items`, `payments`, `stock_movements` are
+  **read-only for authenticated users**. The only write path is the
+  `process_pos_sale` RPC (`SECURITY DEFINER`) or `service_role`. No
+  client can insert a sale that skips stock/payment, or edit history.
+- Helper functions `pos_is_member` / `pos_can_access_branch` /
+  `pos_has_role` are `SECURITY DEFINER` (avoids policy recursion on
+  `memberships`) and only ever answer about `auth.uid()`.
+
+## `process_pos_sale(p_payload jsonb) → jsonb`
+
+One call applies one completed sale atomically: sale + items + payments
++ stock decrement + stock movements + customer spend. All or nothing.
+
+- **Idempotent:** same `id`/`idempotency_key` + identical payload →
+  `{"status":"duplicate", …}` with no double stock decrement (including
+  the concurrent-retry race). Same id/key + *different* payload →
+  `pos_idempotency_conflict`. **Never mutate a payload after enqueue.**
+- **Totals recomputed server-side** from items
+  (`line_total = round(qty × unit_price_kobo) − discount + tax`).
+  `expected_total_kobo` mismatch → `pos_total_mismatch`, sale rejected
+  rather than silently repriced.
+- Payments must fully cover the total with `paid`/`verified` legs only;
+  a pending transfer does not complete a sale. `amount_kobo` is amount
+  tendered, so cash overpay lands in `sales.change_kobo`.
+- Caller must be a selling member (owner/admin/manager/cashier) of the
+  branch; `cashier_id` must be the signed-in user unless manager-and-up.
+  `service_role` may call it (server-side reconciliation).
+- Error prefixes are stable for the client: `pos_validation`,
+  `pos_total_mismatch`, `pos_idempotency_conflict`, `pos_unauthorized`.
+
+Payload contract (all money integer kobo) — the TypeScript mirror is
+`PosSalePayload` in `src/lib/outbox.ts`:
+
+```json
+{
+  "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "idempotency_key": "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+  "business_id": "<business uuid>",
+  "branch_id": "<branch uuid>",
+  "customer_id": null,
+  "shift_id": null,
+  "cashier_id": null,
+  "receipt_number": "RCPT-0001",
+  "currency": "NGN",
+  "client_created_at": "2026-12-21T13:40:00Z",
+  "expected_total_kobo": 107500,
+  "items": [{
+    "product_id": "<product uuid or null>",
+    "product_name": "Coke 50cl",
+    "sku": "BEV-001",
+    "quantity": 2,
+    "unit_price_kobo": 50000,
+    "cost_price_kobo": 30000,
+    "discount_kobo": 0,
+    "tax_kobo": 7500
+  }],
+  "payments": [{
+    "method": "cash",
+    "provider": null,
+    "amount_kobo": 110000,
+    "status": "paid",
+    "reference": null,
+    "sender_name": null,
+    "sender_bank": null,
+    "paid_at": null
+  }]
+}
+```
+
+Returns `{"status":"created"|"duplicate","sale_id":…,"receipt_number":…,
+"total_kobo":…,"change_kobo":…}`.
+
+## Outbox flow (`src/lib/outbox.ts`)
+
+1. Checkout builds the payload (UUIDs via `newPosUuid()`), then
+   `await enqueueSale(payload)` **before** printing the receipt.
+   Re-enqueueing the identical payload is a no-op; a different payload
+   under the same id throws.
+2. `syncOutbox()` sends due entries oldest-first (FIFO keeps stock
+   movements in sale order) via `supabase.rpc('process_pos_sale', …)` —
+   PostgREST through the client, so auth headers/token refresh are
+   handled, instead of raw `fetch`. Entries are claimed in a Dexie
+   transaction so two tabs don't send the same entry concurrently
+   (the RPC would dedupe anyway).
+3. Outcomes: ack on `created`/`duplicate`; exponential backoff with full
+   jitter (2s base, 5min cap, 20 attempts) on network/unknown errors;
+   `dead` (kept for human review, never auto-deleted) on validation /
+   total-mismatch / idempotency-conflict; whole run pauses without
+   burning attempts on auth errors (`pos_unauthorized`, JWT) — cashier
+   signs in again and the queue drains.
+4. `startOutboxSyncWorker()` syncs on start, on `online`, and every
+   30s; returns a stop function. Entries stuck in `syncing` >5min
+   (tab died mid-sync) are reclaimed automatically.
+5. Unconfigured Supabase or no session → sync is a no-op
+   (`skipped: 'not_configured' | 'no_session'`); sales stay queued.
+
+## Configuration
+
+`.env.local` (git-ignored, never commit real values):
+
+```bash
+VITE_SUPABASE_URL=https://<project-ref>.supabase.co
+VITE_SUPABASE_ANON_KEY=<anon/publishable key>
+```
+
+Only the anon/publishable key goes in the browser — RLS is what protects
+the data. **Never** put the service-role key in a `VITE_*` variable:
+Vite inlines it into the shipped bundle and it bypasses RLS.
+
+## Apply steps (when approved — not done yet)
+
+1. Install the declared dependency and confirm the lockfile diff:
+   `bun install` (repo has `bun.lock`).
+2. Pick the target project. Fresh project preferred; if reusing the
+   MBite project, first check for legacy table collisions (warning
+   above) and note the pre-existing `public.profiles` dependency of the
+   20261123 migrations.
+3. Apply migrations in filename order (`supabase link` + `supabase db
+   push`, or paste this file into the SQL editor). This migration is
+   self-contained apart from `auth.users`.
+4. Bootstrap: sign up the owner in Supabase Auth, then either create the
+   business from the client (`created_by = auth.uid()`, then insert own
+   `owner` membership — the bootstrap policy allows exactly that) or
+   seed via SQL editor with the owner's user UUID. Add branch,
+   memberships for staff, products, opening `branch_stock` +
+   `stock_movements` (`movement_type='opening'`).
+5. Set `.env.local`, wire `startOutboxSyncWorker()` into the app shell
+   after sign-in, and switch checkout to `enqueueSale` (next task, not
+   this one).
+
+## Verification (after applying, before trusting it)
+
+```sql
+-- RLS on everywhere, no anon grants:
+select relname, relrowsecurity from pg_class
+where relnamespace = 'public'::regnamespace and relkind = 'r'
+order by relname;
+
+-- Call process_pos_sale twice with the identical payload (as the
+-- cashier): first {"status":"created"}, second {"status":"duplicate"},
+-- and branch_stock decremented exactly once:
+select quantity from public.branch_stock
+where branch_id = '<branch uuid>' and product_id = '<product uuid>';
+select count(*) from public.stock_movements where sale_id = '<sale uuid>';
+
+-- Cross-tenant check: as a member of business A, this returns 0 rows
+-- for business B's sales.
+select count(*) from public.sales where business_id = '<other business uuid>';
+```
+
+Also verify in the app: sale made offline → queued in outbox → reconnect
+→ acked once; kill the tab mid-sync → entry reclaimed and acked as
+`duplicate`, stock still decremented once.
+
+## Rollback / limits
+
+- Before any real sales: dropping the eleven tables + four helper
+  functions + RPC fully reverses this migration. After real sales, do
+  not drop — export first; `sales`/`stock_movements` are financial
+  history.
+- Not in scope yet: void/refund RPC (status columns exist), stock
+  adjustment/transfer RPCs (direct writes are policy-gated to stock
+  roles for now), catalogue/customer sync down to the device, Firebase
+  Auth → Supabase Auth migration, retiring `schema.sql` /
+  `enterprise_schema.sql` / the old offline queue.

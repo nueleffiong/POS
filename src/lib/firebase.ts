@@ -18,7 +18,7 @@ import {
   initializeFirestore,
   memoryLocalCache,
   persistentLocalCache,
-  persistentSingleTabManager,
+  persistentMultipleTabManager,
   doc,
   getDocFromServer,
   type Firestore,
@@ -124,11 +124,21 @@ function purgeLegacyFirestoreWebStorageKeys(): void {
 
 function createFirestoreClient(): Firestore {
   purgeLegacyFirestoreWebStorageKeys();
+  // Phase 0: persistent (IndexedDB) cache with the multi-tab manager so
+  // queued offline writes and cached reads survive reloads and are shared
+  // across tabs on the same terminal, instead of the previous memory-only
+  // cache that lost pending writes on refresh. Falls back to the memory
+  // cache where IndexedDB is unavailable (SSR/non-browser, blocked storage)
+  // or if Firestore was already initialized elsewhere in the page.
+  const localCache =
+    typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined'
+      ? persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+      : memoryLocalCache();
   try {
     return initializeFirestore(
       app,
       {
-        localCache: memoryLocalCache(),
+        localCache,
         experimentalForceLongPolling: true,
       },
       firestoreDbId
