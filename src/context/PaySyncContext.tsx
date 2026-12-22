@@ -444,6 +444,8 @@ import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import { db as dexieDb } from '../db/db';
 import { syncService, type CrossDeviceBootstrapResult } from '../services/syncService';
 import { commitAtomicPosSale } from '../services/posService';
+import { enqueueSale, syncOutbox } from '../lib/outbox';
+import { buildPosSalePayload, readSupabasePosMapping } from '../lib/posSalePayload';
 import {
   saveCatalogProductAtomic,
   saveSupplierToFirestore,
@@ -6905,6 +6907,33 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : {}),
     };
 
+    // SUPABASE OUTBOX (Phase 1): queue the sale for process_pos_sale before
+    // the receipt opens. Gated on the bootstrap mapping env vars — until
+    // they hold real business/branch UUIDs this is a no-op and checkout
+    // behaves exactly as before. Sales the RPC cannot represent exactly
+    // (credit balances, gift-card liability, total mismatch) are skipped
+    // here and still recorded by the existing paths below. Enqueue is
+    // started synchronously; if the IndexedDB write itself fails, fall
+    // back to the legacy offline order queue so no sale is lost.
+    const supabaseMapping = readSupabasePosMapping();
+    const supabasePayload = supabaseMapping
+      ? buildPosSalePayload(finalizedOrder, supabaseMapping)
+      : null;
+    const supabaseOutboxQueued = Boolean(supabasePayload?.ok);
+    if (supabasePayload?.ok) {
+      const payload = supabasePayload.payload;
+      void enqueueSale(payload)
+        .then(() => syncOutbox())
+        .catch((err) => {
+          console.warn('Supabase outbox enqueue failed; legacy queue fallback', err);
+          enqueueOfflineOrder(finalizedOrder, activeBranchId);
+        });
+    } else if (supabaseMapping && supabasePayload && !supabasePayload.ok) {
+      console.info(
+        `Supabase outbox skipped for ${finalizedOrder.receiptNumber}: ${supabasePayload.reason}`
+      );
+    }
+
     const minimalReceiptRecord = buildMinimalReceiptPayload({
       saleId: finalizedOrder.id,
       businessId: finalizedOrder.businessId || activeBusinessId,
@@ -7174,19 +7203,24 @@ export const PaySyncProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
 
     // 5. OFFLINE RECEIPT-ONLY OUTBOX QUEUE (MINIMAL PAYLOAD)
+    // When the Supabase outbox accepted this sale it is the durable queue
+    // of record, so the legacy offline order queue is bypassed for it
+    // (existing queued orders are untouched). Otherwise unchanged.
     if (isOffline) {
       setOfflineQueue((prev) => [finalizedOrder, ...prev]);
       const syncItem = orderToOfflineSyncItem(finalizedOrder, activeBranchId, activeBranch.name, 'pending_sync');
       setOfflineSyncQueue((prev) => [syncItem, ...prev]);
-      enqueueOfflineOrder(finalizedOrder, activeBranchId);
+      if (!supabaseOutboxQueued) {
+        enqueueOfflineOrder(finalizedOrder, activeBranchId);
+        offlineSyncEngine.enqueueOfflineTransaction(finalizedOrder, {
+          branchId: activeBranchId,
+          branchName: activeBranch.name,
+          shiftId: shiftIdForTx,
+          cashierId: currentUser?.id || 'stf-1',
+        });
+      }
       void enqueueOfflineReceipt(minimalReceiptRecord).then((nextReceipts) => {
         setOfflineReceiptsList(nextReceipts);
-      });
-      offlineSyncEngine.enqueueOfflineTransaction(finalizedOrder, {
-        branchId: activeBranchId,
-        branchName: activeBranch.name,
-        shiftId: shiftIdForTx,
-        cashierId: currentUser?.id || 'stf-1',
       });
       speakAlert(`Offline receipt queued in IndexedDB. Sync Token ${finalizedOrder.syncTokenShort}`);
     } else {

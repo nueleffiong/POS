@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { supabase } from './supabaseClient';
+import { shouldFlushOutboxOnAuthEvent, syncGateDecision } from './supabaseAuth';
 
 /**
  * Durable POS outbox (Dexie / IndexedDB).
@@ -378,7 +379,11 @@ async function runSync(options: SyncOutboxOptions): Promise<SyncOutboxResult> {
   if (!supabase) return { ...result, skipped: 'not_configured' };
 
   const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData.session) return { ...result, skipped: 'no_session' };
+  // Signed out / expired session: pause quietly. Entries stay pending
+  // with attempts untouched and flush after the next sign-in.
+  if (syncGateDecision({ configured: true, hasSession: Boolean(sessionData.session) }) !== 'sync') {
+    return { ...result, skipped: 'no_session' };
+  }
 
   const entries = await pending(options.batchSize ?? 50);
 
@@ -456,9 +461,12 @@ async function runSync(options: SyncOutboxOptions): Promise<SyncOutboxResult> {
 }
 
 /**
- * Background worker: sync on start, on reconnect, and on an interval.
- * Returns a stop function. Call once from the app shell after sign-in;
- * syncOutbox itself no-ops when unconfigured or signed out.
+ * Background worker: sync on start, on reconnect, on an interval, and
+ * immediately after Supabase sign-in / token refresh / session restore
+ * (so sales queued while signed out flush as soon as the cashier signs
+ * in). Returns a stop function. syncOutbox itself no-ops when
+ * unconfigured or signed out, so this is safe to start at app boot,
+ * before any sign-in.
  */
 export function startOutboxSyncWorker(
   options: SyncOutboxOptions & { intervalMs?: number } = {},
@@ -471,10 +479,14 @@ export function startOutboxSyncWorker(
   if (typeof window !== 'undefined') {
     window.addEventListener('online', kick);
   }
+  const authSubscription = supabase?.auth.onAuthStateChange((event, session) => {
+    if (shouldFlushOutboxOnAuthEvent(event, Boolean(session))) kick();
+  }).data.subscription;
   return () => {
     clearInterval(timer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', kick);
     }
+    authSubscription?.unsubscribe();
   };
 }
