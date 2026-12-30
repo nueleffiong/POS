@@ -66,3 +66,52 @@ export function describeSupabaseAuthError(error: unknown): string {
   }
   return raw ? `Sign-in failed: ${raw}` : 'Sign-in failed. Please try again.';
 }
+
+export type SupabaseRecoveryUrlState =
+  | { kind: 'recovery' }
+  | { kind: 'error'; message: string }
+  | null;
+
+/**
+ * Detect a Supabase password-recovery return in the URL.
+ *
+ * Dashboard-sent recovery emails redirect to the Site URL with the
+ * session in the hash fragment (`#access_token=…&type=recovery`).
+ * Links requested from this app add `?supabase_recovery=1` and may
+ * return a PKCE `code` instead. Expired links return `error_code`
+ * (e.g. `otp_expired`) with a human-readable `error_description`.
+ * Only the state is returned — tokens are never copied out of here.
+ */
+export function parseSupabaseRecoveryUrl(input: {
+  hash?: string | null;
+  search?: string | null;
+}): SupabaseRecoveryUrlState {
+  const hash = new URLSearchParams((input.hash ?? '').replace(/^#/, ''));
+  const search = new URLSearchParams((input.search ?? '').replace(/^\?/, ''));
+  const get = (key: string) => hash.get(key) ?? search.get(key);
+
+  const errorCode = get('error_code') ?? get('error');
+  if (errorCode) {
+    const description = (get('error_description') ?? '').replace(/\+/g, ' ').trim();
+    const expired = /expired|otp/i.test(`${errorCode} ${description}`);
+    return {
+      kind: 'error',
+      message: expired
+        ? 'That password reset link has expired or was already used. Request a fresh link below and open it straight away.'
+        : description || 'That password reset link could not be used. Request a fresh link below.',
+    };
+  }
+
+  if (get('type') === 'recovery') return { kind: 'recovery' };
+  if (search.get('supabase_recovery') === '1' && (search.get('code') || hash.get('access_token'))) {
+    return { kind: 'recovery' };
+  }
+  return null;
+}
+
+/** Validate the new-password pair on the recovery form. */
+export function validateRecoveryPasswords(password: string, confirm: string): string | null {
+  if (password.length < 8) return 'Use at least 8 characters for the new password.';
+  if (password !== confirm) return 'The two passwords do not match. Type them again.';
+  return null;
+}

@@ -58,3 +58,39 @@ describe('describeSupabaseAuthError', () => {
     assert.match(describeSupabaseAuthError('boom'), /boom/);
   });
 });
+
+import { parseSupabaseRecoveryUrl, validateRecoveryPasswords } from './supabaseAuth';
+
+describe('parseSupabaseRecoveryUrl', () => {
+  it('detects dashboard recovery hash links', () => {
+    assert.deepEqual(
+      parseSupabaseRecoveryUrl({ hash: '#access_token=secret&refresh_token=x&type=recovery' }),
+      { kind: 'recovery' },
+    );
+  });
+  it('detects app-requested PKCE recovery returns', () => {
+    assert.deepEqual(
+      parseSupabaseRecoveryUrl({ search: '?supabase_recovery=1&code=abc' }),
+      { kind: 'recovery' },
+    );
+  });
+  it('maps expired links to a fresh-link message without echoing tokens', () => {
+    const state = parseSupabaseRecoveryUrl({
+      hash: '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired',
+    });
+    assert.equal(state?.kind, 'error');
+    assert.match(state && state.kind === 'error' ? state.message : '', /expired/);
+  });
+  it('ignores ordinary visits', () => {
+    assert.equal(parseSupabaseRecoveryUrl({ hash: '', search: '?utm=x' }), null);
+    assert.equal(parseSupabaseRecoveryUrl({}), null);
+  });
+});
+
+describe('validateRecoveryPasswords', () => {
+  it('requires length and a match', () => {
+    assert.match(validateRecoveryPasswords('short', 'short') ?? '', /8 characters/);
+    assert.match(validateRecoveryPasswords('long-enough', 'different') ?? '', /do not match/);
+    assert.equal(validateRecoveryPasswords('long-enough', 'long-enough'), null);
+  });
+});

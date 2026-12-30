@@ -1,5 +1,9 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { isPlaceholderEnvValue } from './supabaseAuth';
+import {
+  isPlaceholderEnvValue,
+  parseSupabaseRecoveryUrl,
+  type SupabaseRecoveryUrlState,
+} from './supabaseAuth';
 
 /**
  * Supabase client (single source of truth for POS data; see
@@ -50,6 +54,18 @@ export const supabaseConfig: { url: string | null; configured: boolean } = {
   url: supabaseUrl || null,
   configured: isSupabaseConfigured,
 };
+
+/**
+ * Recovery state captured BEFORE createClient runs: supabase-js
+ * (detectSessionInUrl) consumes and clears the recovery hash while
+ * establishing the session, so reading the URL later finds nothing
+ * and the user lands on the homepage with no reset form. The global
+ * SupabaseRecoveryGate reads this to show the new-password form.
+ */
+export const initialSupabaseRecovery: SupabaseRecoveryUrlState =
+  typeof window !== 'undefined'
+    ? parseSupabaseRecoveryUrl({ hash: window.location.hash, search: window.location.search })
+    : null;
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {

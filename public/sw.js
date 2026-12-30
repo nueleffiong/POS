@@ -1,4 +1,4 @@
-const CACHE_NAME = 'paysyncos-pwa-vault-v1';
+const CACHE_NAME = 'paysyncos-pwa-vault-v2';
 
 const PRECACHE_ROUTES = [
   '/',
@@ -70,22 +70,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests (/app/pos, /app/dashboard/*): Stale-While-Revalidate with index.html fallback
+  // Navigation requests: network-first so deploys (and auth recovery
+  // returns) are never trapped behind a stale cached shell; the
+  // cached page is only the offline fallback.
   if (request.mode === 'navigate') {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
-        const cachedPage = (await cache.match(request)) || (await cache.match('/index.html')) || (await cache.match('/'));
-        const networkFetch = fetch(request)
-          .then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200) {
-              cache.put(request, networkResponse.clone());
-              cache.put('/index.html', networkResponse.clone());
-            }
-            return networkResponse;
-          })
-          .catch(() => cachedPage);
-
-        return cachedPage || networkFetch;
+        try {
+          const networkResponse = await fetch(request);
+          if (networkResponse && networkResponse.status === 200) {
+            cache.put(request, networkResponse.clone());
+            cache.put('/index.html', networkResponse.clone());
+          }
+          return networkResponse;
+        } catch {
+          return (
+            (await cache.match(request)) ||
+            (await cache.match('/index.html')) ||
+            (await cache.match('/'))
+          );
+        }
       })
     );
     return;

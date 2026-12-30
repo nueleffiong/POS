@@ -5,6 +5,7 @@ import { PaySyncProvider, usePaySync } from './context/PaySyncContext';
 import { I18nProvider } from './context/I18nContext';
 import { MbiteOsAppShell } from './components/MbiteOsAppShell';
 import { LandingPage } from './components/LandingPage';
+import { SupabaseRecoveryGate } from './components/SupabaseRecoveryGate';
 import { CashierModule } from './components/CashierModule';
 import { InventoryModule } from './components/InventoryModule';
 import { BookkeepingModule } from './components/BookkeepingModule';
@@ -656,6 +657,7 @@ export default function App() {
         <PaySyncProvider>
           <I18nProvider>
             <AppContent />
+            <SupabaseRecoveryGate />
             <PrintableReceiptSheet />
           </I18nProvider>
         </PaySyncProvider>
