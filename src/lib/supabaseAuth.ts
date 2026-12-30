@@ -106,6 +106,11 @@ export function parseSupabaseRecoveryUrl(input: {
   if (search.get('supabase_recovery') === '1' && (search.get('code') || hash.get('access_token'))) {
     return { kind: 'recovery' };
   }
+  // PKCE returns land on the Site URL as a bare `?code=…` with no type
+  // marker. This app has no OAuth/magic-link flow, so an auth code here
+  // can only be a password-recovery return — show the set-password form
+  // instead of silently signing in on the homepage.
+  if (search.get('code')) return { kind: 'recovery' };
   return null;
 }
 

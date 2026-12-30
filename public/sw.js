@@ -1,4 +1,4 @@
-const CACHE_NAME = 'paysyncos-pwa-vault-v2';
+const CACHE_NAME = 'paysyncos-pwa-vault-v3';
 
 const PRECACHE_ROUTES = [
   '/',

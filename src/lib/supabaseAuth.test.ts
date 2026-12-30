@@ -74,6 +74,9 @@ describe('parseSupabaseRecoveryUrl', () => {
       { kind: 'recovery' },
     );
   });
+  it('detects bare PKCE code returns on the Site URL', () => {
+    assert.deepEqual(parseSupabaseRecoveryUrl({ search: '?code=abc' }), { kind: 'recovery' });
+  });
   it('maps expired links to a fresh-link message without echoing tokens', () => {
     const state = parseSupabaseRecoveryUrl({
       hash: '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired',
